@@ -1127,3 +1127,50 @@ Status: DRAFT, drafted 2026-12-09, not yet approved at a plan gate. Asked for by
 * Editing the live transcript while recording: lines are still being rewritten by the engine.
 * A folder prompt on every New meeting: it slows the one-click start that F-NM-1 exists for.
 * Three visible levels of folders: the format allows it, the sidebar width does not.
+
+## Phase F. Two-way sync, so folders and meetings are the same in Quire on every device
+
+Status: DRAFT, drafted 2026-12-13, not yet approved at a plan gate. Asked for by the owner: most meetings are recorded on the Windows PC, and the folder layout should be the same in Quire on every device and in any app that reads the vault, so a meeting is always found in the same place. Branch `enhance/quire-phase-f`. Same rules as every phase: tests first, one commit per item, independent review, made-up fixtures only. The findings below come from reading the 0.8.3 code; nothing was run.
+
+### What the research found (shapes the plan)
+* **The format already carries folders.** A folder is a real directory with `_folder.json` holding its ULID and real name (`sync-format.md` section 9), so the same folder can be recognised on every device whatever its directory is called. Renames and moves are already defined (sections 9 and 11). What is missing is reading: the desktop vault writer says "Nothing is ever read back" (`vault/mod.rs`), and its settings say "One way for now". So a folder made or renamed on the iPhone reaches the vault and the phone, never the desktop's sidebar (as PN2 and the N6 review recorded).
+* **Two separate outputs exist on the desktop.** The vault for the iPhone app (`vault/`, ULID file names, titles in front matter) and the Markdown export for Obsidian (`markdown_export/`, readable names, one directory per Quire folder, follows renames and moves, never overwrites a file changed elsewhere). Phase F changes the first. The second keeps working as it is and follows the desktop's folders, which after Phase F include folders made on other devices.
+* **The iPhone can already use a vault outside iCloud Drive.** `Views.swift` picks the vault with `.fileImporter(allowedContentTypes: [.folder])` and keeps a security-scoped bookmark (`VaultStore.swift`). That accepts any folder the Files app shows, including a folder inside another app's local storage, such as a vault of a note app that syncs on its own. No phone code change is needed to choose such a folder. The phone already uses file coordination for its reads and writes.
+* **The transport is no longer only iCloud Drive.** The owner may keep the vault in a folder synced by a self-hosted tool (for example a note app's own sync plugin, or a peer-to-peer folder sync) instead of iCloud. The format never depended on iCloud, but section 15's open checks were written for iCloud: dot-prefixed names, placeholder files, how two simultaneous writes appear, and whether a directory rename arrives as one rename or as delete plus add. Each transport answers them differently, and some sync tools sync only while their app is open (on a phone, often only in the foreground), so changes can arrive late and in bursts.
+* **AC-SYNC-7 gates this phase.** F-SYNC-5 says Phase F does not start until the section 15 items are answered on the real devices. That gate stays, applied to the transport the owner actually uses.
+
+### Decisions for you at this gate
+* **PF1. Which transport the device checks cover.** Recommended: the checks in section 15 are run for the transport you use now, and the answers are recorded in `sync-format.md` section 15 with the transport named in general terms (no device or account details). The importer is written against the format, not the transport, and treats late, out-of-order and duplicated delivery as normal (as section 11 already does). Alternative: verify iCloud Drive as originally planned and leave other transports unverified.
+* **PF2. What the desktop imports.** Recommended, in this order: (1) folders: new `_folder.json` directories become desktop folders, renames update the name, the same ULID is never imported twice; (2) notes made on another device, filed by the directory they are in; (3) moves of existing notes between folders; (4) edits to title, summary and notes through the merge function in section 11, losers to `_conflicts`. Transcript sidecars are immutable, so an imported note brings its transcript with it. Alternative: folders and moves only (smaller, and covers "know where to look"), notes and edits later.
+* **PF3. Deletion.** Recommended: a deletion made on another device moves the desktop's copy to its local 30-day soft delete (`sync_deleted_at`, section 16), never a hard delete, and Settings shows what was removed by another device with Restore. Alternative: deletions are not imported in this phase; the desktop shows "deleted on another device" and keeps the meeting.
+* **PF4. Name collisions.** Recommended: as section 16 step 7 says, an imported folder whose name collides with a different desktop folder gets ` (2)`, and the person is offered "Possible duplicate, merge?". A merge keeps the older ULID and moves the other folder's meetings into it.
+* **PF5. When the desktop reads.** Recommended: a full rescan at launch, on window focus and every 5 minutes, plus a file watcher as a hint only (section 15 already says watchers are unreliable on synced folders). An import never runs during a recording.
+* **PF6. The iPhone in this phase.** Recommended: no phone code change for the vault location: in Settings you choose the synced folder with the existing picker, and the phone's help text names "a folder in iCloud Drive or in another app's storage". The phone keeps reading desktop meetings and writing its own, as today. If the device checks show the phone misses changes because a sync app only runs in the foreground, a later item adds a pull-to-refresh hint on the phone, not a sync engine. Alternative: add the phone's half of two-way editing (editing desktop meetings on the phone) in this phase; recommended later, because the desktop importer must exist first.
+* **PF7. Sub-folders.** If Phase W's sub-folders (PW4) ship first, the importer handles depth 2 from the start; if not, nested directories are listed but not imported, as version 1 readers do.
+
+### Order of work
+* **F0** device checks (AC-SYNC-7, PF1): a written checklist run by you on the PC, the Mac and the iPhone with made-up meetings only; answers recorded in `sync-format.md` section 15. Nothing else starts until this is done.
+* **F1** a new migration (never edit an applied one) for import state: per note and folder the base SHA-256 and `rev` (section 11), and `sync_deleted_at` if not already present. Tests first.
+* **F2** the reader and importer for folders (PF2 part 1, PF4), with fixture tests: new folder, rename, case-only rename, collision, a directory with no `_folder.json` past the grace period, a folder deleted elsewhere.
+* **F3** importing notes and moves (PF2 parts 2 and 3) through the same repository functions the interface uses, with fixture tests for move in progress (same ID at two paths for G) and late delivery.
+* **F4** edits and conflicts (PF2 part 4, F-SYNC-6): the merge function exactly as section 11, the Conflicts count and viewer, AC-SYNC-3 fixtures.
+* **F5** deletion (PF3, AC-SYNC-4) and hostile input (F-SYNC-7, AC-SYNC-5, including the fuzz run).
+* **F6** settings text: the "One way for now" line becomes a description of two-way sync and the transport-neutral advice; the phone's help text (PF6).
+* **F7** close-out: `pnpm verify`, `cargo check --lib` and `cargo test --lib`, the shared fixtures in `vault-fixtures` pass on both the desktop and the iPhone, independent review against this plan, a desktop release and a TestFlight build when you ask.
+
+### Your checklist after Phase F
+* On the iPhone, make a folder, move a phone meeting into it, then open the desktop: the folder and the meeting are there, in the same place.
+* Rename that folder on the desktop: the phone shows the new name, and the Markdown export's directory follows.
+* Edit a meeting's title on two devices while one is offline, then reconnect: one title wins, the other is in Conflicts, nothing is lost.
+* Delete a meeting on one device: on the desktop it moves to the 30-day soft delete and can be restored.
+
+### Risks
+* Two-way sync is the largest change since the vault was added: a bug can move or hide meetings on every device. Mitigations: imports go through the normal repository functions, nothing is hard-deleted, every conflict keeps the losing copy, and the fixtures run on both platforms.
+* A transport that syncs only in the foreground delivers changes late and in bursts; the grace period and the merge rules assume that, but the device checks decide whether G of 10 minutes is long enough.
+* Clock differences between devices can pick the wrong winner in a conflict; the loser is always kept (section 11).
+* Windows behaviour cannot be tested on the Mac; the Windows items stay on your checklist.
+
+### Options rejected
+* A Quire sync server or account: against the local-first intent; the vault stays plain files that any folder sync can carry.
+* Making the Markdown export two-way: its readable file names and free-form edits in other apps make identity and conflicts unreliable; the vault format exists for that job.
+* Moving the desktop to files as the only store (section 16 step 8's alternative): it rewrites most of the persistence layer for the same result.
