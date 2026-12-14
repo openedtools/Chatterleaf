@@ -43,6 +43,7 @@ pub mod console_utils;
 pub mod diarization;
 pub mod folders;
 pub mod markdown_export;
+pub mod mcp;
 pub mod model_manifest;
 pub mod secrets;
 pub mod cloud;

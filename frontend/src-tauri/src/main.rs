@@ -11,6 +11,11 @@ fn main() {
     if app_lib::retention::scheduled::run_if_requested() {
         return;
     }
+    // `quire --mcp`: the read-only connector for AI assistants on standard input and output, no
+    // window and no logger, so standard output carries protocol messages only (spec F-MCP-3)
+    if app_lib::mcp::run_if_requested() {
+        return;
+    }
     std::env::set_var("RUST_LOG", "info");
     // Logs also go to a file, so a problem on a PC without a console can be looked into: counts,
     // timings and errors only, never what was said (the logs lint keeps it that way)
