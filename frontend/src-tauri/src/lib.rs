@@ -43,6 +43,7 @@ pub mod console_utils;
 pub mod diarization;
 pub mod folders;
 pub mod markdown_export;
+pub mod mcp;
 pub mod model_manifest;
 pub mod secrets;
 pub mod cloud;
@@ -774,6 +775,9 @@ pub fn run() {
             folders::commands::api_move_meeting_to_folder,
             // Markdown export for Obsidian (spec F-MD)
             markdown_export::commands::api_markdown_export_status,
+            mcp::commands::api_claude_connector_status,
+            mcp::commands::api_claude_connector_add,
+            mcp::commands::api_claude_connector_remove,
             markdown_export::commands::api_markdown_export_enable,
             markdown_export::commands::api_markdown_export_disable,
             markdown_export::commands::api_markdown_export_all,
