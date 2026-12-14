@@ -1127,3 +1127,37 @@ Status: DRAFT, drafted 2026-12-09, not yet approved at a plan gate. Asked for by
 * Editing the live transcript while recording: lines are still being rewritten by the engine.
 * A folder prompt on every New meeting: it slows the one-click start that F-NM-1 exists for.
 * Three visible levels of folders: the format allows it, the sidebar width does not.
+
+## Phase X. One library on every device, readable by Claude, with no server
+
+Status: direction approved by the owner in chat on 2026-12-14 ("lets do it"). X1 is approved and is built first on `enhance/quire-claude-connector`. X2 to X4 each get their own plan gate before any code. Same rules as every phase: tests first, one commit per work package, independent review, made-up fixtures only.
+
+### Why this phase exists
+The owner records on a Mac, an iPhone and a Windows PC, and wants every device to show the same folders and transcripts, each meeting saying where it was recorded. Everything should also be readable in Obsidian and by Claude. Quire is open source and for personal use, so the design must need no server and no account: anyone who tries it gets the same result with the cloud drive they already have.
+
+### What the research found (shapes the plan)
+* **Each device has its own library today.** The desktop writes the shared vault (Phase E) but never reads it, because two-way sync (F-SYNC-5, Phase F) was never built. So a desktop never shows another device's meetings, and two desktops never match.
+* **The iPhone already reads and writes the vault** (Phase I), through iCloud Drive. iCloud Drive is the one place the iPhone app can reach, so the vault stays there.
+* **The Markdown export (Phase D) already writes readable notes** for Obsidian. Once a desktop holds every device's meetings, its export holds them all too, with no new mirror code.
+* **Options compared and rejected:** Apple's own cloud database (no proper Windows client, and it replaces the file format); a hosted Quire account (a server to run and pay for, and every user's meetings on it, wrong for a personal, privacy-first open-source app); copying the vault into a sync tool that the iPhone cannot reach.
+
+### Decisions settled in chat
+* **PX1. Where the library lives:** the existing vault format in a cloud folder the person chooses. iCloud Drive is the default on Apple devices; on Windows, iCloud for Windows or OneDrive. No server.
+* **PX2. Claude:** a read-only connector built into the app (`quire --mcp`, F-MCP-1), plus "Connect to Claude" in Settings (F-MCP-2). It is approved now and built first because it is useful on its own today.
+* **PX3. Obsidian:** one desktop chosen by the person writes the Markdown export. For the owner that is the Mac, into the vault workspace.
+
+### Order of work
+* **X1 Claude connector** (F-MCP-1 to F-MCP-3). Failing protocol tests over a made-up database first, then `src/mcp/` (protocol, tools, read-only store) and the `--mcp` switch in `main.rs` before any window or logger starts. Then the Claude Desktop settings-file change with tests (missing file, other entries kept, unreadable file refused, remove only ours), the Settings section with its UI test, a user guide in `docs/guides/claude-connector.md`, and an independent review. No new dependency: the protocol is small enough to write directly over `serde_json`, which keeps the supply chain as it is.
+* **X2 Two-way sync** (F-SYNC-5, F-SYNC-6). This is the existing Phase F. It starts only after the device checks in `sync-format.md` section 15 (AC-SYNC-7) are done on the real PC and iPhone. It gets its own plan with its own decisions. Folders match by name when a device first joins (no "Thoughts (2)").
+* **X3 "Recorded on" and one export writer.** An optional `recorded_by` key, set once when a note is made, and `_devices/<device id>.json` with a friendly name; additive, so no format version change (`sync-format.md` section 13). It is shown as a label and a filter, and put in the Markdown export. A setting says which desktop writes the export.
+* **X4 Readable file names in the vault.** Optional, and decided at its own gate: it changes the format (version 2), so it is planned only if X2 to X3 leave the vault hard to read.
+
+### Your checklist after X1
+* In Quire, Settings, Connect to Claude: click "Add Quire to Claude Desktop", restart Claude Desktop, and ask "What meetings did I have this week?" and "What did we agree in the last meeting?".
+* Ask about a word you know is in one transcript: the search should find that meeting.
+* Remove the connector in Settings and check Claude Desktop no longer lists Quire.
+
+### Risks
+* Whatever Claude reads goes wherever that assistant sends it (for Claude Desktop, to Anthropic). The connector itself sends nothing; the Settings text says so plainly, and nothing is connected until the person clicks.
+* A transcript can hold text that looks like instructions to an assistant. Tool results are data, and the guide says so; the connector only reads, so it cannot be told to change or delete anything.
+* On Windows a program built as a windowed app still gets the pipes its parent gives it, so `--mcp` should work there too, but this is not tested on the Mac: it is on the owner's PC checklist.

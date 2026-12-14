@@ -192,6 +192,12 @@ Status: accepted by the owner on 2026-12-01 (asked for; recommended defaults).
 1. **F-COPY-1 (S)** When copying a transcript, the person chooses whether it has timestamps, speaker names and (desktop) the title and date heading, down to just the words, one line each. The choices are kept between uses, the default is the full transcript as before, and Copy notes + transcript follows the timestamp and speaker choices. Every choice is reachable from the keyboard and the control shows an example line.
 2. **F-COPY-2 (S)** Lines are read and copied as paragraphs: consecutive lines of one speaker with a pause of at most 2.5 seconds between them show as one paragraph under the first line's time (never past a minute, 700 characters or a continued-part break; a line still being typed live stands alone). Every line keeps its own time, text, speaker and edit underneath. Copy has a "Join into paragraphs" choice, on by default. Both apps use the same rules and one shared fixture.
 
+### 2.17 Claude connector (F-MCP)
+Status: accepted by the owner on 2026-12-14 (asked for in chat: a connector so Claude can read the meetings, for the owner and for anyone who tries Quire, with no server to run).
+1. **F-MCP-1 (S)** Started as `quire --mcp`, the desktop app runs a read-only connector for AI assistants (the Model Context Protocol over standard input and output) instead of opening a window. It offers four tools: the folders, recent meetings, a search over titles, summaries, notes and transcripts, and one meeting in full, given as the same Markdown the export writes. It opens the database read-only, writes nothing anywhere, makes no network call and lists no meeting that is being deleted. It works while the app is open or closed.
+2. **F-MCP-2 (S)** Settings has a "Connect to Claude" section. "Add Quire to Claude Desktop" adds one entry for Quire to Claude Desktop's own settings file and keeps every other entry; "Remove" takes only that entry out. A settings file that cannot be read is never overwritten. Nothing is written until the person clicks. The section also shows the one-line command for other assistants (Claude Code and similar) to copy.
+3. **F-MCP-3 (S)** In connector mode, standard output carries only protocol messages and the log never holds meeting titles, text, names or search words (NF-6).
+
 ### 2.10 Non-functional (NF)
 1. **NF-1 Offline by default.** With sync off and the cloud switch off, the only network traffic is a model download the user starts. A network inventory test lists every outbound call site with the setting that enables it, and fails when a call site is added without an entry.
 2. **NF-2 Accessibility.** WCAG 2.2 AA for contrast and keyboard use (F-UI-3, F-UI-8). Touch and click targets at least 24 by 24 px.
@@ -452,6 +458,8 @@ All checks are run in Stage 4 and their output is pasted into the pull request. 
 | AC-CONT-1 | Continue recording | Rust tests (timeline, parts, transcript-only, a real FFmpeg join with and without earlier audio), unit tests and UI tests | Lines follow on one timeline with a part row; the joined audio is as long as both parts; only a meeting recorded here can be continued; the button, the divider and Home's Continue work |
 | AC-COPY-2 | Paragraphs | Unit tests on both apps against `docs/vault-fixtures/paragraphs.json`, and a UI test | The shared cases group identically on both apps; paragraphs show one time and join the words; each line still edits; the copy joins them unless the choice is off; no paragraph crosses a continued part |
 | AC-COPY-1 | Copy options | Unit tests and UI tests | The default copy is unchanged; each choice stands alone; with all off the copy is only the words; the choices persist; Copy notes + transcript follows them; the control works from the keyboard |
+| AC-MCP-1 | Connector | Unit tests on the protocol handler over a made-up database, and a run of the built binary | `initialize`, `tools/list` and each tool answer as the protocol says; unknown methods and bad arguments give errors, never a crash; a meeting being deleted never appears; the database file is byte-identical after a session; the binary started with `--mcp` answers on standard output and opens no window |
+| AC-MCP-2 | Connect to Claude | Unit tests on the settings-file change, and a UI test | A missing file is created with only Quire's entry; other entries and keys are kept; an unreadable file is refused and left as it was; Remove takes out only Quire's entry; the section works from the keyboard |
 | AC-NF-2 | Atomicity | Kill-the-process tests during a sweep and an export | No half-written note or sidecar; no meeting marked `deleted` whose files still exist |
 | AC-NF-3 | Portability | `cargo check --lib` and a grep | Builds on Linux with Windows-only code behind `cfg(windows)`; paths come from Tauri path APIs |
 | AC-PROC-1 | Build and test | `cargo test --lib`, `pnpm exec tsc --noEmit`, `pnpm lint`, UI tests | All green, output pasted |
@@ -521,6 +529,8 @@ Every requirement maps to at least one criterion. `scripts/check-traceability.mj
 | F-CONT-1, F-CONT-2 | AC-CONT-1 |
 | F-COPY-1 | AC-COPY-1 |
 | F-COPY-2 | AC-COPY-2 |
+| F-MCP-1, F-MCP-3 | AC-MCP-1 |
+| F-MCP-2 | AC-MCP-2 |
 | F-CON-1, F-CON-2, F-CON-3 | AC-CON-1 |
 | F-CON-4, F-CON-5 | AC-CON-2 |
 | F-CON-6 | AC-CON-3 |
@@ -758,3 +768,7 @@ With Phase G in `plan.md`:
 
 * F-COPY-1 (new section 2.16). No new data stored on this computer beyond a remembered choice in the window's own settings; no network call.
 * F-COPY-2 (section 2.16). Display and copy only; nothing stored or sent.
+
+## 22. Amendment: Claude connector (accepted 2026-12-14)
+
+* F-MCP-1 to F-MCP-3 (new section 2.17). No new data stored except, after a click, one entry in Claude Desktop's settings file on this computer. No network call: the assistant that starts the connector decides where the answers go, and the section says so in plain words.
