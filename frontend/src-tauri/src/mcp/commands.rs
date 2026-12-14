@@ -24,7 +24,10 @@ fn this_program() -> Result<String, String> {
 fn status_for(command: String) -> Result<ConnectorStatus, String> {
     let path = claude_desktop::config_path().ok_or("Could not find Claude Desktop's settings folder.")?;
     let claude_desktop_found = path.parent().is_some_and(|dir| dir.is_dir());
-    let existing = claude_desktop::read(&path).map_err(|_| claude_desktop::ConfigError::Unreadable.to_string())?;
+    // A file that cannot be read (no permission, not UTF-8) is shown as unreadable and left alone
+    let Ok(existing) = claude_desktop::read(&path) else {
+        return Ok(ConnectorStatus { state: "unreadable".into(), command, claude_desktop_found });
+    };
     let state = match claude_desktop::state(existing.as_deref(), &command) {
         Ok(EntryState::Absent) => "absent",
         Ok(EntryState::Current) => "current",

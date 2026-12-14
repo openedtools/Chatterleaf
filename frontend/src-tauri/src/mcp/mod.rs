@@ -34,9 +34,17 @@ async fn serve() {
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        if let Some(answer) = protocol::handle_line(&line, library.as_ref()).await {
+    let mut input = stdin.lock();
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        match input.read_until(b'\n', &mut bytes) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        // A line that is not UTF-8 gets a parse error instead of ending the session
+        let line = String::from_utf8_lossy(&bytes);
+        if let Some(answer) = protocol::handle_line(line.trim_end(), library.as_ref()).await {
             if writeln!(stdout, "{answer}").and_then(|_| stdout.flush()).is_err() {
                 break;
             }

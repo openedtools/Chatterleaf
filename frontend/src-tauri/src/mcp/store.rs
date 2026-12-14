@@ -10,10 +10,19 @@ pub fn database_file(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("meeting_minutes.sqlite")
 }
 
-/// Opens the database read-only: SQLite itself refuses any write on this connection.
+/// Opens the database read-only: SQLite itself refuses any write on this connection. If SQLite
+/// cannot open it that way (for example a journal left by a crash), it is opened with
+/// `query_only`, which still refuses every change to the data.
 pub async fn open_read_only(db: &Path) -> Result<SqlitePool> {
-    let options = SqliteConnectOptions::new().filename(db).read_only(true);
-    Ok(SqlitePoolOptions::new().max_connections(1).connect_with(options).await?)
+    let pool = SqlitePoolOptions::new().max_connections(1);
+    let read_only = SqliteConnectOptions::new().filename(db).read_only(true);
+    match pool.clone().connect_with(read_only).await {
+        Ok(pool) => Ok(pool),
+        Err(_) => {
+            let query_only = SqliteConnectOptions::new().filename(db).pragma("query_only", "ON");
+            Ok(pool.connect_with(query_only).await?)
+        }
+    }
 }
 
 /// A folder and how many meetings it holds. `name` None is the unfiled meetings.
@@ -111,7 +120,7 @@ fn contains_pattern(term: &str) -> String {
     escaped
 }
 
-/// Meetings holding every term (letter case ignored for Latin letters) in the title, summary,
+/// Meetings holding every term (letter case ignored for ASCII letters only, as SQLite's LIKE does) in the title, summary,
 /// notes or any transcript line, newest first, each with a short piece of matching text.
 pub async fn search(pool: &SqlitePool, terms: &[String], limit: i64) -> Result<Vec<(MeetingRow, Option<String>)>> {
     let mut found: Option<std::collections::HashSet<String>> = None;
@@ -122,7 +131,7 @@ pub async fn search(pool: &SqlitePool, terms: &[String], limit: i64) -> Result<V
                 m.title LIKE ?1 ESCAPE '\\'
                 OR m.id IN (SELECT meeting_id FROM transcripts WHERE transcript LIKE ?1 ESCAPE '\\')
                 OR m.id IN (SELECT meeting_id FROM meeting_user_notes WHERE body_markdown LIKE ?1 ESCAPE '\\')
-                OR m.id IN (SELECT meeting_id FROM summary_processes WHERE LOWER(status) = 'completed' AND result LIKE ?1 ESCAPE '\\'))"
+                OR m.id IN (SELECT meeting_id FROM summary_processes WHERE LOWER(status) = 'completed' AND json_valid(result) AND json_extract(result, '$.markdown') LIKE ?1 ESCAPE '\\'))"
         ))
         .bind(&pattern)
         .fetch_all(pool)
@@ -203,12 +212,57 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_meetings","arguments":{"query":"tomato"}}}"#,
             r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_meeting","arguments":{"id":"m-seeds"}}}"#,
         ] {
-            protocol::handle_line(line, Some(&pool)).await;
+            if let Some(answer) = protocol::handle_line(line, Some(&pool)).await {
+                let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+                assert!(answer.get("result").is_some(), "{answer}");
+                assert_ne!(answer["result"]["isError"], true, "{answer}");
+            }
         }
         let write = sqlx::query("DELETE FROM meetings").execute(&pool).await;
         assert!(write.is_err(), "the connection refuses writes");
         pool.close().await;
 
         assert_eq!(std::fs::read(&db).unwrap(), before, "not one byte changed");
+    }
+
+    async fn seeded_wal_library(dir: &Path) -> PathBuf {
+        let db = database_file(dir);
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db)
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+        test_library::seed(&pool).await;
+        pool.close().await;
+        db
+    }
+
+    #[tokio::test]
+    async fn a_wal_library_opens_after_a_clean_quit_and_stays_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_wal_library(dir.path()).await;
+        // A clean quit leaves no side files behind
+        for side in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{side}", db.display()));
+        }
+        let before = std::fs::read(&db).unwrap();
+
+        let pool = open_read_only(&db).await.expect("opens with no side files");
+        let folders = folders(&pool).await.unwrap();
+        assert_eq!(folders.len(), 3);
+        let write = sqlx::query("DELETE FROM meetings").execute(&pool).await;
+        assert!(write.is_err(), "the connection refuses writes");
+        pool.close().await;
+
+        assert_eq!(std::fs::read(&db).unwrap(), before, "not one byte of the database changed");
+    }
+
+    #[tokio::test]
+    async fn search_reads_the_summary_text_not_its_storage_wrapper() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_wal_library(dir.path()).await;
+        let pool = open_read_only(&db).await.unwrap();
+        assert!(search(&pool, &["markdown".into()], 10).await.unwrap().is_empty());
+        assert_eq!(search(&pool, &["bins".into()], 10).await.unwrap().len(), 1);
     }
 }

@@ -45,7 +45,8 @@ test('an unreadable Claude Desktop settings file is left alone', async ({ page }
   await openSettings(page, 'unreadable');
   const section = card(page);
   await expect(section.getByRole('alert')).toContainText('will not change it');
-  await expect(section.getByRole('button')).toHaveCount(0);
+  await expect(section.getByRole('button', { name: /Claude Desktop/ })).toHaveCount(0);
+  await expect(section.locator('code')).toContainText('--mcp');
 });
 
 test('another copy of the app is offered an update, and a missing Claude Desktop is mentioned', async ({ page }) => {

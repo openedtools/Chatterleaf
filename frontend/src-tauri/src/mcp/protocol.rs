@@ -39,7 +39,10 @@ pub async fn handle(message: Value, library: Option<&SqlitePool>) -> Option<Valu
     };
     let id = object.get("id").cloned();
     let Some(method) = object.get("method").and_then(Value::as_str) else {
-        // A response or something else without a method: nothing to answer
+        // A response from the client is never answered (JSON-RPC); anything else without a method is an error
+        if object.contains_key("result") || object.contains_key("error") {
+            return None;
+        }
         return id.map(|id| error(id, INVALID_REQUEST, "The message has no method."));
     };
     // Notifications (no id) never get an answer, whatever they are
@@ -239,4 +242,11 @@ mod tests {
         let (is_error, _) = call(Some(&pool), "get_meeting", json!({})).await;
         assert!(is_error);
     }
+
+    #[tokio::test]
+    async fn responses_from_the_client_get_no_answer() {
+        assert_eq!(handle_line(r#"{"jsonrpc":"2.0","id":7,"result":{}}"#, None).await, None);
+        assert_eq!(handle_line(r#"{"jsonrpc":"2.0","id":8,"error":{"code":1,"message":"x"}}"#, None).await, None);
+    }
+
 }

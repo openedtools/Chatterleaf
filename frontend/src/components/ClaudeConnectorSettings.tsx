@@ -90,8 +90,9 @@ export function ClaudeConnectorSettings() {
         </p>
       )}
 
-      {status && state !== 'unreadable' && (
+      {status && (
         <div className="mt-4 space-y-4">
+          {state !== 'unreadable' && (
           <div className="p-4 rounded-card border border-line bg-surface">
             <div className="text-sm text-ink mb-3" aria-live="polite">
               {state === 'current' && 'Connected to Claude Desktop. If Claude Desktop was open, quit and reopen it.'}
@@ -116,6 +117,7 @@ export function ClaudeConnectorSettings() {
               )}
             </div>
           </div>
+          )}
 
           <div>
             <div className="flex items-center justify-between gap-2">
