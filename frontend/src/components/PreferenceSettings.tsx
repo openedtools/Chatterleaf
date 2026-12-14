@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { useConfig, NotificationSettings } from "@/contexts/ConfigContext"
 import { ThemeSettings } from "./ThemeSettings"
 import { MarkdownExportSettings } from "./MarkdownExportSettings"
+import { ClaudeConnectorSettings } from "./ClaudeConnectorSettings"
 
 export function PreferenceSettings() {
   const {
@@ -127,6 +128,8 @@ export function PreferenceSettings() {
       </div>
 
       <MarkdownExportSettings />
+
+      <ClaudeConnectorSettings />
 
       {/* Data Storage Locations Section */}
       <div className="bg-paper rounded-lg border border-line p-6 ">

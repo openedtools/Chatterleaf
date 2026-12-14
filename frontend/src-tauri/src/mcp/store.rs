@@ -1,6 +1,7 @@
 //! Read-only access to the meetings database for the connector.
 
 use anyhow::Result;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 
@@ -10,8 +11,170 @@ pub fn database_file(app_data_dir: &Path) -> PathBuf {
 }
 
 /// Opens the database read-only: SQLite itself refuses any write on this connection.
-pub async fn open_read_only(_db: &Path) -> Result<SqlitePool> {
-    todo!("read-only pool")
+pub async fn open_read_only(db: &Path) -> Result<SqlitePool> {
+    let options = SqliteConnectOptions::new().filename(db).read_only(true);
+    Ok(SqlitePoolOptions::new().max_connections(1).connect_with(options).await?)
+}
+
+/// A folder and how many meetings it holds. `name` None is the unfiled meetings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderCount {
+    pub name: Option<String>,
+    pub meetings: i64,
+}
+
+/// One meeting in a list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeetingRow {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub folder: Option<String>,
+    pub has_summary: bool,
+    /// Seconds of transcript, when there is one.
+    pub length_s: Option<f64>,
+}
+
+/// A folder filter: a folder's name (letter case ignored), or "Unfiled".
+pub enum FolderFilter<'a> {
+    Any,
+    Named(&'a str),
+    Unfiled,
+}
+
+impl<'a> FolderFilter<'a> {
+    pub fn from(name: Option<&'a str>) -> Self {
+        match name.map(str::trim).filter(|n| !n.is_empty()) {
+            None => FolderFilter::Any,
+            Some(n) if n.eq_ignore_ascii_case("unfiled") => FolderFilter::Unfiled,
+            Some(n) => FolderFilter::Named(n),
+        }
+    }
+}
+
+/// Meetings that are not being deleted (the only ones the connector ever shows).
+const LIVE: &str = "m.delete_requested_at IS NULL";
+
+const ROW_COLUMNS: &str = "m.id, m.title, CAST(m.created_at AS TEXT), f.name,
+    EXISTS (SELECT 1 FROM summary_processes s WHERE s.meeting_id = m.id AND LOWER(s.status) = 'completed'),
+    (SELECT MAX(t.audio_end_time) FROM transcripts t WHERE t.meeting_id = m.id)";
+
+type RawRow = (String, String, String, Option<String>, bool, Option<f64>);
+
+fn to_row((id, title, created_at, folder, has_summary, length_s): RawRow) -> MeetingRow {
+    MeetingRow { id, title, created_at, folder, has_summary, length_s }
+}
+
+pub async fn folders(pool: &SqlitePool) -> Result<Vec<FolderCount>> {
+    let named: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "SELECT f.name, COUNT(m.id) FROM folders f LEFT JOIN meetings m ON m.folder_id = f.id AND {LIVE}
+         GROUP BY f.id ORDER BY f.name COLLATE NOCASE"
+    ))
+    .fetch_all(pool)
+    .await?;
+    let unfiled: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM meetings m WHERE m.folder_id IS NULL AND {LIVE}"))
+        .fetch_one(pool)
+        .await?;
+    let mut out: Vec<FolderCount> = named.into_iter().map(|(name, meetings)| FolderCount { name: Some(name), meetings }).collect();
+    out.push(FolderCount { name: None, meetings: unfiled });
+    Ok(out)
+}
+
+pub async fn recent(pool: &SqlitePool, limit: i64, folder: FolderFilter<'_>) -> Result<Vec<MeetingRow>> {
+    let filter = match folder {
+        FolderFilter::Any => "1",
+        FolderFilter::Named(_) => "f.name = ? COLLATE NOCASE",
+        FolderFilter::Unfiled => "m.folder_id IS NULL",
+    };
+    let sql = format!(
+        "SELECT {ROW_COLUMNS} FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id
+         WHERE {LIVE} AND {filter} ORDER BY m.created_at DESC LIMIT ?"
+    );
+    let mut query = sqlx::query_as::<_, RawRow>(&sql);
+    if let FolderFilter::Named(name) = folder {
+        query = query.bind(name.to_string());
+    }
+    Ok(query.bind(limit).fetch_all(pool).await?.into_iter().map(to_row).collect())
+}
+
+/// A LIKE pattern that matches `term` anywhere, with `%`, `_` and `\` taken literally.
+fn contains_pattern(term: &str) -> String {
+    let mut escaped = String::with_capacity(term.len() + 2);
+    escaped.push('%');
+    for c in term.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped.push('%');
+    escaped
+}
+
+/// Meetings holding every term (letter case ignored for Latin letters) in the title, summary,
+/// notes or any transcript line, newest first, each with a short piece of matching text.
+pub async fn search(pool: &SqlitePool, terms: &[String], limit: i64) -> Result<Vec<(MeetingRow, Option<String>)>> {
+    let mut found: Option<std::collections::HashSet<String>> = None;
+    for term in terms {
+        let pattern = contains_pattern(term);
+        let ids: Vec<(String,)> = sqlx::query_as(&format!(
+            "SELECT m.id FROM meetings m WHERE {LIVE} AND (
+                m.title LIKE ?1 ESCAPE '\\'
+                OR m.id IN (SELECT meeting_id FROM transcripts WHERE transcript LIKE ?1 ESCAPE '\\')
+                OR m.id IN (SELECT meeting_id FROM meeting_user_notes WHERE body_markdown LIKE ?1 ESCAPE '\\')
+                OR m.id IN (SELECT meeting_id FROM summary_processes WHERE LOWER(status) = 'completed' AND result LIKE ?1 ESCAPE '\\'))"
+        ))
+        .bind(&pattern)
+        .fetch_all(pool)
+        .await?;
+        let ids: std::collections::HashSet<String> = ids.into_iter().map(|(id,)| id).collect();
+        found = Some(match found {
+            None => ids,
+            Some(so_far) => so_far.intersection(&ids).cloned().collect(),
+        });
+    }
+    let Some(found) = found.filter(|f| !f.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let mut rows: Vec<MeetingRow> = Vec::with_capacity(found.len());
+    for id in &found {
+        let row: Option<RawRow> = sqlx::query_as(&format!(
+            "SELECT {ROW_COLUMNS} FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id WHERE m.id = ?"
+        ))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+        rows.extend(row.map(to_row));
+    }
+    rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    rows.truncate(limit.max(0) as usize);
+
+    let first = contains_pattern(&terms[0]);
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let line: Option<(String,)> = sqlx::query_as(
+            "SELECT transcript FROM transcripts WHERE meeting_id = ? AND transcript LIKE ? ESCAPE '\\'
+             ORDER BY COALESCE(audio_start_time, 0) LIMIT 1",
+        )
+        .bind(&row.id)
+        .bind(&first)
+        .fetch_optional(pool)
+        .await?;
+        out.push((row, line.map(|(text,)| text)));
+    }
+    Ok(out)
+}
+
+/// One meeting as the Markdown export renders it, unless it is missing or being deleted.
+pub async fn meeting(pool: &SqlitePool, id: &str) -> Result<Option<crate::markdown_export::render::ExportMeeting>> {
+    let live: Option<(String,)> = sqlx::query_as(&format!("SELECT m.id FROM meetings m WHERE m.id = ? AND {LIVE}"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    if live.is_none() {
+        return Ok(None);
+    }
+    Ok(crate::markdown_export::store::load_meeting(pool, id).await?)
 }
 
 #[cfg(test)]

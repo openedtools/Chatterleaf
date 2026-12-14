@@ -2,6 +2,7 @@
 //! Model Context Protocol on standard input and output instead of opening a window.
 
 pub mod claude_desktop;
+pub mod commands;
 pub mod protocol;
 pub mod store;
 pub mod tools;
