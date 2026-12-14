@@ -1156,6 +1156,12 @@ The owner records on a Mac, an iPhone and a Windows PC, and wants every device t
 * In Quire, Settings, Connect to Claude: click "Add Quire to Claude Desktop", restart Claude Desktop, and ask "What meetings did I have this week?" and "What did we agree in the last meeting?".
 * Ask about a word you know is in one transcript: the search should find that meeting.
 * Remove the connector in Settings and check Claude Desktop no longer lists Quire.
+* On the PC: the same three checks, which also prove `--mcp` over pipes on Windows. If Claude Desktop came from the Microsoft Store, check whether it reads `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude` instead; if so, Settings needs to find that file (follow-up).
+
+### Follow-ups from the X1 review (minor, not blocking)
+* Warn in Settings when the app runs from a temporary place (macOS App Translocation, a Linux AppImage mount, a development build), since the saved command would break later.
+* Add and Remove re-sort the keys of Claude Desktop's settings file (serde_json without `preserve_order`); nothing is lost, but the file churns. "Update" replaces any extra `env` or arguments a person added to Quire's entry.
+* A `limit` given as text or a decimal is ignored and 10 is used, without saying so.
 
 ### Risks
 * Whatever Claude reads goes wherever that assistant sends it (for Claude Desktop, to Anthropic). The connector itself sends nothing; the Settings text says so plainly, and nothing is connected until the person clicks.
