@@ -126,9 +126,12 @@ public struct RecordingSession: Sendable {
 
     /// The person's notes so far, replacing what they typed before. Bookmarks stay after them.
     public mutating func setNotes(_ text: String) throws {
-        typedNotes = text
+        keepNotes(text)
         try save()
     }
+
+    /// As `setNotes`, written with the next save.
+    public mutating func keepNotes(_ text: String) { typedNotes = text }
 
     public mutating func finish(at date: Date, duration: Double) throws {
         ended = date

@@ -1,0 +1,121 @@
+// Editing a meeting on this device (spec-ipad.md F-PAD-7, 8): the write itself, and the draft
+// behind the notes editor, which saves as you type and never loses words on the way.
+
+import Foundation
+import Observation
+import RecordingKit
+import VaultKit
+
+/// Changes one of this device's meetings where it is now: in the app's own folder, in the vault,
+/// or, for a new meeting not written yet (`draft`), by writing it for the first time, and only
+/// if the edit put something in it. Returns the meeting as it is after, or why it was not changed.
+func applyEdit(
+    _ id: String, draft: Note?, local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), _ edit: (inout Note) -> Void
+) -> (note: Note?, problem: String?) {
+    let file = local.appendingPathComponent("\(id).md")
+    func writeLocal(_ note: Note) -> (Note?, String?) {
+        do {
+            try Data(renderNote(note).utf8).write(to: file, options: .atomic)
+            return (note, nil)
+        } catch {
+            return (nil, "The change could not be saved.")
+        }
+    }
+    if let data = try? Data(contentsOf: file), var note = try? parseNote(data) {
+        let before = note
+        edit(&note)
+        return note == before ? (note, nil) : writeLocal(note)
+    }
+    if let vaultRoot {
+        var bases = BaseStore(file: basesFile)
+        let writer = VaultWriter(root: vaultRoot)
+        if let base = bases.records[id] ?? writer.recoverBase(id, deviceID: deviceID) {
+            var after: Note?
+            let change: (inout Note) -> Void = { edit(&$0); after = $0 }
+            do {
+                do {
+                    try bases.set(try writer.update(base, change: change))
+                } catch VaultWriteError.missing {
+                    // The file moved since (a folder renamed elsewhere): find it again
+                    guard let found = writer.recoverBase(id, deviceID: deviceID) else { throw VaultWriteError.missing }
+                    try bases.set(try writer.update(found, change: change))
+                }
+                return (after, nil)
+            } catch VaultWriteError.changedElsewhere {
+                return (nil, "This meeting was changed on another device, so it was not changed here.")
+            } catch {
+                return (nil, "The vault could not be written. Try again in a moment.")
+            }
+        }
+    }
+    if var note = draft {
+        let before = note
+        edit(&note)
+        return note == before ? (note, nil) : writeLocal(note)
+    }
+    return (nil, vaultRoot == nil ? "The vault folder cannot be reached right now. Try again in a moment." : here("This meeting is read-only on this iPhone."))
+}
+
+/// What is in the notes editor, and how much of it is saved.
+@MainActor
+@Observable
+final class NotesDraft {
+    var text: String {
+        didSet { if text != oldValue, text != saved { schedule() } }
+    }
+    private(set) var notSaved = false
+    private var saved: String
+    private var rev: Int64
+    @ObservationIgnored private let pause: Duration
+    @ObservationIgnored private let save: (String) async -> Int64?
+    @ObservationIgnored private var waiting: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    /// `save` writes the text and returns the meeting's new revision, or nil when it could not.
+    init(text: String, rev: Int64, pause: Duration = .seconds(1), save: @escaping (String) async -> Int64?) {
+        self.text = text
+        saved = text
+        self.rev = rev
+        self.pause = pause
+        self.save = save
+    }
+
+    private func schedule() {
+        waiting?.cancel()
+        waiting = Task { [weak self, pause] in
+            try? await Task.sleep(for: pause)
+            guard !Task.isCancelled else { return }
+            await self?.flush()
+        }
+    }
+
+    /// Saves now whatever is not saved yet. Saves never overlap.
+    func flush() async {
+        while let running = saving { await running.value }
+        guard text != saved else { return }
+        let task = Task {
+            while text != saved {
+                let now = text
+                guard let rev = await save(now) else {
+                    notSaved = true
+                    break
+                }
+                self.rev = max(self.rev, rev)
+                saved = now
+                notSaved = false
+            }
+        }
+        saving = task
+        await task.value
+        saving = nil
+    }
+
+    /// The meeting's file has newer notes (an answer added, another edit). Shown unless the person
+    /// has typed something not saved yet; a late read of an older copy is ignored.
+    func take(_ fromFile: String, rev: Int64) {
+        guard rev > self.rev, text == saved, saving == nil else { return }
+        self.rev = rev
+        saved = fromFile
+        text = fromFile
+    }
+}

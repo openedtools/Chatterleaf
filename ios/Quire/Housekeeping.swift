@@ -261,37 +261,36 @@ final class Housekeeper {
     /// "Keep this one" or "Delete audio now" on one of the phone's meetings, wherever it is now.
     func change(_ id: String, vault: VaultStore, _ edit: @escaping @Sendable (inout Note) -> Void) async {
         await serially {
-            let local = localVaultFolder().appendingPathComponent("\(id).md")
-            let root = vault.rootURL
-            let device = phoneDeviceID()
-            let problem: String? = await Task.detached {
-                if let data = try? Data(contentsOf: local), var note = try? parseNote(data) {
-                    edit(&note)
-                    return (try? Data(renderNote(note).utf8).write(to: local, options: .atomic)) == nil ? "The change could not be saved." : nil
-                }
-                guard let root else { return "The vault folder cannot be reached right now. Try again in a moment." }
-                var bases = BaseStore(file: baseStoreURL())
-                let writer = VaultWriter(root: root)
-                guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: device) else { return here("This meeting is read-only on this iPhone.") }
-                do {
-                    do {
-                        try bases.set(try writer.update(base, change: edit))
-                    } catch VaultWriteError.missing {
-                        // The file moved since (a folder renamed elsewhere): find it again
-                        guard let found = writer.recoverBase(id, deviceID: device) else { throw VaultWriteError.missing }
-                        try bases.set(try writer.update(found, change: edit))
-                    }
-                    return nil
-                } catch VaultWriteError.changedElsewhere {
-                    return "This meeting was changed on another device, so it was not changed here."
-                } catch {
-                    return "The vault could not be written. Try again in a moment."
-                }
-            }.value
+            let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
+            let problem = await Task.detached { applyEdit(id, draft: nil, local: local, vaultRoot: root, deviceID: device, edit).problem }.value
             await self.runNow(vault: vault, confirmed: [])
             if let problem { self.notice = problem }
             vault.reload()
         }
+    }
+
+    /// An edit while typing (spec-ipad.md F-PAD-7): only the meeting's file is written and shown
+    /// again, without the checks of a whole run. `draft` is a new meeting not written yet, and
+    /// `folderID` the folder it goes into. Returns the meeting after the edit, or nil (the notice says why).
+    func edit(_ id: String, draft: Note? = nil, folderID: String? = nil, vault: VaultStore, _ edit: @escaping @Sendable (inout Note) -> Void) async -> Note? {
+        var after: Note?
+        await serially {
+            let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
+            let file = local.appendingPathComponent("\(id).md")
+            let result = await Task.detached { () -> (note: Note?, problem: String?, new: Bool) in
+                let there = FileManager.default.fileExists(atPath: file.path)
+                let (note, problem) = applyEdit(id, draft: draft, local: local, vaultRoot: root, deviceID: device, edit)
+                return (note, problem, !there && FileManager.default.fileExists(atPath: file.path))
+            }.value
+            if result.new, let folderID { PendingFolders().set(id, folderID) }
+            if let problem = result.problem { self.notice = problem }
+            if let note = result.note {
+                after = note
+                if result.new { self.phoneIDs.insert(id) }
+                vault.show(note, isNew: result.new)
+            }
+        }
+        return after
     }
 
     /// Folders on the phone (plan PN2): made and renamed in the vault's folder format.

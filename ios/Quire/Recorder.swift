@@ -117,8 +117,26 @@ final class Recorder {
     /// Minutes of speech still to transcribe, shown while finishing waits for the phone to cool
     var minutesLeft: Int { Int((backlogSeconds / 60).rounded(.up)) }
     private var workingSeconds: Double = 0
-    /// The notes so far (bookmarks), for Ask during the recording
-    var notesText: String? { session.flatMap { bodySections($0.body).notes } }
+    /// The notes so far (typed, then bookmarks), for Ask during the recording
+    var notesText: String? { session.flatMap { bodySections($0.note(sidecar: nil).body).notes } }
+    /// What the person types while recording (spec-ipad.md F-PAD-10). Every save of the recording
+    /// carries it; typing alone saves it within a second.
+    var notes = "" {
+        didSet {
+            guard notes != oldValue else { return }
+            session?.keepNotes(notes)
+            notesSave?.cancel()
+            notesSave = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.phase == .recording || self.phase == .paused else { return }
+                do { try self.session?.save() } catch {
+                    self.interruptionNote = here("Quire could not save your latest notes. Check that the iPhone has free space.")
+                }
+            }
+        }
+    }
+    private var notesSave: Task<Void, Never>?
+    private var starting = false
     /// Why the recording stopped on its own, or a problem saving or transcribing, said plainly
     private(set) var interruptionNote: String?
 
@@ -189,7 +207,9 @@ final class Recorder {
     }
 
     func start(title: String, transcriptOnly: Bool, modelDirectory: URL, retention: Retention, folderID: String?, kind: String? = nil, resume: VaultMeeting? = nil) async {
-        guard phase == .idle else { return }
+        guard phase == .idle, !starting else { return }
+        starting = true
+        defer { starting = false }
         var step = "microphone"
         do {
             guard await AVAudioApplication.requestRecordPermission() else {
@@ -216,7 +236,12 @@ final class Recorder {
             let s: RecordingSession
             var audioSoFar: Double?
             startedSilence = nil
-            if let resume {
+            if let resume, resume.note.source == "typed" {
+                // A meeting typed first: this recording fills it (spec-ipad.md F-PAD-9)
+                s = RecordingSession(recordingInto: resume.note, folder: localVaultFolder(), deviceID: phoneDeviceID(), transcriptOnly: transcriptOnly, retention: retention, now: startedAt)
+                InProgress.add(s.id)
+                if resume.folderID != nil || PendingFolders().get(s.id) == nil { PendingFolders().set(s.id, resume.folderID ?? folderID) }
+            } else if let resume {
                 // Continue recording: the meeting resumes in the app's own folder, keeps all it has,
                 // and moves back over its vault copy when it ends (2026-12-01)
                 let mainAudio = localVaultFolder().appendingPathComponent("\(resume.id).\(RecordingAudio.fileExtension)")
@@ -234,6 +259,7 @@ final class Recorder {
                 PendingFolders().set(s.id, folderID)
             }
             session = s
+            if notes != (resume.flatMap { bodySections($0.note.body).notes } ?? "") { session?.keepNotes(notes) }
 
             let input = engine.inputNode
             let inputFormat = input.outputFormat(forBus: 0)
