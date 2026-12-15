@@ -2,6 +2,7 @@
 //! clicks Add or Remove.
 
 use serde::Serialize;
+use std::path::PathBuf;
 
 use super::claude_desktop::{self, EntryState};
 
@@ -21,46 +22,45 @@ fn this_program() -> Result<String, String> {
         .map_err(|_| "Could not find where this app is installed.".to_string())
 }
 
-fn status_for(command: String) -> Result<ConnectorStatus, String> {
-    let path = claude_desktop::config_path().ok_or("Could not find Claude Desktop's settings folder.")?;
-    let claude_desktop_found = path.parent().is_some_and(|dir| dir.is_dir());
-    // A file that cannot be read (no permission, not UTF-8) is shown as unreadable and left alone
-    let Ok(existing) = claude_desktop::read(&path) else {
-        return Ok(ConnectorStatus { state: "unreadable".into(), command, claude_desktop_found });
-    };
-    let state = match claude_desktop::state(existing.as_deref(), &command) {
+fn config_paths() -> Result<Vec<PathBuf>, String> {
+    let paths = claude_desktop::config_paths();
+    if paths.is_empty() {
+        return Err("Could not find Claude Desktop's settings folder.".to_string());
+    }
+    Ok(paths)
+}
+
+fn status_for(paths: &[PathBuf], command: String) -> ConnectorStatus {
+    let claude_desktop_found = paths.iter().filter_map(|p| p.parent()).any(|dir| dir.is_dir());
+    let state = match claude_desktop::state_in(paths, &command) {
         Ok(EntryState::Absent) => "absent",
         Ok(EntryState::Current) => "current",
         Ok(EntryState::Stale) => "stale",
+        // Shown as unreadable and left alone
         Err(_) => "unreadable",
     };
-    Ok(ConnectorStatus { state: state.into(), command, claude_desktop_found })
+    ConnectorStatus { state: state.into(), command, claude_desktop_found }
 }
 
 #[tauri::command]
 pub async fn api_claude_connector_status() -> Result<ConnectorStatus, String> {
-    status_for(this_program()?)
+    Ok(status_for(&config_paths()?, this_program()?))
 }
 
 #[tauri::command]
 pub async fn api_claude_connector_add() -> Result<ConnectorStatus, String> {
     let command = this_program()?;
-    let path = claude_desktop::config_path().ok_or("Could not find Claude Desktop's settings folder.")?;
-    let existing = claude_desktop::read(&path).map_err(|_| claude_desktop::ConfigError::Unreadable.to_string())?;
-    let text = claude_desktop::with_entry(existing.as_deref(), &command).map_err(|e| e.to_string())?;
-    claude_desktop::save(&path, &text).map_err(|_| "Could not save Claude Desktop's settings file.".to_string())?;
-    log::info!("Claude connector: entry added to Claude Desktop's settings");
-    status_for(command)
+    let paths = config_paths()?;
+    claude_desktop::add_to(&paths, &command).map_err(|e| e.to_string())?;
+    log::info!("Claude connector: entry added to Claude Desktop's settings ({} files)", paths.len());
+    Ok(status_for(&paths, command))
 }
 
 #[tauri::command]
 pub async fn api_claude_connector_remove() -> Result<ConnectorStatus, String> {
     let command = this_program()?;
-    let path = claude_desktop::config_path().ok_or("Could not find Claude Desktop's settings folder.")?;
-    let existing = claude_desktop::read(&path).map_err(|_| claude_desktop::ConfigError::Unreadable.to_string())?;
-    if let Some(text) = claude_desktop::without_entry(existing.as_deref()).map_err(|e| e.to_string())? {
-        claude_desktop::save(&path, &text).map_err(|_| "Could not save Claude Desktop's settings file.".to_string())?;
-        log::info!("Claude connector: entry removed from Claude Desktop's settings");
-    }
-    status_for(command)
+    let paths = config_paths()?;
+    claude_desktop::remove_from(&paths).map_err(|e| e.to_string())?;
+    log::info!("Claude connector: entry removed from Claude Desktop's settings");
+    Ok(status_for(&paths, command))
 }

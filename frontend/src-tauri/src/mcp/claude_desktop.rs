@@ -12,11 +12,16 @@ pub const ENTRY: &str = "quire";
 pub enum ConfigError {
     /// The file exists but is not a JSON object, or its `mcpServers` is not an object.
     Unreadable,
+    /// A settings file could not be written.
+    NotSaved,
 }
 
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Claude Desktop's settings file could not be read, so it was left as it is. Fix or remove it in Claude Desktop, then try again.")
+        f.write_str(match self {
+            Self::Unreadable => "Claude Desktop's settings file could not be read, so it was left as it is. Fix or remove it in Claude Desktop, then try again.",
+            Self::NotSaved => "Could not save Claude Desktop's settings file.",
+        })
     }
 }
 
@@ -85,14 +90,74 @@ pub enum EntryState {
     Stale,
 }
 
-/// Claude Desktop's settings file on this computer.
-pub fn config_path() -> Option<PathBuf> {
+const FILE: &str = "claude_desktop_config.json";
+
+/// Every settings file Claude Desktop may read on this computer.
+pub fn config_paths() -> Vec<PathBuf> {
     #[cfg(target_os = "linux")]
     let base = dirs::config_dir();
     // macOS: ~/Library/Application Support; Windows: %APPDATA%
     #[cfg(not(target_os = "linux"))]
     let base = dirs::data_dir();
-    base.map(|dir| dir.join("Claude").join("claude_desktop_config.json"))
+    let Some(base) = base else { return Vec::new() };
+    if cfg!(target_os = "windows") {
+        return windows_config_paths(&base, dirs::data_local_dir().as_deref());
+    }
+    vec![base.join("Claude").join(FILE)]
+}
+
+fn windows_config_paths(roaming: &Path, _local: Option<&Path>) -> Vec<PathBuf> {
+    vec![roaming.join("Claude").join(FILE)]
+}
+
+/// The state over every settings file: connected only when all of them start this copy of Quire.
+pub fn state_in(paths: &[PathBuf], command: &str) -> Result<EntryState, ConfigError> {
+    let mut states = Vec::new();
+    for (_, text) in read_all(paths)? {
+        states.push(state(text.as_deref(), command)?);
+    }
+    Ok(if states.contains(&EntryState::Stale) {
+        EntryState::Stale
+    } else if states.is_empty() || states.contains(&EntryState::Absent) {
+        EntryState::Absent
+    } else {
+        EntryState::Current
+    })
+}
+
+/// Adds or updates Quire's entry in every settings file. If any of them cannot be read, none is changed.
+pub fn add_to(paths: &[PathBuf], command: &str) -> Result<(), ConfigError> {
+    let mut changes = Vec::new();
+    for (path, text) in read_all(paths)? {
+        // A file that is already right is left untouched
+        if state(text.as_deref(), command)? != EntryState::Current {
+            changes.push((path, with_entry(text.as_deref(), command)?));
+        }
+    }
+    save_all(changes)
+}
+
+/// Takes Quire's entry out of every settings file. If any of them cannot be read, none is changed.
+pub fn remove_from(paths: &[PathBuf]) -> Result<(), ConfigError> {
+    let mut changes = Vec::new();
+    for (path, text) in read_all(paths)? {
+        if let Some(text) = without_entry(text.as_deref())? {
+            changes.push((path, text));
+        }
+    }
+    save_all(changes)
+}
+
+fn read_all(paths: &[PathBuf]) -> Result<Vec<(&PathBuf, Option<String>)>, ConfigError> {
+    // No permission, or not UTF-8, counts as unreadable too
+    paths.iter().map(|p| read(p).map(|text| (p, text)).map_err(|_| ConfigError::Unreadable)).collect()
+}
+
+fn save_all(changes: Vec<(&PathBuf, String)>) -> Result<(), ConfigError> {
+    for (path, text) in changes {
+        save(path, &text).map_err(|_| ConfigError::NotSaved)?;
+    }
+    Ok(())
 }
 
 /// Reads the file, None when it does not exist.
@@ -186,5 +251,92 @@ mod tests {
         save(&path, "{\"a\":1}\n").unwrap();
         assert_eq!(read(&path).unwrap().as_deref(), Some("{\"a\":1}\n"));
         assert!(!path.with_extension("json.quire-tmp").exists());
+    }
+
+    /// A made-up Windows profile: (roaming, local) app data folders.
+    fn windows_profile(root: &Path) -> (PathBuf, PathBuf) {
+        let (roaming, local) = (root.join("Roaming"), root.join("Local"));
+        std::fs::create_dir_all(&roaming).unwrap();
+        std::fs::create_dir_all(&local).unwrap();
+        (roaming, local)
+    }
+
+    #[test]
+    fn windows_without_claude_uses_the_usual_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let (roaming, local) = windows_profile(dir.path());
+        let usual = vec![roaming.join("Claude").join(FILE)];
+        assert_eq!(windows_config_paths(&roaming, Some(&local)), usual);
+        assert_eq!(windows_config_paths(&roaming, None), usual);
+    }
+
+    #[test]
+    fn windows_finds_the_folder_a_packaged_claude_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let (roaming, local) = windows_profile(dir.path());
+        let data = local.join("Claude-Data").join("claude_abc123");
+        let store = local.join("Packages").join("Claude_abc123").join("LocalCache").join("Roaming").join("Claude");
+        for folder in [&data, &store, &local.join("Claude-Data").join("other"), &local.join("Packages").join("Claude_empty")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(local.join("Claude-Data").join("claude_notes.txt"), "a file, not a folder").unwrap();
+        assert_eq!(windows_config_paths(&roaming, Some(&local)), vec![data.join(FILE), store.join(FILE)]);
+
+        // The usual folder is there too (an older install, or an earlier Quire): it is kept up to date as well
+        let usual = roaming.join("Claude");
+        std::fs::create_dir_all(&usual).unwrap();
+        assert_eq!(
+            windows_config_paths(&roaming, Some(&local)),
+            vec![usual.join(FILE), data.join(FILE), store.join(FILE)]
+        );
+    }
+
+    #[test]
+    fn an_entry_only_in_the_place_claude_does_not_read_is_not_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let (roaming, local) = windows_profile(dir.path());
+        let usual = roaming.join("Claude").join(FILE);
+        let data = local.join("Claude-Data").join("claude_abc123").join(FILE);
+        save(&usual, &with_entry(None, CMD).unwrap()).unwrap();
+        save(&data, r#"{"preferences":{"a":1}}"#).unwrap();
+
+        let paths = windows_config_paths(&roaming, Some(&local));
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Absent);
+
+        add_to(&paths, CMD).unwrap();
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Current);
+        let value: Value = serde_json::from_str(&read(&data).unwrap().unwrap()).unwrap();
+        assert_eq!(value["preferences"]["a"], 1);
+        assert_eq!(value["mcpServers"][ENTRY], entry(CMD));
+
+        remove_from(&paths).unwrap();
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Absent);
+        assert!(!read(&usual).unwrap().unwrap().contains("--mcp"));
+        assert!(!read(&data).unwrap().unwrap().contains("--mcp"));
+    }
+
+    #[test]
+    fn one_unreadable_file_means_no_file_is_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (good, bad) = (dir.path().join("good.json"), dir.path().join("bad.json"));
+        std::fs::write(&good, "{}").unwrap();
+        std::fs::write(&bad, "{not json").unwrap();
+        let paths = [good.clone(), bad.clone()];
+        assert_eq!(state_in(&paths, CMD), Err(ConfigError::Unreadable));
+        assert_eq!(add_to(&paths, CMD), Err(ConfigError::Unreadable));
+        assert_eq!(remove_from(&paths), Err(ConfigError::Unreadable));
+        assert_eq!(read(&good).unwrap().as_deref(), Some("{}"));
+        assert_eq!(read(&bad).unwrap().as_deref(), Some("{not json"));
+    }
+
+    #[test]
+    fn an_old_entry_in_any_file_asks_for_an_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [dir.path().join("a.json"), dir.path().join("b.json")];
+        save(&paths[0], &with_entry(None, CMD).unwrap()).unwrap();
+        save(&paths[1], &with_entry(None, "/old/place/quire").unwrap()).unwrap();
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Stale);
+        add_to(&paths, CMD).unwrap();
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Current);
     }
 }
