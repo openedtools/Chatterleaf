@@ -1166,7 +1166,7 @@ The owner records on a Mac, an iPhone and a Windows PC, and wants every device t
 ### X1 fix: Claude Desktop installed as a Windows package (approved in chat 2026-12-15)
 The first PC check found that Quire said "Connected" while Claude Desktop did not list its tools. `--mcp` over pipes worked on Windows. Claude Desktop was installed as a package (MSIX) and read `%LOCALAPPDATA%\Claude-Data\claude_<id>`, not `%APPDATA%\Claude`, where Quire had written.
 * Quire now looks for `%APPDATA%\Claude`, `%LOCALAPPDATA%\Claude-Data\claude_*` and `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`, and adds to, updates or removes from each one that exists. With none, it uses the first, as before.
-* "Connected" needs the entry in all of them. If any file cannot be read, none is changed.
+* "Connected" needs the entry in all of them. With the entry in only some, Settings says so and offers both Add and Remove, since Claude may still read meetings. If any file cannot be read, none is changed and Settings names the file. If one cannot be saved, the others still are, and Settings says the change did not finish.
 * Not done: reading the running Claude's `--user-data-dir` to pick one folder. It needs Claude to be open, and an entry in an unused file does no harm.
 * Known limit: Claude Desktop also saves this file while it runs, so it could drop a new entry. This has not been seen. The guide says what to do.
 * PC check for the release with this fix: remove and add Quire in Settings, quit and reopen Claude Desktop, and ask for recent meetings.

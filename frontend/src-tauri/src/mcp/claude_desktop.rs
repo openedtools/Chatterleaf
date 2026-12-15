@@ -20,7 +20,7 @@ impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Unreadable => "Claude Desktop's settings file could not be read, so it was left as it is. Fix or remove it in Claude Desktop, then try again.",
-            Self::NotSaved => "Could not save Claude Desktop's settings file.",
+            Self::NotSaved => "Claude Desktop's settings could not all be saved. Quit Claude Desktop, then try again.",
         })
     }
 }
@@ -88,6 +88,8 @@ pub enum EntryState {
     Current,
     /// Present but starts another copy (Quire moved or was reinstalled elsewhere).
     Stale,
+    /// Current in some of Claude Desktop's settings files and missing from others.
+    Partial,
 }
 
 const FILE: &str = "claude_desktop_config.json";
@@ -148,11 +150,18 @@ pub fn state_in(paths: &[PathBuf], command: &str) -> Result<EntryState, ConfigEr
     }
     Ok(if states.contains(&EntryState::Stale) {
         EntryState::Stale
-    } else if states.is_empty() || states.contains(&EntryState::Absent) {
+    } else if !states.contains(&EntryState::Current) {
         EntryState::Absent
+    } else if states.contains(&EntryState::Absent) {
+        EntryState::Partial
     } else {
         EntryState::Current
     })
+}
+
+/// The first settings file that cannot be read, so the person can be told which one it is.
+pub fn unreadable_in(paths: &[PathBuf]) -> Option<&PathBuf> {
+    paths.iter().find(|p| !matches!(read(p).map(|text| parse(text.as_deref()).is_ok()), Ok(true)))
 }
 
 /// Adds or updates Quire's entry in every settings file. If any of them cannot be read, none is changed.
@@ -183,11 +192,10 @@ fn read_all(paths: &[PathBuf]) -> Result<Vec<(&PathBuf, Option<String>)>, Config
     paths.iter().map(|p| read(p).map(|text| (p, text)).map_err(|_| ConfigError::Unreadable)).collect()
 }
 
+/// Tries every file, so one that cannot be written does not hold back the others.
 fn save_all(changes: Vec<(&PathBuf, String)>) -> Result<(), ConfigError> {
-    for (path, text) in changes {
-        save(path, &text).map_err(|_| ConfigError::NotSaved)?;
-    }
-    Ok(())
+    let failed = changes.iter().filter(|(path, text)| save(path, text).is_err()).count();
+    if failed > 0 { Err(ConfigError::NotSaved) } else { Ok(()) }
 }
 
 /// Reads the file, None when it does not exist.
@@ -331,7 +339,7 @@ mod tests {
         save(&data, r#"{"preferences":{"a":1}}"#).unwrap();
 
         let paths = windows_config_paths(&roaming, Some(&local));
-        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Absent);
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Partial);
 
         add_to(&paths, CMD).unwrap();
         assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Current);
@@ -353,6 +361,8 @@ mod tests {
         std::fs::write(&bad, "{not json").unwrap();
         let paths = [good.clone(), bad.clone()];
         assert_eq!(state_in(&paths, CMD), Err(ConfigError::Unreadable));
+        assert_eq!(unreadable_in(&paths), Some(&bad));
+        assert_eq!(unreadable_in(&paths[..1]), None);
         assert_eq!(add_to(&paths, CMD), Err(ConfigError::Unreadable));
         assert_eq!(remove_from(&paths), Err(ConfigError::Unreadable));
         assert_eq!(read(&good).unwrap().as_deref(), Some("{}"));
@@ -360,9 +370,36 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_already_right_is_not_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.json");
+        let compact = serde_json::to_string(&json!({ "mcpServers": { ENTRY: entry(CMD) } })).unwrap();
+        std::fs::write(&path, &compact).unwrap();
+        add_to(&[path.clone()], CMD).unwrap();
+        assert_eq!(read(&path).unwrap(), Some(compact));
+    }
+
+    #[test]
+    fn one_file_that_cannot_be_saved_does_not_hold_back_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let (blocked, good) = (dir.path().join("blocked.json"), dir.path().join("good.json"));
+        for path in [&blocked, &good] {
+            std::fs::write(path, with_entry(None, CMD).unwrap()).unwrap();
+        }
+        // A folder where the staging file goes makes the write fail on every system
+        std::fs::create_dir(blocked.with_extension("json.quire-tmp")).unwrap();
+        let paths = [blocked.clone(), good.clone()];
+        assert_eq!(remove_from(&paths), Err(ConfigError::NotSaved));
+        assert!(read(&blocked).unwrap().unwrap().contains("--mcp"));
+        assert!(!read(&good).unwrap().unwrap().contains("--mcp"));
+        // Claude may still start Quire, so this must not read as "not connected"
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Partial);
+    }
+
+    #[test]
     fn an_old_entry_in_any_file_asks_for_an_update() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = [dir.path().join("a.json"), dir.path().join("b.json")];
+        let paths = [dir.path().join("a.json"), dir.path().join("b.json"), dir.path().join("missing.json")];
         save(&paths[0], &with_entry(None, CMD).unwrap()).unwrap();
         save(&paths[1], &with_entry(None, "/old/place/quire").unwrap()).unwrap();
         assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Stale);

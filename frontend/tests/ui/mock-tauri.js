@@ -86,10 +86,11 @@
   // Markdown export (Phase M). Off until a folder is picked and confirmed
   const exportState = { enabled: false, folder: null, cloud_provider: null, last_export_at: null, exported: 0, changed: [] };
   const exportStatus = () => ({ ...exportState, changed: [...exportState.changed] });
-  // Connect to Claude (F-MCP-2). A test sets window.__mockClaude before load: 'absent' (default), 'current', 'stale', 'unreadable', or 'no-desktop'
+  // Connect to Claude (F-MCP-2). A test sets window.__mockClaude before load: 'absent' (default), 'current', 'stale', 'partial', 'unreadable', or 'no-desktop'
   const claude = {
     state: window.__mockClaude === 'no-desktop' ? 'absent' : (window.__mockClaude ?? 'absent'),
     command: '/Applications/Quire.app/Contents/MacOS/quire',
+    unreadable_file: window.__mockClaude === 'unreadable' ? '/Users/me/Library/Application Support/Claude/claude_desktop_config.json' : null,
     claude_desktop_found: window.__mockClaude !== 'no-desktop',
   };
 

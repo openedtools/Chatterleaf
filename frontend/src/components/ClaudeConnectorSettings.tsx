@@ -9,8 +9,9 @@ import { toast } from 'sonner';
 import { BRAND } from '@/lib/brand.generated';
 
 interface ConnectorStatus {
-  state: 'absent' | 'current' | 'stale' | 'unreadable';
+  state: 'absent' | 'current' | 'stale' | 'partial' | 'unreadable';
   command: string;
+  unreadable_file: string | null;
   claude_desktop_found: boolean;
 }
 
@@ -55,7 +56,7 @@ export function ClaudeConnectorSettings() {
         toast.success(`${BRAND.name} was removed from Claude Desktop`, { description: 'Quit and reopen Claude Desktop to finish.' });
       }
     } catch (error) {
-      toast.error('Claude Desktop was not changed', { description: String(error) });
+      toast.error('The change to Claude Desktop did not finish', { description: String(error) });
       await refresh();
     } finally {
       setBusy(false);
@@ -86,7 +87,8 @@ export function ClaudeConnectorSettings() {
 
       {state === 'unreadable' && (
         <p role="alert" className="mt-4 text-sm text-danger">
-          Claude Desktop&apos;s settings file could not be read, so {BRAND.name} will not change it. Fix or remove it in Claude Desktop, then come back.
+          Claude Desktop&apos;s settings file could not be read, so {BRAND.name} will not change it. Fix or remove it, then come back.
+          {status?.unreadable_file && <span className="block mt-1 text-xs font-mono break-all">{status.unreadable_file}</span>}
         </p>
       )}
 
@@ -97,6 +99,8 @@ export function ClaudeConnectorSettings() {
             <div className="text-sm text-ink mb-3" aria-live="polite">
               {state === 'current' && 'Connected to Claude Desktop. If Claude Desktop was open, quit and reopen it.'}
               {state === 'absent' && 'Not connected.'}
+              {state === 'partial' &&
+                `${BRAND.name} is in some of Claude Desktop's settings files on this computer, but not all. Claude may or may not be able to read your meetings. Add it to the rest, or remove it.`}
               {state === 'stale' && `Claude Desktop is set to start another copy of ${BRAND.name}. Update it to use this one.`}
             </div>
             {state === 'absent' && !status.claude_desktop_found && (

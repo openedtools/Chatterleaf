@@ -8,10 +8,12 @@ use super::claude_desktop::{self, EntryState};
 
 #[derive(Debug, Serialize)]
 pub struct ConnectorStatus {
-    /// absent, current, stale, or unreadable (the settings file could not be read)
+    /// absent, current, stale, partial (in some settings files only), or unreadable
     pub state: String,
     /// The command another assistant runs to start the connector.
     pub command: String,
+    /// The settings file that could not be read, when the state is unreadable.
+    pub unreadable_file: Option<String>,
     /// Claude Desktop's settings folder exists, so Claude Desktop is very likely installed.
     pub claude_desktop_found: bool,
 }
@@ -36,10 +38,12 @@ fn status_for(paths: &[PathBuf], command: String) -> ConnectorStatus {
         Ok(EntryState::Absent) => "absent",
         Ok(EntryState::Current) => "current",
         Ok(EntryState::Stale) => "stale",
+        Ok(EntryState::Partial) => "partial",
         // Shown as unreadable and left alone
         Err(_) => "unreadable",
     };
-    ConnectorStatus { state: state.into(), command, claude_desktop_found }
+    let unreadable_file = claude_desktop::unreadable_in(paths).map(|p| p.to_string_lossy().into_owned());
+    ConnectorStatus { state: state.into(), command, unreadable_file, claude_desktop_found }
 }
 
 #[tauri::command]
@@ -52,7 +56,7 @@ pub async fn api_claude_connector_add() -> Result<ConnectorStatus, String> {
     let command = this_program()?;
     let paths = config_paths()?;
     claude_desktop::add_to(&paths, &command).map_err(|e| e.to_string())?;
-    log::info!("Claude connector: entry added to Claude Desktop's settings ({} files)", paths.len());
+    log::info!("Claude connector: entry is in Claude Desktop's settings ({} files)", paths.len());
     Ok(status_for(&paths, command))
 }
 
