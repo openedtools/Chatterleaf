@@ -140,6 +140,8 @@ final class Recorder {
     private var notesBefore = ""
     var notesChanged: Bool { notes != notesBefore }
     private var notesSave: Task<Void, Never>?
+    /// The meeting held back from housekeeping to be continued, until its recording has begun
+    private var held: String?
     /// Once saved: the meeting as it was written, to show before the folder is read again
     private(set) var saved: VaultMeeting?
     private var starting = false
@@ -247,15 +249,22 @@ final class Recorder {
     /// The screen closed before the recording got going: start stops at its next step and leaves nothing.
     func cancel() {
         cancelled = true
+        // At once, not when the speech model is ready: it may be continued again before that
+        if session == nil { release() }
+    }
+
+    private func release() {
+        if let held { InProgress.remove(held) }
+        held = nil
     }
 
     func start(title: String, transcriptOnly: Bool, modelDirectory: URL, retention: Retention, folderID: String?, kind: String? = nil, resume: VaultMeeting? = nil) async {
         guard phase == .idle, !starting else { return }
         starting = true
+        held = resume?.id
         defer {
             starting = false
-            // Held back from housekeeping since it was opened; given up if no recording came of it
-            if let resume, session == nil { InProgress.remove(resume.id) }
+            if session == nil { release() }
         }
         var step = "microphone"
         do {

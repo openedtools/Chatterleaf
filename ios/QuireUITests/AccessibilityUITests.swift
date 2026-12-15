@@ -35,16 +35,29 @@ final class AccessibilityUITests: XCTestCase {
     /// Every button, switch, slider and text field has a label a person would say, on the whole
     /// screen: checked, then scrolled and checked again until the bottom
     @MainActor private func checkLabels(_ app: XCUIApplication, _ screen: String) {
-        var scrolled = 0
+        Thread.sleep(forTimeInterval: 1)
+        let top = places(app)
+        var last = top
         for _ in 0..<6 {
             checkVisibleLabels(app, screen)
-            let before = app.debugDescription.count
             app.swipeUp()
-            scrolled += 1
-            if app.debugDescription.count == before { break }
+            Thread.sleep(forTimeInterval: 1) // the bounce at the end is not scrolling
+            let now = places(app)
+            if now == last { break }
+            last = now
         }
         // Back to the top, no further: one swipe too many closes a sheet
-        for _ in 0..<scrolled { app.swipeDown() }
+        for _ in 0..<6 {
+            if places(app) == top { break }
+            app.swipeDown()
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+
+    /// Where the words are, to tell whether a swipe moved the screen. Not the buttons: Home's Record
+    /// button pulses, also behind a sheet, so it is never twice in the same place.
+    @MainActor private func places(_ app: XCUIApplication) -> [CGRect] {
+        app.staticTexts.allElementsBoundByIndex.map { $0.frame.integral }
     }
 
     @MainActor private func checkVisibleLabels(_ app: XCUIApplication, _ screen: String) {

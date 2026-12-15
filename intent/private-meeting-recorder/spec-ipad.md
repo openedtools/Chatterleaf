@@ -94,4 +94,31 @@ Editing meetings from other devices (waits for two-way sync), deleting meetings,
 
 ## Review record
 
-(filled in at IP8)
+Reviewed 2026-12-14 by four independent readers: the repository's rules, this spec, lost words and
+recordings, and then the fixes for what those three found.
+
+Found and fixed:
+* Continuing a meeting on iPhone, or in a narrow iPad window, emptied its notes. It was made on this
+  branch and never released. `testContinuingAMeetingKeepsItsNotes` failed before the fix.
+* Words could be lost when New meeting was tapped twice quickly, when typing right after Stop, when
+  typing between Record and the recording's start, when a save was refused, and when an Ask answer was
+  added while typing.
+* Two recordings could be started at once.
+* On a small iPad on its side the keyboard covered the notes.
+* The layout rule under test was not the one the screens used.
+
+Known limits:
+* Words typed while the speech model is still loading are only in memory until the recording starts.
+* No UI test makes the iPad window narrow (F-PAD-2) or moves the divider with VoiceOver (F-PAD-12).
+  Both were checked only by reading the code.
+* The divider keeps each side at least 260 points wide, so on a narrow page its range is less than
+  20 to 80 percent (F-PAD-6).
+* The pretend microphone is in debug builds only. The real microphone, the speech model and Apple's
+  model have not been tried on an iPad.
+
+Not asked for above, but in the build, as on the desktop: an About page, "Meets most with" under People,
+and "Copy notes + transcript".
+
+Departures from the rules: IP4 to IP7 went in as one commit, because the sidebar, pages and recording
+share one root view and none builds without the others. IP3 and IP8 took more than one. Work began on
+the owner's request before PD1 to PD6 were accepted; they still wait for a yes.

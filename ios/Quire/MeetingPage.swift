@@ -102,17 +102,21 @@ private struct MeetingWorkspace: View {
 
     // ===== Saving =====
 
+    /// About to be recorded into: a change now would miss the recording and be written over by it
+    private var opening: Bool { starting || request.opening }
+
     private func makeDraft() -> NotesDraft {
         let (id, vault, housekeeper, workspace) = (current.id, vault, housekeeper, workspace)
         // Held here: another new meeting may take the workspace's place for one before this is saved
         let unwritten = workspace.draft.flatMap { $0.id == id ? $0 : nil }
-        let (before, unsaved) = (notes, UnsavedNotes())
-        let draft = NotesDraft(text: notes, rev: current.note.rev) { text in
+        let unsaved = UnsavedNotes()
+        let draft = NotesDraft(text: notes, rev: current.note.rev, keep: { left in
+            if let left { unsaved.keep(id, text: left.text, over: left.over) } else { unsaved.drop(id) }
+        }) { text in
             let new = vault.meeting(id) == nil ? unwritten : nil
             let note = await housekeeper.edit(id, draft: new?.note, folderID: new?.folderID, vault: vault) {
                 setNotes(&$0, text: text, now: Date(), deviceID: phoneDeviceID())
             }
-            if note == nil { unsaved.keep(id, text: text, over: before) } else { unsaved.drop(id) }
             if vault.meeting(id) != nil, workspace.draft?.id == id { workspace.draft = nil }
             return note?.rev
         }
@@ -313,7 +317,7 @@ private struct MeetingWorkspace: View {
                     if split { transcriptHidden = false } else { pane = .transcript }
                     jump = (current.segments ?? []).lastIndex { $0.start <= seconds + 0.5 }
                 },
-                onAdd: mine ? { addAnswer($0) } : nil)
+                onAdd: mine && !opening ? { addAnswer($0) } : nil)
         }
     }
 
@@ -321,8 +325,18 @@ private struct MeetingWorkspace: View {
         Dictionary(current.note.speakers.map { ($0.slot, vault.speakerName($0.slot, in: current.note)) }, uniquingKeysWith: { a, _ in a })
     }
 
+    /// For any AI chat, with the desktop's prompt; empty when there is nothing to copy
     private var notesAndTranscript: String {
-        [draft?.text ?? notes, transcriptCopy].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let (typed, said) = (draft?.text ?? notes, transcriptCopy)
+        guard !(typed + said).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+        var names: [String] = []
+        for line in current.segments ?? [] where copySpeakers && line.speaker != nil {
+            let name = vault.speakerName(line.speaker, in: current.note)
+            if !names.contains(name) { names.append(name) }
+        }
+        let date = parseTimestamp(current.note.started ?? current.note.created)
+        return copyForAI(
+            title: current.note.title, date: date?.formatted(date: .long, time: .shortened) ?? "", speakers: names, notes: typed, transcript: said)
     }
 
     private func addAnswer(_ turn: AskTurn) {
@@ -337,9 +351,9 @@ private struct MeetingWorkspace: View {
 
     private var more: some View {
         Menu {
-            Button("Rename", systemImage: "pencil") { newName = current.note.title }
+            Button("Rename", systemImage: "pencil") { newName = current.note.title }.disabled(opening)
             Button("Suggest a name", systemImage: "character.cursor.ibeam", action: suggestName)
-                .disabled(suggesting || assistUnavailableReason() != nil || (current.segments ?? []).isEmpty)
+                .disabled(suggesting || opening || assistUnavailableReason() != nil || (current.segments ?? []).isEmpty)
             if vault.meeting(current.id) != nil { MoveMenu(meeting: current) }
             if !typedOnly { Button("Continue recording", systemImage: "mic", action: record).disabled(recording || starting) }
         } label: {
@@ -377,7 +391,7 @@ private struct MeetingWorkspace: View {
 
     @ViewBuilder private var notesPane: some View {
         if let draft {
-            NotesEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved).disabled(starting || request.opening)
+            NotesEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved).disabled(opening)
         } else {
             ScrollView {
                 Group {
@@ -490,6 +504,7 @@ private struct CopyAll: View {
         }
         .tint(Theme.ink).disabled(text.isEmpty).hoverEffect()
         .accessibilityLabel(copied ? "Copied" : "Copy notes and transcript")
+        .accessibilityHint("With a summary prompt, to paste into any AI chat")
     }
 }
 
@@ -536,6 +551,7 @@ struct AskBar<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.pageIsShort) private var short
     @State private var open = false
+    @State private var height: CGFloat = 120
     var body: some View {
         // Open, it stays: the keyboard that made the page short may be for the question
         if open || !short { bar }
@@ -554,12 +570,14 @@ struct AskBar<Content: View>: View {
             }
             .buttonStyle(.plain).accessibilityValue(open ? "Open" : "Closed")
             if open {
-                // As tall as the answers need, up to a share of the page
-                ViewThatFits(in: .vertical) {
+                // As tall as the answers need, up to a share of the page. One view whatever the
+                // height: swapped for another when the keyboard comes, it would lose the question
+                ScrollView {
                     content.padding(.horizontal, 24).padding(.bottom, 14)
-                    ScrollView { content.padding(.horizontal, 24).padding(.bottom, 14) }.defaultScrollAnchor(.bottom)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 }
-                .frame(maxHeight: short ? 190 : 320)
+                .defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(height, short ? 190 : 320))
             }
         }
         .background(Theme.paper)

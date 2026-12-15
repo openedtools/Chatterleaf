@@ -289,7 +289,8 @@ final class WorkspaceUITests: XCTestCase {
         let meeting = row(app, "Pond benches")
         XCTAssertTrue(meeting.waitForExistence(timeout: 15))
         let folder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Garden Club'")).firstMatch
-        meeting.press(forDuration: 1.2, thenDragTo: folder, withVelocity: .slow, thenHoldForDuration: 0.8)
+        // Moved before the long-press menu opens, which would cover the folders
+        meeting.press(forDuration: 0.6, thenDragTo: folder, withVelocity: .slow, thenHoldForDuration: 0.8)
         try eventually(15, "the meeting's file is in the folder") {
             let files = FileManager.default.enumerator(at: vault, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
             return files.contains { file in

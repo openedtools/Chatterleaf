@@ -127,6 +127,21 @@ private let type: @Sendable (inout Note) -> Void = { setNotes(&$0, text: "Ask Sa
     #expect(store.text("a", now: "Old.") == nil)
 }
 
+@MainActor @Test func whatIsKeptStandsOnTheLastSavedNotesAndGoesWhenUndone() async {
+    let saves = Saves()
+    var kept: [String] = []
+    let draft = NotesDraft(text: "A", rev: 1, pause: .seconds(60), keep: { kept.append($0.map { "\($0.text) over \($0.over)" } ?? "nothing") }) { saves.save($0) }
+    draft.text = "A B"
+    await draft.flush()
+    saves.fails = true
+    draft.text = "A B C"
+    await draft.flush()
+    #expect(kept == ["nothing", "A B C over A B"])
+    draft.text = "A B"
+    await draft.flush()
+    #expect(!draft.notSaved && kept.last == "nothing", "undoing the refused words settles it")
+}
+
 @MainActor @Test func aContinuedMeetingsNotesAreNotTyping() async throws {
     let recorder = Recorder(testTranscribe: { _ in "We need benches." }, folder: try tempVault())
     recorder.carryOver("Bring the plan.")

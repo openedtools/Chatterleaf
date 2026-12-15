@@ -138,6 +138,11 @@ final class VaultStore {
     func show(recorded meeting: VaultMeeting) {
         local.meetings.removeAll { $0.id == meeting.id }
         local.meetings.append(meeting)
+        // The vault's older copy too: for a moment after the move only that one is known
+        if let i = contents.meetings.firstIndex(where: { $0.id == meeting.id }) {
+            contents.meetings[i].note = meeting.note
+            contents.meetings[i].segments = meeting.segments
+        }
         if readingLocal { reloadLocal() }
     }
 

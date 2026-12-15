@@ -95,23 +95,27 @@ struct UnsavedNotes {
 @Observable
 final class NotesDraft {
     var text: String {
-        didSet { if text != oldValue, text != saved { schedule() } }
+        // Also when a refused edit is undone: that must settle too
+        didSet { if text != oldValue, text != saved || notSaved { schedule() } }
     }
     private(set) var notSaved = false
     private var saved: String
     private var rev: Int64
     @ObservationIgnored private let pause: Duration
     @ObservationIgnored private let save: (String) async -> Int64?
+    /// What could not be saved, and the meeting's own notes at that moment; nil once nothing is left
+    @ObservationIgnored private let keep: ((text: String, over: String)?) -> Void
     @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Void, Never>?
 
     /// `save` writes the text and returns the meeting's new revision, or nil when it could not.
-    init(text: String, rev: Int64, pause: Duration = .seconds(1), save: @escaping (String) async -> Int64?) {
+    init(text: String, rev: Int64, pause: Duration = .seconds(1), keep: @escaping ((text: String, over: String)?) -> Void = { _ in }, save: @escaping (String) async -> Int64?) {
         self.text = text
         saved = text
         self.rev = rev
         self.pause = pause
         self.save = save
+        self.keep = keep
     }
 
     private func schedule() {
@@ -127,17 +131,25 @@ final class NotesDraft {
     func flush() async {
         // Cleared by the save itself, so nobody waiting can find a finished one still standing
         while let running = saving { await running.value }
-        guard text != saved else { return }
+        guard text != saved else {
+            if notSaved {
+                notSaved = false
+                keep(nil)
+            }
+            return
+        }
         let task = Task {
             while text != saved {
                 let now = text
                 guard let rev = await save(now) else {
                     notSaved = true
+                    keep((now, saved))
                     break
                 }
                 self.rev = max(self.rev, rev)
                 saved = now
                 notSaved = false
+                keep(nil)
             }
             saving = nil
         }

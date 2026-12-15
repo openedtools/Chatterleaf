@@ -175,7 +175,14 @@ struct RootView: View {
         if let resume = live.resume {
             workspace.page = .meeting(resume.id)
             guard live.recorder.notesChanged else { return }
-            Task { _ = await housekeeper.edit(resume.id, draft: resume.note, folderID: resume.folderID, vault: vault) { setNotes(&$0, text: typed, now: Date(), deviceID: phoneDeviceID()) } }
+            // Kept first and dropped once written, so a vault out of reach loses nothing
+            let unsaved = UnsavedNotes()
+            unsaved.keep(resume.id, text: typed, over: bodySections(resume.note.body).notes ?? "")
+            Task {
+                if await housekeeper.edit(resume.id, draft: resume.note, folderID: resume.folderID, vault: vault, { setNotes(&$0, text: typed, now: Date(), deviceID: phoneDeviceID()) }) != nil {
+                    unsaved.drop(resume.id)
+                }
+            }
         } else if !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let note = typedMeeting(title: defaultRecordingTitle(Date()), now: Date(), deviceID: phoneDeviceID())
             workspace.page = .home
