@@ -52,6 +52,7 @@ private struct MeetingWorkspace: View {
     @AppStorage(copySpeakersKey) private var copySpeakers = true
     @AppStorage(copyParagraphsKey) private var copyParagraphs = true
     @AppStorage("transcriptHidden") private var transcriptHidden = false
+    @Environment(\.pageIsShort) private var short
     let current: VaultMeeting
     let workspace: Workspace
     let recording: Bool
@@ -173,7 +174,10 @@ private struct MeetingWorkspace: View {
                 Spacer(minLength: 0)
                 if !(current.segments ?? []).isEmpty {
                     CopyChoices()
-                    CopyButton(text: transcriptCopy, what: "transcript")
+                    ViewThatFits(in: .horizontal) {
+                        CopyButton(text: transcriptCopy, what: "transcript")
+                        CopyButton(text: transcriptCopy, what: "transcript", iconOnly: true)
+                    }
                 }
                 if mine, !typedOnly {
                     Button(action: record) { Image(systemName: "mic").frame(width: 44, height: 44) }
@@ -184,7 +188,7 @@ private struct MeetingWorkspace: View {
             }
             .padding(.horizontal, 10).padding(.top, 8)
             if !typedOnly {
-                AudioSection(note: current.note).padding(.horizontal, 18).padding(.vertical, 8)
+                AudioSection(note: current.note, compact: true).padding(.horizontal, 18).padding(.vertical, 8)
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 18)
             }
             if typedOnly { noRecording } else { lines }
@@ -194,9 +198,9 @@ private struct MeetingWorkspace: View {
 
     private var noRecording: some View {
         VStack(spacing: 12) {
-            Image(systemName: "mic").font(.title).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
+            if !short { Image(systemName: "mic").font(.title).foregroundStyle(Theme.inkMuted).accessibilityHidden(true) }
             Text("No recording yet").font(.headline).foregroundStyle(Theme.ink)
-            Text("Record to see the transcript here, beside your notes.").font(.subheadline).foregroundStyle(Theme.inkMuted).multilineTextAlignment(.center)
+            if !short { Text("Record to see the transcript here, beside your notes.").font(.subheadline).foregroundStyle(Theme.inkMuted).multilineTextAlignment(.center) }
             if mine {
                 Button(action: record) {
                     Label("Record", systemImage: "mic").font(.body.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 46)
@@ -275,7 +279,7 @@ private struct MeetingWorkspace: View {
             if pane == .transcript, !split {
                 transcriptPane(hideButton: false)
             } else {
-                heading
+                if !short { heading }
                 if pane == .summary { summary } else { notesPane }
             }
             askBar(split: split)
@@ -477,17 +481,27 @@ private struct CopyAll: View {
 struct NotesEditor: View {
     @Binding var text: String
     var problem = false
+    @Environment(\.pageIsShort) private var short
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            if !short || problem { HStack {
                 Label(problem ? "Not saved yet. Quire tries again as you type." : "Saved as you type. The summary builds on them.", systemImage: problem ? "exclamationmark.triangle" : "square.and.pencil")
                     .font(.footnote).foregroundStyle(problem ? Theme.warning : Theme.inkMuted)
                 Spacer()
                 CopyButton(text: text, what: "notes")
-            }
+            } }
             TextEditor(text: $text)
                 .scrollContentBackground(.hidden).foregroundStyle(Theme.ink).lineSpacing(4).tint(Theme.accentStrong)
                 .accessibilityLabel("My notes")
+                // A tap in the empty space under the notes can leave the cursor before the first
+                // word; typing then goes on at the end, where the person tapped
+                .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
+                    guard let view = note.object as? UITextView else { return }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(60))
+                        if view.selectedRange == NSRange(location: 0, length: 0) { view.selectedRange = NSRange(location: view.textStorage.length, length: 0) }
+                    }
+                }
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text("Write your notes...").italic().foregroundStyle(Theme.inkMuted).padding(.leading, 5).padding(.top, 8)
@@ -504,8 +518,14 @@ struct NotesEditor: View {
 /// "Ask about this meeting" along the foot, opening upwards
 struct AskBar<Content: View>: View {
     @ViewBuilder var content: Content
+    @Environment(\.pageIsShort) private var short
     @State private var open = false
     var body: some View {
+        // Open, it stays: the keyboard that made the page short may be for the question
+        if open || !short { bar }
+    }
+
+    private var bar: some View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.line).frame(height: 1)
             Button { withAnimation(.easeOut(duration: 0.18)) { open.toggle() } } label: {
@@ -523,7 +543,7 @@ struct AskBar<Content: View>: View {
                     content.padding(.horizontal, 24).padding(.bottom, 14)
                     ScrollView { content.padding(.horizontal, 24).padding(.bottom, 14) }.defaultScrollAnchor(.bottom)
                 }
-                .frame(maxHeight: 320)
+                .frame(maxHeight: short ? 190 : 320)
             }
         }
         .background(Theme.paper)

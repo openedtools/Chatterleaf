@@ -13,6 +13,7 @@ struct LivePage: View {
     @Bindable var workspace: Workspace
     /// Closes a recording that could not start
     var onClose: () -> Void
+    @Environment(\.pageIsShort) private var short
     @State private var jump: Int?
     @State private var pane = Pane.transcript
 
@@ -24,13 +25,13 @@ struct LivePage: View {
             if geo.size.width >= WorkspaceLayout.splitContent {
                 SplitPanes(width: geo.size.width) { transcript } right: {
                     VStack(spacing: 0) {
-                        heading
+                        if !short { heading }
                         notes
                     }
                 }
             } else {
                 VStack(spacing: 0) {
-                    heading
+                    if !short { heading }
                     PillTabs(selection: $pane, tabs: [(.transcript, "Transcript"), (.notes, "My notes")])
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 8)
                     if pane == .transcript { transcript } else { notes }
@@ -58,8 +59,7 @@ struct LivePage: View {
 
     private var notes: some View {
         VStack(spacing: 0) {
-            // Once the last save is under way, typing would be lost
-            NotesEditor(text: Binding(get: { recorder.notes }, set: { recorder.notes = $0 })).disabled(recorder.phase == .finishing || recorder.phase == .done)
+            LiveNotes(recorder: recorder)
             if let id = recorder.meetingID {
                 AskBar {
                     AskPanel(meetingID: id, lines: recorder.lines, notes: recorder.notesText, backlog: recorder.backlogSeconds, heatHeld: recorder.heatHeld, startsOpen: true, onJump: { seconds in
@@ -92,14 +92,21 @@ struct LivePage: View {
                     .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
             }
             .padding(.horizontal, 18).frame(minHeight: 46).background(Theme.surface, in: .rect(cornerRadius: 8))
-            LevelBars(level: recorder.level).frame(minWidth: 0, maxWidth: .infinity).frame(height: 56).clipped().accessibilityHidden(true)
+            if !short { LevelBars(level: recorder.level).frame(minWidth: 0, maxWidth: .infinity).frame(height: 56).clipped().accessibilityHidden(true) }
             lines
             messages
-            controls.padding(.bottom, 22)
+            controls.padding(.bottom, short ? 8 : 22)
         }
         .padding(.top, 18).padding(.horizontal, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(alignment: .bottom) { RecordingHills().ignoresSafeArea(edges: .bottom) }
+        // Down to the screen's real edge: the container reaches past the safe area, the hills sit at its foot
+        .background {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                RecordingHills()
+            }
+            .ignoresSafeArea(edges: .bottom)
+        }
         .overlay(alignment: .bottom) {
             if workspace.reminderShown { ConsentReminder(shown: $workspace.reminderShown).padding(.bottom, 12) }
         }
@@ -169,5 +176,15 @@ struct LivePage: View {
             .background(Theme.paper, in: .capsule).overlay(Capsule().stroke(Theme.line))
             .disabled(!running).opacity(running ? 1 : 0.6)
         }
+    }
+}
+
+/// The editor on its own, so the page's many updates a second (the level, the clock) never
+/// rebuild it under the person's cursor
+private struct LiveNotes: View {
+    @Bindable var recorder: Recorder
+    var body: some View {
+        // Once the last save is under way, typing would be lost
+        NotesEditor(text: $recorder.notes).disabled(recorder.phase == .finishing || recorder.phase == .done)
     }
 }

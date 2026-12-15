@@ -60,7 +60,8 @@ struct WorkspaceView: View {
                     if canPin { workspace.pinnedOpen.toggle() } else { workspace.openOver.toggle() }
                 }
             }
-            HStack(spacing: 0) {
+            // From the top: the sidebar runs on under the keyboard, the page ends above it
+            HStack(alignment: .top, spacing: 0) {
                 if layout.sidebar == .pinned {
                     sidebar(toggle)
                 } else {
@@ -71,14 +72,17 @@ struct WorkspaceView: View {
                     if let notice = housekeeper.notice { banner(notice) }
                     page(layout).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .frame(height: geo.size.height)
                 .accessibilityHidden(layout.sidebar == .over)
             }
+            .frame(width: width, height: geo.size.height, alignment: .top)
+            .environment(\.pageIsShort, geo.size.height < 440)
             .overlay(alignment: .leading) {
                 if layout.sidebar == .over {
                     ZStack(alignment: .leading) {
                         Button(action: toggle) { Color.black.opacity(0.28).ignoresSafeArea() }
                             .buttonStyle(.plain).accessibilityLabel("Close the sidebar")
-                        sidebar(toggle).shadow(color: .black.opacity(0.2), radius: 18)
+                        sidebar(toggle).compositingGroup().shadow(color: .black.opacity(0.2), radius: 18)
                             .transition(.move(edge: .leading))
                     }
                     .accessibilityAddTraits(.isModal)
@@ -248,6 +252,12 @@ struct WorkspaceView: View {
 /// What the keyboard shortcuts and the iPad's menu bar do, whichever page is open
 struct WorkspaceKeys {
     let new, record, sidebar, search: () -> Void
+}
+
+extension EnvironmentValues {
+    /// The keyboard leaves little of the page (a small iPad on its side): what is not being
+    /// typed in steps aside
+    @Entry var pageIsShort = false
 }
 
 extension FocusedValues {

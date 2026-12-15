@@ -137,6 +137,13 @@ final class WorkspaceUITests: XCTestCase {
             try vaultNotes().first { $0.title == "Pond benches" }?.body.contains("Ask Sam about oak.") == true
         }
         keep(app, "my-meeting")
+        // Left and opened again, typing goes on at the end
+        row(app, "Home").tap()
+        row(app, "Pond benches").tap()
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        notes.tap()
+        notes.typeText(" And pine.")
+        XCTAssertEqual(notes.value as? String, "Ask Sam about oak. And pine.")
         app.buttons["Hide the transcript"].tap()
         XCTAssertTrue(app.buttons["Show the transcript"].waitForExistence(timeout: 5))
         keep(app, "transcript-hidden")
@@ -171,6 +178,7 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(notes.value as? String, "Bring the plan.", "the notes came along")
         notes.tap()
         notes.typeText(" Also the map.")
+        XCTAssertEqual(notes.value as? String, "Bring the plan. Also the map.")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'this is the pond committee'")).firstMatch.waitForExistence(timeout: 20))
         checkLabels(app, "Recording")
         keep(app, "recording")
@@ -235,6 +243,21 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["Stop"].tap()
         XCTAssertTrue(app.buttons["Hide the transcript"].waitForExistence(timeout: 15))
         keep(app, "continued-meeting")
+    }
+
+    @MainActor func testAskKeepsItsFieldWhileTheKeyboardIsUp() throws {
+        let app = launch()
+        XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 15))
+        row(app, "Pond benches").tap()
+        XCTAssertTrue(app.buttons["Ask about this meeting"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Ask about this meeting"].firstMatch.tap()
+        let question = app.textFields["Question about this meeting"]
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        question.tap()
+        question.typeText("Who orders the benches?")
+        XCTAssertEqual(question.value as? String, "Who orders the benches?")
+        XCTAssertTrue(question.isHittable, "the field stays above the keyboard")
+        keep(app, "ask")
     }
 
     @MainActor func testDarkAndLargeText() throws {
