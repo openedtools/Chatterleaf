@@ -29,6 +29,9 @@ final class VaultStore {
     /// Each read carries the generation it started in; a stale result is dropped
     private var generation = 0
     private var retries = 0
+    private var reading = false
+    private var localGeneration = 0
+    private var readingLocal = false
     private let bookmarkKey = "vaultBookmark"
 
     init() {
@@ -66,6 +69,7 @@ final class VaultStore {
     func forget() {
         stopAccessing()
         generation += 1
+        reading = false
         root = nil
         folderName = nil
         contents = VaultContents()
@@ -77,12 +81,14 @@ final class VaultStore {
         guard let root else { return }
         generation += 1
         let current = generation
+        reading = true
         // A refresh keeps what is on screen; only a first read shows the spinner
         if state != .ready { state = .loading }
         Task.detached { [root] in
             let result = Result { try VaultReader(root: root).read() }
             await MainActor.run {
                 guard current == self.generation else { return }
+                self.reading = false
                 switch result {
                 case let .success(contents):
                     self.contents = contents
@@ -118,11 +124,48 @@ final class VaultStore {
         }
     }
 
+    /// Shows a meeting as it was just written, without reading everything again. A read that began
+    /// before the write would bring the old copy back, so it is dropped and started again.
+    func show(_ note: Note, isNew: Bool) {
+        if isNew, !local.meetings.contains(where: { $0.id == note.id }) { local.meetings.append(VaultMeeting(note: note, folderID: nil, segments: [])) }
+        if let i = local.meetings.firstIndex(where: { $0.id == note.id }) { local.meetings[i].note = note }
+        if let i = contents.meetings.firstIndex(where: { $0.id == note.id }) { contents.meetings[i].note = note }
+        if reading { reload() }
+        if readingLocal { reloadLocal() }
+    }
+
+    /// Shows a recording just saved in the app's own folder, over any older copy
+    func show(recorded meeting: VaultMeeting) {
+        local.meetings.removeAll { $0.id == meeting.id }
+        local.meetings.append(meeting)
+        // The vault's older copy too: for a moment after the move only that one is known
+        if let i = contents.meetings.firstIndex(where: { $0.id == meeting.id }) {
+            contents.meetings[i].note = meeting.note
+            contents.meetings[i].segments = meeting.segments
+        }
+        if readingLocal { reloadLocal() }
+    }
+
+    /// Meetings went from the app's own folder into the vault: until the vault is read again, its
+    /// older copies show what the app's own folder had. Then both are read again.
+    func readAfterMove() {
+        contents.meetings = withNewer(contents.meetings, from: local.meetings)
+        reloadLocal()
+        reload()
+    }
+
     func reloadLocal() {
+        localGeneration += 1
+        let current = localGeneration
+        readingLocal = true
         let folder = localVaultFolder()
         Task.detached {
             let result = (try? VaultReader(root: folder).read()) ?? VaultContents()
-            await MainActor.run { self.local = result }
+            await MainActor.run {
+                guard current == self.localGeneration else { return }
+                self.readingLocal = false
+                self.local = result
+            }
         }
     }
 
@@ -152,9 +195,45 @@ final class VaultStore {
     }
 }
 
+extension VaultStore {
+    /// Every meeting once, the copy on this device first (a meeting being continued is in both)
+    var allMeetings: [VaultMeeting] {
+        guard rootURL != nil else { return local.meetings }
+        let here = Set(local.meetings.map(\.id))
+        return local.meetings + contents.meetings.filter { !here.contains($0.id) }
+    }
+
+    func meeting(_ id: String) -> VaultMeeting? {
+        local.meetings.first { $0.id == id } ?? contents.meetings.first { $0.id == id }
+    }
+
+    /// The folder a meeting is in, or is waiting to go into
+    func home(of meeting: VaultMeeting) -> String? {
+        if rootURL == nil { return folderID(of: meeting) }
+        if let folder = meeting.folderID { return folder }
+        return local.meetings.contains { $0.id == meeting.id } ? PendingFolders().get(meeting.id) : nil
+    }
+
+    func speakerName(_ slot: Int64?, in note: Note) -> String {
+        guard let speaker = note.speakers.first(where: { $0.slot == slot }) else { return "Speaker" }
+        return contents.person(speaker.person)?.name ?? speaker.name
+    }
+}
+
 /// The disclosure shown before a vault folder is used (the desktop's F-SYNC-2 wording).
-let vaultDisclosure = """
+let vaultDisclosure = here("""
 Quire reads your meetings, notes, people and folders from this folder. It also writes the meetings you record on this iPhone there. \
 If the folder is in iCloud Drive, Apple's iCloud uploads the files, not this app. Without Advanced Data Protection turned on in your Apple account, \
 Apple holds the keys to those files. Audio, voiceprints, API keys and settings are never written there.
-"""
+""")
+
+/// `meetings`, with the note and transcript of any that `newer` holds in a later revision
+func withNewer(_ meetings: [VaultMeeting], from newer: [VaultMeeting]) -> [VaultMeeting] {
+    meetings.map { old in
+        guard let new = newer.first(where: { $0.id == old.id }), new.note.rev > old.note.rev else { return old }
+        var meeting = old
+        meeting.note = new.note
+        meeting.segments = new.segments
+        return meeting
+    }
+}

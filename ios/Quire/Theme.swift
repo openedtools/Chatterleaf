@@ -23,6 +23,8 @@ enum Theme {
     static let accent = token(rgb(196, 98, 63), rgb(224, 138, 102))
     static let accentStrong = token(rgb(169, 78, 43), rgb(224, 138, 102))
     static let onAccent = token(rgb(250, 246, 238), rgb(31, 27, 23))
+    static let accentTint = token(rgb(249, 234, 225), rgb(61, 43, 34))
+    static let danger = token(rgb(158, 43, 31), rgb(240, 138, 122))
     static let sage = token(rgb(107, 108, 84), rgb(169, 179, 147))
     static let sageTint = token(rgb(229, 232, 216), rgb(49, 53, 40))
     static let warning = token(rgb(138, 90, 0), rgb(224, 176, 90))
@@ -54,9 +56,7 @@ enum Theme {
 extension Font {
     /// The serif used for page titles, as on the desktop. A text style, so it follows the
     /// person's text size, also when it changes while the app is open
-    static func serifTitle(_ size: CGFloat = 30) -> Font {
-        .system(size >= 30 ? .largeTitle : .title, design: .serif)
-    }
+    static func serifTitle(_ size: CGFloat = 30) -> Font { serif(size >= 30 ? .largeTitle : .title) }
 }
 
 /// A rounded card on the paper background.

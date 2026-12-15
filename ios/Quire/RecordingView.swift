@@ -69,9 +69,9 @@ struct RecordingView: View {
     var thoughts = false
     /// Continue recording: the meeting this recording is added to (2026-12-01)
     var resume: VaultMeeting? = nil
-    var onFinished: () -> Void
+    /// Whether this recording goes on after its screen closes (the window became wide on iPad)
+    var stillLive: () -> Bool = { false }
     @State private var showReminder = reminderEnabled()
-    @State private var levels: [Float] = Array(repeating: 0, count: 40)
     @State private var jump: Int?
 
     var body: some View {
@@ -95,7 +95,7 @@ struct RecordingView: View {
                     .multilineTextAlignment(.center).lineLimit(2)
                 Text(transcriptOnly ? "\(destination) · Transcript only" : destination).font(.subheadline).foregroundStyle(Theme.inkMuted)
             }
-            waveform.frame(height: 70).accessibilityHidden(true)
+            LevelBars(level: recorder.level).frame(height: 70).accessibilityHidden(true)
             Text(clock(recorder.elapsed)).font(.title2.monospacedDigit()).foregroundStyle(Theme.ink)
                 .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
             controls
@@ -105,13 +105,13 @@ struct RecordingView: View {
                     jump = recorder.lines.lastIndex { $0.start <= seconds + 0.5 }
                 }
             }
-            if let note = recorder.interruptionNote { Text(note).font(.footnote).foregroundStyle(Theme.warning) }
+            if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
             if recorder.phase == .recording || recorder.phase == .paused,
                let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
                 Label(behind, systemImage: "waveform").font(.footnote).foregroundStyle(Theme.inkMuted)
             }
             if let heat = recorder.heatNote {
-                Label(recorder.phase == .finishing && recorder.minutesLeft > 0 ? "\(heat) About \(recorder.minutesLeft) min left." : heat, systemImage: "thermometer.medium")
+                Label(recorder.phase == .finishing && recorder.minutesLeft > 0 ? here("\(heat) About \(recorder.minutesLeft) min left.") : here(heat), systemImage: "thermometer.medium")
                     .font(.footnote).foregroundStyle(Theme.warning)
             }
         }
@@ -135,36 +135,14 @@ struct RecordingView: View {
                 title: thoughts ? defaultThoughtsTitle(Date()) : defaultRecordingTitle(Date()), transcriptOnly: transcriptOnly,
                 modelDirectory: models.directory, retention: currentRetention(), folderID: folderID, kind: thoughts ? thoughtsKind : nil, resume: resume)
         }
-        .onDisappear { recorder.cancel() }
-        .onChange(of: recorder.level) { _, level in
-            levels.removeFirst()
-            levels.append(level)
-        }
-        .onChange(of: recorder.phase) { _, phase in
-            if phase == .done {
-                onFinished()
-                dismiss()
-            }
-        }
+        .onDisappear { if !stillLive() { recorder.cancel() } }
     }
 
     /// Where the recording goes, like the concept's breadcrumb
     private var destination: String {
         let folder = vault.folders.first { $0.id == folderID }?.name
-        guard vault.rootURL != nil else { return folder.map { "On this iPhone › \($0)" } ?? "On this iPhone" }
+        guard vault.rootURL != nil else { return folder.map { here("On this iPhone") + " › \($0)" } ?? here("On this iPhone") }
         return "Vault › " + (folder ?? "Unfiled")
-    }
-
-    /// Sage bars, mirrored around the middle like the concept's waveform
-    private var waveform: some View {
-        HStack(alignment: .center, spacing: 4) {
-            ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
-                let edge = 1 - abs(Double(index) - Double(levels.count - 1) / 2) / Double(levels.count)
-                Capsule().fill(Theme.sage.opacity(0.85))
-                    .frame(width: 3, height: max(6, CGFloat(min(level * 4, 1)) * 70 * edge))
-            }
-        }
-        .animation(.easeOut(duration: 0.12), value: levels)
     }
 
     private var controls: some View {
@@ -199,7 +177,7 @@ struct RecordingView: View {
                     if recorder.lines.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
                             if recorder.preparingModel { ProgressView() }
-                            Text(statusText).foregroundStyle(Theme.inkMuted)
+                            Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
                     }
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
@@ -220,16 +198,40 @@ struct RecordingView: View {
             }
         }
     }
+}
 
-    private var statusText: String {
-        switch recorder.phase {
+extension Recorder {
+    /// What the empty transcript says
+    var statusText: String {
+        switch phase {
         case let .failed(message): return message
         case .finishing: return "Finishing the transcript"
         default:
-            if recorder.preparingModel {
+            if preparingModel {
                 return "Getting ready to transcribe. The first time after an update this can take a minute. Recording starts as soon as it is ready."
             }
             return "The transcript appears here after each pause."
+        }
+    }
+}
+
+/// Sage bars, mirrored around the middle like the concept's waveform
+struct LevelBars: View {
+    let level: Float
+    @State private var levels: [Float] = Array(repeating: 0, count: 40)
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 4) {
+            ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
+                let edge = 1 - abs(Double(index) - Double(levels.count - 1) / 2) / Double(levels.count)
+                Capsule().fill(Theme.sage.opacity(0.85))
+                    .frame(width: 3, height: max(6, CGFloat(min(level * 4, 1)) * 70 * edge))
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: levels)
+        .onChange(of: level) { _, level in
+            levels.removeFirst()
+            levels.append(level)
         }
     }
 }
@@ -262,7 +264,7 @@ struct RecordStartView: View {
                             ForEach(vault.folders, id: \.id) { Text($0.name).tag(Optional($0.id)) }
                         }
                     } else {
-                        Text("On this iPhone").foregroundStyle(Theme.ink)
+                        Text(here("On this iPhone")).foregroundStyle(Theme.ink)
                     }
                 } header: {
                     Text("Where")
@@ -280,7 +282,7 @@ struct RecordStartView: View {
                     .disabled(models.state != .ready)
                     Button("Import a recording") { importing = true }.disabled(models.state != .ready)
                 } footer: {
-                    Text("Recording and transcription happen on this iPhone.")
+                    Text(here("Recording and transcription happen on this iPhone."))
                 }
             }
             .navigationTitle("Record")
@@ -308,7 +310,7 @@ struct ModelRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Parakeet v3").foregroundStyle(Theme.ink)
-            Text("25 European languages and Japanese. Runs on this iPhone.").font(.footnote).foregroundStyle(Theme.inkMuted)
+            Text(here("25 European languages and Japanese. Runs on this iPhone.")).font(.footnote).foregroundStyle(Theme.inkMuted)
             switch models.state {
             case .ready:
                 Label("Downloaded and checked", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.sage)

@@ -17,10 +17,10 @@ struct AppleModel: TextModel {
     static var unavailableReason: String? {
         switch SystemLanguageModel.default.availability {
         case .available: nil
-        case .unavailable(.deviceNotEligible): "This iPhone does not support Apple Intelligence, so summaries and Ask are not available on it."
+        case .unavailable(.deviceNotEligible): here("This iPhone does not support Apple Intelligence, so summaries and Ask are not available on it.")
         case .unavailable(.appleIntelligenceNotEnabled): "Turn on Apple Intelligence in Settings to make summaries and ask questions."
-        case .unavailable(.modelNotReady): "Apple Intelligence is still getting ready on this iPhone. Try again in a little while."
-        case .unavailable: "Summaries and Ask are not available on this iPhone right now."
+        case .unavailable(.modelNotReady): here("Apple Intelligence is still getting ready on this iPhone. Try again in a little while.")
+        case .unavailable: here("Summaries and Ask are not available on this iPhone right now.")
         }
     }
 
@@ -35,7 +35,7 @@ struct AppleModel: TextModel {
             case .exceededContextWindowSize: throw TextModelError.tooLong
             case .unsupportedLanguageOrLocale: throw TextModelError.unsupportedLanguage
             case .guardrailViolation, .refusal: throw TextModelError.refused
-            case .assetsUnavailable: throw TextModelError.unavailable("Apple Intelligence is still getting ready on this iPhone. Try again in a little while.")
+            case .assetsUnavailable: throw TextModelError.unavailable(here("Apple Intelligence is still getting ready on this iPhone. Try again in a little while."))
             default: throw error
             }
         }

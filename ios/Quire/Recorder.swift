@@ -117,8 +117,34 @@ final class Recorder {
     /// Minutes of speech still to transcribe, shown while finishing waits for the phone to cool
     var minutesLeft: Int { Int((backlogSeconds / 60).rounded(.up)) }
     private var workingSeconds: Double = 0
-    /// The notes so far (bookmarks), for Ask during the recording
-    var notesText: String? { session.flatMap { bodySections($0.body).notes } }
+    /// The notes so far (typed, then bookmarks), for Ask during the recording
+    var notesText: String? { session.flatMap { bodySections($0.note(sidecar: nil).body).notes } }
+    /// What the person types while recording (spec-ipad.md F-PAD-10). Every save of the recording
+    /// carries it; typing alone saves it within a second.
+    var notes = "" {
+        didSet {
+            guard notes != oldValue else { return }
+            session?.keepNotes(notes)
+            notesSave?.cancel()
+            notesSave = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.phase == .recording || self.phase == .paused else { return }
+                do { try self.session?.save() } catch {
+                    self.interruptionNote = here("Quire could not save your latest notes. Check that the iPhone has free space.")
+                }
+            }
+        }
+    }
+    /// The notes a continued meeting came with. Only a change from these is the person's typing;
+    /// a layout that shows no notes must never look like one that emptied them.
+    private var notesBefore = ""
+    var notesChanged: Bool { notes != notesBefore }
+    private var notesSave: Task<Void, Never>?
+    /// The meeting held back from housekeeping to be continued, until its recording has begun
+    private var held: String?
+    /// Once saved: the meeting as it was written, to show before the folder is read again
+    private(set) var saved: VaultMeeting?
+    private var starting = false
     /// Why the recording stopped on its own, or a problem saving or transcribing, said plainly
     private(set) var interruptionNote: String?
 
@@ -158,7 +184,38 @@ final class Recorder {
 
     init(transcriber: Transcriber) {
         self.transcriber = transcriber
-        transcribe = { try await transcriber.transcribe($0) }
+        if Recorder.pretends {
+            let lines = PretendTranscript()
+            transcribe = { _ in await lines.next() }
+        } else {
+            transcribe = { try await transcriber.transcribe($0) }
+        }
+    }
+
+    #if DEBUG
+    /// UI tests and the simulator: made-up speech instead of the microphone and the speech model,
+    /// so the recording page can be seen working (spec-ipad.md). Never in a release build.
+    nonisolated static let pretends = ProcessInfo.processInfo.environment["QUIRE_PRETEND_MIC"] != nil
+    #else
+    nonisolated static let pretends = false
+    #endif
+
+    /// A tone that stops and starts like speech, sent the way the microphone's sound arrives
+    private func pretendToHear() {
+        let format = format16k
+        Task { [weak self] in
+            var at = 0
+            while let self, self.phase != .finishing, self.phase != .done, !self.cancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard self.phase == .recording, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600) else { continue }
+                buffer.frameLength = 1600
+                let speaking = at % 26 < 16
+                let samples = (0..<1600).map { speaking ? Float(sin(Double($0) * 0.17)) * Float(0.12 + 0.08 * sin(Double(at))) : 0 }
+                for (i, sample) in samples.enumerated() { buffer.floatChannelData![0][i] = sample }
+                self.handle(Converted(buffer: buffer, samples: samples))
+                at += 1
+            }
+        }
     }
 
     #if DEBUG
@@ -183,16 +240,37 @@ final class Recorder {
         return max(0, Date().timeIntervalSince(startedAt) - pausedTotal - pausedNow)
     }
 
+    /// Shows the notes of the meeting about to be continued, for the person to go on from.
+    /// `unsaved`: words typed before that could not be saved; they count as typed now.
+    func carryOver(_ text: String, unsaved: String? = nil) {
+        notesBefore = text
+        notes = unsaved ?? text
+    }
+
     /// The screen closed before the recording got going: start stops at its next step and leaves nothing.
     func cancel() {
         cancelled = true
+        // At once, not when the speech model is ready: it may be continued again before that
+        if session == nil { release() }
+    }
+
+    private func release() {
+        if let held { InProgress.remove(held) }
+        held = nil
     }
 
     func start(title: String, transcriptOnly: Bool, modelDirectory: URL, retention: Retention, folderID: String?, kind: String? = nil, resume: VaultMeeting? = nil) async {
-        guard phase == .idle else { return }
+        guard phase == .idle, !starting else { return }
+        starting = true
+        held = resume?.id
+        defer {
+            starting = false
+            if session == nil { release() }
+        }
         var step = "microphone"
         do {
-            guard await AVAudioApplication.requestRecordPermission() else {
+            let allowed = if Recorder.pretends { true } else { await AVAudioApplication.requestRecordPermission() }
+            guard allowed else {
                 phase = .failed("Quire needs the microphone to record. Allow it in Settings, Privacy, Microphone.")
                 return
             }
@@ -201,7 +279,7 @@ final class Recorder {
             // first lines are not held up by it. Usually it is ready already: the app prepares it
             // when it opens. If not, the screen says so while this waits for the same work.
             step = "speech model"
-            if let transcriber {
+            if let transcriber, !Recorder.pretends {
                 if !(await transcriber.isReady) { preparingModel = true }
                 defer { preparingModel = false }
                 try await transcriber.prepare(from: modelDirectory)
@@ -209,14 +287,21 @@ final class Recorder {
             step = "audio"
             guard !cancelled else { return }
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
-            try audioSession.setActive(true)
+            if !Recorder.pretends {
+                try audioSession.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
+                try audioSession.setActive(true)
+            }
 
             startedAt = Date()
             let s: RecordingSession
             var audioSoFar: Double?
             startedSilence = nil
-            if let resume {
+            if let resume, resume.note.source == "typed" {
+                // A meeting typed first: this recording fills it (spec-ipad.md F-PAD-9)
+                s = RecordingSession(recordingInto: resume.note, folder: localVaultFolder(), deviceID: phoneDeviceID(), transcriptOnly: transcriptOnly, retention: retention, now: startedAt)
+                InProgress.add(s.id)
+                if resume.folderID != nil || PendingFolders().get(s.id) == nil { PendingFolders().set(s.id, resume.folderID ?? folderID) }
+            } else if let resume {
                 // Continue recording: the meeting resumes in the app's own folder, keeps all it has,
                 // and moves back over its vault copy when it ends (2026-12-01)
                 let mainAudio = localVaultFolder().appendingPathComponent("\(resume.id).\(RecordingAudio.fileExtension)")
@@ -234,9 +319,9 @@ final class Recorder {
                 PendingFolders().set(s.id, folderID)
             }
             session = s
+            if notesChanged { session?.keepNotes(notes) }
 
-            let input = engine.inputNode
-            let inputFormat = input.outputFormat(forBus: 0)
+            let inputFormat = Recorder.pretends ? format16k : engine.inputNode.outputFormat(forBus: 0)
             guard let tapConverter = TapConverter(from: inputFormat, to: format16k) else {
                 throw URLError(.cannotDecodeRawData)
             }
@@ -256,14 +341,20 @@ final class Recorder {
                     }
                 }
             }
-            tapInstalled = true
-            input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat,
-                             block: Recorder.tapBlock(tapConverter) { [weak self] converted in
-                                 Task { @MainActor in self?.handle(converted) }
-                             })
-            observe()
-            try engine.start()
+            if Recorder.pretends {
+                pretendToHear()
+            } else {
+                tapInstalled = true
+                engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat,
+                                            block: Recorder.tapBlock(tapConverter) { [weak self] converted in
+                                                Task { @MainActor in self?.handle(converted) }
+                                            })
+                observe()
+                try engine.start()
+            }
             try session?.save()
+            // Notes refused earlier were carried over, so they are in the meeting's file from here on
+            if let resume { UnsavedNotes().drop(resume.id) }
             meetingID = s.id
             phase = .recording
             CutShort.add(s.id)
@@ -501,7 +592,7 @@ final class Recorder {
             audioWriteFailures += 1
             if audioWriteFailures == 1 {
                 report("audio-write-failed", "\(failureKind(error)) \(snapshot())")
-                interruptionNote = interruptionNote ?? "Quire could not save the audio from this point. The transcript continues. Check that the iPhone has free space."
+                interruptionNote = interruptionNote ?? here("Quire could not save the audio from this point. The transcript continues. Check that the iPhone has free space.")
             }
         }
         let samples = converted.samples
@@ -548,7 +639,7 @@ final class Recorder {
                     try session?.add(text: text, start: piece.start, end: piece.end)
                     if let segs = session?.segments { lines = segs }
                 } catch {
-                    interruptionNote = "Quire could not save the latest line. Check that the iPhone has free space."
+                    interruptionNote = here("Quire could not save the latest line. Check that the iPhone has free space.")
                     report("line-not-saved", "at \(clock(piece.start))")
                 }
             } else {
@@ -581,7 +672,7 @@ final class Recorder {
         self.pausedAt = nil
         lastBufferAt = Date()
         do {
-            try engine.start()
+            if !Recorder.pretends { try engine.start() }
             phase = .recording
         } catch {
             phase = .paused
@@ -625,10 +716,14 @@ final class Recorder {
         do {
             try session?.finish(at: Date(), duration: elapsed)
         } catch {
-            interruptionNote = "Quire could not save the end of the recording. Check that the iPhone has free space."
+            interruptionNote = here("Quire could not save the end of the recording. Check that the iPhone has free space.")
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if let id = session?.id { InProgress.remove(id); CutShort.remove(id) }
+        if let s = session {
+            if let data = try? Data(contentsOf: s.noteURL), let note = try? parseNote(data) { saved = VaultMeeting(note: note, folderID: nil, segments: s.segments) }
+            InProgress.remove(s.id)
+            CutShort.remove(s.id)
+        }
         report(RecordingDiary.endKind, "length=\(Int(elapsed))s lines=\(lines.count) \(snapshot())")
         removeThermalObserver()
         heatNote = nil
@@ -683,5 +778,21 @@ final class Recorder {
             try out.write(from: buffer)
             offset += n
         }
+    }
+}
+
+/// The made-up lines of a pretend recording, round and round
+private actor PretendTranscript {
+    private var at = 0
+    private let lines = [
+        "Welcome everyone, this is the pond committee.",
+        "The water tap by the gate costs forty pounds to fix.",
+        "We agreed to buy two benches for the pond.",
+        "Sam will order the benches by Friday.",
+        "The next meeting is on the first Tuesday of the month.",
+    ]
+    func next() -> String {
+        defer { at += 1 }
+        return lines[at % lines.count]
     }
 }

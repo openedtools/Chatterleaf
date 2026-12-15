@@ -95,7 +95,7 @@ final class RecordingDiary {
     /// What Settings shows: the newest reports, newest first, then what iOS reported about how
     /// the app was ended
     nonisolated static func fullReport(in directory: URL = defaultDirectory) -> String {
-        var parts = ["This report holds times and the phone's health only: never meeting text, names or titles. Nothing in it leaves this iPhone unless you copy or share it."]
+        var parts = [here("This report holds times and the phone's health only: never meeting text, names or titles. Nothing in it leaves this iPhone unless you copy or share it.")]
         let recent = reports(in: directory).prefix(3)
         if recent.isEmpty { parts.append("No recording has been made since this report was added.") }
         for url in recent { parts.append((try? String(contentsOf: url, encoding: .utf8)) ?? "") }

@@ -1128,49 +1128,113 @@ Status: DRAFT, drafted 2026-12-09, not yet approved at a plan gate. Asked for by
 * A folder prompt on every New meeting: it slows the one-click start that F-NM-1 exists for.
 * Three visible levels of folders: the format allows it, the sidebar width does not.
 
-## Phase F. Two-way sync, so folders and meetings are the same in Quire on every device
+## Phase X. One library on every device, readable by Claude, with no server
 
-Status: DRAFT, drafted 2026-12-13, not yet approved at a plan gate. Asked for by the owner: most meetings are recorded on the Windows PC, and the folder layout should be the same in Quire on every device and in any app that reads the vault, so a meeting is always found in the same place. Branch `enhance/quire-phase-f`. Same rules as every phase: tests first, one commit per item, independent review, made-up fixtures only. The findings below come from reading the 0.8.3 code; nothing was run.
+Status: direction approved by the owner in chat on 2026-12-14 ("lets do it"). X1 is approved and is built first on `enhance/quire-claude-connector`. X2 to X4 each get their own plan gate before any code. Same rules as every phase: tests first, one commit per work package, independent review, made-up fixtures only.
+
+### Why this phase exists
+The owner records on a Mac, an iPhone and a Windows PC, and wants every device to show the same folders and transcripts, each meeting saying where it was recorded. Everything should also be readable in Obsidian and by Claude. Quire is open source and for personal use, so the design must need no server and no account: anyone who tries it gets the same result with the cloud drive they already have.
 
 ### What the research found (shapes the plan)
-* **The format already carries folders.** A folder is a real directory with `_folder.json` holding its ULID and real name (`sync-format.md` section 9), so the same folder can be recognised on every device whatever its directory is called. Renames and moves are already defined (sections 9 and 11). What is missing is reading: the desktop vault writer says "Nothing is ever read back" (`vault/mod.rs`), and its settings say "One way for now". So a folder made or renamed on the iPhone reaches the vault and the phone, never the desktop's sidebar (as PN2 and the N6 review recorded).
-* **Two separate outputs exist on the desktop.** The vault for the iPhone app (`vault/`, ULID file names, titles in front matter) and the Markdown export for Obsidian (`markdown_export/`, readable names, one directory per Quire folder, follows renames and moves, never overwrites a file changed elsewhere). Phase F changes the first. The second keeps working as it is and follows the desktop's folders, which after Phase F include folders made on other devices.
-* **The iPhone can already use a vault outside iCloud Drive.** `Views.swift` picks the vault with `.fileImporter(allowedContentTypes: [.folder])` and keeps a security-scoped bookmark (`VaultStore.swift`). That accepts any folder the Files app shows, including a folder inside another app's local storage, such as a vault of a note app that syncs on its own. No phone code change is needed to choose such a folder. The phone already uses file coordination for its reads and writes.
-* **The transport is no longer only iCloud Drive.** The owner may keep the vault in a folder synced by a self-hosted tool (for example a note app's own sync plugin, or a peer-to-peer folder sync) instead of iCloud. The format never depended on iCloud, but section 15's open checks were written for iCloud: dot-prefixed names, placeholder files, how two simultaneous writes appear, and whether a directory rename arrives as one rename or as delete plus add. Each transport answers them differently, and some sync tools sync only while their app is open (on a phone, often only in the foreground), so changes can arrive late and in bursts.
-* **AC-SYNC-7 gates this phase.** F-SYNC-5 says Phase F does not start until the section 15 items are answered on the real devices. That gate stays, applied to the transport the owner actually uses.
+* **Each device has its own library today.** The desktop writes the shared vault (Phase E) but never reads it, because two-way sync (F-SYNC-5, Phase F) was never built. So a desktop never shows another device's meetings, and two desktops never match.
+* **The iPhone already reads and writes the vault** (Phase I), through iCloud Drive. iCloud Drive is the one place the iPhone app can reach, so the vault stays there.
+* **The Markdown export (Phase D) already writes readable notes** for Obsidian. Once a desktop holds every device's meetings, its export holds them all too, with no new mirror code.
+* **Options compared and rejected:** Apple's own cloud database (no proper Windows client, and it replaces the file format); a hosted Quire account (a server to run and pay for, and every user's meetings on it, wrong for a personal, privacy-first open-source app); copying the vault into a sync tool that the iPhone cannot reach.
 
-### Decisions for you at this gate
-* **PF1. Which transport the device checks cover.** Recommended: the checks in section 15 are run for the transport you use now, and the answers are recorded in `sync-format.md` section 15 with the transport named in general terms (no device or account details). The importer is written against the format, not the transport, and treats late, out-of-order and duplicated delivery as normal (as section 11 already does). Alternative: verify iCloud Drive as originally planned and leave other transports unverified.
-* **PF2. What the desktop imports.** Recommended, in this order: (1) folders: new `_folder.json` directories become desktop folders, renames update the name, the same ULID is never imported twice; (2) notes made on another device, filed by the directory they are in; (3) moves of existing notes between folders; (4) edits to title, summary and notes through the merge function in section 11, losers to `_conflicts`. Transcript sidecars are immutable, so an imported note brings its transcript with it. Alternative: folders and moves only (smaller, and covers "know where to look"), notes and edits later.
-* **PF3. Deletion.** Recommended: a deletion made on another device moves the desktop's copy to its local 30-day soft delete (`sync_deleted_at`, section 16), never a hard delete, and Settings shows what was removed by another device with Restore. Alternative: deletions are not imported in this phase; the desktop shows "deleted on another device" and keeps the meeting.
-* **PF4. Name collisions.** Recommended: as section 16 step 7 says, an imported folder whose name collides with a different desktop folder gets ` (2)`, and the person is offered "Possible duplicate, merge?". A merge keeps the older ULID and moves the other folder's meetings into it.
-* **PF5. When the desktop reads.** Recommended: a full rescan at launch, on window focus and every 5 minutes, plus a file watcher as a hint only (section 15 already says watchers are unreliable on synced folders). An import never runs during a recording.
-* **PF6. The iPhone in this phase.** Recommended: no phone code change for the vault location: in Settings you choose the synced folder with the existing picker, and the phone's help text names "a folder in iCloud Drive or in another app's storage". The phone keeps reading desktop meetings and writing its own, as today. If the device checks show the phone misses changes because a sync app only runs in the foreground, a later item adds a pull-to-refresh hint on the phone, not a sync engine. Alternative: add the phone's half of two-way editing (editing desktop meetings on the phone) in this phase; recommended later, because the desktop importer must exist first.
-* **PF7. Sub-folders.** If Phase W's sub-folders (PW4) ship first, the importer handles depth 2 from the start; if not, nested directories are listed but not imported, as version 1 readers do.
+### Decisions settled in chat
+* **PX1. Where the library lives:** the existing vault format in a cloud folder the person chooses. iCloud Drive is the default on Apple devices; on Windows, iCloud for Windows or OneDrive. No server.
+* **PX2. Claude:** a read-only connector built into the app (`quire --mcp`, F-MCP-1), plus "Connect to Claude" in Settings (F-MCP-2). It is approved now and built first because it is useful on its own today.
+* **PX3. Obsidian:** one desktop chosen by the person writes the Markdown export. For the owner that is the Mac, into the vault workspace.
 
 ### Order of work
-* **F0** device checks (AC-SYNC-7, PF1): a written checklist run by you on the PC, the Mac and the iPhone with made-up meetings only; answers recorded in `sync-format.md` section 15. Nothing else starts until this is done.
-* **F1** a new migration (never edit an applied one) for import state: per note and folder the base SHA-256 and `rev` (section 11), and `sync_deleted_at` if not already present. Tests first.
-* **F2** the reader and importer for folders (PF2 part 1, PF4), with fixture tests: new folder, rename, case-only rename, collision, a directory with no `_folder.json` past the grace period, a folder deleted elsewhere.
-* **F3** importing notes and moves (PF2 parts 2 and 3) through the same repository functions the interface uses, with fixture tests for move in progress (same ID at two paths for G) and late delivery.
-* **F4** edits and conflicts (PF2 part 4, F-SYNC-6): the merge function exactly as section 11, the Conflicts count and viewer, AC-SYNC-3 fixtures.
-* **F5** deletion (PF3, AC-SYNC-4) and hostile input (F-SYNC-7, AC-SYNC-5, including the fuzz run).
-* **F6** settings text: the "One way for now" line becomes a description of two-way sync and the transport-neutral advice; the phone's help text (PF6).
-* **F7** close-out: `pnpm verify`, `cargo check --lib` and `cargo test --lib`, the shared fixtures in `vault-fixtures` pass on both the desktop and the iPhone, independent review against this plan, a desktop release and a TestFlight build when you ask.
+* **X1 Claude connector** (F-MCP-1 to F-MCP-3). Failing protocol tests over a made-up database first, then `src/mcp/` (protocol, tools, read-only store) and the `--mcp` switch in `main.rs` before any window or logger starts. Then the Claude Desktop settings-file change with tests (missing file, other entries kept, unreadable file refused, remove only ours), the Settings section with its UI test, a user guide in `docs/guides/claude-connector.md`, and an independent review. No new dependency: the protocol is small enough to write directly over `serde_json`, which keeps the supply chain as it is.
+* **X2 Two-way sync** (F-SYNC-5, F-SYNC-6). This is the existing Phase F. It starts only after the device checks in `sync-format.md` section 15 (AC-SYNC-7) are done on the real PC and iPhone. It gets its own plan with its own decisions. Folders match by name when a device first joins (no "Thoughts (2)").
+* **X3 "Recorded on" and one export writer.** An optional `recorded_by` key, set once when a note is made, and `_devices/<device id>.json` with a friendly name; additive, so no format version change (`sync-format.md` section 13). It is shown as a label and a filter, and put in the Markdown export. A setting says which desktop writes the export.
+* **X4 Readable file names in the vault.** Optional, and decided at its own gate: it changes the format (version 2), so it is planned only if X2 to X3 leave the vault hard to read.
 
-### Your checklist after Phase F
-* On the iPhone, make a folder, move a phone meeting into it, then open the desktop: the folder and the meeting are there, in the same place.
-* Rename that folder on the desktop: the phone shows the new name, and the Markdown export's directory follows.
-* Edit a meeting's title on two devices while one is offline, then reconnect: one title wins, the other is in Conflicts, nothing is lost.
-* Delete a meeting on one device: on the desktop it moves to the 30-day soft delete and can be restored.
+### Your checklist after X1
+* In Quire, Settings, Connect to Claude: click "Add Quire to Claude Desktop", restart Claude Desktop, and ask "What meetings did I have this week?" and "What did we agree in the last meeting?".
+* Ask about a word you know is in one transcript: the search should find that meeting.
+* Remove the connector in Settings and check Claude Desktop no longer lists Quire.
+* On the PC: the same three checks, which also prove `--mcp` over pipes on Windows. If Claude Desktop came from the Microsoft Store, check whether it reads `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude` instead; if so, Settings needs to find that file (follow-up).
+
+### Follow-ups from the X1 review (minor, not blocking)
+* Warn in Settings when the app runs from a temporary place (macOS App Translocation, a Linux AppImage mount, a development build), since the saved command would break later.
+* Add and Remove re-sort the keys of Claude Desktop's settings file (serde_json without `preserve_order`); nothing is lost, but the file churns. "Update" replaces any extra `env` or arguments a person added to Quire's entry.
+* A `limit` given as text or a decimal is ignored and 10 is used, without saying so.
 
 ### Risks
-* Two-way sync is the largest change since the vault was added: a bug can move or hide meetings on every device. Mitigations: imports go through the normal repository functions, nothing is hard-deleted, every conflict keeps the losing copy, and the fixtures run on both platforms.
-* A transport that syncs only in the foreground delivers changes late and in bursts; the grace period and the merge rules assume that, but the device checks decide whether G of 10 minutes is long enough.
-* Clock differences between devices can pick the wrong winner in a conflict; the loser is always kept (section 11).
-* Windows behaviour cannot be tested on the Mac; the Windows items stay on your checklist.
+* Whatever Claude reads goes wherever that assistant sends it (for Claude Desktop, to Anthropic). The connector itself sends nothing; the Settings text says so plainly, and nothing is connected until the person clicks.
+* A transcript can hold text that looks like instructions to an assistant. Tool results are data, and the guide says so; the connector only reads, so it cannot be told to change or delete anything.
+* On Windows a program built as a windowed app still gets the pipes its parent gives it, so `--mcp` should work there too, but this is not tested on the Mac: it is on the owner's PC checklist.
+
+## Phase F. Sync your devices: one library everywhere, set up in about a minute (X2)
+
+Status: DRAFT, rewritten 2026-12-15 after Phase X was approved, not yet approved at a plan gate. It replaces the 2026-12-13 draft of this section. Branch `enhance/quire-phase-f`. Same rules as every phase: tests first, one commit per work package, independent review, made-up fixtures only. The findings come from reading the 0.9.0 code.
+
+### The goal
+Someone who has never heard the word "vault" installs Quire on a second device, accepts one offer, and sees the same folders and meetings on both. Afterwards there is nothing to maintain: no server, no Quire account, no file paths to type, no button to press.
+
+### What setting up looks like
+* **First computer.** Settings, "Sync your devices", one button: "Turn on sync". Quire uses `Quire` in iCloud Drive when iCloud Drive is there. "Use another folder" is the second choice, for people with a different cloud drive.
+* **Second computer.** Quire finds the library by itself and offers it, in first-run set-up and in Settings: "Found your Quire library, with 20 meetings. Join it?" Before anything changes it says what will happen: "20 meetings will be added to this computer. 4 from this computer will be shared. 1 folder with the same name will be combined."
+* **iPhone and iPad.** First-run set-up offers "Sync with your computer", then one folder choice, with a picture of the folder to tap. See PF1 for removing that step.
+* **Every day.** One line of status: "Up to date", "Waiting for iCloud (3 meetings)", or a problem in plain words with one button that fixes it.
+
+### What the research found (shapes the plan)
+* **The desktop writes and never reads.** `vault/mod.rs` exports only. This is the missing piece. The phone already reads the library and adds its own recordings.
+* **One folder at a time, changed silently.** `vault_settings` holds one folder. Choosing another stops updates to the first without saying so, and a device still reading the first goes quietly out of date. `enable` also gives the new folder a new library ID, so nothing can tell that the two were ever related.
+* **Set-up is hard today.** The card is titled "Vault for the iPhone app", the disclosure comes before any benefit, nothing says whether a library already exists, and on Windows the advice to keep the folder on the device sits under "More about this".
+* **A phone recording waits on the phone** in the app's own storage until a housekeeping run moves it to the library. If the folder cannot be reached it stays there, so the status line must say so.
+* **The rules are already written.** Identity, merging, deletion and folder names are in `sync-format.md` sections 9, 11 and 12, with shared fixtures. No format version change is needed.
+
+### Decisions for you at this gate
+* **PF1. How the iPhone finds the library.** Recommended: keep the one-time folder choice, with clear guidance, and test in F0 whether an iCloud folder owned by the app can remove the step. An owned folder would mean no choice at all on iPhone and iPad, but the PC and Mac must be able to see it, existing libraries would have to move, and people who build Quire themselves would need their own Apple set-up. Alternative: commit to the owned folder now.
+* **PF2. Ship in two releases.** Recommended: the first brings set-up, folders, meetings, moves and deletions to every desktop. The second brings edits to the same meeting on two devices, with the conflict viewer. In the first, if a meeting was edited on two devices, each device keeps its own version and says so. Alternative: one later release with everything.
+* **PF3. Deleting.** Recommended: deleting a meeting on one device hides it on the others, where it can be restored for 30 days. It is in the first release because without it a deleted meeting would linger on, or come back from, another computer. Alternative: deletions stay on the device where they were made.
+* **PF4. Folders with the same name.** Recommended: when a device first joins, folders with the same name (ignoring letter case) are combined without asking, as the phone does now and as Phase X settled. After joining, a clash gets " (2)" and an offer to merge. This amends step 7 of `sync-format.md` section 16.
+* **PF5. Editing a computer's meetings on the phone.** Recommended: not in this phase. The phone and iPad keep showing them read-only; it follows once the second release has proved the merge rules. Alternative: add it here, which makes the phase clearly larger.
+* **PF6. Which cloud drives are promised.** Recommended: promise iCloud Drive, the one that also reaches the iPhone. Allow any folder between computers, labelled "not tested by us". Alternative: test OneDrive too before release.
+
+### Rules that keep it safe
+* Joining copies the database first, and keeps that copy until the person has used the joined library for 30 days.
+* Nothing is hard-deleted by an import. A meeting or folder that merely disappears from the cloud folder is never treated as deleted at once (section 11).
+* More than 10 meetings, or more than a fifth of the library, disappearing in one scan pauses sync and asks. Signing out of iCloud must not look like deleting everything.
+* An import never runs during a recording, and never replaces text being edited.
+* A file that is still downloading, too new, or not understood is skipped and counted, never overwritten.
+* Changing the folder says what it means: "Your other devices read the old folder. They will stop getting new meetings until they use this one too." It offers to copy the library, with its ID.
+* Audio stays on the device that recorded it. An imported meeting says so instead of showing a player that does not work.
+
+### Order of work
+* **F0 Device checks** (AC-SYNC-7): `device-checks.md`, made-up meetings in a separate folder. The answers go into `sync-format.md` section 15. No importer code starts before this is done.
+* **F1 Specification and migration.** Add to `spec.md`: F-SYNC-11 (finding and joining a library, the preview, the status line) with AC-SYNC-10, and F-SYNC-12 (the safety pause and the copy before joining) with AC-SYNC-11. Amend section 16 step 7 for PF4. One new migration for what import needs: per item the base hash and `rev`, and `sync_deleted_at`.
+* **F2 Reader.** Reads a whole library into memory on the desktop: untrusted input, placeholders, all shared fixtures. It changes nothing, so it can be tested hard first (F-SYNC-7, AC-SYNC-5 with the fuzz run).
+* **F3 Import** of people, folders, meetings with transcripts, and moves, through the same repository functions the interface uses. Re-export after import writes zero files (AC-SYNC-1), and two simulated desktops settle instead of rewriting each other's files.
+* **F4 Deletion, absence and the safety pause** (PF3, AC-SYNC-4).
+* **F5 When it runs.** At launch, on window focus, every 5 minutes and after a local change. A file watcher is only a hint.
+* **F6 Set-up and status** on the desktop: the renamed screen, finding a library, the preview, the folder-change warning, the status line and the first-run offer, with UI tests in light and dark. The word "vault" leaves the interface.
+* **F7 Set-up and status** on iPhone and iPad: the first-run offer, the guided folder choice, and how many recordings are still waiting on the phone.
+* **F8 First release.** A one-page guide, `docs/guides/sync-your-devices.md`, independent review, desktop release and TestFlight build, each on your word.
+* **F9 Edits and conflicts** (F-SYNC-6, AC-SYNC-3): the merge function exactly as section 11, the Conflicts count and viewer, then the second release.
+
+X3 follows: the "Recorded on" label and the choice of which computer writes the Obsidian export.
+
+### How we know it is easy
+Someone who has not seen the feature sets up a second computer from the app alone, without the guide, in under two minutes and without help. If they stop to ask a question, the screen is changed, not the guide. On iPhone the target is three taps after "Sync with your computer".
+
+### Your checklist after the first release
+* Turn on sync on a second computer. The preview's numbers are right, and both computers then show the same folders and meetings.
+* Record on the phone. The meeting appears on both computers without pressing anything.
+* Make a folder on one computer and move a meeting into it. The others follow.
+* Delete a made-up meeting on one device. It goes from the others and can be restored.
+
+### Risks
+* This is the largest change since the vault: a bug could hide or move meetings on every device. The rules above and the two-release split exist for that reason.
+* iCloud gives no promise about speed. Quire can say it is waiting; it cannot make iCloud faster.
+* Windows behaviour cannot be tested on the Mac, so F0 and each release need a run on the PC.
+* Clocks that disagree can pick the wrong winner between two edits. The losing copy is always kept.
 
 ### Options rejected
-* A Quire sync server or account: against the local-first intent; the vault stays plain files that any folder sync can carry.
-* Making the Markdown export two-way: its readable file names and free-form edits in other apps make identity and conflicts unreliable; the vault format exists for that job.
-* Moving the desktop to files as the only store (section 16 step 8's alternative): it rewrites most of the persistence layer for the same result.
+* A Quire server or account: settled in Phase X.
+* Making the Markdown export two-way: readable file names and free edits elsewhere make identity unreliable.
+* Files as the desktop's only store: it rewrites most of the persistence layer for the same result.

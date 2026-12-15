@@ -8,8 +8,12 @@ use tokio::io::AsyncWriteExt;
 
 pub const MODEL_FILE: &str = "wespeaker_en_voxceleb_resnet34.onnx";
 /// WeSpeaker ResNet34 trained on VoxCeleb (Apache-2.0), exported to ONNX by the sherpa-onnx project.
-pub const MODEL_URL: &str =
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx";
+///
+/// Pinned to a Hugging Face commit, so the bytes behind this URL can never change. The sherpa-onnx
+/// GitHub release asset this used to point at was replaced on 2026-12-07 with a different file
+/// (26,534,404 bytes), which every download then refused as "larger than expected". This revision
+/// still serves the original file that the size and checksum below describe.
+pub const MODEL_URL: &str = "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/0743f301363dec56491a490f6d6cbc9d67f9a3bf/wespeaker_en_voxceleb_resnet34.onnx";
 /// Checked after download so a truncated, corrupted or swapped file is never used.
 pub const MODEL_SHA256: &str = "5ef208a9da1453335308a6b6f4e6dfbd7e183a38b604de0a57664f45d257fe94";
 pub const MODEL_SIZE_BYTES: u64 = 26_534_365;
@@ -133,6 +137,19 @@ mod tests {
         std::fs::write(model_path(dir.path()), vec![0u8; MODEL_SIZE_BYTES as usize]).unwrap();
         assert!(is_downloaded(dir.path()), "size alone passes the cheap check");
         assert!(!is_verified(dir.path()), "but the checksum catches it");
+    }
+
+    #[test]
+    fn download_url_is_pinned_to_an_immutable_revision() {
+        // A release asset or a branch name can be replaced upstream (the GitHub asset was, on
+        // 2026-12-07), which breaks the size and checksum pins below. A full commit hash cannot.
+        let rest = MODEL_URL
+            .strip_prefix("https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/")
+            .expect("the model comes from a Hugging Face revision URL");
+        let (revision, file) = rest.split_once('/').unwrap();
+        assert_eq!(revision.len(), 40, "a full commit hash, not a branch: {revision}");
+        assert!(revision.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_eq!(file, MODEL_FILE);
     }
 
     #[test]

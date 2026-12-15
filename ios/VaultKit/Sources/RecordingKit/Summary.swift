@@ -319,3 +319,46 @@ public func addToNotes(_ note: inout Note, question: String, answer: String, now
     }
     touch(&note, now: now, deviceID: deviceID)
 }
+
+// ===== My notes, typed on this device (spec-ipad.md F-PAD-7, 8) =====
+
+private func notesSection(_ text: String) -> String {
+    let clean = demoteSectionHeadings(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    return clean.isEmpty ? "" : "\n## Notes\n\n\(clean)\n"
+}
+
+/// A body with its notes replaced. A summary at the top keeps every byte.
+func bodyWithNotes(_ body: String, _ text: String) -> String {
+    guard let summary = bodySections(body).summary else { return notesSection(text) }
+    let startsWithSummary = ["\n## Summary\n", "\r\n## Summary\r\n", "## Summary\n", "## Summary\r\n"].contains { body.hasPrefix($0) }
+    let cut = notesStart(body) ?? body.endIndex
+    let head = String(body[..<cut])
+    // Summary text anywhere but at the top is gathered there, so replacing the notes cannot drop it
+    guard startsWithSummary, bodySections(String(body[cut...])).summary == nil else {
+        return "\n## Summary\n\n\(summary)\n" + notesSection(text)
+    }
+    return withNewline(head) + notesSection(text)
+}
+
+/// Puts what the person typed under `## Notes`, replacing what was there and leaving the summary
+/// alone. Returns whether anything changed; a line break more or less at the end is no change.
+@discardableResult
+public func setNotes(_ note: inout Note, text: String, now: Date, deviceID: String) -> Bool {
+    guard (bodySections(note.body).notes ?? "") != text.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+    let body = bodyWithNotes(note.body, text)
+    guard body != note.body else { return false }
+    note.body = body
+    touch(&note, now: now, deviceID: deviceID)
+    return true
+}
+
+/// A meeting made by typing, with no recording (the format's `source: "typed"`). It can be
+/// recorded into later (`RecordingSession(recordingInto:)`).
+public func typedMeeting(title: String, now: Date, deviceID: String) -> Note {
+    let stamp = timestampString(now)
+    return Note(
+        id: newULID(at: now), title: title, created: stamp, updated: stamp, updatedBy: deviceID, rev: 1,
+        started: nil, ended: nil, durationS: nil, language: nil, source: "typed", mode: "transcript_only",
+        speakers: [], transcript: nil, summary: nil,
+        audio: AudioMeta(retention: Retention.keep.rawValue, expires: nil, state: "none", deletedAt: nil), extra: [], body: "")
+}

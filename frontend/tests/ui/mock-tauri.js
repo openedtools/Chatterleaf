@@ -86,6 +86,12 @@
   // Markdown export (Phase M). Off until a folder is picked and confirmed
   const exportState = { enabled: false, folder: null, cloud_provider: null, last_export_at: null, exported: 0, changed: [] };
   const exportStatus = () => ({ ...exportState, changed: [...exportState.changed] });
+  // Connect to Claude (F-MCP-2). A test sets window.__mockClaude before load: 'absent' (default), 'current', 'stale', 'unreadable', or 'no-desktop'
+  const claude = {
+    state: window.__mockClaude === 'no-desktop' ? 'absent' : (window.__mockClaude ?? 'absent'),
+    command: '/Applications/Quire.app/Contents/MacOS/quire',
+    claude_desktop_found: window.__mockClaude !== 'no-desktop',
+  };
 
   const recordingPrefs = { save_folder: 'C:/Users/me/Documents/Recordings', auto_save: true, file_format: 'mp4', preferred_mic_device: null, preferred_system_device: null, transcript_only: false };
   // Audio retention (Phase B). meeting-1 keeps its audio for 7 days
@@ -104,6 +110,9 @@
     api_meeting_keep_audio: ({ meetingId }) => { if (audio[meetingId]) Object.assign(audio[meetingId], { retention: 'keep', expires_at: null }); return true; },
     api_meeting_delete_audio_now: ({ meetingId }) => { if (audio[meetingId]) Object.assign(audio[meetingId], { state: 'deleted', deleted_at: now }); return 'deleted'; },
     api_markdown_export_status: exportStatus,
+    api_claude_connector_status: () => ({ ...claude }),
+    api_claude_connector_add: () => { if (claude.state === 'unreadable') throw new Error('unreadable'); claude.state = 'current'; return { ...claude }; },
+    api_claude_connector_remove: () => { claude.state = 'absent'; return { ...claude }; },
     api_markdown_export_pick_folder: () => ({ path: '/Users/me/Library/Mobile Documents/iCloud~md~obsidian/Documents/Vault', cloud_provider: 'iCloud Drive' }),
     api_markdown_export_enable: ({ folder }) => {
       Object.assign(exportState, { enabled: true, folder, cloud_provider: /Mobile Documents/.test(folder) ? 'iCloud Drive' : null, last_export_at: now, exported: 3 });
