@@ -106,8 +106,38 @@ pub fn config_paths() -> Vec<PathBuf> {
     vec![base.join("Claude").join(FILE)]
 }
 
-fn windows_config_paths(roaming: &Path, _local: Option<&Path>) -> Vec<PathBuf> {
-    vec![roaming.join("Claude").join(FILE)]
+/// On Windows the folder depends on how Claude Desktop was installed, and more than one can be left
+/// behind, with nothing in them that says which one is in use. So every one that exists is returned;
+/// an entry in a file Claude does not read does no harm. Without any, the usual one, ready for Claude.
+/// * `%APPDATA%\Claude`: the usual place
+/// * `%LOCALAPPDATA%\Claude-Data\claude_<id>`: where an installed package (MSIX) was seen to keep it
+/// * `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude`: where Windows redirects
+///   a package's `%APPDATA%`
+fn windows_config_paths(roaming: &Path, local: Option<&Path>) -> Vec<PathBuf> {
+    let usual = roaming.join("Claude");
+    let mut folders = vec![usual.clone()];
+    if let Some(local) = local {
+        folders.extend(claude_packages(&local.join("Claude-Data")));
+        let redirected = Path::new("LocalCache").join("Roaming").join("Claude");
+        folders.extend(claude_packages(&local.join("Packages")).into_iter().map(|dir| dir.join(&redirected)));
+    }
+    folders.retain(|dir| dir.is_dir());
+    if folders.is_empty() {
+        folders.push(usual);
+    }
+    folders.into_iter().map(|dir| dir.join(FILE)).collect()
+}
+
+/// What is in `dir` under a Claude package's name (`Claude_<id>`, in any case), in a steady order.
+fn claude_packages(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("claude_"))
+        .map(|e| e.path())
+        .collect();
+    found.sort();
+    found
 }
 
 /// The state over every settings file: connected only when all of them start this copy of Quire.
