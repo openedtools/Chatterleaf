@@ -22,7 +22,7 @@ struct LivePage: View {
 
     var body: some View {
         GeometryReader { geo in
-            if geo.size.width >= WorkspaceLayout.splitContent {
+            if WorkspaceLayout.splits(geo.size.width) {
                 SplitPanes(width: geo.size.width) { transcript } right: {
                     VStack(spacing: 0) {
                         if !short { heading }

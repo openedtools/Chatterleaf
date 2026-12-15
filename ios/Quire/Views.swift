@@ -140,9 +140,14 @@ struct RootView: View {
     /// Shows the recording: its own screen on iPhone; a page of the workspace on iPad, where it
     /// starts here rather than with the page, so leaving the page does not touch it.
     private func begin(_ live: LiveRecording) {
+        // Two taps, or a tap while a meeting was being opened: the first recording goes on
+        guard recording == nil else {
+            if let id = live.resume?.id { InProgress.remove(id) }
+            return
+        }
+        live.recorder.carryOver(live.resume.flatMap { bodySections($0.note.body).notes } ?? "")
         recording = live
         guard wide else { return }
-        live.recorder.notes = live.resume.flatMap { bodySections($0.note.body).notes } ?? ""
         workspace.page = .live
         workspace.reminderShown = reminderEnabled() && !live.thoughts
         Task {
@@ -167,10 +172,9 @@ struct RootView: View {
         live.recorder.cancel()
         recording = nil
         let typed = live.recorder.notes
-        let before = live.resume.flatMap { bodySections($0.note.body).notes } ?? ""
         if let resume = live.resume {
             workspace.page = .meeting(resume.id)
-            guard typed != before else { return }
+            guard live.recorder.notesChanged else { return }
             Task { _ = await housekeeper.edit(resume.id, draft: resume.note, folderID: resume.folderID, vault: vault) { setNotes(&$0, text: typed, now: Date(), deviceID: phoneDeviceID()) } }
         } else if !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let note = typedMeeting(title: defaultRecordingTitle(Date()), now: Date(), deviceID: phoneDeviceID())
@@ -209,11 +213,14 @@ struct RootView: View {
             showStart = true
             return
         }
-        guard recording == nil, !InProgress.contains(id) else { return }
+        guard recording == nil, !continueRequest.opening, !InProgress.contains(id) else { return }
+        continueRequest.opening = true
         Task {
+            defer { continueRequest.opening = false }
             // A new meeting nothing was typed in yet is not a file, only the workspace's draft
             let draft = workspace.draft.flatMap { $0.id == id ? $0 : nil }
-            guard let meeting = await loadMeeting(id, vaultRoot: vault.rootURL) ?? draft else {
+            guard let meeting = await housekeeper.open(toContinue: id, vault: vault) ?? draft else {
+                InProgress.remove(id)
                 housekeeper.notice = "That meeting could not be read, so it was not continued."
                 return
             }
@@ -329,6 +336,11 @@ struct RootView: View {
         .onChange(of: recording?.recorder.phase) { _, phase in
             guard phase == .done, let live = recording else { return }
             recording = nil
+            if let saved = live.recorder.saved {
+                // The page that opens must start from what was just saved, not an older copy
+                vault.show(recorded: saved)
+                if workspace.draft?.id == saved.id { workspace.draft = nil }
+            }
             finished(live.recorder)
             if workspace.page == .live { workspace.page = live.recorder.meetingID.map(Page.meeting) ?? .home }
         }
@@ -385,7 +397,11 @@ struct RootView: View {
         }
         // A share that came in during a recording waits for it to end
         .onChange(of: recording == nil) { _, idle in if idle { importNextShared() } }
-        .fullScreenCover(isPresented: Binding(get: { recording != nil && !wide }, set: { if !$0, !wide { recording = nil } })) {
+        .fullScreenCover(isPresented: Binding(get: { recording != nil && !wide }, set: { shown in
+            guard !shown, !wide, let live = recording else { return }
+            // Closed before it recorded: notes typed while the window was wide are kept
+            closeFailed(live)
+        })) {
             if let live = recording {
                 RecordingView(
                     recorder: live.recorder, transcriptOnly: live.transcriptOnly, folderID: live.folderID, thoughts: live.thoughts, resume: live.resume,
@@ -1176,6 +1192,8 @@ final class ContinueRequest {
     var meetingID: String?
     /// "New meeting in <folder>": the root view starts a recording filed in this folder
     var recordFolderID: String?
+    /// A meeting is being read to be continued: typing waits, so no words miss the recording
+    var opening = false
 }
 
 /// "Continued at 14:05" above the first line of each continued part.

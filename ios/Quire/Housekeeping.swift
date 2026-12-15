@@ -293,6 +293,17 @@ final class Housekeeper {
         return after
     }
 
+    /// Reads a meeting to continue it, after every save still under way, and keeps housekeeping
+    /// from moving it until the recording ends (or `InProgress.remove`)
+    func open(toContinue id: String, vault: VaultStore) async -> VaultMeeting? {
+        var meeting: VaultMeeting?
+        await serially {
+            InProgress.add(id)
+            meeting = await loadMeeting(id, vaultRoot: vault.rootURL)
+        }
+        return meeting
+    }
+
     /// Folders on the phone (plan PN2): made and renamed in the vault's folder format.
     /// Returns what `work` made, or nil when it failed (the notice says why).
     @discardableResult

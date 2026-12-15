@@ -18,7 +18,7 @@ public struct WorkspaceLayout: Equatable, Sendable {
     /// The narrowest page the sidebar may stay pinned beside
     static let pinnedContent: Double = 720
     /// The narrowest page that holds the transcript and the notes together
-    public static let splitContent: Double = 660
+    static let splitContent: Double = 660
 
     public let sidebar: SidebarMode
     public let contentWidth: Double
@@ -32,8 +32,8 @@ public struct WorkspaceLayout: Equatable, Sendable {
         contentWidth = max(0, width - (sidebar == .pinned ? Self.sidebarWidth : Self.railWidth))
     }
 
-    /// Transcript and notes side by side, rather than one at a time
-    public var splitsMeeting: Bool { contentWidth >= Self.splitContent }
+    /// Whether a page this wide holds two panes side by side, rather than one at a time
+    public static func splits(_ page: Double) -> Bool { page >= splitContent }
 }
 
 /// The transcript's share of the page when nothing was chosen. A little more than the desktop's

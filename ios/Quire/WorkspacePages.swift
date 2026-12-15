@@ -22,7 +22,7 @@ struct PeoplePage: View {
     }
 
     var body: some View {
-        let both = width >= WorkspaceLayout.splitContent
+        let both = WorkspaceLayout.splits(width)
         HStack(spacing: 0) {
             if both || selected == nil {
                 list.frame(width: both ? 300 : nil).frame(maxWidth: both ? nil : .infinity)

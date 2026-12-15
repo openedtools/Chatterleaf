@@ -127,10 +127,17 @@ final class VaultStore {
     /// Shows a meeting as it was just written, without reading everything again. A read that began
     /// before the write would bring the old copy back, so it is dropped and started again.
     func show(_ note: Note, isNew: Bool) {
-        if isNew { local.meetings.append(VaultMeeting(note: note, folderID: nil, segments: [])) }
+        if isNew, !local.meetings.contains(where: { $0.id == note.id }) { local.meetings.append(VaultMeeting(note: note, folderID: nil, segments: [])) }
         if let i = local.meetings.firstIndex(where: { $0.id == note.id }) { local.meetings[i].note = note }
         if let i = contents.meetings.firstIndex(where: { $0.id == note.id }) { contents.meetings[i].note = note }
         if reading { reload() }
+        if readingLocal { reloadLocal() }
+    }
+
+    /// Shows a recording just saved in the app's own folder, over any older copy
+    func show(recorded meeting: VaultMeeting) {
+        local.meetings.removeAll { $0.id == meeting.id }
+        local.meetings.append(meeting)
         if readingLocal { reloadLocal() }
     }
 

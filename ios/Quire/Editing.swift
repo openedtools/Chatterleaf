@@ -56,6 +56,40 @@ func applyEdit(
     return (nil, vaultRoot == nil ? "The vault folder cannot be reached right now. Try again in a moment." : here("This meeting is read-only on this iPhone."))
 }
 
+/// Notes that could not be written into their meeting (changed on another device, the vault out of
+/// reach), kept on this device until they can be, also when the app is closed.
+struct UnsavedNotes {
+    private struct Kept: Codable { var text: String; var over: String }
+    var file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("unsaved-notes.json")
+
+    private func all() -> [String: Kept] {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Kept].self, from: $0) } ?? [:]
+    }
+
+    private func write(_ kept: [String: Kept]) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
+    }
+
+    /// `over`: the meeting's own notes when these were typed
+    func keep(_ id: String, text: String, over: String) {
+        var kept = all()
+        kept[id] = Kept(text: text, over: over)
+        write(kept)
+    }
+
+    func drop(_ id: String) {
+        var kept = all()
+        if kept.removeValue(forKey: id) != nil { write(kept) }
+    }
+
+    /// What the editor should show: the kept text, after the meeting's notes if those have changed since
+    func text(_ id: String, now notes: String) -> String? {
+        guard let kept = all()[id], kept.text != notes else { return nil }
+        return kept.over == notes || notes.isEmpty ? kept.text : notes + "\n\n" + kept.text
+    }
+}
+
 /// What is in the notes editor, and how much of it is saved.
 @MainActor
 @Observable
@@ -91,6 +125,7 @@ final class NotesDraft {
 
     /// Saves now whatever is not saved yet. Saves never overlap.
     func flush() async {
+        // Cleared by the save itself, so nobody waiting can find a finished one still standing
         while let running = saving { await running.value }
         guard text != saved else { return }
         let task = Task {
@@ -104,10 +139,10 @@ final class NotesDraft {
                 saved = now
                 notSaved = false
             }
+            saving = nil
         }
         saving = task
         await task.value
-        saving = nil
     }
 
     /// The meeting's file has newer notes (an answer added, another edit). Shown unless the person

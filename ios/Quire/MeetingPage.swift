@@ -79,7 +79,7 @@ private struct MeetingWorkspace: View {
 
     var body: some View {
         GeometryReader { geo in
-            let split = geo.size.width >= WorkspaceLayout.splitContent
+            let split = WorkspaceLayout.splits(geo.size.width)
             Group {
                 if split, !transcriptHidden {
                     SplitPanes(width: geo.size.width) { transcriptPane(hideButton: true) } right: { workPane(split: true) }
@@ -91,7 +91,7 @@ private struct MeetingWorkspace: View {
         }
         .onAppear { if draft == nil, mine { draft = makeDraft() } }
         .onChange(of: current.note.rev) { _, rev in draft?.take(notes, rev: rev) }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { Task { await draft?.flush() } } }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { saveBeforeSleep() } }
         .onDisappear(perform: leave)
         .alert("Meeting name", isPresented: Binding(get: { newName != nil }, set: { if !$0 { newName = nil } })) {
             TextField("Name", text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
@@ -104,13 +104,30 @@ private struct MeetingWorkspace: View {
 
     private func makeDraft() -> NotesDraft {
         let (id, vault, housekeeper, workspace) = (current.id, vault, housekeeper, workspace)
-        return NotesDraft(text: notes, rev: current.note.rev) { text in
-            let new = workspace.draft.flatMap { $0.id == id ? $0 : nil }
+        // Held here: another new meeting may take the workspace's place for one before this is saved
+        let unwritten = workspace.draft.flatMap { $0.id == id ? $0 : nil }
+        let (before, unsaved) = (notes, UnsavedNotes())
+        let draft = NotesDraft(text: notes, rev: current.note.rev) { text in
+            let new = vault.meeting(id) == nil ? unwritten : nil
             let note = await housekeeper.edit(id, draft: new?.note, folderID: new?.folderID, vault: vault) {
                 setNotes(&$0, text: text, now: Date(), deviceID: phoneDeviceID())
             }
+            if note == nil { unsaved.keep(id, text: text, over: before) } else { unsaved.drop(id) }
             if vault.meeting(id) != nil, workspace.draft?.id == id { workspace.draft = nil }
             return note?.rev
+        }
+        // Typed before and refused: shown again, and tried again
+        if let kept = unsaved.text(id, now: notes) { draft.text = kept }
+        return draft
+    }
+
+    /// Saves as the app leaves the screen, asking iOS for the moment that takes
+    private func saveBeforeSleep() {
+        guard let draft else { return }
+        let task = UIApplication.shared.beginBackgroundTask(withName: "Save the notes")
+        Task {
+            await draft.flush()
+            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
         }
     }
 
@@ -139,7 +156,8 @@ private struct MeetingWorkspace: View {
         starting = true
         Task {
             await draft?.flush()
-            request.meetingID = current.id
+            // Not over notes that are not in the meeting yet; the notice says why
+            if draft?.notSaved != true { request.meetingID = current.id }
             starting = false
         }
     }
@@ -308,15 +326,13 @@ private struct MeetingWorkspace: View {
     }
 
     private func addAnswer(_ turn: AskTurn) {
-        let id = current.id
-        Task {
-            // What was typed goes first, so the answer lands after it and neither is lost
-            await draft?.flush()
-            let new = workspace.draft.flatMap { $0.id == id ? $0 : nil }
-            _ = await housekeeper.edit(id, draft: new?.note, folderID: new?.folderID, vault: vault) {
-                addToNotes(&$0, question: turn.question, answer: turn.answer ?? "", now: Date(), deviceID: phoneDeviceID())
-            }
-        }
+        guard let draft else { return }
+        // Into the editor itself, after what is typed there, so neither can replace the other
+        var note = current.note
+        setNotes(&note, text: draft.text, now: Date(), deviceID: phoneDeviceID())
+        addToNotes(&note, question: turn.question, answer: turn.answer ?? "", now: Date(), deviceID: phoneDeviceID())
+        draft.text = bodySections(note.body).notes ?? draft.text
+        Task { await draft.flush() }
     }
 
     private var more: some View {
@@ -361,7 +377,7 @@ private struct MeetingWorkspace: View {
 
     @ViewBuilder private var notesPane: some View {
         if let draft {
-            NotesEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved).disabled(starting)
+            NotesEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved).disabled(starting || request.opening)
         } else {
             ScrollView {
                 Group {

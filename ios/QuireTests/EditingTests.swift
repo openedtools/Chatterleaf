@@ -103,6 +103,38 @@ private let type: @Sendable (inout Note) -> Void = { setNotes(&$0, text: "Ask Sa
     #expect(!draft.notSaved && saves.texts == ["Ask Sam."])
 }
 
+@MainActor @Test(.timeLimit(.minutes(1))) func savesAskedForAtTheSameTimeAllEnd() async {
+    let saves = Saves()
+    let draft = NotesDraft(text: "", rev: 1, pause: .seconds(60)) { text in
+        try? await Task.sleep(for: .milliseconds(50))
+        return saves.save(text)
+    }
+    draft.text = "Ask Sam."
+    async let one: Void = draft.flush()
+    async let two: Void = draft.flush()
+    async let three: Void = draft.flush()
+    _ = await (one, two, three)
+    #expect(saves.texts == ["Ask Sam."])
+}
+
+@Test func notesThatCouldNotBeSavedAreKeptForNextTime() {
+    let store = UnsavedNotes(file: FileManager.default.temporaryDirectory.appendingPathComponent("unsaved-\(UUID().uuidString).json"))
+    #expect(store.text("a", now: "Old.") == nil)
+    store.keep("a", text: "Old. And new.", over: "Old.")
+    #expect(store.text("a", now: "Old.") == "Old. And new.")
+    #expect(store.text("a", now: "Theirs.") == "Theirs.\n\nOld. And new.", "changed elsewhere since: both are shown")
+    store.drop("a")
+    #expect(store.text("a", now: "Old.") == nil)
+}
+
+@MainActor @Test func aContinuedMeetingsNotesAreNotTyping() async throws {
+    let recorder = Recorder(testTranscribe: { _ in "We need benches." }, folder: try tempVault())
+    recorder.carryOver("Bring the plan.")
+    #expect(!recorder.notesChanged)
+    recorder.notes += " Also the map."
+    #expect(recorder.notesChanged)
+}
+
 @MainActor @Test func aNewerCopyFromTheFileIsShownButNeverOverTypedWords() async {
     let saves = Saves()
     let draft = NotesDraft(text: "Old.", rev: 5, pause: .seconds(60)) { saves.save($0) }

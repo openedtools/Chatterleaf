@@ -129,7 +129,8 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(divider.value as? String, "Transcript 36 percent")
         let from = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 180, dy: 0)))
-        XCTAssertNotEqual(divider.value as? String, "Transcript 36 percent")
+        let moved = divider.value as? String
+        XCTAssertNotEqual(moved, "Transcript 36 percent")
 
         notes.tap()
         notes.typeText("Ask Sam about oak.")
@@ -142,6 +143,7 @@ final class WorkspaceUITests: XCTestCase {
         row(app, "Pond benches").tap()
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
         notes.tap()
+        XCTAssertEqual(divider.value as? String, moved, "the divider is where it was left")
         notes.typeText(" And pine.")
         XCTAssertEqual(notes.value as? String, "Ask Sam about oak. And pine.")
         app.buttons["Hide the transcript"].tap()
@@ -243,6 +245,58 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["Stop"].tap()
         XCTAssertTrue(app.buttons["Hide the transcript"].waitForExistence(timeout: 15))
         keep(app, "continued-meeting")
+    }
+
+    @MainActor func testTwoNewMeetingsInARowBothKeepTheirWords() throws {
+        let app = launch()
+        XCTAssertTrue(row(app, "New meeting").waitForExistence(timeout: 15))
+        let notes = app.textViews["My notes"]
+        for text in ["First thoughts.", "Second thoughts."] {
+            row(app, "New meeting").tap()
+            XCTAssertTrue(notes.waitForExistence(timeout: 5))
+            notes.tap()
+            notes.typeText(text)
+        }
+        row(app, "Home").tap()
+        try eventually(15, "both meetings are saved") {
+            let bodies = try vaultNotes().map(\.body).joined()
+            return bodies.contains("First thoughts.") && bodies.contains("Second thoughts.")
+        }
+    }
+
+    @MainActor func testWordsTypedRightAfterStopJoinTheOnesTypedWhileRecording() throws {
+        let app = launch()
+        XCTAssertTrue(row(app, "New meeting").waitForExistence(timeout: 15))
+        row(app, "New meeting").tap()
+        let notes = app.textViews["My notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        notes.tap()
+        notes.typeText("One.")
+        app.buttons["Record"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10))
+        if app.buttons["Got it"].waitForExistence(timeout: 3) { app.buttons["Got it"].tap() }
+        notes.tap()
+        notes.typeText(" Two.")
+        app.buttons["Stop"].tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 15))
+        notes.tap()
+        notes.typeText(" Three.")
+        try eventually(15, "all three are saved") { try vaultNotes().contains { $0.body.contains("One. Two. Three.") } }
+    }
+
+    @MainActor func testAMeetingIsDraggedIntoAFolder() throws {
+        let app = launch()
+        let meeting = row(app, "Pond benches")
+        XCTAssertTrue(meeting.waitForExistence(timeout: 15))
+        let folder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Garden Club'")).firstMatch
+        meeting.press(forDuration: 1.2, thenDragTo: folder, withVelocity: .slow, thenHoldForDuration: 0.8)
+        try eventually(15, "the meeting's file is in the folder") {
+            let files = FileManager.default.enumerator(at: vault, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+            return files.contains { file in
+                file.pathExtension == "md" && file.deletingLastPathComponent().lastPathComponent != vault.lastPathComponent
+                    && (try? parseNote(Data(contentsOf: file)))?.title == "Pond benches"
+            }
+        }
     }
 
     @MainActor func testAskKeepsItsFieldWhileTheKeyboardIsUp() throws {

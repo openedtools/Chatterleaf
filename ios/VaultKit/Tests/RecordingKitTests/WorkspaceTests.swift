@@ -8,7 +8,7 @@ import Testing
     let layout = WorkspaceLayout(width: 1376, sidebarOpen: true) // 13-inch, landscape
     #expect(layout.sidebar == .pinned)
     #expect(layout.contentWidth == 1112, "what is left beside the 264-point sidebar")
-    #expect(layout.splitsMeeting)
+    #expect(WorkspaceLayout.splits(layout.contentWidth))
 }
 
 @Test func aFoldedSidebarIsARailOfIcons() {
@@ -24,11 +24,11 @@ import Testing
 }
 
 @Test func anIPadMiniInPortraitStillShowsTranscriptAndNotesTogether() {
-    #expect(WorkspaceLayout(width: 744, sidebarOpen: false).splitsMeeting)
+    #expect(WorkspaceLayout.splits(WorkspaceLayout(width: 744, sidebarOpen: false).contentWidth))
 }
 
 @Test func aWindowTooNarrowForTwoPanesShowsOne() {
-    #expect(!WorkspaceLayout(width: 694, sidebarOpen: false).splitsMeeting)
+    #expect(!WorkspaceLayout.splits(WorkspaceLayout(width: 694, sidebarOpen: false).contentWidth))
 }
 
 @Test func theDividerStaysBetweenAFifthAndFourFifths() {

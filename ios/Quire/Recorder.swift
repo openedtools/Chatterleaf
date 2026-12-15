@@ -135,7 +135,13 @@ final class Recorder {
             }
         }
     }
+    /// The notes a continued meeting came with. Only a change from these is the person's typing;
+    /// a layout that shows no notes must never look like one that emptied them.
+    private var notesBefore = ""
+    var notesChanged: Bool { notes != notesBefore }
     private var notesSave: Task<Void, Never>?
+    /// Once saved: the meeting as it was written, to show before the folder is read again
+    private(set) var saved: VaultMeeting?
     private var starting = false
     /// Why the recording stopped on its own, or a problem saving or transcribing, said plainly
     private(set) var interruptionNote: String?
@@ -232,6 +238,12 @@ final class Recorder {
         return max(0, Date().timeIntervalSince(startedAt) - pausedTotal - pausedNow)
     }
 
+    /// Shows the notes of the meeting about to be continued, for the person to go on from
+    func carryOver(_ text: String) {
+        notesBefore = text
+        notes = text
+    }
+
     /// The screen closed before the recording got going: start stops at its next step and leaves nothing.
     func cancel() {
         cancelled = true
@@ -240,7 +252,11 @@ final class Recorder {
     func start(title: String, transcriptOnly: Bool, modelDirectory: URL, retention: Retention, folderID: String?, kind: String? = nil, resume: VaultMeeting? = nil) async {
         guard phase == .idle, !starting else { return }
         starting = true
-        defer { starting = false }
+        defer {
+            starting = false
+            // Held back from housekeeping since it was opened; given up if no recording came of it
+            if let resume, session == nil { InProgress.remove(resume.id) }
+        }
         var step = "microphone"
         do {
             let allowed = if Recorder.pretends { true } else { await AVAudioApplication.requestRecordPermission() }
@@ -293,7 +309,7 @@ final class Recorder {
                 PendingFolders().set(s.id, folderID)
             }
             session = s
-            if notes != (resume.flatMap { bodySections($0.note.body).notes } ?? "") { session?.keepNotes(notes) }
+            if notesChanged { session?.keepNotes(notes) }
 
             let inputFormat = Recorder.pretends ? format16k : engine.inputNode.outputFormat(forBus: 0)
             guard let tapConverter = TapConverter(from: inputFormat, to: format16k) else {
@@ -691,7 +707,11 @@ final class Recorder {
             interruptionNote = here("Quire could not save the end of the recording. Check that the iPhone has free space.")
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if let id = session?.id { InProgress.remove(id); CutShort.remove(id) }
+        if let s = session {
+            if let data = try? Data(contentsOf: s.noteURL), let note = try? parseNote(data) { saved = VaultMeeting(note: note, folderID: nil, segments: s.segments) }
+            InProgress.remove(s.id)
+            CutShort.remove(s.id)
+        }
         report(RecordingDiary.endKind, "length=\(Int(elapsed))s lines=\(lines.count) \(snapshot())")
         removeThermalObserver()
         heatNote = nil
