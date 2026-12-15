@@ -364,9 +364,9 @@ struct HomeView: View {
                 }
                 if !vault.local.meetings.isEmpty {
                     NavigationLink {
-                        MeetingList(title: "On this iPhone", meetings: vault.local.meetings)
+                        MeetingList(title: here("On this iPhone"), meetings: vault.local.meetings)
                     } label: {
-                        FolderRow(name: "On this iPhone", count: vault.local.meetings.count)
+                        FolderRow(name: here("On this iPhone"), count: vault.local.meetings.count)
                     }
                 }
                 if let notice = housekeeper.notice {
@@ -489,7 +489,7 @@ struct MeetingsView: View {
         List {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 if !waiting.isEmpty {
-                    Section("On this iPhone") { ForEach(waiting) { MeetingRow(meeting: $0) } }
+                    Section(here("On this iPhone")) { ForEach(waiting) { MeetingRow(meeting: $0) } }
                 }
                 if !vault.folders.isEmpty {
                     Section {
@@ -517,8 +517,8 @@ struct MeetingsView: View {
                         Text("Folders")
                     } footer: {
                         Text(vault.rootURL != nil
-                             ? "Folders made on this iPhone are in the vault folder too; the desktop shows them once two-way sync arrives."
-                             : "These folders are on this iPhone. When you choose the vault folder in Settings, they join it, matched by name.")
+                             ? here("Folders made on this iPhone are in the vault folder too; the desktop shows them once two-way sync arrives.")
+                             : here("These folders are on this iPhone. When you choose the vault folder in Settings, they join it, matched by name."))
                     }
                 }
                 let unfiled = newestFirst(vault.meetings(in: nil))
@@ -713,9 +713,9 @@ struct MeetingView: View {
                     default: section(bodySections(current.note.body).notes, empty: "No notes.")
                     }
                     if mine {
-                        Label("Recorded on this iPhone.", systemImage: "iphone").font(.footnote).foregroundStyle(Theme.sage)
+                        Label(here("Recorded on this iPhone."), systemImage: deviceName == "iPad" ? "ipad" : "iphone").font(.footnote).foregroundStyle(Theme.sage)
                     } else {
-                        Label("From the desktop. Read-only on this iPhone for now.", systemImage: "lock")
+                        Label(here("From the desktop. Read-only on this iPhone for now."), systemImage: "lock")
                             .font(.footnote).foregroundStyle(Theme.sage)
                     }
                 }
@@ -803,7 +803,7 @@ struct MeetingView: View {
         section(bodySections(current.note.body).summary, empty: isThoughts(current.note) ? "No prompt yet." : "No summary yet.")
         if let meta = current.note.summary, meta.status == "done", bodySections(current.note.body).summary != nil {
             // Only a summary this iPhone made says so; a desktop one names its model
-            Text(mine && meta.model == AppleModel().name ? "AI generated on this iPhone." : "AI generated" + (meta.model.map { " by \($0)." } ?? "."))
+            Text(mine && meta.model == AppleModel().name ? here("AI generated on this iPhone.") : "AI generated" + (meta.model.map { " by \($0)." } ?? "."))
                 .font(.caption).foregroundStyle(Theme.inkMuted)
         }
         if mine {
@@ -812,13 +812,13 @@ struct MeetingView: View {
                 HStack {
                     ProgressView()
                     Text((isThoughts(current.note) ? "Making the prompt " : "Making the summary ")
-                         + (activeProvider().map { "with \($0.company)" } ?? "on this iPhone")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                         + (activeProvider().map { "with \($0.company)" } ?? here("on this iPhone"))).font(.footnote).foregroundStyle(Theme.inkMuted)
                     Spacer()
                     Button("Stop") { assistant.cancel(current.id) }
                 }
             case .waitingToCool?:
                 HStack {
-                    Label(heatSummaryWait, systemImage: "thermometer.medium").font(.footnote).foregroundStyle(Theme.warning)
+                    Label(here(heatSummaryWait), systemImage: "thermometer.medium").font(.footnote).foregroundStyle(Theme.warning)
                     Spacer()
                     Button("Cancel") { assistant.cancel(current.id) }
                 }
@@ -939,7 +939,7 @@ struct SettingsView: View {
                     } else {
                         Button("Choose the vault folder") { showDisclosure = true }
                     }
-                    MoreAbout("Desktop meetings are read-only here; meetings you record on this iPhone are added to it. They show in the desktop app once it reads the vault (a later desktop update).")
+                    MoreAbout(here("Desktop meetings are read-only here; meetings you record on this iPhone are added to it. They show in the desktop app once it reads the vault (a later desktop update)."))
                 } header: {
                     Text("Vault")
                 } footer: {
@@ -949,7 +949,7 @@ struct SettingsView: View {
                     Picker("Keep audio", selection: $retention) {
                         ForEach(Retention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
-                    MoreAbout("Changes apply to new recordings. Audio stays on this iPhone and never goes into the vault. Deleting removes it from this iPhone and from the vault folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything.")
+                    MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and never goes into the vault. Deleting removes it from this iPhone and from the vault folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
                 } header: {
                     Text("Audio retention")
                 } footer: {

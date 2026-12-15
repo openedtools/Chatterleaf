@@ -105,13 +105,13 @@ struct RecordingView: View {
                     jump = recorder.lines.lastIndex { $0.start <= seconds + 0.5 }
                 }
             }
-            if let note = recorder.interruptionNote { Text(note).font(.footnote).foregroundStyle(Theme.warning) }
+            if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
             if recorder.phase == .recording || recorder.phase == .paused,
                let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
                 Label(behind, systemImage: "waveform").font(.footnote).foregroundStyle(Theme.inkMuted)
             }
             if let heat = recorder.heatNote {
-                Label(recorder.phase == .finishing && recorder.minutesLeft > 0 ? "\(heat) About \(recorder.minutesLeft) min left." : heat, systemImage: "thermometer.medium")
+                Label(recorder.phase == .finishing && recorder.minutesLeft > 0 ? here("\(heat) About \(recorder.minutesLeft) min left.") : here(heat), systemImage: "thermometer.medium")
                     .font(.footnote).foregroundStyle(Theme.warning)
             }
         }
@@ -151,7 +151,7 @@ struct RecordingView: View {
     /// Where the recording goes, like the concept's breadcrumb
     private var destination: String {
         let folder = vault.folders.first { $0.id == folderID }?.name
-        guard vault.rootURL != nil else { return folder.map { "On this iPhone › \($0)" } ?? "On this iPhone" }
+        guard vault.rootURL != nil else { return folder.map { here("On this iPhone") + " › \($0)" } ?? here("On this iPhone") }
         return "Vault › " + (folder ?? "Unfiled")
     }
 
@@ -262,7 +262,7 @@ struct RecordStartView: View {
                             ForEach(vault.folders, id: \.id) { Text($0.name).tag(Optional($0.id)) }
                         }
                     } else {
-                        Text("On this iPhone").foregroundStyle(Theme.ink)
+                        Text(here("On this iPhone")).foregroundStyle(Theme.ink)
                     }
                 } header: {
                     Text("Where")
@@ -280,7 +280,7 @@ struct RecordStartView: View {
                     .disabled(models.state != .ready)
                     Button("Import a recording") { importing = true }.disabled(models.state != .ready)
                 } footer: {
-                    Text("Recording and transcription happen on this iPhone.")
+                    Text(here("Recording and transcription happen on this iPhone."))
                 }
             }
             .navigationTitle("Record")
@@ -308,7 +308,7 @@ struct ModelRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Parakeet v3").foregroundStyle(Theme.ink)
-            Text("25 European languages and Japanese. Runs on this iPhone.").font(.footnote).foregroundStyle(Theme.inkMuted)
+            Text(here("25 European languages and Japanese. Runs on this iPhone.")).font(.footnote).foregroundStyle(Theme.inkMuted)
             switch models.state {
             case .ready:
                 Label("Downloaded and checked", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.sage)

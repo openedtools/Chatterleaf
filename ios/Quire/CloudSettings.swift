@@ -15,7 +15,7 @@ let appleEngine = "apple"
 func cloudModelKey(_ provider: CloudProvider) -> String { "cloudModel.\(provider.rawValue)" }
 
 /// The desktop's confirmation, for this iPhone (desktop `CLOUD_CONFIRMATION`).
-let cloudConfirmation = "Turning this on lets Quire send a meeting's transcript, your notes and your questions to the cloud provider you choose for summaries and Ask, using your own key. They are sent only when a summary, answer or name is made, and only to that provider, whose own terms then apply. Recording and transcription stay on this iPhone. You can turn this off at any time."
+let cloudConfirmation = here("Turning this on lets Quire send a meeting's transcript, your notes and your questions to the cloud provider you choose for summaries and Ask, using your own key. They are sent only when a summary, answer or name is made, and only to that provider, whose own terms then apply. Recording and transcription stay on this iPhone. You can turn this off at any time.")
 
 func cloudAllowed() -> Bool { UserDefaults.standard.bool(forKey: cloudAllowedKey) }
 
@@ -76,7 +76,7 @@ func assistSourceLine() -> String {
     if let provider = activeProvider() {
         return "Answers are made by \(provider.company) from the transcript and are AI generated; check them against the lines they cite."
     }
-    return "Answers come from the transcript on this iPhone and are AI generated; check them against the lines they cite."
+    return here("Answers come from the transcript on this iPhone and are AI generated; check them against the lines they cite.")
 }
 
 // ===== Sending =====
@@ -185,8 +185,8 @@ struct CloudSwitchSection: View {
             Text("Cloud services")
         } footer: {
             Text(allowed
-                 ? "On. Summaries and Ask use the provider chosen below; recording and transcription stay on this iPhone."
-                 : "Off. Nothing is sent anywhere; summaries and Ask use Apple's model on this iPhone.")
+                 ? here("On. Summaries and Ask use the provider chosen below; recording and transcription stay on this iPhone.")
+                 : here("Off. Nothing is sent anywhere; summaries and Ask use Apple's model on this iPhone."))
         }
         .alert("Allow cloud services?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
@@ -214,12 +214,12 @@ struct SummaryModelSection: View {
     var body: some View {
         Section {
             Picker("Model", selection: $engine) {
-                Text("Apple, on this iPhone").tag(appleEngine)
+                Text(here("Apple, on this iPhone")).tag(appleEngine)
                 ForEach(CloudProvider.allCases) { Text($0.label).tag($0.rawValue) }
             }
             if let provider {
                 if !allowed {
-                    Text("Turn on cloud services above to use \(provider.company). Until then Apple's model on this iPhone is used.")
+                    Text(here("Turn on cloud services above to use \(provider.company). Until then Apple's model on this iPhone is used."))
                         .font(.footnote).foregroundStyle(Theme.warning)
                 }
                 modelPicker(provider)
@@ -241,7 +241,7 @@ struct SummaryModelSection: View {
         if let provider = activeProvider() {
             return "Each summary, answer and name sends the transcript and your notes to \(provider.company)."
         }
-        return "Made by Apple's model on this iPhone; nothing is sent anywhere."
+        return here("Made by Apple's model on this iPhone; nothing is sent anywhere.")
     }
 
     private func refresh() {
@@ -308,7 +308,7 @@ struct SummaryModelSection: View {
             }
         }
         if let keyProblem { Text(keyProblem).font(.footnote).foregroundStyle(Theme.warning) }
-        Text("This key is for summaries and Ask only. Recording and transcription always happen on this iPhone. Kept in this iPhone's Keychain only, never shown again. Billing is with \(provider.company), separate from any chat subscription.")
+        Text(here("This key is for summaries and Ask only. Recording and transcription always happen on this iPhone. Kept in this iPhone's Keychain only, never shown again. Billing is with \(provider.company), separate from any chat subscription."))
             .font(.footnote).foregroundStyle(Theme.inkMuted)
     }
 }

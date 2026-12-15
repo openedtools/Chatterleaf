@@ -501,7 +501,7 @@ final class Recorder {
             audioWriteFailures += 1
             if audioWriteFailures == 1 {
                 report("audio-write-failed", "\(failureKind(error)) \(snapshot())")
-                interruptionNote = interruptionNote ?? "Quire could not save the audio from this point. The transcript continues. Check that the iPhone has free space."
+                interruptionNote = interruptionNote ?? here("Quire could not save the audio from this point. The transcript continues. Check that the iPhone has free space.")
             }
         }
         let samples = converted.samples
@@ -548,7 +548,7 @@ final class Recorder {
                     try session?.add(text: text, start: piece.start, end: piece.end)
                     if let segs = session?.segments { lines = segs }
                 } catch {
-                    interruptionNote = "Quire could not save the latest line. Check that the iPhone has free space."
+                    interruptionNote = here("Quire could not save the latest line. Check that the iPhone has free space.")
                     report("line-not-saved", "at \(clock(piece.start))")
                 }
             } else {
@@ -625,7 +625,7 @@ final class Recorder {
         do {
             try session?.finish(at: Date(), duration: elapsed)
         } catch {
-            interruptionNote = "Quire could not save the end of the recording. Check that the iPhone has free space."
+            interruptionNote = here("Quire could not save the end of the recording. Check that the iPhone has free space.")
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         if let id = session?.id { InProgress.remove(id); CutShort.remove(id) }

@@ -13,6 +13,7 @@ struct QuireApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        learnDeviceName()
         #if DEBUG
         // UI tests start each run with no saved choices, like a fresh install (debug builds only)
         if ProcessInfo.processInfo.environment["QUIRE_FRESH_DEFAULTS"] != nil, let id = Bundle.main.bundleIdentifier {

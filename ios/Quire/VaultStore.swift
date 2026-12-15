@@ -153,8 +153,8 @@ final class VaultStore {
 }
 
 /// The disclosure shown before a vault folder is used (the desktop's F-SYNC-2 wording).
-let vaultDisclosure = """
+let vaultDisclosure = here("""
 Quire reads your meetings, notes, people and folders from this folder. It also writes the meetings you record on this iPhone there. \
 If the folder is in iCloud Drive, Apple's iCloud uploads the files, not this app. Without Advanced Data Protection turned on in your Apple account, \
 Apple holds the keys to those files. Audio, voiceprints, API keys and settings are never written there.
-"""
+""")

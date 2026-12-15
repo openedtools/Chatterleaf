@@ -24,8 +24,8 @@ func currentRetention() -> Retention {
 func retentionSentence(_ retention: Retention) -> String {
     switch retention {
     case .off: "Its audio is deleted as soon as the transcript is safely in the vault."
-    case .keep: "Its audio is kept on this iPhone until you delete it."
-    default: "Its audio stays on this iPhone and is deleted \(retention.label) after the recording ends."
+    case .keep: here("Its audio is kept on this iPhone until you delete it.")
+    default: here("Its audio stays on this iPhone and is deleted \(retention.label) after the recording ends.")
     }
 }
 
@@ -101,10 +101,10 @@ struct HousekeepingResult: Sendable {
 private func moveProblem(_ error: Error) -> String? {
     switch error as? VaultWriteError {
     case .changedDuringMove?: nil
-    case .newerFormat?: "The vault was made by a newer version of Quire, so recordings stay on this iPhone. Update the app to move them."
-    case .notAVault?: "The vault folder cannot be reached right now, so recordings stay on this iPhone and move later."
-    case .nameTaken?: "A recording could not move to the vault because a different file there has its name. It stays on this iPhone."
-    default: "A recording could not move to the vault yet. It stays on this iPhone and is tried again."
+    case .newerFormat?: here("The vault was made by a newer version of Quire, so recordings stay on this iPhone. Update the app to move them.")
+    case .notAVault?: here("The vault folder cannot be reached right now, so recordings stay on this iPhone and move later.")
+    case .nameTaken?: here("A recording could not move to the vault because a different file there has its name. It stays on this iPhone.")
+    default: here("A recording could not move to the vault yet. It stays on this iPhone and is tried again.")
     }
 }
 
@@ -161,7 +161,7 @@ func housekeep(
                 // (Only a folder that has not joined yet still has its phone ID here)
                 // Its folder is not in the vault yet: the meeting waits rather than lose its folder
                 guard let inVault = adopted[id] else {
-                    result.problem = result.problem ?? "A recording could not move to the vault yet. It stays on this iPhone and is tried again."
+                    result.problem = result.problem ?? here("A recording could not move to the vault yet. It stays on this iPhone and is tried again.")
                     continue
                 }
                 folderID = inVault
@@ -250,7 +250,7 @@ final class Housekeeper {
         heldBack = result.report.heldBack
         phoneIDs = result.phoneIDs
         if result.report.clockWentBack {
-            notice = "Audio deletion is paused: this iPhone's clock reads earlier than the last time Quire ran. Check the date and time."
+            notice = here("Audio deletion is paused: this iPhone's clock reads earlier than the last time Quire ran. Check the date and time.")
         } else {
             notice = result.problem
         }
@@ -272,7 +272,7 @@ final class Housekeeper {
                 guard let root else { return "The vault folder cannot be reached right now. Try again in a moment." }
                 var bases = BaseStore(file: baseStoreURL())
                 let writer = VaultWriter(root: root)
-                guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: device) else { return "This meeting is read-only on this iPhone." }
+                guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: device) else { return here("This meeting is read-only on this iPhone.") }
                 do {
                     do {
                         try bases.set(try writer.update(base, change: edit))
@@ -333,7 +333,7 @@ final class Housekeeper {
             let problem: String? = await Task.detached {
                 var bases = BaseStore(file: baseStoreURL())
                 let writer = VaultWriter(root: root)
-                guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: device) else { return "This meeting is read-only on this iPhone." }
+                guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: device) else { return here("This meeting is read-only on this iPhone.") }
                 do {
                     do {
                         try bases.set(try writer.moveNote(base, toFolder: folderID))

@@ -36,7 +36,7 @@ struct ConsentGuideView: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     heading("Transcript only")
-                    Text("Not saving audio keeps less on your iPhone. It does not change whether you need people's consent.").foregroundStyle(Theme.ink)
+                    Text(here("Not saving audio keeps less on your iPhone. It does not change whether you need people's consent.")).foregroundStyle(Theme.ink)
                     Text("Transcript only saves no audio file. Whether you need people's consent depends on where you and they are, and it does not change with this setting.")
                         .font(.subheadline).foregroundStyle(Theme.inkMuted)
                 }
