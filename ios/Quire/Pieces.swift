@@ -55,6 +55,7 @@ struct CopyButton: View {
     let text: String
     /// What is copied, for VoiceOver: "transcript", "summary"
     let what: String
+    var iconOnly = false
     @State private var copied = false
 
     var body: some View {
@@ -66,7 +67,10 @@ struct CopyButton: View {
                 copied = false
             }
         } label: {
-            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+            HStack(spacing: 8) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                if !iconOnly { Text(copied ? "Copied" : "Copy").lineLimit(1).fixedSize() }
+            }
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(Theme.surface, in: Capsule())

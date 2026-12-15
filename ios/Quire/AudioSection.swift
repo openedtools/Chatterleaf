@@ -88,6 +88,8 @@ struct AudioSection: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
     let note: Note
+    /// One line, as in the desktop's transcript pane: the iPad's
+    var compact = false
     @State private var confirmDelete = false
     @State private var playback: AudioPlayback?
 
@@ -101,14 +103,25 @@ struct AudioSection: View {
         let status = audioStatus(note.audio, ended: note.ended, now: Date())
         let mine = housekeeper.isPhoneMeeting(note)
         VStack(alignment: .leading, spacing: 10) {
-            Label(audioStatusText(note, fileStillHere: localAudio != nil), systemImage: "waveform").font(.subheadline).foregroundStyle(Theme.inkMuted)
-            if case let .kept(until) = status, mine {
+            HStack {
+                Label(audioStatusText(note, fileStillHere: localAudio != nil), systemImage: "waveform").font(.subheadline).foregroundStyle(Theme.inkMuted)
+                if compact, mine, case let .kept(until) = status {
+                    Menu {
+                        if until != nil { Button("Keep this one", systemImage: "pin", action: keep) }
+                        Button("Delete audio now", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 36).contentShape(.rect)
+                    }
+                    .tint(Theme.ink).accessibilityLabel("Audio options")
+                }
+            }
+            if case let .kept(until) = status, mine, compact {
+                if let playback, playback.available { line(playback) }
+            } else if case let .kept(until) = status, mine {
                 if let playback, playback.available { player(playback) }
                 HStack(spacing: 12) {
                     if until != nil {
-                        Button("Keep this one") {
-                            Task { await housekeeper.change(note.id, vault: vault) { keepAudio(&$0, now: Date(), deviceID: phoneDeviceID()) } }
-                        }
+                        Button("Keep this one", action: keep)
                     }
                     Button("Delete audio now", role: .destructive) { confirmDelete = true }
                 }
@@ -129,6 +142,28 @@ struct AudioSection: View {
         } message: {
             Text("The transcript and notes stay. iCloud's Recently Deleted and backups are outside Quire's control.")
         }
+    }
+
+    private func keep() {
+        Task { await housekeeper.change(note.id, vault: vault) { keepAudio(&$0, now: Date(), deviceID: phoneDeviceID()) } }
+    }
+
+    /// The player on one line
+    private func line(_ playback: AudioPlayback) -> some View {
+        HStack(spacing: 8) {
+            Button { playback.toggle() } label: { Image(systemName: playback.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44).contentShape(.rect) }
+                .accessibilityLabel(playback.playing ? "Pause" : "Play")
+            Slider(value: Binding(get: { playback.position }, set: { playback.seek(to: $0) }), in: 0...max(playback.duration, 1))
+                .tint(Theme.accent).accessibilityLabel("Position").accessibilityValue(clock(playback.position))
+            Text("\(clock(playback.position)) / \(clock(playback.duration))").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted).fixedSize()
+            Menu {
+                ForEach([Float(1), 1.25, 1.5, 2], id: \.self) { r in Button("\(r.formatted())×") { playback.rate = r } }
+            } label: {
+                Text("\(playback.rate.formatted())×").font(.caption.weight(.medium)).frame(minWidth: 40, minHeight: 44)
+            }
+            .accessibilityLabel("Speed")
+        }
+        .tint(Theme.ink)
     }
 
     /// The concept's player: the scrubber with its times, then speed, a large play button and back 15 seconds

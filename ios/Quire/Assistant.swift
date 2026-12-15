@@ -283,7 +283,7 @@ struct AskPanel: View {
         var turn = AskTurn(question: q)
         // A recording is never slowed by Ask (desktop F-QA-5), nor a warm phone warmed further
         if heatHeld {
-            turn.problem = "This iPhone is warm. Ask again when it has cooled and the transcript has caught up."
+            turn.problem = here("This iPhone is warm. Ask again when it has cooled and the transcript has caught up.")
             append(turn)
             return
         }

@@ -12,6 +12,12 @@ public struct VaultMeeting: Identifiable, Equatable, Sendable {
     public var folderID: String?
     /// nil while the transcript is still syncing (missing, or its hash does not match yet)
     public var segments: [Segment]?
+
+    public init(note: Note, folderID: String?, segments: [Segment]?) {
+        self.note = note
+        self.folderID = folderID
+        self.segments = segments
+    }
 }
 
 public struct VaultContents: Equatable, Sendable {

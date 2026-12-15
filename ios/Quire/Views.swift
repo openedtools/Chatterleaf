@@ -104,24 +104,107 @@ struct MarkdownBlocks: View {
 let startedBeforeKey = "startedARecordingBefore"
 let lastFolderKey = "lastRecordingFolderID"
 
+/// A recording and how it was started. Held by the root view, so it goes on whatever page or
+/// layout is showing.
+struct LiveRecording {
+    let recorder: Recorder
+    let transcriptOnly: Bool
+    let folderID: String?
+    var thoughts = false
+    /// The meeting this recording is added to: continued, or typed first
+    var resume: VaultMeeting?
+    /// `resume` is a new meeting with no file yet
+    var unwritten = false
+}
+
 struct RootView: View {
     @Environment(VaultStore.self) private var vault
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var workspace = Workspace()
     @Environment(ModelStore.self) private var models
     @State private var showSettings = false
     @State private var showStart = false
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(Assistant.self) private var assistant
-    @State private var recording: (Recorder, Bool, String?, Bool, VaultMeeting?)?
+    @State private var recording: LiveRecording?
     @State private var continueRequest = ContinueRequest()
     @State private var importNote: String?
     /// Recordings shared to Quire, waiting to be transcribed in turn
     @State private var shared: [URL] = []
     @State private var importingShared = false
+    @State private var importing = false
+    /// A typed meeting that Record was tapped in before the speech model was there
+    @State private var recordInto: String?
     private let transcriber = Transcriber()
+    /// A window wide enough for the desktop's format; narrow iPad windows get the iPhone layout
+    private var wide: Bool { deviceName == "iPad" && sizeClass == .regular }
+
+    /// Shows the recording: its own screen on iPhone; a page of the workspace on iPad, where it
+    /// starts here rather than with the page, so leaving the page does not touch it.
+    private func begin(_ live: LiveRecording) {
+        // Two taps, or a tap while a meeting was being opened: the first recording goes on
+        guard recording == nil else {
+            if let id = live.resume?.id { InProgress.remove(id) }
+            return
+        }
+        let before = live.resume.flatMap { bodySections($0.note.body).notes } ?? ""
+        live.recorder.carryOver(before, unsaved: live.resume.flatMap { UnsavedNotes().text($0.id, now: before) })
+        recording = live
+        guard wide else { return }
+        workspace.page = .live
+        workspace.reminderShown = reminderEnabled() && !live.thoughts
+        Task {
+            await live.recorder.start(
+                title: live.thoughts ? defaultThoughtsTitle(Date()) : defaultRecordingTitle(Date()), transcriptOnly: live.transcriptOnly,
+                modelDirectory: models.directory, retention: currentRetention(), folderID: live.folderID, kind: live.thoughts ? thoughtsKind : nil, resume: live.resume)
+        }
+    }
+
+    /// Once a recording is saved: into the vault, then a name and a summary (PL1, PI19), unless turned off.
+    private func finished(_ recorder: Recorder) {
+        Task {
+            await housekeeper.run(vault: vault)
+            guard let id = recorder.meetingID, !recorder.lines.isEmpty else { return }
+            await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
+            if autoSummaryOn() { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
+        }
+    }
+
+    /// Closing a recording that never started (no microphone, no model) keeps what was typed.
+    private func closeFailed(_ live: LiveRecording) {
+        live.recorder.cancel()
+        recording = nil
+        let typed = live.recorder.notes
+        if let resume = live.resume {
+            workspace.page = .meeting(resume.id)
+            guard live.recorder.notesChanged else { return }
+            // Kept first and dropped once written, so a vault out of reach loses nothing
+            let unsaved = UnsavedNotes()
+            unsaved.keep(resume.id, text: typed, over: bodySections(resume.note.body).notes ?? "")
+            Task {
+                // Only a meeting never written yet is written new. One that cannot be reached right
+                // now stays kept: a second copy without its transcript could never be filed
+                if await housekeeper.edit(resume.id, draft: live.unwritten ? resume.note : nil, folderID: resume.folderID, vault: vault, { setNotes(&$0, text: typed, now: Date(), deviceID: phoneDeviceID()) }) != nil {
+                    unsaved.drop(resume.id)
+                }
+            }
+        } else if !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let note = typedMeeting(title: defaultRecordingTitle(Date()), now: Date(), deviceID: phoneDeviceID())
+            workspace.page = .home
+            Task {
+                if await housekeeper.edit(note.id, draft: note, folderID: live.folderID, vault: vault, { setNotes(&$0, text: typed, now: Date(), deviceID: phoneDeviceID()) }) != nil {
+                    workspace.page = .meeting(note.id)
+                }
+            }
+        } else {
+            workspace.page = .home
+        }
+    }
 
     /// One tap records (plan PN3): with the choices used last, once the speech model is ready and
     /// the choices have been seen once. Otherwise the options open first.
     private func record() {
+        guard recording == nil else { return }
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: startedBeforeKey), models.state == .ready else {
             showStart = true
@@ -132,22 +215,34 @@ struct RootView: View {
         let folderID = defaults.string(forKey: lastFolderKey).flatMap { id in
             (vault.rootURL != nil && vault.state != .ready) || vault.folders.contains { $0.id == id } ? id : nil
         }
-        recording = (Recorder(transcriber: transcriber), defaults.bool(forKey: "transcriptOnly"), folderID, false, nil)
+        begin(LiveRecording(recorder: Recorder(transcriber: transcriber), transcriptOnly: defaults.bool(forKey: "transcriptOnly"), folderID: folderID))
     }
 
     /// Continues one of the phone's own meetings: the recording screen resumes it.
     private func continueMeeting(_ id: String) {
         guard models.state == .ready else {
+            if wide { recordInto = id }
             showStart = true
             return
         }
-        guard !InProgress.contains(id) else { return }
+        guard recording == nil, !continueRequest.opening, !InProgress.contains(id) else { return }
+        continueRequest.opening = true
         Task {
-            guard let meeting = await loadMeeting(id, vaultRoot: vault.rootURL) else {
+            defer { continueRequest.opening = false }
+            // Words still on their way to the file go first
+            await OpenDrafts.shared.unsettled(id)?.flush()
+            // A new meeting nothing was typed in yet is not a file, only the workspace's draft
+            let draft = workspace.draft.flatMap { $0.id == id ? $0 : nil }
+            let written = await housekeeper.open(toContinue: id, vault: vault)
+            guard let meeting = written ?? draft else {
+                InProgress.remove(id)
                 housekeeper.notice = "That meeting could not be read, so it was not continued."
                 return
             }
-            recording = (Recorder(transcriber: transcriber), meeting.note.mode == "transcript_only", vault.folderID(of: meeting), isThoughts(meeting.note), meeting)
+            let typed = meeting.note.source == "typed"
+            begin(LiveRecording(
+                recorder: Recorder(transcriber: transcriber), transcriptOnly: typed ? UserDefaults.standard.bool(forKey: "transcriptOnly") : meeting.note.mode == "transcript_only",
+                folderID: vault.home(of: meeting), thoughts: isThoughts(meeting.note), resume: meeting, unwritten: written == nil))
         }
     }
 
@@ -159,6 +254,7 @@ struct RootView: View {
 
     /// "Record my thoughts" (plan PN4): at once, filed in a Thoughts folder, made if needed.
     private func recordThoughts() {
+        guard recording == nil else { return }
         guard models.state == .ready else {
             showStart = true
             return
@@ -172,7 +268,7 @@ struct RootView: View {
                     try writer.createFolder(named: thoughtsFolderName, deviceID: device, now: Date()).id
                 }
             }
-            recording = (Recorder(transcriber: transcriber), UserDefaults.standard.bool(forKey: "transcriptOnly"), folderID, true, nil)
+            begin(LiveRecording(recorder: Recorder(transcriber: transcriber), transcriptOnly: UserDefaults.standard.bool(forKey: "transcriptOnly"), folderID: folderID, thoughts: true))
         }
     }
 
@@ -232,12 +328,39 @@ struct RootView: View {
         vault.folders.first { $0.name.compare(thoughtsFolderName, options: .caseInsensitive) == .orderedSame }?.id
     }
 
-    var body: some View {
+    private var phone: some View {
         TabView {
             Tab("Home", systemImage: "house") { NavigationStack { HomeView(showSettings: $showSettings, showStart: $showStart, importNote: importNote, onRecord: record, onThoughts: recordThoughts, latest: latestOwn, onContinue: continueMeeting) } }
             Tab("Meetings", systemImage: "folder") { NavigationStack { MeetingsView() } }
             Tab("People", systemImage: "person.2") { NavigationStack { PeopleView() } }
         }
+    }
+
+    var body: some View {
+        Group {
+            if wide {
+                WorkspaceView(
+                    workspace: workspace, live: recording, importNote: importNote, latest: latestOwn,
+                    onRecord: record, onOptions: { showStart = true }, onThoughts: recordThoughts,
+                    onImport: { if models.state == .ready { importing = true } else { showStart = true } }, onCloseFailed: closeFailed)
+            } else {
+                phone
+            }
+        }
+        // Heard here, not on the recording's own screen, so it counts whichever page or layout shows
+        .onChange(of: recording?.recorder.phase) { _, phase in
+            guard phase == .done, let live = recording else { return }
+            recording = nil
+            if let saved = live.recorder.saved {
+                // The page that opens must start from what was just saved, not an older copy
+                vault.show(recorded: saved)
+                if workspace.draft?.id == saved.id { workspace.draft = nil }
+            }
+            finished(live.recorder)
+            if workspace.page == .live { workspace.page = live.recorder.meetingID.map(Page.meeting) ?? .home }
+        }
+        // The window was made wider or narrower during a recording: it goes on, shown the other way
+        .onChange(of: wide) { _, wide in if wide, recording != nil { workspace.page = .live } }
         .tint(Theme.accentStrong)
         .environment(continueRequest)
         .onChange(of: continueRequest.recordFolderID) { _, id in
@@ -260,13 +383,19 @@ struct RootView: View {
             try? await transcriber.prepare(from: models.directory)
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
-        .sheet(isPresented: $showStart) {
+        .sheet(isPresented: $showStart, onDismiss: { recordInto = nil }) {
             RecordStartView { transcriptOnly, folderID in
                 UserDefaults.standard.set(true, forKey: startedBeforeKey)
                 UserDefaults.standard.set(folderID, forKey: lastFolderKey)
-                recording = (Recorder(transcriber: transcriber), transcriptOnly, folderID, false, nil)
+                if let id = recordInto { return continueMeeting(id) }
+                begin(LiveRecording(recorder: Recorder(transcriber: transcriber), transcriptOnly: transcriptOnly, folderID: folderID))
             } onImport: { url, transcriptOnly, folderID in
                 importAudio(url, transcriptOnly: transcriptOnly, folderID: folderID)
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
+            if case let .success(url) = result {
+                importAudio(url, transcriptOnly: UserDefaults.standard.bool(forKey: "transcriptOnly"), folderID: nil)
             }
         }
         // Share → Quire: a recording sent from another app (a call recording in Notes, a voice
@@ -283,20 +412,15 @@ struct RootView: View {
         }
         // A share that came in during a recording waits for it to end
         .onChange(of: recording == nil) { _, idle in if idle { importNextShared() } }
-        .fullScreenCover(isPresented: Binding(get: { recording != nil }, set: { if !$0 { recording = nil } })) {
-            if let (recorder, transcriptOnly, folderID, thoughts, resume) = recording {
-                RecordingView(recorder: recorder, transcriptOnly: transcriptOnly, folderID: folderID, thoughts: thoughts, resume: resume) {
-                    Task {
-                        await housekeeper.run(vault: vault)
-                        // A name, then a summary, once the last line is in (PL1, PI19), unless turned off in Settings
-                        if let id = recorder.meetingID, !recorder.lines.isEmpty {
-                            await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
-                        }
-                        if autoSummaryOn(), let id = recorder.meetingID, !recorder.lines.isEmpty {
-                            assistant.summarize(id, vault: vault, housekeeper: housekeeper)
-                        }
-                    }
-                }
+        .fullScreenCover(isPresented: Binding(get: { recording != nil && !wide }, set: { shown in
+            guard !shown, !wide, let live = recording else { return }
+            // Closed before it recorded: notes typed while the window was wide are kept
+            closeFailed(live)
+        })) {
+            if let live = recording {
+                RecordingView(
+                    recorder: live.recorder, transcriptOnly: live.transcriptOnly, folderID: live.folderID, thoughts: live.thoughts, resume: live.resume,
+                    stillLive: { recording?.recorder === live.recorder })
             }
         }
         .alert("Delete audio for \(housekeeper.heldBack.count) recordings?", isPresented: Binding(
@@ -364,9 +488,9 @@ struct HomeView: View {
                 }
                 if !vault.local.meetings.isEmpty {
                     NavigationLink {
-                        MeetingList(title: "On this iPhone", meetings: vault.local.meetings)
+                        MeetingList(title: here("On this iPhone"), meetings: vault.local.meetings)
                     } label: {
-                        FolderRow(name: "On this iPhone", count: vault.local.meetings.count)
+                        FolderRow(name: here("On this iPhone"), count: vault.local.meetings.count)
                     }
                 }
                 if let notice = housekeeper.notice {
@@ -489,7 +613,7 @@ struct MeetingsView: View {
         List {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 if !waiting.isEmpty {
-                    Section("On this iPhone") { ForEach(waiting) { MeetingRow(meeting: $0) } }
+                    Section(here("On this iPhone")) { ForEach(waiting) { MeetingRow(meeting: $0) } }
                 }
                 if !vault.folders.isEmpty {
                     Section {
@@ -517,8 +641,8 @@ struct MeetingsView: View {
                         Text("Folders")
                     } footer: {
                         Text(vault.rootURL != nil
-                             ? "Folders made on this iPhone are in the vault folder too; the desktop shows them once two-way sync arrives."
-                             : "These folders are on this iPhone. When you choose the vault folder in Settings, they join it, matched by name.")
+                             ? here("Folders made on this iPhone are in the vault folder too; the desktop shows them once two-way sync arrives.")
+                             : here("These folders are on this iPhone. When you choose the vault folder in Settings, they join it, matched by name."))
                     }
                 }
                 let unfiled = newestFirst(vault.meetings(in: nil))
@@ -543,6 +667,36 @@ struct MeetingsView: View {
                 }
             }
         }
+        .folderNaming($naming, name: $folderName)
+        .overlay {
+            if vault.rootURL != nil ? vault.contents.meetings.isEmpty && waiting.isEmpty : vault.local.meetings.isEmpty && vault.folders.isEmpty {
+                ContentUnavailableView("No meetings yet", systemImage: "folder", description: Text("Your recordings and the desktop's meetings appear here."))
+            } else if !query.isEmpty && matches.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
+    }
+
+    private var matches: [VaultMeeting] {
+        let words = query.lowercased().split(separator: " ")
+        let folderName = Dictionary(vault.folders.map { ($0.id, $0.name.lowercased()) }, uniquingKeysWith: { a, _ in a })
+        let all = vault.rootURL != nil ? waiting + vault.contents.meetings : vault.local.meetings
+        return newestFirst(all.filter { m in
+            let text = m.note.title.lowercased() + " " + (vault.folderID(of: m).flatMap { folderName[$0] } ?? "")
+            return words.allSatisfy { text.contains($0) }
+        })
+    }
+}
+
+/// The New folder and Rename folder dialog: `naming` is "" for a new folder, or a folder's ID.
+private struct FolderNaming: ViewModifier {
+    @Environment(VaultStore.self) private var vault
+    @Environment(Housekeeper.self) private var housekeeper
+    @Binding var naming: String?
+    @Binding var folderName: String
+
+    func body(content: Content) -> some View {
+        content
         .alert(naming == "" ? "New folder" : "Rename folder", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $folderName)
             Button("Cancel", role: .cancel) {}
@@ -565,23 +719,12 @@ struct MeetingsView: View {
                 }
             }
         }
-        .overlay {
-            if vault.rootURL != nil ? vault.contents.meetings.isEmpty && waiting.isEmpty : vault.local.meetings.isEmpty && vault.folders.isEmpty {
-                ContentUnavailableView("No meetings yet", systemImage: "folder", description: Text("Your recordings and the desktop's meetings appear here."))
-            } else if !query.isEmpty && matches.isEmpty {
-                ContentUnavailableView.search(text: query)
-            }
-        }
     }
+}
 
-    private var matches: [VaultMeeting] {
-        let words = query.lowercased().split(separator: " ")
-        let folderName = Dictionary(vault.folders.map { ($0.id, $0.name.lowercased()) }, uniquingKeysWith: { a, _ in a })
-        let all = vault.rootURL != nil ? waiting + vault.contents.meetings : vault.local.meetings
-        return newestFirst(all.filter { m in
-            let text = m.note.title.lowercased() + " " + (vault.folderID(of: m).flatMap { folderName[$0] } ?? "")
-            return words.allSatisfy { text.contains($0) }
-        })
+extension View {
+    func folderNaming(_ naming: Binding<String?>, name: Binding<String>) -> some View {
+        modifier(FolderNaming(naming: naming, folderName: name))
     }
 }
 
@@ -709,13 +852,13 @@ struct MeetingView: View {
                     }
                     switch tab {
                     case 0: transcript
-                    case 1: summaryTab
+                    case 1: SummarySection(meeting: current)
                     default: section(bodySections(current.note.body).notes, empty: "No notes.")
                     }
                     if mine {
-                        Label("Recorded on this iPhone.", systemImage: "iphone").font(.footnote).foregroundStyle(Theme.sage)
+                        Label(here("Recorded on this iPhone."), systemImage: deviceName == "iPad" ? "ipad" : "iphone").font(.footnote).foregroundStyle(Theme.sage)
                     } else {
-                        Label("From the desktop. Read-only on this iPhone for now.", systemImage: "lock")
+                        Label(here("From the desktop. Read-only on this iPhone for now."), systemImage: "lock")
                             .font(.footnote).foregroundStyle(Theme.sage)
                     }
                 }
@@ -798,48 +941,6 @@ struct MeetingView: View {
         }
     }
 
-    /// The summary, and for the phone's own meetings the controls to make one (PI19, PI20)
-    @ViewBuilder private var summaryTab: some View {
-        section(bodySections(current.note.body).summary, empty: isThoughts(current.note) ? "No prompt yet." : "No summary yet.")
-        if let meta = current.note.summary, meta.status == "done", bodySections(current.note.body).summary != nil {
-            // Only a summary this iPhone made says so; a desktop one names its model
-            Text(mine && meta.model == AppleModel().name ? "AI generated on this iPhone." : "AI generated" + (meta.model.map { " by \($0)." } ?? "."))
-                .font(.caption).foregroundStyle(Theme.inkMuted)
-        }
-        if mine {
-            switch assistant.work[current.id] {
-            case .summarizing?:
-                HStack {
-                    ProgressView()
-                    Text((isThoughts(current.note) ? "Making the prompt " : "Making the summary ")
-                         + (activeProvider().map { "with \($0.company)" } ?? "on this iPhone")).font(.footnote).foregroundStyle(Theme.inkMuted)
-                    Spacer()
-                    Button("Stop") { assistant.cancel(current.id) }
-                }
-            case .waitingToCool?:
-                HStack {
-                    Label(heatSummaryWait, systemImage: "thermometer.medium").font(.footnote).foregroundStyle(Theme.warning)
-                    Spacer()
-                    Button("Cancel") { assistant.cancel(current.id) }
-                }
-            case let .failed(message)?:
-                Text(message).font(.footnote).foregroundStyle(Theme.warning)
-                summarizeButton
-            case nil:
-                summarizeButton
-            }
-        }
-    }
-
-    private var summarizeButton: some View {
-        let none = bodySections(current.note.body).summary == nil
-        return Button(isThoughts(current.note) ? (none ? "Make it a prompt" : "Make the prompt again") : (none ? "Summarize" : "Summarize again")) {
-            assistant.summarize(current.id, vault: vault, housekeeper: housekeeper)
-        }
-        .buttonStyle(.bordered)
-        .disabled(current.segments?.isEmpty ?? true)
-    }
-
     @ViewBuilder private var transcript: some View {
         if let segments = current.segments {
             if segments.isEmpty {
@@ -885,8 +986,7 @@ struct MeetingView: View {
     }
 
     private func speakerName(_ slot: Int64?) -> String {
-        guard let speaker = current.note.speakers.first(where: { $0.slot == slot }) else { return "Speaker" }
-        return vault.contents.person(speaker.person)?.name ?? speaker.name
+        vault.speakerName(slot, in: current.note)
     }
 
     @ViewBuilder private func section(_ text: String?, empty: String) -> some View {
@@ -895,6 +995,67 @@ struct MeetingView: View {
         } else {
             Text(empty).foregroundStyle(Theme.inkMuted)
         }
+    }
+}
+
+/// A meeting's summary, shared by the iPhone's Summary tab and the iPad's Summary pane.
+struct SummarySection: View {
+    let meeting: VaultMeeting
+    // Observed so the model's name and reasons follow a change in Settings
+    @AppStorage(cloudAllowedKey) private var cloudOn = false
+    @AppStorage(summaryEngineKey) private var engine = appleEngine
+    @Environment(VaultStore.self) private var vault
+    @Environment(Housekeeper.self) private var housekeeper
+    @Environment(Assistant.self) private var assistant
+    private var current: VaultMeeting { meeting }
+    private var mine: Bool { housekeeper.isPhoneMeeting(meeting.note) }
+
+    /// The summary, and for the phone's own meetings the controls to make one (PI19, PI20)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+        if let summary = bodySections(current.note.body).summary {
+            MarkdownBlocks(text: summary)
+        } else {
+            Text(isThoughts(current.note) ? "No prompt yet." : "No summary yet.").foregroundStyle(Theme.inkMuted)
+        }
+        if let meta = current.note.summary, meta.status == "done", bodySections(current.note.body).summary != nil {
+            // Only a summary this iPhone made says so; a desktop one names its model
+            Text(mine && meta.model == AppleModel().name ? here("AI generated on this iPhone.") : "AI generated" + (meta.model.map { " by \($0)." } ?? "."))
+                .font(.caption).foregroundStyle(Theme.inkMuted)
+        }
+        if mine {
+            switch assistant.work[current.id] {
+            case .summarizing?:
+                HStack {
+                    ProgressView()
+                    Text((isThoughts(current.note) ? "Making the prompt " : "Making the summary ")
+                         + (activeProvider().map { "with \($0.company)" } ?? here("on this iPhone"))).font(.footnote).foregroundStyle(Theme.inkMuted)
+                    Spacer()
+                    Button("Stop") { assistant.cancel(current.id) }
+                }
+            case .waitingToCool?:
+                HStack {
+                    Label(here(heatSummaryWait), systemImage: "thermometer.medium").font(.footnote).foregroundStyle(Theme.warning)
+                    Spacer()
+                    Button("Cancel") { assistant.cancel(current.id) }
+                }
+            case let .failed(message)?:
+                Text(message).font(.footnote).foregroundStyle(Theme.warning)
+                summarizeButton
+            case nil:
+                summarizeButton
+            }
+        }
+        }
+    }
+
+    private var summarizeButton: some View {
+        let none = bodySections(current.note.body).summary == nil
+        return Button(isThoughts(current.note) ? (none ? "Make it a prompt" : "Make the prompt again") : (none ? "Summarize" : "Summarize again")) {
+            assistant.summarize(current.id, vault: vault, housekeeper: housekeeper)
+        }
+        .buttonStyle(.bordered)
+        .disabled(current.segments?.isEmpty ?? true)
     }
 }
 
@@ -918,19 +1079,46 @@ struct PeopleView: View {
     }
 }
 
+/// The desktop's groups of settings (spec-ipad.md): tabs on iPad, one list on iPhone.
+enum SettingsGroup: String, CaseIterable, Identifiable {
+    case general = "General", recordings = "Recordings", models = "Models", sync = "Sync", privacy = "Privacy"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .general: "slider.horizontal.3"
+        case .recordings: "mic"
+        case .models: "cylinder.split.1x2"
+        case .sync: "icloud"
+        case .privacy: "checkmark.shield"
+        }
+    }
+}
+
 struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            SettingsForm()
+                .navigationTitle("Settings")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
+/// Every setting, or one group of them.
+struct SettingsForm: View {
+    var group: SettingsGroup?
     @Environment(VaultStore.self) private var vault
     @AppStorage("audioRetention") private var retention = Retention.standard.rawValue
     @AppStorage(autoNameKey) private var autoName = true
     @AppStorage(titleFormatKey) private var nameFormat = defaultTitleFormat
-    @Environment(\.dismiss) private var dismiss
     @State private var showDisclosure = false
     @State private var picking = false
     @State private var askCellular = false
 
     var body: some View {
-        NavigationStack {
-            Form {
+        Form {
+            if shows(.sync) {
                 Section {
                     if let name = vault.folderName {
                         LabeledContent("Folder", value: name)
@@ -939,17 +1127,19 @@ struct SettingsView: View {
                     } else {
                         Button("Choose the vault folder") { showDisclosure = true }
                     }
-                    MoreAbout("Desktop meetings are read-only here; meetings you record on this iPhone are added to it. They show in the desktop app once it reads the vault (a later desktop update).")
+                    MoreAbout(here("Desktop meetings are read-only here; meetings you record on this iPhone are added to it. They show in the desktop app once it reads the vault (a later desktop update)."))
                 } header: {
                     Text("Vault")
                 } footer: {
                     Text("The Quire folder in iCloud Drive that the desktop app writes.")
                 }
+            }
+            if shows(.recordings) {
                 Section {
                     Picker("Keep audio", selection: $retention) {
                         ForEach(Retention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
-                    MoreAbout("Changes apply to new recordings. Audio stays on this iPhone and never goes into the vault. Deleting removes it from this iPhone and from the vault folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything.")
+                    MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and never goes into the vault. Deleting removes it from this iPhone and from the vault folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
                 } header: {
                     Text("Audio retention")
                 } footer: {
@@ -957,13 +1147,23 @@ struct SettingsView: View {
                     Text((Retention(rawValue: retention) ?? .standard).explanation
                         + " iCloud's Recently Deleted, backups and low-level storage recovery are outside Quire's control.")
                 }
+            }
+            if shows(.models) {
                 Section("Transcription") { ModelRow(askCellular: $askCellular) }
+            }
+            if shows(.recordings) {
                 Section("Recording") {
                     NavigationLink("Telling people you're recording") { ConsentGuideView() }
                     NavigationLink("Recording report") { RecordingReportView() }
                 }
+            }
+            if shows(.privacy) {
                 CloudSwitchSection()
+            }
+            if shows(.models) {
                 SummaryModelSection()
+            }
+            if shows(.general) {
                 Section {
                     Toggle("Name meetings automatically", isOn: $autoName).tint(Theme.accentStrong)
                     TextField("Name format", text: $nameFormat)
@@ -979,23 +1179,25 @@ struct SettingsView: View {
                 } footer: {
                     Text("The model chosen under Summaries and Ask names a recording when it ends.")
                 }
+            }
+            if shows(.privacy) {
                 Section("This version") {
                     Text("The app's network requests: the transcription model download you start, and, only with cloud services on, summaries, answers and names from the provider you chose.").foregroundStyle(Theme.inkMuted)
                 }
             }
-            .navigationTitle("Settings")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .alert("Use a vault folder?", isPresented: $showDisclosure) {
-                Button("Cancel", role: .cancel) {}
-                Button("Choose the folder") { picking = true }
-            } message: {
-                Text(vaultDisclosure)
-            }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-                if case let .success(url) = result { vault.open(url) }
-            }
+        }
+        .alert("Use a vault folder?", isPresented: $showDisclosure) {
+            Button("Cancel", role: .cancel) {}
+            Button("Choose the folder") { picking = true }
+        } message: {
+            Text(vaultDisclosure)
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+            if case let .success(url) = result { vault.open(url) }
         }
     }
+
+    private func shows(_ wanted: SettingsGroup) -> Bool { group == nil || group == wanted }
 }
 
 /// Continue recording (the owner's request, 2026-12-01): a meeting screen or Home asks for one of
@@ -1005,6 +1207,8 @@ final class ContinueRequest {
     var meetingID: String?
     /// "New meeting in <folder>": the root view starts a recording filed in this folder
     var recordFolderID: String?
+    /// A meeting is being read to be continued: typing waits, so no words miss the recording
+    var opening = false
 }
 
 /// "Continued at 14:05" above the first line of each continued part.

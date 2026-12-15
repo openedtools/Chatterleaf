@@ -1,0 +1,193 @@
+// Editing a meeting on this device (spec-ipad.md F-PAD-7, 8): the write itself, and the draft
+// behind the notes editor, which saves as you type and never loses words on the way.
+
+import Foundation
+import Observation
+import RecordingKit
+import VaultKit
+
+/// Changes one of this device's meetings where it is now: in the app's own folder, in the vault,
+/// or, for a new meeting not written yet (`draft`), by writing it for the first time, and only
+/// if the edit put something in it. Returns the meeting as it is after, or why it was not changed.
+func applyEdit(
+    _ id: String, draft: Note?, local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), _ edit: (inout Note) -> Void
+) -> (note: Note?, problem: String?) {
+    let file = local.appendingPathComponent("\(id).md")
+    func writeLocal(_ note: Note) -> (Note?, String?) {
+        do {
+            try Data(renderNote(note).utf8).write(to: file, options: .atomic)
+            return (note, nil)
+        } catch {
+            return (nil, "The change could not be saved.")
+        }
+    }
+    if let data = try? Data(contentsOf: file), var note = try? parseNote(data) {
+        let before = note
+        edit(&note)
+        return note == before ? (note, nil) : writeLocal(note)
+    }
+    if let vaultRoot {
+        var bases = BaseStore(file: basesFile)
+        let writer = VaultWriter(root: vaultRoot)
+        if let base = bases.records[id] ?? writer.recoverBase(id, deviceID: deviceID) {
+            var after: Note?
+            let change: (inout Note) -> Void = { edit(&$0); after = $0 }
+            do {
+                do {
+                    try bases.set(try writer.update(base, change: change))
+                } catch VaultWriteError.missing {
+                    // The file moved since (a folder renamed elsewhere): find it again
+                    guard let found = writer.recoverBase(id, deviceID: deviceID) else { throw VaultWriteError.missing }
+                    try bases.set(try writer.update(found, change: change))
+                }
+                return (after, nil)
+            } catch VaultWriteError.changedElsewhere {
+                return (nil, "This meeting was changed on another device, so it was not changed here.")
+            } catch {
+                return (nil, "The vault could not be written. Try again in a moment.")
+            }
+        }
+    }
+    if var note = draft {
+        let before = note
+        edit(&note)
+        return note == before ? (note, nil) : writeLocal(note)
+    }
+    return (nil, vaultRoot == nil ? "The vault folder cannot be reached right now. Try again in a moment." : here("This meeting is read-only on this iPhone."))
+}
+
+/// Notes that could not be written into their meeting (changed on another device, the vault out of
+/// reach), kept on this device until they can be, also when the app is closed.
+struct UnsavedNotes {
+    private struct Kept: Codable { var text: String; var over: String }
+    var file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("unsaved-notes.json")
+
+    private func all() -> [String: Kept] {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Kept].self, from: $0) } ?? [:]
+    }
+
+    private func write(_ kept: [String: Kept]) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
+    }
+
+    /// `over`: the meeting's own notes when these were typed
+    func keep(_ id: String, text: String, over: String) {
+        var kept = all()
+        kept[id] = Kept(text: text, over: over)
+        write(kept)
+    }
+
+    func drop(_ id: String) {
+        var kept = all()
+        if kept.removeValue(forKey: id) != nil { write(kept) }
+    }
+
+    /// What the editor should show: the kept text, after the meeting's notes if those have changed since
+    func text(_ id: String, now notes: String) -> String? {
+        guard let kept = all()[id], kept.text != notes else { return nil }
+        return kept.over == notes || notes.isEmpty ? kept.text : notes + "\n\n" + kept.text
+    }
+}
+
+/// The drafts still being saved. A save can wait behind housekeeping; coming back to the meeting
+/// before it lands must go on with the same words, not start again from the older notes.
+@MainActor
+final class OpenDrafts {
+    static let shared = OpenDrafts()
+    private struct Held { weak var draft: NotesDraft? }
+    private var held: [String: Held] = [:]
+
+    /// The meeting's draft with words not saved yet, if there is one
+    func unsettled(_ id: String) -> NotesDraft? {
+        held = held.filter { $0.value.draft != nil }
+        guard let draft = held[id]?.draft, !draft.settled else { return nil }
+        return draft
+    }
+
+    func draft(_ id: String, make: () -> NotesDraft) -> NotesDraft {
+        if let draft = unsettled(id) { return draft }
+        let draft = make()
+        held[id] = Held(draft: draft)
+        return draft
+    }
+}
+
+/// What is in the notes editor, and how much of it is saved.
+@MainActor
+@Observable
+final class NotesDraft {
+    var text: String {
+        // Also when a refused edit is undone: that must settle too
+        didSet { if text != oldValue, text != saved || notSaved { schedule() } }
+    }
+    private(set) var notSaved = false
+    private var saved: String
+    /// Every word is in the meeting's file
+    var settled: Bool { text == saved && saving == nil && !notSaved }
+    private var rev: Int64
+    @ObservationIgnored private let pause: Duration
+    @ObservationIgnored private let save: (String) async -> Int64?
+    /// What could not be saved, and the meeting's own notes at that moment; nil once nothing is left
+    @ObservationIgnored private let keep: ((text: String, over: String)?) -> Void
+    @ObservationIgnored private var waiting: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    /// `save` writes the text and returns the meeting's new revision, or nil when it could not.
+    init(text: String, rev: Int64, pause: Duration = .seconds(1), keep: @escaping ((text: String, over: String)?) -> Void = { _ in }, save: @escaping (String) async -> Int64?) {
+        self.text = text
+        saved = text
+        self.rev = rev
+        self.pause = pause
+        self.save = save
+        self.keep = keep
+    }
+
+    private func schedule() {
+        waiting?.cancel()
+        waiting = Task { [weak self, pause] in
+            try? await Task.sleep(for: pause)
+            guard !Task.isCancelled else { return }
+            await self?.flush()
+        }
+    }
+
+    /// Saves now whatever is not saved yet. Saves never overlap.
+    func flush() async {
+        // Cleared by the save itself, so nobody waiting can find a finished one still standing
+        while let running = saving { await running.value }
+        guard text != saved else {
+            if notSaved {
+                notSaved = false
+                keep(nil)
+            }
+            return
+        }
+        let task = Task {
+            while text != saved {
+                let now = text
+                guard let rev = await save(now) else {
+                    notSaved = true
+                    keep((now, saved))
+                    break
+                }
+                self.rev = max(self.rev, rev)
+                saved = now
+                notSaved = false
+                keep(nil)
+            }
+            saving = nil
+        }
+        saving = task
+        await task.value
+    }
+
+    /// The meeting's file has newer notes (an answer added, another edit). Shown unless the person
+    /// has typed something not saved yet; a late read of an older copy is ignored.
+    func take(_ fromFile: String, rev: Int64) {
+        guard rev > self.rev, text == saved, saving == nil else { return }
+        self.rev = rev
+        saved = fromFile
+        text = fromFile
+    }
+}

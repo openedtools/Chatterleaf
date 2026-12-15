@@ -140,6 +140,51 @@ final class ContinueUITests: XCTestCase {
         let (_, lines) = try parseSidecar(Data(contentsOf: copy.appendingPathComponent(ref.file)))
         XCTAssertEqual(lines.count, 2)
     }
+
+    /// Notes written before are still there once the meeting has been continued and stopped
+    @MainActor func testContinuingAMeetingKeepsItsNotes() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/vault-fixtures/canonical")
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("vault-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: source, to: vault)
+        var session = RecordingSession(folder: vault, title: "Pond benches", started: Date().addingTimeInterval(-600), deviceID: device, transcriptOnly: true)
+        try session.add(text: "Welcome to the pond committee.", start: 0, end: 15)
+        try session.finish(at: Date().addingTimeInterval(-500), duration: 40)
+        let file = session.noteURL
+        var note = try parseNote(Data(contentsOf: file))
+        setNotes(&note, text: "Bring the plan.", now: Date(), deviceID: device)
+        try Data(renderNote(note).utf8).write(to: file)
+
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_VAULT_PATH"] = vault.path
+        app.launchEnvironment["QUIRE_DEVICE_ID"] = device
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
+        app.launchArguments += ["-nameMeetingsAutomatically", "0", "-summarizeWhenRecordingEnds", "0"]
+        app.launch()
+        let home = app.buttons["Continue \u{201C}Pond benches\u{201D}"]
+        XCTAssertTrue(home.waitForExistence(timeout: 15))
+        home.tap()
+        let stop = app.buttons["Stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        if app.buttons["Got it"].waitForExistence(timeout: 2) { app.buttons["Got it"].tap() }
+        Thread.sleep(forTimeInterval: 5)
+        stop.tap()
+        // Saved back into the vault: a higher revision, with the notes
+        let before = note.rev
+        let end = Date().addingTimeInterval(20)
+        var after: Note?
+        while Date() < end {
+            after = try? parseNote(Data(contentsOf: file))
+            if let after, after.rev > before, after.extra.contains(where: { $0.0 == "continued" }) { break }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        let saved = try XCTUnwrap(after)
+        XCTAssertTrue(saved.extra.contains { $0.0 == "continued" }, "the meeting was continued")
+        XCTAssertTrue(saved.body.contains("Bring the plan."), "its notes were kept")
+    }
 }
 
 /// Copy options (2026-12-01): the Transcript tab offers timestamps and speaker names for Copy.

@@ -32,6 +32,8 @@ public struct RecordingSession: Sendable {
     public private(set) var partOffset: Double = 0
     private var parts: [String] = []
     private var baseBookmarks = 0
+    /// What the person typed while recording (spec-ipad.md F-PAD-10); nil until they type
+    public private(set) var typedNotes: String?
 
     public init(folder: URL, title: String, started: Date, deviceID: String, transcriptOnly: Bool, imported: Bool = false, retention: Retention = .keep, id: String? = nil, kind: String? = nil) {
         self.id = id ?? newULID(at: started)
@@ -70,6 +72,27 @@ public struct RecordingSession: Sendable {
         parts.append(String(format: "%.2f ", partOffset) + timestampString(now))
     }
 
+    /// Records into a meeting that was typed first and has no recording yet (spec-ipad.md F-PAD-9):
+    /// the same meeting, with its name, notes and folder, now with a transcript.
+    public init(recordingInto note: Note, folder: URL, deviceID: String, transcriptOnly: Bool, retention: Retention, now: Date) {
+        id = note.id
+        self.folder = folder
+        title = note.title
+        started = now
+        self.deviceID = deviceID
+        mode = transcriptOnly ? "transcript_only" : "audio"
+        source = "recorded"
+        self.retention = retention
+        kind = nil
+        rev = note.rev
+        var note = note
+        note.source = source
+        note.mode = mode
+        note.started = timestampString(now)
+        note.audio = AudioMeta(retention: retention.rawValue, expires: nil, state: transcriptOnly ? "none" : "present", deletedAt: nil)
+        base = note
+    }
+
     /// Where each continued part starts (seconds) and when it was recorded, from a note.
     public static func continuedParts(of note: Note) -> [(offset: Double, started: String)] {
         guard case let .list(items)? = note.extra.first(where: { $0.0 == "continued" })?.1 else { return [] }
@@ -101,6 +124,15 @@ public struct RecordingSession: Sendable {
         try save()
     }
 
+    /// The person's notes so far, replacing what they typed before. Bookmarks stay after them.
+    public mutating func setNotes(_ text: String) throws {
+        keepNotes(text)
+        try save()
+    }
+
+    /// As `setNotes`, written with the next save.
+    public mutating func keepNotes(_ text: String) { typedNotes = text }
+
     public mutating func finish(at date: Date, duration: Double) throws {
         ended = date
         self.duration = max(self.duration, duration + partOffset)
@@ -113,8 +145,9 @@ public struct RecordingSession: Sendable {
     }
 
     public var body: String {
-        guard !bookmarks.isEmpty else { return "" }
-        return "\n## Notes\n\n" + bookmarks.map { "- Bookmark at \(Self.clock($0))" }.joined(separator: "\n") + "\n"
+        let marks = bookmarks.map { "- Bookmark at \(Self.clock($0))" }.joined(separator: "\n")
+        guard let typedNotes else { return marks.isEmpty ? "" : "\n## Notes\n\n" + marks + "\n" }
+        return bodyWithNotes("", [typedNotes.trimmingCharacters(in: .whitespacesAndNewlines), marks].filter { !$0.isEmpty }.joined(separator: "\n\n"))
     }
 
     public func note(sidecar: TranscriptRef?, rev: Int64? = nil) -> Note {
@@ -135,8 +168,11 @@ public struct RecordingSession: Sendable {
                 note.audio.deletedAt = nil
                 note.audio.expires = ended.flatMap(retention.expires).map(timestampString)
             }
-            note.extra.removeAll { $0.0 == "continued" }
-            note.extra.append(("continued", .list(parts.map { .str($0) })))
+            if !parts.isEmpty {
+                note.extra.removeAll { $0.0 == "continued" }
+                note.extra.append(("continued", .list(parts.map { .str($0) })))
+            }
+            if let typedNotes { note.body = bodyWithNotes(note.body, typedNotes) }
             let marks = bookmarks.map { "- Bookmark at \(Self.clock($0))" }
             if !marks.isEmpty {
                 note.body = note.body.hasSuffix("\n") || note.body.isEmpty ? note.body : note.body + "\n"
