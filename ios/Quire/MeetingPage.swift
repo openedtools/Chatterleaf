@@ -89,7 +89,7 @@ private struct MeetingWorkspace: View {
             }
             .onChange(of: split, initial: true) { _, split in if split, pane == .transcript { pane = .notes } }
         }
-        .onAppear { if draft == nil, mine { draft = makeDraft() } }
+        .onAppear { if draft == nil, mine { draft = OpenDrafts.shared.draft(current.id, make: makeDraft) } }
         .onChange(of: current.note.rev) { _, rev in draft?.take(notes, rev: rev) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { saveBeforeSleep() } }
         .onDisappear(perform: leave)

@@ -107,12 +107,30 @@ Found and fixed:
 * On a small iPad on its side the keyboard covered the notes.
 * The layout rule under test was not the one the screens used.
 
+* On a small iPad the Ask question was lost when the keyboard appeared.
+
+A fifth reading on 2026-12-15, before the first TestFlight build, found and fixed:
+* Leaving a meeting and coming back before its save landed started again from the older notes, and the
+  next save wrote over the words typed first. Drafts still being saved are now picked up again.
+* Notes refused earlier were left out when their meeting was continued, and could then be replaced.
+* A continued meeting whose recording never started, with the vault out of reach, could be written as
+  a second copy that was never filed.
+
+Added on the owner's yes, 2026-12-15: the desktop's typefaces on iPad, Source Sans 3 and Source Serif 4
+(SIL Open Font License 1.1). The licence keeps the name "Source" for Adobe's own releases, so the
+converted copies are named Quire Sans and Quire Serif (`ios/scripts/make-fonts.py`). iPhone keeps
+Apple's typefaces.
+
 Known limits:
 * Words typed while the speech model is still loading are only in memory until the recording starts.
 * No UI test makes the iPad window narrow (F-PAD-2) or moves the divider with VoiceOver (F-PAD-12).
   Both were checked only by reading the code.
 * The divider keeps each side at least 260 points wide, so on a narrow page its range is less than
   20 to 80 percent (F-PAD-6).
+* Continuing a meeting that another device changed since leaves it in the app's own folder, not filed.
+  Nothing is lost. The iPhone app already did this before this branch.
+* The simulator loses some key presses made with Control, so the sidebar's shortcut still needs a real
+  keyboard.
 * The pretend microphone is in debug builds only. The real microphone, the speech model and Apple's
   model have not been tried on an iPad.
 

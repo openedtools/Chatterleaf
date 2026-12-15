@@ -142,6 +142,46 @@ private let type: @Sendable (inout Note) -> Void = { setNotes(&$0, text: "Ask Sa
     #expect(!draft.notSaved && kept.last == "nothing", "undoing the refused words settles it")
 }
 
+@MainActor @Test func comingBackBeforeTheSaveLandsGoesOnWithTheSameWords() async throws {
+    let saves = Saves(), drafts = OpenDrafts()
+    let make = { NotesDraft(text: "", rev: 1, pause: .seconds(60)) { text in
+        try? await Task.sleep(for: .milliseconds(80))
+        return saves.save(text)
+    } }
+    var page: NotesDraft? = drafts.draft("a", make: make)
+    page?.text = "First."
+    let leaving = Task { [page] in await page?.flush() }
+    page = nil
+    try await Task.sleep(for: .milliseconds(20))
+
+    let back = drafts.draft("a", make: make)
+    #expect(back.text == "First.", "not the older notes")
+    #expect(drafts.draft("b", make: make).text.isEmpty, "another meeting is not touched")
+    back.text += " Second."
+    await back.flush()
+    await leaving.value
+    #expect(saves.texts.last == "First. Second.")
+    #expect(back.settled && drafts.unsettled("a") == nil)
+}
+
+@Test func aMovedMeetingShowsItsNewWordsBeforeTheVaultIsReadAgain() {
+    var old = typedMeeting(title: "Walk", now: Date(), deviceID: device)
+    setNotes(&old, text: "Old.", now: Date(), deviceID: device)
+    var new = old
+    setNotes(&new, text: "New.", now: Date(), deviceID: device)
+    let inVault = [VaultMeeting(note: old, folderID: "f", segments: [])], local = [VaultMeeting(note: new, folderID: nil, segments: [])]
+    let shown = withNewer(inVault, from: local)
+    #expect(notes(shown.first?.note) == "New." && shown.first?.folderID == "f", "the words are new, the folder stays")
+    #expect(notes(withNewer(local, from: inVault).first?.note) == "New.", "an older copy never replaces a newer one")
+}
+
+@MainActor @Test func refusedNotesGoIntoTheRecordingThatContinuesTheMeeting() throws {
+    let recorder = Recorder(testTranscribe: { _ in "We need benches." }, folder: try tempVault())
+    recorder.carryOver("Bring the plan.", unsaved: "Bring the plan. And the map.")
+    #expect(recorder.notes == "Bring the plan. And the map.")
+    #expect(recorder.notesChanged, "so the recording, or closing it, saves them")
+}
+
 @MainActor @Test func aContinuedMeetingsNotesAreNotTyping() async throws {
     let recorder = Recorder(testTranscribe: { _ in "We need benches." }, folder: try tempVault())
     recorder.carryOver("Bring the plan.")

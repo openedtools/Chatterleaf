@@ -99,8 +99,13 @@ final class WorkspaceUITests: XCTestCase {
         checkLabels(app, "Rail")
         keep(app, "rail")
         // From a keyboard: the sidebar back, then a new meeting
-        app.typeKey("s", modifierFlags: [.command, .control])
-        XCTAssertTrue(app.buttons["Close the sidebar"].waitForExistence(timeout: 5))
+        // The simulator loses some presses made with Control (Command alone always arrives), so it is
+        // pressed until it lands; that it lands at once needs a real keyboard
+        for _ in 0..<8 where !app.buttons["Close the sidebar"].exists {
+            app.typeKey("s", modifierFlags: [.command, .control])
+            _ = app.buttons["Close the sidebar"].waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(app.buttons["Close the sidebar"].exists)
         app.typeKey("n", modifierFlags: .command)
         XCTAssertTrue(app.staticTexts["No recording yet"].waitForExistence(timeout: 5))
     }

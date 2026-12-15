@@ -90,6 +90,29 @@ struct UnsavedNotes {
     }
 }
 
+/// The drafts still being saved. A save can wait behind housekeeping; coming back to the meeting
+/// before it lands must go on with the same words, not start again from the older notes.
+@MainActor
+final class OpenDrafts {
+    static let shared = OpenDrafts()
+    private struct Held { weak var draft: NotesDraft? }
+    private var held: [String: Held] = [:]
+
+    /// The meeting's draft with words not saved yet, if there is one
+    func unsettled(_ id: String) -> NotesDraft? {
+        held = held.filter { $0.value.draft != nil }
+        guard let draft = held[id]?.draft, !draft.settled else { return nil }
+        return draft
+    }
+
+    func draft(_ id: String, make: () -> NotesDraft) -> NotesDraft {
+        if let draft = unsettled(id) { return draft }
+        let draft = make()
+        held[id] = Held(draft: draft)
+        return draft
+    }
+}
+
 /// What is in the notes editor, and how much of it is saved.
 @MainActor
 @Observable
@@ -100,6 +123,8 @@ final class NotesDraft {
     }
     private(set) var notSaved = false
     private var saved: String
+    /// Every word is in the meeting's file
+    var settled: Bool { text == saved && saving == nil && !notSaved }
     private var rev: Int64
     @ObservationIgnored private let pause: Duration
     @ObservationIgnored private let save: (String) async -> Int64?

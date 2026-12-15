@@ -113,6 +113,8 @@ struct LiveRecording {
     var thoughts = false
     /// The meeting this recording is added to: continued, or typed first
     var resume: VaultMeeting?
+    /// `resume` is a new meeting with no file yet
+    var unwritten = false
 }
 
 struct RootView: View {
@@ -145,7 +147,8 @@ struct RootView: View {
             if let id = live.resume?.id { InProgress.remove(id) }
             return
         }
-        live.recorder.carryOver(live.resume.flatMap { bodySections($0.note.body).notes } ?? "")
+        let before = live.resume.flatMap { bodySections($0.note.body).notes } ?? ""
+        live.recorder.carryOver(before, unsaved: live.resume.flatMap { UnsavedNotes().text($0.id, now: before) })
         recording = live
         guard wide else { return }
         workspace.page = .live
@@ -179,7 +182,9 @@ struct RootView: View {
             let unsaved = UnsavedNotes()
             unsaved.keep(resume.id, text: typed, over: bodySections(resume.note.body).notes ?? "")
             Task {
-                if await housekeeper.edit(resume.id, draft: resume.note, folderID: resume.folderID, vault: vault, { setNotes(&$0, text: typed, now: Date(), deviceID: phoneDeviceID()) }) != nil {
+                // Only a meeting never written yet is written new. One that cannot be reached right
+                // now stays kept: a second copy without its transcript could never be filed
+                if await housekeeper.edit(resume.id, draft: live.unwritten ? resume.note : nil, folderID: resume.folderID, vault: vault, { setNotes(&$0, text: typed, now: Date(), deviceID: phoneDeviceID()) }) != nil {
                     unsaved.drop(resume.id)
                 }
             }
@@ -224,9 +229,12 @@ struct RootView: View {
         continueRequest.opening = true
         Task {
             defer { continueRequest.opening = false }
+            // Words still on their way to the file go first
+            await OpenDrafts.shared.unsettled(id)?.flush()
             // A new meeting nothing was typed in yet is not a file, only the workspace's draft
             let draft = workspace.draft.flatMap { $0.id == id ? $0 : nil }
-            guard let meeting = await housekeeper.open(toContinue: id, vault: vault) ?? draft else {
+            let written = await housekeeper.open(toContinue: id, vault: vault)
+            guard let meeting = written ?? draft else {
                 InProgress.remove(id)
                 housekeeper.notice = "That meeting could not be read, so it was not continued."
                 return
@@ -234,7 +242,7 @@ struct RootView: View {
             let typed = meeting.note.source == "typed"
             begin(LiveRecording(
                 recorder: Recorder(transcriber: transcriber), transcriptOnly: typed ? UserDefaults.standard.bool(forKey: "transcriptOnly") : meeting.note.mode == "transcript_only",
-                folderID: vault.home(of: meeting), thoughts: isThoughts(meeting.note), resume: meeting))
+                folderID: vault.home(of: meeting), thoughts: isThoughts(meeting.note), resume: meeting, unwritten: written == nil))
         }
     }
 

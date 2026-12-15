@@ -254,8 +254,7 @@ final class Housekeeper {
         } else {
             notice = result.problem
         }
-        vault.reloadLocal()
-        if result.moved > 0 || !result.report.deleted.isEmpty { vault.reload() }
+        if result.moved > 0 || !result.report.deleted.isEmpty { vault.readAfterMove() } else { vault.reloadLocal() }
     }
 
     /// "Keep this one" or "Delete audio now" on one of the phone's meetings, wherever it is now.

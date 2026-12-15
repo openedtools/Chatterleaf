@@ -146,6 +146,14 @@ final class VaultStore {
         if readingLocal { reloadLocal() }
     }
 
+    /// Meetings went from the app's own folder into the vault: until the vault is read again, its
+    /// older copies show what the app's own folder had. Then both are read again.
+    func readAfterMove() {
+        contents.meetings = withNewer(contents.meetings, from: local.meetings)
+        reloadLocal()
+        reload()
+    }
+
     func reloadLocal() {
         localGeneration += 1
         let current = localGeneration
@@ -218,3 +226,14 @@ Quire reads your meetings, notes, people and folders from this folder. It also w
 If the folder is in iCloud Drive, Apple's iCloud uploads the files, not this app. Without Advanced Data Protection turned on in your Apple account, \
 Apple holds the keys to those files. Audio, voiceprints, API keys and settings are never written there.
 """)
+
+/// `meetings`, with the note and transcript of any that `newer` holds in a later revision
+func withNewer(_ meetings: [VaultMeeting], from newer: [VaultMeeting]) -> [VaultMeeting] {
+    meetings.map { old in
+        guard let new = newer.first(where: { $0.id == old.id }), new.note.rev > old.note.rev else { return old }
+        var meeting = old
+        meeting.note = new.note
+        meeting.segments = new.segments
+        return meeting
+    }
+}

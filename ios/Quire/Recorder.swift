@@ -240,10 +240,11 @@ final class Recorder {
         return max(0, Date().timeIntervalSince(startedAt) - pausedTotal - pausedNow)
     }
 
-    /// Shows the notes of the meeting about to be continued, for the person to go on from
-    func carryOver(_ text: String) {
+    /// Shows the notes of the meeting about to be continued, for the person to go on from.
+    /// `unsaved`: words typed before that could not be saved; they count as typed now.
+    func carryOver(_ text: String, unsaved: String? = nil) {
         notesBefore = text
-        notes = text
+        notes = unsaved ?? text
     }
 
     /// The screen closed before the recording got going: start stops at its next step and leaves nothing.
@@ -352,6 +353,8 @@ final class Recorder {
                 try engine.start()
             }
             try session?.save()
+            // Notes refused earlier were carried over, so they are in the meeting's file from here on
+            if let resume { UnsavedNotes().drop(resume.id) }
             meetingID = s.id
             phase = .recording
             CutShort.add(s.id)
