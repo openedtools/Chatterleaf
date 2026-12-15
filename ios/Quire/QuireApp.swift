@@ -14,6 +14,7 @@ struct QuireApp: App {
 
     init() {
         learnDeviceName()
+        useDesktopFontsInBars()
         #if DEBUG
         // UI tests start each run with no saved choices, like a fresh install (debug builds only)
         if ProcessInfo.processInfo.environment["QUIRE_FRESH_DEFAULTS"] != nil, let id = Bundle.main.bundleIdentifier {
@@ -48,6 +49,9 @@ struct QuireApp: App {
             // The app's own terracotta for links and buttons, never the system blue
             RootView().environment(vault).environment(models).environment(housekeeper).environment(assistant)
                 .tint(Theme.accentStrong)
+                // Text that names no style: the desktop's typeface on iPad, Apple's own choice on iPhone
+                .font(deviceName == "iPad" ? .body : nil)
+                .onReceive(NotificationCenter.default.publisher(for: UIContentSizeCategory.didChangeNotification)) { _ in useDesktopFontsInBars() }
         }
         .commands { WorkspaceCommands() }
         .onChange(of: scenePhase) { _, phase in

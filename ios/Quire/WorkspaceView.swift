@@ -177,7 +177,7 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image("Mark").resizable().frame(width: 28, height: 28).accessibilityHidden(true)
-                Text("Quire").font(.system(.title2, design: .serif)).foregroundStyle(Theme.ink)
+                Text("Quire").font(.serif(.title2)).foregroundStyle(Theme.ink)
                 Spacer()
                 Button(action: toggle) { Image(systemName: "sidebar.left").frame(width: 44, height: 44) }
                     .tint(Theme.inkMuted).accessibilityLabel("Close the sidebar").hoverEffect()

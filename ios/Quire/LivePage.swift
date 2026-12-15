@@ -88,7 +88,7 @@ struct LivePage: View {
             HStack(spacing: 12) {
                 Circle().fill(recorder.phase == .recording ? Theme.danger : Theme.inkMuted).frame(width: 9, height: 9).accessibilityHidden(true)
                 Text(status).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
-                Text(clock(recorder.elapsed)).font(.system(.title3, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
+                Text(clock(recorder.elapsed)).font(.serif(.title3).monospacedDigit()).foregroundStyle(Theme.ink)
                     .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
             }
             .padding(.horizontal, 18).frame(minHeight: 46).background(Theme.surface, in: .rect(cornerRadius: 8))

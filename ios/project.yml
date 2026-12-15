@@ -39,6 +39,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # The desktop's typefaces, used on iPad (scripts/make-fonts.py)
+        UIAppFonts: [QuireSans-Regular.ttf, QuireSans-Medium.ttf, QuireSans-SemiBold.ttf, QuireSans-Bold.ttf, QuireSans-Italic.ttf, QuireSerif-Regular.ttf, QuireSerif-SemiBold.ttf]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # iPad: every way up, and any window size (spec-ipad.md F-PAD-1)
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

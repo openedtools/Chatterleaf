@@ -39,7 +39,7 @@ struct PeoplePage: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label("People", systemImage: "person.2").font(.system(.title2, design: .serif).weight(.semibold)).foregroundStyle(Theme.ink)
+            Label("People", systemImage: "person.2").font(.serif(.title2).weight(.semibold)).foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader).padding(.horizontal, 18).padding(.top, 18)
             TextField("Search by name", text: $query, prompt: Text("Search by name...").foregroundStyle(Theme.inkMuted))
                 .autocorrectionDisabled()
