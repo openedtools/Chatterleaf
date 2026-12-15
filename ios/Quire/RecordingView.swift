@@ -69,9 +69,9 @@ struct RecordingView: View {
     var thoughts = false
     /// Continue recording: the meeting this recording is added to (2026-12-01)
     var resume: VaultMeeting? = nil
-    var onFinished: () -> Void
+    /// Whether this recording goes on after its screen closes (the window became wide on iPad)
+    var stillLive: () -> Bool = { false }
     @State private var showReminder = reminderEnabled()
-    @State private var levels: [Float] = Array(repeating: 0, count: 40)
     @State private var jump: Int?
 
     var body: some View {
@@ -95,7 +95,7 @@ struct RecordingView: View {
                     .multilineTextAlignment(.center).lineLimit(2)
                 Text(transcriptOnly ? "\(destination) · Transcript only" : destination).font(.subheadline).foregroundStyle(Theme.inkMuted)
             }
-            waveform.frame(height: 70).accessibilityHidden(true)
+            LevelBars(level: recorder.level).frame(height: 70).accessibilityHidden(true)
             Text(clock(recorder.elapsed)).font(.title2.monospacedDigit()).foregroundStyle(Theme.ink)
                 .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
             controls
@@ -135,17 +135,7 @@ struct RecordingView: View {
                 title: thoughts ? defaultThoughtsTitle(Date()) : defaultRecordingTitle(Date()), transcriptOnly: transcriptOnly,
                 modelDirectory: models.directory, retention: currentRetention(), folderID: folderID, kind: thoughts ? thoughtsKind : nil, resume: resume)
         }
-        .onDisappear { recorder.cancel() }
-        .onChange(of: recorder.level) { _, level in
-            levels.removeFirst()
-            levels.append(level)
-        }
-        .onChange(of: recorder.phase) { _, phase in
-            if phase == .done {
-                onFinished()
-                dismiss()
-            }
-        }
+        .onDisappear { if !stillLive() { recorder.cancel() } }
     }
 
     /// Where the recording goes, like the concept's breadcrumb
@@ -153,18 +143,6 @@ struct RecordingView: View {
         let folder = vault.folders.first { $0.id == folderID }?.name
         guard vault.rootURL != nil else { return folder.map { here("On this iPhone") + " › \($0)" } ?? here("On this iPhone") }
         return "Vault › " + (folder ?? "Unfiled")
-    }
-
-    /// Sage bars, mirrored around the middle like the concept's waveform
-    private var waveform: some View {
-        HStack(alignment: .center, spacing: 4) {
-            ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
-                let edge = 1 - abs(Double(index) - Double(levels.count - 1) / 2) / Double(levels.count)
-                Capsule().fill(Theme.sage.opacity(0.85))
-                    .frame(width: 3, height: max(6, CGFloat(min(level * 4, 1)) * 70 * edge))
-            }
-        }
-        .animation(.easeOut(duration: 0.12), value: levels)
     }
 
     private var controls: some View {
@@ -199,7 +177,7 @@ struct RecordingView: View {
                     if recorder.lines.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
                             if recorder.preparingModel { ProgressView() }
-                            Text(statusText).foregroundStyle(Theme.inkMuted)
+                            Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
                     }
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
@@ -220,16 +198,40 @@ struct RecordingView: View {
             }
         }
     }
+}
 
-    private var statusText: String {
-        switch recorder.phase {
+extension Recorder {
+    /// What the empty transcript says
+    var statusText: String {
+        switch phase {
         case let .failed(message): return message
         case .finishing: return "Finishing the transcript"
         default:
-            if recorder.preparingModel {
+            if preparingModel {
                 return "Getting ready to transcribe. The first time after an update this can take a minute. Recording starts as soon as it is ready."
             }
             return "The transcript appears here after each pause."
+        }
+    }
+}
+
+/// Sage bars, mirrored around the middle like the concept's waveform
+struct LevelBars: View {
+    let level: Float
+    @State private var levels: [Float] = Array(repeating: 0, count: 40)
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 4) {
+            ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
+                let edge = 1 - abs(Double(index) - Double(levels.count - 1) / 2) / Double(levels.count)
+                Capsule().fill(Theme.sage.opacity(0.85))
+                    .frame(width: 3, height: max(6, CGFloat(min(level * 4, 1)) * 70 * edge))
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: levels)
+        .onChange(of: level) { _, level in
+            levels.removeFirst()
+            levels.append(level)
         }
     }
 }

@@ -46,6 +46,9 @@ private let pairs: [(String, Color, Color, Double)] = [
     ("a line with no speaker", Theme.inkMuted, Theme.surface, 4.5),
     ("warnings on surface (Ask problems on their card)", Theme.warning, Theme.surface, 4.5),
     ("this-iPhone labels on surface", Theme.sage, Theme.surface, 4.5),
+    ("the open tab on its tint (iPad)", Theme.accentStrong, Theme.accentTint, 4.5),
+    ("stop button icon (iPad)", Theme.onAccent, Theme.danger, 3),
+    ("the open page in the sidebar (iPad)", Theme.ink, Theme.surfaceHover, 4.5),
     ("warnings on grouped rows", Theme.warning, Color(UIColor.secondarySystemGroupedBackground), 4.5),
     ("this-iPhone labels on grouped rows", Theme.sage, Color(UIColor.secondarySystemGroupedBackground), 4.5),
     ("muted text on grouped rows", Theme.inkMuted, Color(UIColor.secondarySystemGroupedBackground), 4.5),
@@ -83,6 +86,7 @@ private func desktopTokens() throws -> (light: [String: [Double]], dark: [String
         ("paper", Theme.paper), ("surface", Theme.surface), ("line", Theme.line), ("line-strong", Theme.lineStrong),
         ("ink", Theme.ink), ("ink-muted", Theme.inkMuted), ("accent", Theme.accent), ("accent-strong", Theme.accentStrong),
         ("on-accent", Theme.onAccent), ("sage", Theme.sage), ("warning", Theme.warning),
+        ("accent-tint", Theme.accentTint), ("danger", Theme.danger), ("surface-hover", Theme.surfaceHover),
     ]
     named += Theme.speakers.enumerated().flatMap { [("speaker-\($0.offset + 1)", $0.element.fill), ("speaker-\($0.offset + 1)-ink", $0.element.ink)] }
     for (name, color) in named {

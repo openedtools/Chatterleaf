@@ -1,0 +1,253 @@
+// The iPad workspace (spec-ipad.md F-PAD-2 to 12): run on an iPad simulator. All content is made
+// up; the recording uses the debug build's pretend microphone.
+
+import RecordingKit
+import VaultKit
+import XCTest
+
+final class WorkspaceUITests: XCTestCase {
+    private let device = "dev-7e570003"
+    private var vault = URL(fileURLWithPath: "/")
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "the workspace is on iPad only")
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/vault-fixtures/canonical")
+        vault = FileManager.default.temporaryDirectory.appendingPathComponent("vault-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: source, to: vault)
+        var session = RecordingSession(folder: vault, title: "Pond benches", started: Date().addingTimeInterval(-600), deviceID: device, transcriptOnly: true)
+        let lines = [
+            "Welcome everyone, this is the pond committee.", "The water tap by the gate costs forty pounds to fix.",
+            "We agreed to buy two benches for the pond.", "Sam will order the benches by Friday.",
+        ]
+        for (i, line) in lines.enumerated() { try session.add(text: line, start: Double(i * 20), end: Double(i * 20 + 15)) }
+        try session.finish(at: Date().addingTimeInterval(-500), duration: 80)
+    }
+
+    @MainActor private func launch(_ orientation: UIDeviceOrientation = .landscapeLeft, largeText: Bool = false) -> XCUIApplication {
+        XCUIDevice.shared.orientation = orientation
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_VAULT_PATH"] = vault.path
+        app.launchEnvironment["QUIRE_DEVICE_ID"] = device
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
+        // No Apple model in the test: the recording is not renamed under it
+        app.launchArguments += ["-nameMeetingsAutomatically", "0", "-summarizeWhenRecordingEnds", "0"]
+        if largeText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
+        app.launch()
+        return app
+    }
+
+    @MainActor private func keep(_ app: XCUIApplication, _ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// The notes of every meeting in the vault, as written on disk
+    private func vaultNotes() throws -> [Note] {
+        let files = FileManager.default.enumerator(at: vault, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        return files.filter { $0.pathExtension == "md" && !$0.path.contains("_people") }.compactMap { try? parseNote(Data(contentsOf: $0)) }
+    }
+
+    @MainActor private func eventually(_ seconds: TimeInterval = 10, _ what: String, _ check: () throws -> Bool) rethrows {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if try check() { return }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        XCTFail(what)
+    }
+
+    @MainActor private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+
+    @MainActor private func checkLabels(_ app: XCUIApplication, _ screen: String) {
+        for control in app.buttons.allElementsBoundByIndex + app.switches.allElementsBoundByIndex + app.textViews.allElementsBoundByIndex where control.exists && control.isHittable {
+            if control.elementType == .switch, control.label.isEmpty { continue } // the inner switch of a labelled toggle
+            let label = control.label.trimmingCharacters(in: .whitespaces)
+            XCTAssertFalse(label.isEmpty, "\(screen): a \(control.elementType) at \(control.frame) has no label")
+            XCTAssertNil(label.wholeMatch(of: /[a-z]+(\.[a-z]+)+/), "\(screen): \"\(label)\" is a symbol name, not a label")
+        }
+    }
+
+    @MainActor func testTheSidebarHasTheDesktopsItemsFoldsAndSearchesInside() throws {
+        let app = launch()
+        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        for name in ["New meeting", "Record now", "Home", "People", "Import audio", "Settings", "About"] { XCTAssertTrue(row(app, name).exists, name) }
+        XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 10))
+        checkLabels(app, "Home")
+        keep(app, "home")
+        row(app, "Garden Club, 1 meeting").tap()
+        XCTAssertTrue(row(app, "Garden club budget").waitForExistence(timeout: 5))
+        keep(app, "tree-open")
+
+        let search = app.textFields["Search meeting content"]
+        search.tap()
+        search.typeText("forty")
+        XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS 'costs forty pounds'")).firstMatch.waitForExistence(timeout: 5), "found inside a transcript, with the words around it")
+        XCTAssertFalse(row(app, "Ideas for spring").exists)
+        keep(app, "search")
+        app.buttons["Clear the search"].tap()
+
+        app.buttons["Close the sidebar"].tap()
+        XCTAssertTrue(app.buttons["Open the sidebar"].waitForExistence(timeout: 5))
+        checkLabels(app, "Rail")
+        keep(app, "rail")
+        // From a keyboard: the sidebar back, then a new meeting
+        app.typeKey("s", modifierFlags: [.command, .control])
+        XCTAssertTrue(app.buttons["Close the sidebar"].waitForExistence(timeout: 5))
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["No recording yet"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testASavedMeetingShowsTranscriptBesideNotesAndDesktopOnesAreReadOnly() throws {
+        let app = launch()
+        XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 15))
+        row(app, "Garden Club, 1 meeting").tap()
+        row(app, "Garden club budget").tap()
+        XCTAssertTrue(app.staticTexts["Buy one bench."].waitForExistence(timeout: 5), "opens on Summary when there is one")
+        XCTAssertTrue(app.buttons["Summary"].isSelected)
+        app.buttons["My notes"].tap()
+        XCTAssertTrue(app.staticTexts["Ask about the water tap."].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textViews.count, 0, "a desktop meeting has no editor")
+        XCTAssertTrue(app.staticTexts["Recorded on another device. Read-only on this iPad for now."].exists)
+        keep(app, "desktop-meeting")
+
+        row(app, "Pond benches").tap()
+        let notes = app.textViews["My notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 5), "opens on My notes when there is no summary")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'two benches for the pond'")).firstMatch.exists, "the transcript is beside them")
+        checkLabels(app, "Meeting")
+
+        // The divider: dragged, and kept within reach
+        let divider = app.descendants(matching: .any)["Divider between the transcript and your notes"].firstMatch
+        XCTAssertEqual(divider.value as? String, "Transcript 36 percent")
+        let from = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 180, dy: 0)))
+        XCTAssertNotEqual(divider.value as? String, "Transcript 36 percent")
+
+        notes.tap()
+        notes.typeText("Ask Sam about oak.")
+        try eventually(6, "saved within two seconds of the last key, in the meeting's own file") {
+            try vaultNotes().first { $0.title == "Pond benches" }?.body.contains("Ask Sam about oak.") == true
+        }
+        keep(app, "my-meeting")
+        app.buttons["Hide the transcript"].tap()
+        XCTAssertTrue(app.buttons["Show the transcript"].waitForExistence(timeout: 5))
+        keep(app, "transcript-hidden")
+    }
+
+    @MainActor func testANewMeetingIsTypedThenRecordedIntoAndOtherPagesOpenMeanwhile() throws {
+        let app = launch()
+        XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 15))
+        let before = try vaultNotes().count
+        row(app, "New meeting").tap()
+        let notes = app.textViews["My notes"]
+        keep(app, "opened-new")
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No recording yet"].exists)
+        XCTAssertFalse(app.staticTexts["Tell people you're recording"].exists, "nothing is recorded by opening a meeting")
+        row(app, "Home").tap()
+        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(try vaultNotes().count, before, "an empty meeting is not a file")
+
+        row(app, "New meeting").tap()
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        notes.tap()
+        notes.typeText("Bring the plan.")
+        keep(app, "new-meeting")
+        app.buttons["Record"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10))
+        if app.buttons["Got it"].waitForExistence(timeout: 3) {
+            keep(app, "reminder")
+            app.buttons["Got it"].tap()
+        }
+        XCTAssertEqual(notes.value as? String, "Bring the plan.", "the notes came along")
+        notes.tap()
+        notes.typeText(" Also the map.")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'this is the pond committee'")).firstMatch.waitForExistence(timeout: 20))
+        checkLabels(app, "Recording")
+        keep(app, "recording")
+
+        row(app, "People").tap()
+        XCTAssertTrue(row(app, "Go to the recording").waitForExistence(timeout: 5), "the recording goes on")
+        Thread.sleep(forTimeInterval: 3)
+        row(app, "Go to the recording").tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5))
+        app.buttons["Stop"].tap()
+
+        // The finished meeting opens by itself: one file, with the transcript and all the notes
+        XCTAssertTrue(app.buttons["Hide the transcript"].waitForExistence(timeout: 15))
+        try eventually(15, "one meeting in the vault with the notes and the transcript") {
+            let mine = try vaultNotes().filter { $0.body.contains("Bring the plan.") }
+            return mine.count == 1 && mine[0].body.contains("Also the map.") && (mine[0].transcript != nil) && mine[0].source == "recorded"
+        }
+        XCTAssertEqual(try vaultNotes().count, before + 1)
+        keep(app, "recorded-meeting")
+    }
+
+    @MainActor func testPeopleSettingsAndAbout() throws {
+        let app = launch()
+        XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 15))
+        row(app, "People").tap()
+        app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Alex Rivera'")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Fictional person for the shared fixtures."].waitForExistence(timeout: 5))
+        checkLabels(app, "People")
+        keep(app, "people")
+        row(app, "Settings").tap()
+        for (tab, shows) in [("General", "Name meetings automatically"), ("Recordings", "Audio retention"), ("Models", "Parakeet v3"), ("Sync", "Vault"), ("Privacy", "Allow sending data to cloud services")] {
+            app.buttons[tab].firstMatch.tap()
+            XCTAssertTrue(app.descendants(matching: .any)[shows].firstMatch.waitForExistence(timeout: 5), tab)
+            checkLabels(app, "Settings \(tab)")
+            keep(app, "settings-\(tab.lowercased())")
+        }
+        row(app, "About").tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'happen on this iPad'")).firstMatch.waitForExistence(timeout: 5))
+        keep(app, "about")
+    }
+
+    @MainActor func testPortraitTurnsWithoutLosingTheRecording() throws {
+        let app = launch(.portrait)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        keep(app, "portrait-home")
+        if app.buttons["Open the sidebar"].exists {
+            app.buttons["Open the sidebar"].tap()
+            XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 5))
+            keep(app, "portrait-sidebar-over")
+        }
+        row(app, "Pond benches").tap()
+        XCTAssertTrue(app.textViews["My notes"].waitForExistence(timeout: 5))
+        keep(app, "portrait-meeting")
+        app.buttons["Continue recording"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10))
+        if app.buttons["Got it"].waitForExistence(timeout: 3) { app.buttons["Got it"].tap() }
+        keep(app, "portrait-recording")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Recording"].exists, "turning the iPad does not stop it")
+        app.buttons["Stop"].tap()
+        XCTAssertTrue(app.buttons["Hide the transcript"].waitForExistence(timeout: 15))
+        keep(app, "continued-meeting")
+    }
+
+    @MainActor func testDarkAndLargeText() throws {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        let app = launch(largeText: true)
+        XCUIDevice.shared.appearance = .dark
+        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        checkLabels(app, "Home, large text")
+        keep(app, "dark-large-home")
+        row(app, "Pond benches").tap()
+        XCTAssertTrue(app.textViews["My notes"].waitForExistence(timeout: 5))
+        checkLabels(app, "Meeting, large text")
+        keep(app, "dark-large-meeting")
+    }
+}

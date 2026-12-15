@@ -18,7 +18,7 @@ public struct WorkspaceLayout: Equatable, Sendable {
     /// The narrowest page the sidebar may stay pinned beside
     static let pinnedContent: Double = 720
     /// The narrowest page that holds the transcript and the notes together
-    static let splitContent: Double = 660
+    public static let splitContent: Double = 660
 
     public let sidebar: SidebarMode
     public let contentWidth: Double

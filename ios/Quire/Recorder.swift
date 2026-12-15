@@ -176,7 +176,38 @@ final class Recorder {
 
     init(transcriber: Transcriber) {
         self.transcriber = transcriber
-        transcribe = { try await transcriber.transcribe($0) }
+        if Recorder.pretends {
+            let lines = PretendTranscript()
+            transcribe = { _ in await lines.next() }
+        } else {
+            transcribe = { try await transcriber.transcribe($0) }
+        }
+    }
+
+    #if DEBUG
+    /// UI tests and the simulator: made-up speech instead of the microphone and the speech model,
+    /// so the recording page can be seen working (spec-ipad.md). Never in a release build.
+    nonisolated static let pretends = ProcessInfo.processInfo.environment["QUIRE_PRETEND_MIC"] != nil
+    #else
+    nonisolated static let pretends = false
+    #endif
+
+    /// A tone that stops and starts like speech, sent the way the microphone's sound arrives
+    private func pretendToHear() {
+        let format = format16k
+        Task { [weak self] in
+            var at = 0
+            while let self, self.phase != .finishing, self.phase != .done, !self.cancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard self.phase == .recording, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600) else { continue }
+                buffer.frameLength = 1600
+                let speaking = at % 26 < 16
+                let samples = (0..<1600).map { speaking ? Float(sin(Double($0) * 0.17)) * Float(0.12 + 0.08 * sin(Double(at))) : 0 }
+                for (i, sample) in samples.enumerated() { buffer.floatChannelData![0][i] = sample }
+                self.handle(Converted(buffer: buffer, samples: samples))
+                at += 1
+            }
+        }
     }
 
     #if DEBUG
@@ -212,7 +243,8 @@ final class Recorder {
         defer { starting = false }
         var step = "microphone"
         do {
-            guard await AVAudioApplication.requestRecordPermission() else {
+            let allowed = if Recorder.pretends { true } else { await AVAudioApplication.requestRecordPermission() }
+            guard allowed else {
                 phase = .failed("Quire needs the microphone to record. Allow it in Settings, Privacy, Microphone.")
                 return
             }
@@ -221,7 +253,7 @@ final class Recorder {
             // first lines are not held up by it. Usually it is ready already: the app prepares it
             // when it opens. If not, the screen says so while this waits for the same work.
             step = "speech model"
-            if let transcriber {
+            if let transcriber, !Recorder.pretends {
                 if !(await transcriber.isReady) { preparingModel = true }
                 defer { preparingModel = false }
                 try await transcriber.prepare(from: modelDirectory)
@@ -229,8 +261,10 @@ final class Recorder {
             step = "audio"
             guard !cancelled else { return }
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
-            try audioSession.setActive(true)
+            if !Recorder.pretends {
+                try audioSession.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
+                try audioSession.setActive(true)
+            }
 
             startedAt = Date()
             let s: RecordingSession
@@ -261,8 +295,7 @@ final class Recorder {
             session = s
             if notes != (resume.flatMap { bodySections($0.note.body).notes } ?? "") { session?.keepNotes(notes) }
 
-            let input = engine.inputNode
-            let inputFormat = input.outputFormat(forBus: 0)
+            let inputFormat = Recorder.pretends ? format16k : engine.inputNode.outputFormat(forBus: 0)
             guard let tapConverter = TapConverter(from: inputFormat, to: format16k) else {
                 throw URLError(.cannotDecodeRawData)
             }
@@ -282,13 +315,17 @@ final class Recorder {
                     }
                 }
             }
-            tapInstalled = true
-            input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat,
-                             block: Recorder.tapBlock(tapConverter) { [weak self] converted in
-                                 Task { @MainActor in self?.handle(converted) }
-                             })
-            observe()
-            try engine.start()
+            if Recorder.pretends {
+                pretendToHear()
+            } else {
+                tapInstalled = true
+                engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat,
+                                            block: Recorder.tapBlock(tapConverter) { [weak self] converted in
+                                                Task { @MainActor in self?.handle(converted) }
+                                            })
+                observe()
+                try engine.start()
+            }
             try session?.save()
             meetingID = s.id
             phase = .recording
@@ -607,7 +644,7 @@ final class Recorder {
         self.pausedAt = nil
         lastBufferAt = Date()
         do {
-            try engine.start()
+            if !Recorder.pretends { try engine.start() }
             phase = .recording
         } catch {
             phase = .paused
@@ -709,5 +746,21 @@ final class Recorder {
             try out.write(from: buffer)
             offset += n
         }
+    }
+}
+
+/// The made-up lines of a pretend recording, round and round
+private actor PretendTranscript {
+    private var at = 0
+    private let lines = [
+        "Welcome everyone, this is the pond committee.",
+        "The water tap by the gate costs forty pounds to fix.",
+        "We agreed to buy two benches for the pond.",
+        "Sam will order the benches by Friday.",
+        "The next meeting is on the first Tuesday of the month.",
+    ]
+    func next() -> String {
+        defer { at += 1 }
+        return lines[at % lines.count]
     }
 }

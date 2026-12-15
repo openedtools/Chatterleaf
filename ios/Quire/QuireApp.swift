@@ -49,6 +49,7 @@ struct QuireApp: App {
             RootView().environment(vault).environment(models).environment(housekeeper).environment(assistant)
                 .tint(Theme.accentStrong)
         }
+        .commands { WorkspaceCommands() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: Task { await housekeeper.run(vault: vault) }
