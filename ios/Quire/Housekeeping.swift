@@ -371,6 +371,23 @@ final class Housekeeper {
         return after
     }
 
+    /// Corrects lines of this device's transcript, by line ID. Returns whether it is saved.
+    func correct(_ id: String, lines: [String: String], vault: VaultStore) async -> Bool {
+        var saved = false
+        await serially {
+            guard !self.deleted.contains(id) else { return }
+            guard !InProgress.contains(id) else {
+                self.notice = "This meeting is being recorded. Stop the recording first."
+                return
+            }
+            let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
+            let result = await Task.detached { applyCorrection(id, lines: lines, local: local, vaultRoot: root, deviceID: device) }.value
+            if let problem = result.problem { self.notice = problem } else { saved = true }
+            if let note = result.note { vault.show(note, isNew: false, segments: result.segments) }
+        }
+        return saved
+    }
+
     /// Reads a meeting to continue it, after every save still under way, and keeps housekeeping
     /// from moving it until the recording ends (or `InProgress.remove`)
     func open(toContinue id: String, vault: VaultStore) async -> VaultMeeting? {
@@ -511,6 +528,7 @@ final class Housekeeper {
                 OpenDrafts.shared.discard(id)
                 PendingFolders().set(id, nil)
                 UnsavedNotes().drop(id)
+                FirstTexts().drop(id)
                 self.phoneIDs.remove(id)
                 vault.forget(meeting: id)
             }

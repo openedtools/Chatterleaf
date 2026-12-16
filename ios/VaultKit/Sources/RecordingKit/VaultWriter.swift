@@ -442,7 +442,7 @@ public struct VaultWriter: Sendable {
         if let error = coordinationError ?? moveError { throw error }
     }
 
-    private func coordinatedDelete(_ url: URL) throws {
+    func coordinatedDelete(_ url: URL) throws {
         var coordinationError: NSError?
         var deleteError: Error?
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forDeleting, error: &coordinationError) { target in
@@ -470,7 +470,7 @@ public struct VaultWriter: Sendable {
         return BaseRecord(id: id, path: path, sha256: sha256Hex(data), rev: note.rev)
     }
 
-    private func checkMarker() throws {
+    func checkMarker() throws {
         guard let data = try? coordinatedRead(root.appendingPathComponent("quire-format.json")), let marker = try? parseMarker(data) else {
             throw VaultWriteError.notAVault
         }
@@ -491,7 +491,7 @@ public struct VaultWriter: Sendable {
         throw VaultWriteError.noSuchFolder
     }
 
-    private func coordinatedWrite(_ data: Data, to url: URL) throws {
+    func coordinatedWrite(_ data: Data, to url: URL) throws {
         var coordinationError: NSError?
         var writeError: Error?
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
@@ -500,7 +500,7 @@ public struct VaultWriter: Sendable {
         if let error = coordinationError ?? writeError { throw error }
     }
 
-    private func coordinatedRead(_ url: URL) throws -> Data {
+    func coordinatedRead(_ url: URL) throws -> Data {
         var coordinationError: NSError?
         var result: Result<Data, Error> = .failure(VaultWriteError.missing)
         NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordinationError) { target in

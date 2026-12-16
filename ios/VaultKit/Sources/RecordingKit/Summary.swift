@@ -246,7 +246,7 @@ func truncate(_ text: String, tokens: Int) -> String {
 
 private func withNewline(_ text: String) -> String { text.hasSuffix("\n") ? text : text + "\n" }
 
-private func touch(_ note: inout Note, now: Date, deviceID: String) {
+func touch(_ note: inout Note, now: Date, deviceID: String) {
     note.rev += 1
     note.updated = timestampString(now)
     note.updatedBy = deviceID

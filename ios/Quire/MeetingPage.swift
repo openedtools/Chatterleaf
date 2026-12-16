@@ -52,6 +52,7 @@ private struct MeetingWorkspace: View {
     @AppStorage(copySpeakersKey) private var copySpeakers = true
     @AppStorage(copyParagraphsKey) private var copyParagraphs = true
     @AppStorage("transcriptHidden") private var transcriptHidden = false
+    @State private var correcting = false
     @Environment(\.pageIsShort) private var short
     let current: VaultMeeting
     let workspace: Workspace
@@ -190,6 +191,7 @@ private struct MeetingWorkspace: View {
                 }
                 Spacer(minLength: 0)
                 if !(current.segments ?? []).isEmpty {
+                    if mine { EditTranscriptButton { correcting = true }.disabled(recording) }
                     CopyChoices()
                     ViewThatFits(in: .horizontal) {
                         CopyButton(text: transcriptCopy, what: "transcript")
@@ -211,6 +213,7 @@ private struct MeetingWorkspace: View {
             if typedOnly { noRecording } else { lines }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $correcting) { TranscriptEditor(meeting: current) }
     }
 
     private var noRecording: some View {

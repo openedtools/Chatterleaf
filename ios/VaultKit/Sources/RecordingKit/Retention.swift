@@ -88,12 +88,6 @@ public func isFinalized(_ note: Note) -> Bool {
     return note.audio.expires != nil
 }
 
-private func touch(_ note: inout Note, now: Date, deviceID: String) {
-    note.rev += 1
-    note.updated = timestampString(now)
-    note.updatedBy = deviceID
-}
-
 /// A recording the app was ended in the middle of gets its deadline from the time it is found
 /// (F-RET-2: recovered recordings use the time of recovery).
 public func finalizeRecovered(_ note: inout Note, now: Date, deviceID: String) {

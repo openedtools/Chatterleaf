@@ -74,6 +74,88 @@ func applyEdit(
     return (nil, vaultRoot == nil ? "The Chatterleaf folder cannot be reached right now. Try again in a moment." : "This meeting was recorded on another device. Edit it there.")
 }
 
+/// Corrects lines of one of this device's transcripts where the meeting is now, as `applyEdit`
+/// does for its note. Both nil when there was nothing to change.
+func applyCorrection(
+    _ id: String, lines: [String: String], local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), firsts: FirstTexts = FirstTexts()
+) -> (note: Note?, segments: [Segment]?, problem: String?) {
+    var before: [Segment] = []
+    let change: (inout [Segment]) -> Void = {
+        before = $0
+        applyLineTexts(lines, to: &$0)
+    }
+    func done(_ note: Note, _ segments: [Segment]) -> (Note?, [Segment]?, String?) {
+        firsts.remember(id, before: before, after: segments)
+        var note = note
+        if let title = vaultRoot.flatMap({ VaultWriter(root: $0).filing(of: id) })?.title { note.title = title }
+        return (note, segments, nil)
+    }
+    do {
+        let file = local.appendingPathComponent("\(id).md")
+        if FileManager.default.fileExists(atPath: file.path) {
+            guard let new = try updateLocalTranscript(note: file, now: Date(), deviceID: deviceID, change: change) else { return (nil, nil, nil) }
+            return done(new.note, new.segments)
+        }
+        guard let vaultRoot else { return (nil, nil, "The Chatterleaf folder cannot be reached right now. Try again in a moment.") }
+        var bases = BaseStore(file: basesFile)
+        let writer = VaultWriter(root: vaultRoot)
+        guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: deviceID) else {
+            return (nil, nil, "This meeting was recorded on another device. Edit it there.")
+        }
+        let write = { (base: BaseRecord) in try writer.updateTranscript(base, now: Date(), deviceID: deviceID, record: { try bases.set($0) }, change: change) }
+        let new: (base: BaseRecord, note: Note, segments: [Segment])?
+        do { new = try write(base) } catch VaultWriteError.missing {
+            // The file moved since (a folder renamed elsewhere): find it again
+            guard let found = writer.recoverBase(id, deviceID: deviceID) else { throw VaultWriteError.missing }
+            new = try write(found)
+        }
+        guard let new else { return (nil, nil, nil) }
+        return done(new.note, new.segments)
+    } catch VaultWriteError.changedElsewhere {
+        return (nil, nil, "This meeting was changed on another device, so it was not changed here.")
+    } catch VaultWriteError.sidecarMissing {
+        return (nil, nil, "The transcript is still syncing. Try again in a moment.")
+    } catch {
+        return (nil, nil, "The change could not be saved. Try again in a moment.")
+    }
+}
+
+/// What corrected lines first said, so a correction can be undone later. Kept on this device
+/// only, as the desktop keeps its own, and dropped with the meeting.
+struct FirstTexts: Sendable {
+    var file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("first-texts.json")
+
+    private func all() -> [String: [String: String]] {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: [String: String]].self, from: $0) } ?? [:]
+    }
+
+    private func write(_ kept: [String: [String: String]]) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
+    }
+
+    func of(_ meeting: String) -> [String: String] { all()[meeting] ?? [:] }
+
+    /// Keeps each changed line's first text; a line back at its first text is no longer marked
+    func remember(_ meeting: String, before: [Segment], after: [Segment]) {
+        var kept = all()
+        var lines = kept[meeting] ?? [:]
+        let old = Dictionary(before.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
+        for line in after {
+            guard let was = old[line.id], was != line.text else { continue }
+            let first = lines[line.id] ?? was
+            lines[line.id] = first == line.text ? nil : first
+        }
+        kept[meeting] = lines.isEmpty ? nil : lines
+        write(kept)
+    }
+
+    func drop(_ meeting: String) {
+        var kept = all()
+        if kept.removeValue(forKey: meeting) != nil { write(kept) }
+    }
+}
+
 /// Notes that could not be written into their meeting (changed on another device, the vault out of
 /// reach), kept on this device until they can be, also when the app is closed.
 struct UnsavedNotes {

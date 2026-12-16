@@ -866,6 +866,7 @@ struct MeetingView: View {
     @State private var jump: Int?
     @State private var asking = false
     @State private var writing = false
+    @State private var correcting = false
     @State private var suggested: String?
     @State private var suggesting = false
     @State private var newName: String?
@@ -928,7 +929,10 @@ struct MeetingView: View {
                     SectionTabs(selection: $tab, titles: ["Transcript", isThoughts(current.note) ? "Prompt" : "Summary", "Notes"])
                     HStack {
                         Spacer()
-                        if tab == 0 { CopyChoices() }
+                        if tab == 0 {
+                            if mine, !(current.segments ?? []).isEmpty { EditTranscriptButton { correcting = true } }
+                            CopyChoices()
+                        }
                         CopyButton(text: sectionText.text, what: sectionText.what)
                     }
                     switch tab {
@@ -1005,6 +1009,7 @@ struct MeetingView: View {
             Button("Save") { if let name = newName { rename(name) } }
         }
         .sheet(isPresented: $writing) { PhoneNotesEditor(meeting: current) }
+        .sheet(isPresented: $correcting) { TranscriptEditor(meeting: current) }
         .sheet(isPresented: $asking) {
             NavigationStack {
                 ScrollView {
