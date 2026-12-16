@@ -1170,7 +1170,7 @@ The owner records on a Mac, an iPhone and a Windows PC, and wants every device t
 
 ## Phase F. Sync your devices: one library everywhere, set up in about a minute (X2)
 
-Status: DRAFT, rewritten 2026-12-15 after Phase X was approved, not yet approved at a plan gate. It replaces the 2026-12-13 draft of this section. Branch `enhance/quire-phase-f`. Same rules as every phase: tests first, one commit per work package, independent review, made-up fixtures only. The findings come from reading the 0.9.0 code.
+Status: APPROVED by the owner in chat on 2026-12-15, with PF1 to PF6 as recommended. Rewritten 2026-12-15 after Phase X was approved; it replaces the 2026-12-13 draft of this section. Branch `enhance/quire-phase-f`. Same rules as every phase: tests first, one commit per work package, independent review, made-up fixtures only. The findings come from reading the 0.9.0 code.
 
 ### The goal
 Someone who has never heard the word "vault" installs Quire on a second device, accepts one offer, and sees the same folders and meetings on both. Afterwards there is nothing to maintain: no server, no Quire account, no file paths to type, no button to press.
@@ -1185,10 +1185,10 @@ Someone who has never heard the word "vault" installs Quire on a second device, 
 * **The desktop writes and never reads.** `vault/mod.rs` exports only. This is the missing piece. The phone already reads the library and adds its own recordings.
 * **One folder at a time, changed silently.** `vault_settings` holds one folder. Choosing another stops updates to the first without saying so, and a device still reading the first goes quietly out of date. `enable` also gives the new folder a new library ID, so nothing can tell that the two were ever related.
 * **Set-up is hard today.** The card is titled "Vault for the iPhone app", the disclosure comes before any benefit, nothing says whether a library already exists, and on Windows the advice to keep the folder on the device sits under "More about this".
-* **A phone recording waits on the phone** in the app's own storage until a housekeeping run moves it to the library. If the folder cannot be reached it stays there, so the status line must say so.
+* **A phone recording waits on the phone** in the app's own storage until a housekeeping run moves it to the library. If the folder cannot be reached it stays there, so the status line must say so. The phone's Settings text says "in iCloud Drive" whatever folder was chosen, so a person using another app's folder looks in the wrong place.
 * **The rules are already written.** Identity, merging, deletion and folder names are in `sync-format.md` sections 9, 11 and 12, with shared fixtures. No format version change is needed.
 
-### Decisions for you at this gate
+### Decisions settled at this gate
 * **PF1. How the iPhone finds the library.** Recommended: keep the one-time folder choice, with clear guidance, and test in F0 whether an iCloud folder owned by the app can remove the step. An owned folder would mean no choice at all on iPhone and iPad, but the PC and Mac must be able to see it, existing libraries would have to move, and people who build Quire themselves would need their own Apple set-up. Alternative: commit to the owned folder now.
 * **PF2. Ship in two releases.** Recommended: the first brings set-up, folders, meetings, moves and deletions to every desktop. The second brings edits to the same meeting on two devices, with the conflict viewer. In the first, if a meeting was edited on two devices, each device keeps its own version and says so. Alternative: one later release with everything.
 * **PF3. Deleting.** Recommended: deleting a meeting on one device hides it on the others, where it can be restored for 30 days. It is in the first release because without it a deleted meeting would linger on, or come back from, another computer. Alternative: deletions stay on the device where they were made.
@@ -1213,7 +1213,7 @@ Someone who has never heard the word "vault" installs Quire on a second device, 
 * **F4 Deletion, absence and the safety pause** (PF3, AC-SYNC-4).
 * **F5 When it runs.** At launch, on window focus, every 5 minutes and after a local change. A file watcher is only a hint.
 * **F6 Set-up and status** on the desktop: the renamed screen, finding a library, the preview, the folder-change warning, the status line and the first-run offer, with UI tests in light and dark. The word "vault" leaves the interface.
-* **F7 Set-up and status** on iPhone and iPad: the first-run offer, the guided folder choice, and how many recordings are still waiting on the phone.
+* **F7 Set-up and status** on iPhone and iPad: the first-run offer, the guided folder choice, and how many recordings are still waiting on the phone. Settings shows where the folder really is (iCloud Drive, or inside another app) instead of always saying iCloud Drive, with "Show in Files" to open it. Each meeting says whether it is in the library or still only on this phone (asked for by the owner, 2026-12-15).
 * **F8 First release.** A one-page guide, `docs/guides/sync-your-devices.md`, independent review, desktop release and TestFlight build, each on your word.
 * **F9 Edits and conflicts** (F-SYNC-6, AC-SYNC-3): the merge function exactly as section 11, the Conflicts count and viewer, then the second release.
 

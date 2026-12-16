@@ -1,6 +1,6 @@
 # Device checks before two-way sync (AC-SYNC-7, Phase F step F0)
 
-Status: DRAFT, written 2026-12-15, not run yet. Use it after the Phase F plan is approved.
+Status: approved with the Phase F plan on 2026-12-15. The Mac's part is started; nothing is answered yet.
 
 These checks answer what Apple does not document and what cannot be tested on one computer. They use a separate folder, `Quire Sync Test`, in iCloud Drive, with made-up files only. Quire itself is not pointed at that folder, and the real library is never touched.
 
