@@ -823,6 +823,7 @@ pub fn run() {
             diarization::commands::speaker_model_status,
             diarization::commands::speaker_model_download,
             diarization::commands::api_detect_speakers,
+            diarization::commands::api_stop_detecting_speakers,
             diarization::commands::api_split_meeting_speaker,
             // People directory and speaker labels
             people::commands::api_list_people,

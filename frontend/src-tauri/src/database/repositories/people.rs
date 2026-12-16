@@ -1,3 +1,4 @@
+use crate::diarization::who::Said;
 use crate::people::models::{MeetingSpeaker, Person, PersonDetail, PersonLine, PersonMeeting, PersonMeetingHit, PersonSummary, SpeakerSuggestion};
 use chrono::Utc;
 use sqlx::{Error as SqlxError, SqliteConnection, SqlitePool};
@@ -603,7 +604,7 @@ impl PeopleRepository {
         if let Some(key) = speaker_key {
             Self::ensure_speaker(&mut tx, &meeting_id, key).await?;
         }
-        sqlx::query("UPDATE transcripts SET speaker = ? WHERE id = ?")
+        sqlx::query("UPDATE transcripts SET speaker = ?, speaker_by_hand = 1 WHERE id = ?")
             .bind(speaker_key)
             .bind(transcript_id)
             .execute(&mut *tx)
@@ -801,16 +802,31 @@ impl PeopleRepository {
     ///
     /// `voices[n]` is speaker `n`'s average voice. It is kept on the speaker so later meetings can
     /// suggest who it is; pass an empty slice to remember nothing.
+    ///
+    /// A line whose speaker the person chose by hand stays with that speaker.
     pub async fn apply_detected_speakers(
         pool: &SqlitePool,
         meeting_id: &str,
         assignments: &[(String, Option<usize>)],
         voices: &[Option<(Vec<f32>, usize)>],
     ) -> Result<Vec<MeetingSpeaker>, PeopleError> {
+        let lines: Vec<(String, Said)> = assignments.iter().map(|(id, who)| (id.clone(), Said::Whole(*who))).collect();
+        Self::apply_heard_lines(pool, meeting_id, &lines, voices).await
+    }
+
+    /// As [`Self::apply_detected_speakers`], for lines that may hold more than one person: such a
+    /// line becomes one line for each of them, with the same words in the same order.
+    pub async fn apply_heard_lines(
+        pool: &SqlitePool,
+        meeting_id: &str,
+        heard: &[(String, Said)],
+        voices: &[Option<(Vec<f32>, usize)>],
+    ) -> Result<Vec<MeetingSpeaker>, PeopleError> {
         use std::collections::{HashMap, HashSet};
 
         let mut tx = pool.begin().await?;
         Self::require_meeting(&mut tx, meeting_id).await?;
+        let assignments = &Self::split_heard_lines(&mut tx, meeting_id, heard).await?;
 
         let old_label_of_line: HashMap<String, Option<String>> =
             sqlx::query_as::<_, (String, Option<String>)>("SELECT id, speaker FROM transcripts WHERE meeting_id = ?")
@@ -870,11 +886,58 @@ impl PeopleRepository {
             }
         }
 
+        // Lines given a speaker by hand stay with that person. A named one is found by name, an
+        // unnamed one by where most of their other lines went; failing both they keep a speaker of
+        // their own.
+        let by_hand: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT id, speaker FROM transcripts WHERE meeting_id = ? AND speaker_by_hand = 1 ORDER BY audio_start_time")
+                .bind(meeting_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        let hand_lines: HashSet<&str> = by_hand.iter().map(|(id, _)| id.as_str()).collect();
+        let mut went_to: HashMap<&str, HashMap<usize, usize>> = HashMap::new();
+        for (id, label) in assignments.iter().map(|a| (&a.0, &a.1)) {
+            if let (Some(label), Some(Some(old)), false) = (label, old_label_of_line.get(id), hand_lines.contains(id.as_str())) {
+                *went_to.entry(old).or_default().entry(*label).or_default() += 1;
+            }
+        }
+        let mut next_label = lines_of.keys().max().map_or(0, |m| m + 1);
+        let mut label_of_old: HashMap<&str, usize> = HashMap::new();
+        for old in by_hand.iter().filter_map(|(_, old)| old.as_deref()) {
+            if label_of_old.contains_key(old) {
+                continue;
+            }
+            let person = person_of_old_speaker.get(old);
+            let found = match person {
+                Some(person) => carried.iter().find(|(_, p)| *p == person).map(|(label, _)| *label),
+                None => went_to
+                    .get(old)
+                    .and_then(|counts| counts.iter().max_by_key(|(label, n)| (**n, std::cmp::Reverse(**label))))
+                    .map(|(label, _)| *label)
+                    .filter(|label| !carried.contains_key(label)),
+            };
+            let label = found.unwrap_or_else(|| {
+                next_label += 1;
+                next_label - 1
+            });
+            if let Some(person) = person {
+                carried.insert(label, person.clone());
+            }
+            label_of_old.insert(old, label);
+        }
+        let mut given: Vec<(&str, usize)> = assignments
+            .iter()
+            .filter(|a| !hand_lines.contains(a.0.as_str()))
+            .filter_map(|a| a.1.map(|label| (a.0.as_str(), label)))
+            .collect();
+        given.extend(by_hand.iter().filter_map(|(id, old)| Some((id.as_str(), label_of_old[old.as_deref()?]))));
+
         sqlx::query("DELETE FROM meeting_speakers WHERE meeting_id = ?").bind(meeting_id).execute(&mut *tx).await?;
         sqlx::query("UPDATE transcripts SET speaker = NULL WHERE meeting_id = ?").bind(meeting_id).execute(&mut *tx).await?;
 
-        let mut labels: Vec<usize> = lines_of.keys().copied().collect();
+        let mut labels: Vec<usize> = given.iter().map(|(_, label)| *label).collect();
         labels.sort_unstable();
+        labels.dedup();
         for label in labels {
             let voice = voices.get(label).and_then(|v| v.as_ref());
             sqlx::query(
@@ -891,20 +954,78 @@ impl PeopleRepository {
             .execute(&mut *tx)
             .await?;
         }
-        for (line_id, label) in assignments.iter().map(|a| (&a.0, &a.1)) {
-            if let Some(label) = label {
-                sqlx::query("UPDATE transcripts SET speaker = ? WHERE id = ? AND meeting_id = ?")
-                    .bind(format!("S{}", label + 1))
-                    .bind(line_id)
-                    .bind(meeting_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
+        for (line_id, label) in given {
+            sqlx::query("UPDATE transcripts SET speaker = ? WHERE id = ? AND meeting_id = ?")
+                .bind(format!("S{}", label + 1))
+                .bind(line_id)
+                .bind(meeting_id)
+                .execute(&mut *tx)
+                .await?;
         }
 
         let speakers = Self::fetch_speakers(&mut tx, meeting_id).await?;
         tx.commit().await?;
         Ok(speakers)
+    }
+
+    /// Cuts the lines that hold more than one person; returns every line with its speaker. A line
+    /// edited or given a speaker by hand, or whose words changed meanwhile, is never cut: it goes
+    /// to whoever spoke longest in it.
+    async fn split_heard_lines(
+        conn: &mut SqliteConnection,
+        meeting_id: &str,
+        heard: &[(String, Said)],
+    ) -> Result<Vec<(String, Option<usize>)>, PeopleError> {
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut lines = Vec::with_capacity(heard.len());
+        for (id, said) in heard {
+            let pieces = match said {
+                Said::Whole(who) => {
+                    lines.push((id.clone(), *who));
+                    continue;
+                }
+                Said::Split(pieces) => pieces,
+            };
+            let now: Option<(String, bool)> = sqlx::query_as(
+                "SELECT transcript, original_text IS NULL AND speaker_by_hand = 0 FROM transcripts WHERE id = ? AND meeting_id = ?",
+            )
+            .bind(id)
+            .bind(meeting_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let joined = pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+            let may_cut = now.map_or(false, |(text, untouched)| untouched && words(&text) == words(&joined));
+            if !may_cut {
+                let spoke = |who: usize| -> f64 { pieces.iter().filter(|p| p.voice == who).map(|p| p.end - p.start).sum() };
+                let longest = pieces.iter().map(|p| p.voice).max_by(|&a, &b| spoke(a).total_cmp(&spoke(b)));
+                lines.push((id.clone(), longest));
+                continue;
+            }
+            for (i, piece) in pieces.iter().enumerate().rev() {
+                // The first piece, done last, keeps the line's own id: the others are copied from it
+                let piece_id = if i == 0 { id.clone() } else { format!("transcript-{}", Uuid::new_v4()) };
+                if i > 0 {
+                    sqlx::query(
+                        "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, speaker)
+                         SELECT ?, meeting_id, transcript, timestamp, speaker FROM transcripts WHERE id = ?",
+                    )
+                    .bind(&piece_id)
+                    .bind(id)
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                sqlx::query("UPDATE transcripts SET transcript = ?, audio_start_time = ?, audio_end_time = ?, duration = ? WHERE id = ?")
+                    .bind(&piece.text)
+                    .bind(piece.start)
+                    .bind(piece.end)
+                    .bind(piece.end - piece.start)
+                    .bind(&piece_id)
+                    .execute(&mut *conn)
+                    .await?;
+                lines.push((piece_id, Some(piece.voice)));
+            }
+        }
+        Ok(lines)
     }
 
     /// Guess who the unnamed speakers of a meeting are by comparing their voices with the voices
@@ -1016,7 +1137,7 @@ impl PeopleRepository {
     ) -> Result<Vec<MeetingSpeaker>, PeopleError> {
         check_speaker_key(speaker_key)?;
         let mut tx = pool.begin().await?;
-        sqlx::query("UPDATE transcripts SET speaker = NULL WHERE meeting_id = ? AND speaker = ?")
+        sqlx::query("UPDATE transcripts SET speaker = NULL, speaker_by_hand = 0 WHERE meeting_id = ? AND speaker = ?")
             .bind(meeting_id)
             .bind(speaker_key)
             .execute(&mut *tx)
@@ -1427,6 +1548,72 @@ mod tests {
         let labels: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, speaker FROM transcripts ORDER BY id").fetch_all(&pool).await.unwrap();
         assert_eq!(labels[3], ("l4".to_string(), None), "an unlabelled line stays unlabelled");
         assert!(PeopleRepository::apply_detected_speakers(&pool, "nope", &[], &[]).await.is_err());
+    }
+
+    fn piece(text: &str, start: f64, end: f64, voice: usize) -> crate::diarization::timeline::Piece {
+        crate::diarization::timeline::Piece { text: text.into(), start, end, voice }
+    }
+
+    async fn lines_of(pool: &SqlitePool) -> Vec<(String, f64, Option<String>)> {
+        sqlx::query_as("SELECT transcript, audio_start_time, speaker FROM transcripts ORDER BY audio_start_time").fetch_all(pool).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_line_with_two_people_becomes_two_lines_in_order_with_every_word() {
+        let pool = test_pool().await;
+        add_meeting_on(&pool, "m1", "2026-12-17T10:00:00Z").await;
+        add_line_text(&pool, "l1", "m1", 1.0, "S1", "Shall we dig the  pond? Yes, on Monday. Good.").await;
+        add_line_text(&pool, "l2", "m1", 9.0, "S1", "Next point.").await;
+        let heard = [
+            ("l1".to_string(), Said::Split(vec![piece("Shall we dig the pond?", 1.0, 3.3, 0), piece("Yes, on Monday.", 3.3, 5.0, 1), piece("Good.", 5.0, 6.0, 0)])),
+            ("l2".to_string(), Said::Whole(Some(1))),
+        ];
+        let speakers = PeopleRepository::apply_heard_lines(&pool, "m1", &heard, &[]).await.unwrap();
+        assert_eq!(speakers.iter().map(|s| s.segment_count).collect::<Vec<_>>(), [2, 2]);
+        let s = |k: &str| Some(k.to_string());
+        assert_eq!(lines_of(&pool).await, [
+            ("Shall we dig the pond?".into(), 1.0, s("S1")), ("Yes, on Monday.".into(), 3.3, s("S2")),
+            ("Good.".into(), 5.0, s("S1")), ("Next point.".into(), 9.0, s("S2")),
+        ]);
+    }
+
+    #[tokio::test]
+    async fn a_changed_line_is_never_cut_and_goes_to_who_spoke_longest() {
+        let pool = test_pool().await;
+        add_meeting_on(&pool, "m1", "2026-12-17T10:00:00Z").await;
+        for (id, start) in [("edited", 1.0), ("meanwhile", 10.0)] {
+            add_line_text(&pool, id, "m1", start, "S1", "One two").await;
+        }
+        sqlx::query("UPDATE transcripts SET original_text = 'Won two' WHERE id = 'edited'").execute(&pool).await.unwrap();
+        let split = |a: &str| Said::Split(vec![piece(a, 1.0, 2.0, 0), piece("two", 2.0, 8.0, 1)]);
+        PeopleRepository::apply_heard_lines(&pool, "m1", &[("edited".into(), split("One")), ("meanwhile".into(), split("Other"))], &[]).await.unwrap();
+        let lines = lines_of(&pool).await;
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|l| l.0 == "One two" && l.2.as_deref() == Some("S2")), "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn a_line_corrected_by_hand_keeps_its_person_when_speakers_are_found_again() {
+        let pool = test_pool().await;
+        add_meeting_on(&pool, "m1", "2026-12-17T10:00:00Z").await;
+        for (i, (id, key)) in [("a1", "S1"), ("a2", "S1"), ("a3", "S1"), ("b1", "S2"), ("b2", "S2"), ("x", "S1"), ("y", "S2"), ("z", "S1"), ("none", "S1")].iter().enumerate() {
+            add_line_text(&pool, id, "m1", i as f64, key, id).await;
+        }
+        let ana = PeopleRepository::get_or_create_person(&pool, "Ana").await.unwrap();
+        PeopleRepository::set_speaker_person(&pool, "m1", "S1", Some(&ana.id)).await.unwrap();
+        PeopleRepository::set_transcript_speaker(&pool, "x", Some("S2")).await.unwrap(); // unnamed
+        PeopleRepository::set_transcript_speaker(&pool, "y", Some("S1")).await.unwrap(); // Ana
+        PeopleRepository::set_transcript_speaker(&pool, "z", Some("S3")).await.unwrap(); // somebody new
+        PeopleRepository::set_transcript_speaker(&pool, "none", None).await.unwrap();
+        // Found again, numbered the other way round and wrong about every corrected line
+        let found = assign(&[("b1", Some(0)), ("b2", Some(0)), ("a1", Some(1)), ("a2", Some(1)), ("a3", Some(1)), ("x", Some(1)), ("y", Some(0)), ("z", Some(0)), ("none", Some(0))]);
+        for _ in 0..2 {
+            let speakers = PeopleRepository::apply_detected_speakers(&pool, "m1", &found, &[]).await.unwrap();
+            assert_eq!(speakers.iter().map(|s| (s.speaker_key.as_str(), s.person_name.as_deref())).collect::<Vec<_>>(), [("S1", None), ("S2", Some("Ana")), ("S3", None)]);
+            let by: std::collections::HashMap<String, Option<String>> = lines_of(&pool).await.into_iter().map(|l| (l.0, l.2)).collect();
+            let key = |id: &str| by[id].as_deref();
+            assert_eq!([key("x"), key("y"), key("z"), key("none")], [Some("S1"), Some("S2"), Some("S3"), None]);
+        }
     }
 
     #[tokio::test]

@@ -176,7 +176,11 @@
       return { speakers: [...speakers], new_key: 'S5', moved: moved.map((t) => t.id) };
     },
     api_get_speaker_suggestions: () => [{ speaker_key: 'S3', person_id: 'p3', person_name: 'Jordan Patel', similarity: 0.82, strength: 'likely', meetings: 2, is_best: true }],
-    speaker_model_status: () => ({ downloaded: true, size_bytes: 28000000 }),
+    speaker_model_status: () => ({ downloaded: true, size_bytes: 28000000, turns_downloaded: true, turns_size_bytes: 105940330, ...window.__SPEAKER_MODELS__ }),
+    speaker_model_download: () => null,
+    // Detection runs until it is stopped
+    api_detect_speakers: () => new Promise((_, reject) => { window.__stopDetect = reject; }),
+    api_stop_detecting_speakers: () => { window.__stopDetect?.('Stopped. Nothing was changed.'); return null; },
     // Notes images (spec F-NOTE-4): the mock keeps no file, and returns the path the app would show from
     api_save_note_image: ({ noteKey, fileName }) => { (window.__noteImages ??= []).push({ noteKey, fileName }); return `/mock-app-data/note-images/${noteKey}/${fileName}`; },
     api_get_user_notes: ({ meetingId }) => (meetingId === 'meeting-1' ? { meeting_id: meetingId, body_blocks: JSON.stringify([

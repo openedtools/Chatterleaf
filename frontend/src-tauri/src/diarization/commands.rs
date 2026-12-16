@@ -4,6 +4,9 @@ use super::embedder::SpeakerEmbedder;
 use super::fbank::SAMPLE_RATE;
 use super::labeling::{assign_speakers, LineInput, Options};
 use super::model;
+use super::timeline::{SpokenWord, Timeline};
+use super::turns::{TurnFinder, MAX_VOICES};
+use super::who::{parakeet_hearing, who_said_what, Line, Outcome, Said};
 use crate::audio::decoder::decode_audio_file;
 use crate::audio::retranscription::{find_audio_file, is_retranscription_in_progress};
 use crate::database::repositories::{meeting::MeetingsRepository, people::PeopleRepository};
@@ -20,6 +23,16 @@ const MAX_LINE_SECS: f64 = 20.0;
 
 static DETECTING: AtomicBool = AtomicBool::new(false);
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+/// Set by the person's Stop; cleared when a detection starts.
+static STOP: AtomicBool = AtomicBool::new(false);
+const STOPPED: &str = "Stopped. Nothing was changed.";
+
+fn unless_stopped() -> anyhow::Result<()> {
+    if STOP.load(Ordering::SeqCst) {
+        anyhow::bail!(STOPPED);
+    }
+    Ok(())
+}
 
 /// Clears a busy flag when dropped, including on early returns and panics.
 struct Busy(&'static AtomicBool);
@@ -45,6 +58,9 @@ fn models_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 pub struct SpeakerModelStatus {
     pub downloaded: bool,
     pub size_bytes: u64,
+    /// The optional model that hears who speaks at every moment (plan Phase Z)
+    pub turns_downloaded: bool,
+    pub turns_size_bytes: u64,
 }
 
 #[derive(Serialize)]
@@ -68,7 +84,7 @@ pub struct SplitSpeakerResult {
 #[derive(Clone, Serialize)]
 struct DetectionProgress<'a> {
     meeting_id: &'a str,
-    /// "decoding", "analyzing" or "clustering"
+    /// "decoding", "listening" (done of 100), "analyzing" (lines) or "clustering"
     phase: &'static str,
     done: usize,
     total: usize,
@@ -85,16 +101,19 @@ struct DownloadProgress {
 pub async fn speaker_model_status<R: Runtime>(app: AppHandle<R>) -> Result<SpeakerModelStatus, String> {
     let dir = models_dir(&app)?;
     // Full checksum, not just presence: a wrong file counts as "not downloaded" so the UI offers a fresh one
-    let downloaded = tokio::task::spawn_blocking(move || model::is_verified(&dir)).await.unwrap_or(false);
-    Ok(SpeakerModelStatus { downloaded, size_bytes: model::MODEL_SIZE_BYTES })
+    let (downloaded, turns_downloaded) =
+        tokio::task::spawn_blocking(move || (model::VOICE.is_verified(&dir), model::TURNS.is_verified(&dir))).await.unwrap_or_default();
+    Ok(SpeakerModelStatus { downloaded, size_bytes: model::VOICE.bytes, turns_downloaded, turns_size_bytes: model::TURNS.bytes })
 }
 
-/// One-time download of the voice model (about 26 MB). Emits `speaker-model-download-progress`.
+/// One-time download of the voice model (about 26 MB), or with `turns` the optional one that hears
+/// who speaks at every moment (about 106 MB). Emits `speaker-model-download-progress`.
 #[tauri::command]
-pub async fn speaker_model_download<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+pub async fn speaker_model_download<R: Runtime>(app: AppHandle<R>, turns: Option<bool>) -> Result<(), String> {
+    let wanted = if turns.unwrap_or(false) { &model::TURNS } else { &model::VOICE };
     let dir = models_dir(&app)?;
     let verified_dir = dir.clone();
-    if tokio::task::spawn_blocking(move || model::is_verified(&verified_dir)).await.unwrap_or(false) {
+    if tokio::task::spawn_blocking(move || wanted.is_verified(&verified_dir)).await.unwrap_or(false) {
         return Ok(());
     }
     let Some(_busy) = Busy::acquire(&DOWNLOADING) else {
@@ -104,7 +123,7 @@ pub async fn speaker_model_download<R: Runtime>(app: AppHandle<R>) -> Result<(),
     // log-ok: an app data, model or tool path; no meeting data
     log_info!("Downloading speaker model to {}", dir.display());
     let mut last_emitted = 0u64;
-    model::download(&dir, |downloaded, total| {
+    wanted.download(&dir, |downloaded, total| {
         // About one event per 256 KB, and always the final one
         if downloaded - last_emitted >= 256 * 1024 || downloaded == total {
             last_emitted = downloaded;
@@ -138,6 +157,12 @@ pub async fn api_detect_speakers<R: Runtime>(
     detect_speakers(&app, state.db_manager.pool(), meeting_id, num_speakers, remember_voices).await
 }
 
+/// Stops a running detection at its next step. The meeting stays as it was.
+#[tauri::command]
+pub fn api_stop_detecting_speakers() {
+    STOP.store(true, Ordering::SeqCst);
+}
+
 /// True while speaker detection runs, so the retention sweep leaves audio alone meanwhile.
 pub(crate) fn is_detecting() -> bool {
     DETECTING.load(Ordering::SeqCst)
@@ -151,14 +176,8 @@ struct MeasuredLines {
     lines_total: usize,
 }
 
-/// Listen to a saved meeting's recording and measure the voice in each line, or only in the lines
-/// of one speaker. The caller holds the `DETECTING` flag.
-async fn measure_lines<R: Runtime>(
-    app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
-    meeting_id: &str,
-    only_speaker: Option<&str>,
-) -> Result<MeasuredLines, String> {
+/// The meeting's audio file and the folder of the checked speaker models, or why there is none.
+async fn audio_and_models<R: Runtime>(app: &AppHandle<R>, pool: &sqlx::SqlitePool, meeting_id: &str) -> Result<(PathBuf, PathBuf), String> {
     if is_retranscription_in_progress() {
         return Err("Wait for retranscription to finish before detecting speakers".to_string());
     }
@@ -177,10 +196,24 @@ async fn measure_lines<R: Runtime>(
 
     let models = models_dir(app)?;
     let verified_dir = models.clone();
-    if !tokio::task::spawn_blocking(move || model::is_verified(&verified_dir)).await.unwrap_or(false) {
+    if !tokio::task::spawn_blocking(move || model::VOICE.is_verified(&verified_dir)).await.unwrap_or(false) {
         return Err("The speaker model is missing or is not the expected file. Open Detect speakers again to download it.".to_string());
     }
-    let model_path = model::model_path(&models);
+    Ok((audio_path, models))
+}
+
+const NO_TIMES: &str = "This transcript has no timing information, so voices cannot be matched to lines";
+
+/// Listen to a saved meeting's recording and measure the voice in each line, or only in the lines
+/// of one speaker. The caller holds the `DETECTING` flag.
+async fn measure_lines<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &sqlx::SqlitePool,
+    meeting_id: &str,
+    only_speaker: Option<&str>,
+) -> Result<MeasuredLines, String> {
+    let (audio_path, models) = audio_and_models(app, pool, meeting_id).await?;
+    let model_path = model::VOICE.path(&models);
 
     // Lines we can place in the recording
     let rows: Vec<(String, Option<f64>, Option<f64>)> = sqlx::query_as(
@@ -202,7 +235,7 @@ async fn measure_lines<R: Runtime>(
         })
         .collect();
     if timed.is_empty() {
-        return Err("This transcript has no timing information, so voices cannot be matched to lines".to_string());
+        return Err(NO_TIMES.to_string());
     }
 
     let progress_app = app.clone();
@@ -229,6 +262,7 @@ async fn measure_lines<R: Runtime>(
             let embedding = if to > from { embedder.embed(&samples[from..to])? } else { None };
             inputs.push(LineInput { duration: end - start, embedding });
             if i % 5 == 0 || i + 1 == total {
+                unless_stopped()?;
                 emit("analyzing", i + 1, total);
             }
         }
@@ -237,11 +271,114 @@ async fn measure_lines<R: Runtime>(
     })
     .await
     .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?
-    .map_err(|e| {
-        log_error!("Speaker detection failed: {e:#}");
-        format!("Speaker detection failed: {e}")
-    })?;
+    .map_err(why_it_failed)?;
     Ok(MeasuredLines { timed, inputs, lines_total })
+}
+
+fn why_it_failed(e: anyhow::Error) -> String {
+    if STOP.load(Ordering::SeqCst) {
+        return STOPPED.to_string();
+    }
+    log_error!("Speaker detection failed: {e:#}");
+    format!("Speaker detection failed: {e}")
+}
+
+/// The installed Parakeet model that can place words in time, if there is one.
+fn installed_parakeet(models_root: &Path) -> Option<PathBuf> {
+    use crate::model_manifest::{files_of, installed_path};
+    ["parakeet-tdt-0.6b-v3-int8", "parakeet-tdt-0.6b-v2-int8"].into_iter().find_map(|model| {
+        let files = files_of("parakeet", model);
+        let here = |path: &PathBuf, bytes: u64| std::fs::metadata(path).map_or(false, |m| m.len() == bytes);
+        let complete = !files.is_empty() && files.iter().all(|pin| installed_path(models_root, pin).map_or(false, |path| here(&path, pin.bytes)));
+        complete.then(|| models_root.join("parakeet").join(model))
+    })
+}
+
+/// Hear who speaks at every moment and give each line, or each part of one, to its speaker
+/// (plan Phase Z). `None` when the optional model is not installed or cannot run here, so that the
+/// ordinary way is used. The caller holds the `DETECTING` flag.
+async fn hear_lines<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &sqlx::SqlitePool,
+    meeting_id: &str,
+    num_speakers: Option<usize>,
+) -> Result<Option<(Vec<(String, Said)>, Outcome, usize)>, String> {
+    let (audio_path, models) = audio_and_models(app, pool, meeting_id).await?;
+    let verified_dir = models.clone();
+    // It knows at most eight voices; a larger meeting is grouped the ordinary way
+    if num_speakers.map_or(false, |n| n > MAX_VOICES)
+        || !tokio::task::spawn_blocking(move || model::TURNS.is_verified(&verified_dir)).await.unwrap_or(false)
+    {
+        return Ok(None);
+    }
+    let rows: Vec<(String, String, Option<f64>, Option<f64>, bool)> = sqlx::query_as(
+        "SELECT id, transcript, audio_start_time, audio_end_time, original_text IS NOT NULL OR speaker_by_hand = 1
+         FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time ASC",
+    )
+    .bind(meeting_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Could not load the transcript: {e}"))?;
+    let lines_total = rows.len();
+    let (ids, lines): (Vec<String>, Vec<Line>) = rows
+        .into_iter()
+        .filter_map(|(id, text, start, end, keep_whole)| match (start, end) {
+            (Some(start), Some(end)) if end > start => Some((id, Line { text, start, end, keep_whole })),
+            _ => None,
+        })
+        .unzip();
+    if lines.is_empty() {
+        return Err(NO_TIMES.to_string());
+    }
+
+    let progress_app = app.clone();
+    let progress_meeting = meeting_id.to_string();
+    let heard = tokio::task::spawn_blocking(move || -> anyhow::Result<Outcome> {
+        let emit = |phase: &'static str, done: usize, total: usize| {
+            let _ = progress_app.emit(
+                "speaker-detection-progress",
+                DetectionProgress { meeting_id: &progress_meeting, phase, done, total },
+            );
+        };
+        emit("decoding", 0, 0);
+        let samples = decode_audio_file(&audio_path)?.to_whisper_format();
+        unless_stopped()?;
+        // Each large model leaves memory before the next one comes in
+        let timeline = {
+            let mut finder = TurnFinder::load(&model::TURNS.path(&models))?;
+            emit("listening", 0, 100);
+            Timeline::new(&finder.listen(&samples, |share| {
+                emit("listening", (share * 100.0) as usize, 100);
+                unless_stopped()
+            })?)
+        };
+        let mut embedder = SpeakerEmbedder::load(&model::VOICE.path(&models))?;
+        let parakeet_dir = models.parent().and_then(installed_parakeet);
+        let mut parakeet = None;
+        let mut hearing = |part: &[f32]| -> anyhow::Result<Vec<SpokenWord>> {
+            if parakeet.is_none() {
+                let dir = parakeet_dir.as_ref().ok_or_else(|| anyhow::anyhow!("Parakeet is not installed"))?;
+                parakeet = Some(crate::parakeet_engine::ParakeetModel::new(dir, true).map_err(|e| anyhow::anyhow!("{e}"))?);
+            }
+            let Some(model) = parakeet.as_mut() else { return Ok(Vec::new()) };
+            parakeet_hearing(model)(part)
+        };
+        let total = lines.len();
+        who_said_what(timeline, &lines, num_speakers, &samples, &mut embedder, parakeet_dir.is_some().then_some(&mut hearing as _), |done| {
+            emit("analyzing", done, total);
+            unless_stopped()
+        })
+    })
+    .await
+    .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?;
+    match heard {
+        Ok(outcome) => Ok(Some((ids.into_iter().zip(outcome.lines.iter().cloned()).collect(), outcome, lines_total))),
+        Err(e) if STOP.load(Ordering::SeqCst) => Err(why_it_failed(e)),
+        Err(e) => {
+            log_error!("The speaker turn model could not be used; grouping by line instead: {e:#}");
+            Ok(None)
+        }
+    }
 }
 
 /// Speaker detection for one meeting, also run by the finalizer when detect-on-save is on.
@@ -256,19 +393,23 @@ pub(crate) async fn detect_speakers<R: Runtime>(
         return Err("Speaker detection is already running".to_string());
     };
     log_info!("Detecting speakers for {} (requested speakers: {:?})", meeting_id, num_speakers);
-    let MeasuredLines { timed, inputs, lines_total } = measure_lines(app, pool, &meeting_id, None).await?;
-    let options = Options { num_speakers: num_speakers.map(|n| n as usize), ..Options::default() };
-    let labeling = tokio::task::spawn_blocking(move || assign_speakers(&inputs, &options))
-        .await
-        .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?;
-
-    let assignments: Vec<(String, Option<usize>)> = timed
-        .iter()
-        .zip(&labeling.labels)
-        .map(|((id, _, _), label)| (id.clone(), Some(*label)))
-        .collect();
-    let voices = if remember_voices.unwrap_or(true) { labeling.voices.as_slice() } else { &[] };
-    let speakers = PeopleRepository::apply_detected_speakers(pool, &meeting_id, &assignments, voices)
+    STOP.store(false, Ordering::SeqCst);
+    let num_speakers = num_speakers.map(|n| n as usize);
+    let (lines, voices, lines_total) = match hear_lines(app, pool, &meeting_id, num_speakers).await? {
+        Some((lines, outcome, total)) => (lines, outcome.voices, total),
+        None => {
+            let MeasuredLines { timed, inputs, lines_total } = measure_lines(app, pool, &meeting_id, None).await?;
+            let options = Options { num_speakers, ..Options::default() };
+            let labeling = tokio::task::spawn_blocking(move || assign_speakers(&inputs, &options))
+                .await
+                .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?;
+            let lines = timed.into_iter().zip(labeling.labels).map(|((id, _, _), who)| (id, Said::Whole(Some(who)))).collect();
+            (lines, labeling.voices, lines_total)
+        }
+    };
+    let lines_labeled = lines.iter().filter(|(_, said)| !matches!(said, Said::Whole(None))).count();
+    let remembered = if remember_voices.unwrap_or(true) { voices.as_slice() } else { &[] };
+    let speakers = PeopleRepository::apply_heard_lines(pool, &meeting_id, &lines, remembered)
         .await
         .map_err(|e| e.to_string())?;
     crate::markdown_export::schedule(pool, &meeting_id, crate::markdown_export::CHANGE_DELAY);
@@ -278,8 +419,28 @@ pub(crate) async fn detect_speakers<R: Runtime>(
         Vec::new()
     });
 
-    log_info!("Detected {} speakers in {}", labeling.num_speakers, meeting_id);
-    Ok(DetectSpeakersResult { speakers, lines_labeled: timed.len(), lines_total, suggestions })
+    log_info!("Detected {} speakers in {}", speakers.len(), meeting_id);
+    Ok(DetectSpeakersResult { speakers, lines_labeled, lines_total, suggestions })
+}
+
+/// The two people heard most in one speaker's lines, the one with more lines first, and the lines
+/// of each. Every line that is not the second's goes to the first. `None` when only one is really there.
+fn two_people(lines: &[(String, Said)]) -> Option<([usize; 2], [Vec<String>; 2])> {
+    let mut count = [0usize; MAX_VOICES];
+    let who = |said: &Said| match said {
+        Said::Whole(who) => *who,
+        Said::Split(pieces) => {
+            let spoke = |v: usize| -> f64 { pieces.iter().filter(|p| p.voice == v).map(|p| p.end - p.start).sum() };
+            pieces.iter().map(|p| p.voice).max_by(|&a, &b| spoke(a).total_cmp(&spoke(b)))
+        }
+    };
+    lines.iter().filter_map(|(_, said)| who(said)).for_each(|v| count[v] += 1);
+    let mut order: Vec<usize> = (0..MAX_VOICES).filter(|&v| count[v] > 0).collect();
+    order.sort_by_key(|&v| (std::cmp::Reverse(count[v]), v));
+    let [more, less] = [*order.first()?, *order.get(1)?];
+    let (second, first): (Vec<_>, Vec<_>) = lines.iter().partition(|(_, said)| who(said) == Some(less));
+    let ids = |lines: Vec<&(String, Said)>| lines.into_iter().map(|(id, _)| id.clone()).collect();
+    Some(([more, less], [ids(first), ids(second)]))
 }
 
 /// One speaker is really two people: tell their voices apart in the recording and give the second
@@ -296,6 +457,27 @@ pub async fn api_split_meeting_speaker<R: Runtime>(
     let Some(_busy) = Busy::acquire(&DETECTING) else {
         return Err("Speaker detection is already running".to_string());
     };
+    STOP.store(false, Ordering::SeqCst);
+    // The turn model may already hear two people where this meeting has one
+    if let Some((lines, outcome, _)) = hear_lines(&app, pool, &meeting_id, None).await? {
+        let theirs: Vec<(String,)> = sqlx::query_as("SELECT id FROM transcripts WHERE meeting_id = ? AND speaker = ?")
+            .bind(&meeting_id)
+            .bind(&speaker_key)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| format!("Could not load the transcript: {e}"))?;
+        let theirs: std::collections::HashSet<String> = theirs.into_iter().map(|(id,)| id).collect();
+        let lines: Vec<_> = lines.into_iter().filter(|(id, _)| theirs.contains(id)).collect();
+        if let Some(([more, less], sides)) = two_people(&lines) {
+            let voices = [outcome.voices[more].as_ref(), outcome.voices[less].as_ref()];
+            let (speakers, new_key, moved) = PeopleRepository::split_speaker(pool, &meeting_id, &speaker_key, [&sides[0], &sides[1]], voices)
+                .await
+                .map_err(|e| e.to_string())?;
+            crate::markdown_export::schedule(pool, &meeting_id, crate::markdown_export::CHANGE_DELAY);
+            log_info!("Split a speaker in {}: {} lines moved", meeting_id, moved.len());
+            return Ok(SplitSpeakerResult { speakers, new_key, moved });
+        }
+    }
     let MeasuredLines { timed, inputs, .. } = measure_lines(&app, pool, &meeting_id, Some(&speaker_key)).await?;
     // Ordinary detection, told there are two people. A grouping written for this job alone did worse
     // on real recordings (70 against 72 percent of lines; see the Phase W deviations log).
@@ -320,4 +502,21 @@ pub async fn api_split_meeting_speaker<R: Runtime>(
     crate::markdown_export::schedule(pool, &meeting_id, crate::markdown_export::CHANGE_DELAY);
     log_info!("Split a speaker in {}: {} lines moved", meeting_id, moved.len());
     Ok(SplitSpeakerResult { speakers, new_key, moved })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_people_in_one_speakers_lines_are_found_and_one_is_not_made_two() {
+        let line = |id: &str, who: Option<usize>| (id.to_string(), Said::Whole(who));
+        let lines = [line("a", Some(3)), line("b", Some(1)), line("c", Some(3)), line("d", None), line("e", Some(5)), line("f", Some(1)), line("g", Some(3))];
+        let (who, sides) = two_people(&lines).unwrap();
+        assert_eq!(who, [3, 1]);
+        assert_eq!(sides[1], ["b", "f"]);
+        assert_eq!(sides[0], ["a", "c", "d", "e", "g"]);
+        assert!(two_people(&lines[2..4]).is_none());
+        assert!(two_people(&[]).is_none());
+    }
 }

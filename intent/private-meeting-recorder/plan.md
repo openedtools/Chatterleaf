@@ -1234,3 +1234,91 @@ Every meeting shows where it was recorded. A control that does not work here say
 ### Options rejected
 * Merging edits from two devices: conflicts for people to sort out, for a case that may never come up.
 * A Quire server or account: the same reading work, plus holding other people's meetings.
+
+## Phase Z. Who said what: listen for the change of voice (the owner's request, 2026-12-16)
+
+Status: APPROVED, written 2026-12-16. Z1 approved and done the same day; Z2 to Z6 APPROVED by the owner in chat on 2026-12-16 as recommended (Nemotron as an optional download). Asked for because two people are often heard as one, and results are "very mixed". Desktop first. Same rules as every phase: failing tests first, one commit per item, independent review, made-up fixtures only.
+
+### Why it goes wrong today (read in the code, and measured)
+* **One answer per line.** Detection (`diarization/commands.rs`) takes one voice measurement for each transcript line and groups the lines. Lines end at a pause (500 ms) or after 14 s, not when the speaker changes, so one line can hold two people and can only be given to one.
+* **Short lines say little.** "Yes, agreed" is too short to measure well, and it goes to whichever voice is nearest.
+* **The count is a guess.** Two similar voices are usually counted as one. That is the fault the owner reported.
+* **Useful facts are thrown away.** The microphone and the computer's sound are mixed before a line is made, so nothing remembers which side spoke. Parakeet gives a time for every word, and only the text is kept.
+* On six hard recordings (four people round a table, five to ten minutes each) 56 to 68 percent of lines are right even when the count is given.
+
+### What exists now (checked 2026-12-16; error rates are the makers' own, lower is better, and are not the same measure as ours)
+
+| Model | Error on AMI, headsets / table microphone | People | Licence | Fit |
+|---|---|---|---|---|
+| NVIDIA Nemotron-3-Diarization (100M parameters) | 9.3 / 11.1 | up to 8 | OpenMDW 1.1, commercial use and sharing allowed with the licence and notices kept | ONNX version by the author of `parakeet-rs`, 402 MB |
+| pyannote community-1 | 17.0 / 19.9 | no fixed limit | CC BY 4.0 | behind a Hugging Face sign-up, no official ONNX |
+| NVIDIA Sortformer v2.1 | 15.9 / 17.8 | 4 | NVIDIA Open Model License | replaced by Nemotron |
+| pyannote segmentation 3.0 with our own voice model and grouping | not published for this mix | 3 at once, no limit overall | MIT | ONNX, 6 MB, no sign-up |
+| DiariZen | 13.9 (table microphone) | - | weights are non-commercial | ruled out |
+
+Sources: huggingface.co/nvidia/Nemotron-3-Diarization, huggingface.co/altunenes/parakeet-rs, huggingface.co/pyannote/speaker-diarization-community-1, huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1, huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0, github.com/BUTSpeechFIT/DiariZen.
+
+### The idea
+A second small model listens to the whole recording and writes a timeline: voice 1 from here to here, voice 2 from here. Each word is then given to whoever was speaking at that moment, and a line with two people in it becomes two lines. Our present voice model keeps its job of recognising the same person in another meeting, so remembered voices and names carry on working. It also gets cleaner samples to learn from.
+
+### Decisions for you at this gate
+* **PZ1. Measure first, on this Mac, before any product code.** Recommended: yes. Compare today's detection, Nemotron, and the 6 MB pyannote option, on the six recordings. Needs two downloads into the private test folder, never the repository: `nemotron3_diar_v3.onnx` (402 MB, huggingface.co/altunenes/parakeet-rs) and `model.onnx` (6 MB, huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0).
+* **PZ2. What counts as better.** Recommended: the share of speaking time given to the right person, on lines as the app really makes them, with the count given and with it guessed. Adopt a model only if it beats today by 10 points or more on average, no recording gets worse by more than 2, an hour of audio takes under 6 minutes on an ordinary processor, and memory stays under 2 GB. If neither passes, nothing ships and you get the numbers.
+* **PZ3. One of your own meetings as a test.** Optional, and the most honest test there is. You would mark who spoke in about ten minutes of one recording. It stays on your computer in the private folder and only the percentages are written down. Without it we rely on table recordings, which are harder than a call.
+* **PZ4. Which side spoke.** Recommended: yes, for new desktop recordings. For each line, keep whether the microphone or the computer's sound was louder. On a call with headphones the microphone is you, so you are never mixed up with the others. Kept only as a hint: without headphones both sides hear everyone, and then voice alone decides. This is PP5.2, put off earlier.
+* **PZ5. The download.** Recommended: if Nemotron wins, it is an optional "Better speaker detection" download of about 400 MB, offered where speakers are detected, and today's 26 MB way stays for anyone who does not want it.
+* **PZ6. Old meetings.** Recommended: nothing changes by itself. Detect speakers can be run again on any meeting that still has its recording. A line corrected by hand keeps its person.
+
+### Z1 results (2026-12-16; downloads approved by the owner, no product code written)
+Six AMI clips, ten minutes each, four people, from the part AMI keeps back for testing. Lines cut as the live recorder cuts them. Share of speaking time given to the right person (where people talk over each other, either counts):
+
+| Method | Each recording | Average |
+|---|---|---|
+| Today, told there are four | 85 77 74 95 93 83 | 84.4 |
+| Today, guessing the count | 79 80 74 93 93 83 | 83.7 |
+| pyannote 6 MB, guessing, lines split | 95 72 98 99 99 93 | 92.8 |
+| Nemotron, one person per line | 85 99 84 98 96 83 | 90.9 |
+| **Nemotron, lines split** | **98 99 99 99 99 95** | **98.2** |
+| Perfect hearing, one person per line | 87 99 84 99 96 85 | 91.6 |
+
+* **Splitting lines matters as much as the model.** In half the recordings about half the lines hold two or more people, and even perfect hearing scores only 91.6 with one person per line.
+* **Count.** Nemotron found four people in four recordings, three in one and five in one. Today's guess was 7, 3, 5, 8, 5 and 3.
+* **Cost on this Mac's processor:** 13 to 33 seconds for ten minutes, about 0.85 GB of memory. Not measured on the PC.
+* **Against PZ2:** it passes on accuracy (about 14 points up, no recording worse), and on speed and memory here. Speed on the PC is still to be measured.
+* **Limits.** The split assumes words are placed in time exactly; Parakeet's word times will cost some of this. The clips are ten minutes, not an hour, and in English. The earlier 56 to 68 percent counted every short reply spoken over somebody else as one line, so it is a harsher measure and not comparable; on that one Nemotron goes from 60 to 77.
+* Recommendation: adopt Nemotron as the optional download and go on to Z2 and Z3.
+
+### As built (2026-12-16)
+* **A smaller file.** Our engine (ONNX Runtime 1.22) refuses the published file. `scripts/models/convert-speaker-turns.py` rewrites the 31 steps it does not know and makes the numbers smaller: 106 MB instead of 402, same accuracy. The engine was not upgraded, because it also runs transcription.
+* **Hosting.** The converted file has to be hosted by us, as a release of its own (`speaker-model-1`) with the licence. **Not published yet: needs the owner's yes.** Until then the download in the app fails.
+* **Word times are not stored.** A line where the speaker changes is heard again with Parakeet during detection, to place its own words in time. So older meetings, and lines first written by Whisper, are split too. Without Parakeet, or when the second hearing is too different, the line stays whole.
+* **Z4 left out.** It changes the live recording path, which cannot be tested on Windows here, and at 98 percent there is little left for it to fix. Waits for the owner's view.
+* **Measured on the finished code**, same six recordings, in the app's own engine. Share of the written words that sit with somebody speaking at that moment: 89.2 percent today, 93.6 with one person per line, **98.5 with lines split**. Lowest recording 94.8. Counted in time it is 86 against 92: the rest is speech the recogniser wrote no words for, which no split can place.
+* **Found on the way.** Hearing shared lines one turn at a time gives about a quarter more words (2,987 against 2,389). Not used: whether those words are right has not been checked.
+
+### Order of work
+* **Z1** the measurement (PZ1 to PZ3), extending `accuracy_check.rs`. Ends with a table and a recommendation, and **stops for the owner's go-ahead**.
+* **Z2** the timeline: the chosen model behind one small interface, a pinned and checksummed download, the whole recording in pieces with the same voices kept throughout, progress and cancel. First step: check that our ONNX Runtime can run the file, since it is in a recent format (opset 23).
+* **Z3** words to people: keep Parakeet's word times for new recordings, split a line where the speaker changes, and give short replies to whoever the timeline hears. Older meetings, and engines that give no word times, get one person per line, chosen by who speaks for most of it. First failing test: a line holding two voices becomes two lines with the right words in each.
+* **Z4** microphone or computer sound (PZ4): a new migration, the louder side noted before mixing, and a test recording on both platforms.
+* **Z5** corrections: the count the person gives is followed (voices joined by likeness until it fits), hand corrections survive a second run, and "This is really two people" uses the timeline.
+* **Z6** close-out: the measurement again on the finished code, independent review, a try on the PC, and a release on the owner's word.
+* **Later, its own phase:** the iPhone. FluidAudio (Apache 2.0) lists these same kinds of model running on Apple's chips.
+
+### Risks
+* **Published figures may not carry over.** They are for long recordings scored by the makers. That is why Z1 comes first.
+* **The ONNX version is one person's conversion** of NVIDIA's model. We pin the exact file and check its output on the test set. If it goes away, our copy can be shared under its licence.
+* **More than eight people.** Nemotron stops at eight. A larger count falls back to grouping by voice.
+* **People talking over each other** stays hard. A line shows one person, the one who speaks for most of it.
+* **Splitting a line changes the transcript.** It must keep edits, "Edited" marks and synced files right, so a line changed by hand is never split.
+* **Never perfect.** The correction tools stay, and the interface keeps saying the labels are a best guess.
+
+### Your checklist after Phase Z
+* Run Detect speakers again on a meeting where two people were heard as one. Are they apart now?
+* Record a call with headphones. Is every line of yours marked as you?
+* Correct a line by hand, run detection again, and check the correction stayed.
+
+### Options rejected
+* **A cloud service for speakers:** good results, but it sends the recording away. Soniox already does this for anyone who picks it.
+* **More tuning of today's grouping:** done in Phase P, and the limit is one answer per line.
+* **A bigger voice model alone:** it would make remembered voices unusable and still give one answer per line.
