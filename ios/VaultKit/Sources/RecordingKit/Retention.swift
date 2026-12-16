@@ -59,12 +59,6 @@ public enum AudioStatus: Equatable, Sendable {
     case deleted(at: Date?)
 }
 
-/// A vault timestamp (UTC, milliseconds, a trailing Z, section 3), or nil for anything else.
-public func parseTimestamp(_ text: String) -> Date? {
-    guard text.wholeMatch(of: /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/) != nil else { return nil }
-    return try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .gmt))
-}
-
 public func audioStatus(_ audio: AudioMeta, ended: String?, now: Date) -> AudioStatus {
     switch audio.state {
     case "deleted": return .deleted(at: audio.deletedAt.flatMap(parseTimestamp))

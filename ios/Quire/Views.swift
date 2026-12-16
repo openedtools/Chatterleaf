@@ -432,7 +432,7 @@ struct RootView: View {
                 Task { await housekeeper.run(vault: vault, confirmed: asked) }
             }
         } message: {
-            Text("Their retention time has passed. This many at once can mean the clock or a vault file is wrong, so Quire asks first. Transcripts stay.")
+            Text("Their retention time has passed. This many at once can mean the clock or a file is wrong, so Quire asks first. Transcripts stay.")
         }
     }
 }
@@ -535,14 +535,14 @@ struct HomeView: View {
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Your desktop meetings").font(.headline).foregroundStyle(Theme.ink)
-                        Text("Choose the Quire vault folder in iCloud Drive to see the meetings the desktop app writes.").foregroundStyle(Theme.inkMuted)
-                        Button("Choose the vault folder") { showSettings = true }.buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                        Text("Sync your devices").font(.headline).foregroundStyle(Theme.ink)
+                        Text("Choose the folder your computer syncs with to see the same meetings here.").foregroundStyle(Theme.inkMuted)
+                        Button("Choose the folder") { showSettings = true }.buttonStyle(.borderedProminent).tint(Theme.accentStrong)
                     }
                 }
             }
         case .loading:
-            ProgressView("Reading the vault")
+            ProgressView("Reading your library")
         case let .failed(message):
             Card { Text(message).foregroundStyle(Theme.ink) }
         case .ready:
@@ -559,7 +559,7 @@ struct HomeView: View {
                     NavigationLink { MeetingList(title: "Unfiled", meetings: unfiled) } label: { FolderRow(name: "Unfiled", count: unfiled.count) }
                 }
                 if vault.contents.newerFormat {
-                    Text("This vault was made by a newer version of Quire. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
+                    Text("This library was made by a newer version of Quire. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
                 }
                 if vault.contents.waitingForICloud > 0 {
                     Text("Waiting for iCloud to download \(vault.contents.waitingForICloud) file(s)").font(.footnote).foregroundStyle(Theme.inkMuted)
@@ -600,13 +600,13 @@ struct MeetingsView: View {
     /// The folder being named: "" for a new one, or the ID of the one being renamed
     @State private var naming: String?
     @State private var folderName = ""
+    @State private var deleting: Folder?
 
     /// Meetings on this iPhone waiting to move into the chosen vault. Before a vault is chosen they
     /// are listed by folder instead.
     private var waiting: [VaultMeeting] {
         guard vault.rootURL != nil else { return [] }
-        let inVault = Set(vault.contents.meetings.map(\.id))
-        return newestFirst(vault.local.meetings.filter { !inVault.contains($0.id) })
+        return newestFirst(vault.onlyHere)
     }
 
     var body: some View {
@@ -629,20 +629,19 @@ struct MeetingsView: View {
                             }
                             .listRowBackground(Theme.surface)
                             .contextMenu {
-                                if folder.updatedBy == phoneDeviceID() {
-                                    Button("Rename", systemImage: "pencil") {
-                                        folderName = folder.name
-                                        naming = folder.id
-                                    }
+                                Button("Rename", systemImage: "pencil") {
+                                    folderName = folder.name
+                                    naming = folder.id
                                 }
+                                Button("Delete folder", systemImage: "trash", role: .destructive) { deleting = folder }
                             }
                         }
                     } header: {
                         Text("Folders")
                     } footer: {
                         Text(vault.rootURL != nil
-                             ? here("Folders made on this iPhone are in the vault folder too; the desktop shows them once two-way sync arrives.")
-                             : here("These folders are on this iPhone. When you choose the vault folder in Settings, they join it, matched by name."))
+                             ? "Folders are the same on all your devices."
+                             : here("These folders are on this iPhone. When you choose the Quire folder in Settings, they join it, matched by name."))
                     }
                 }
                 let unfiled = newestFirst(vault.meetings(in: nil))
@@ -668,9 +667,10 @@ struct MeetingsView: View {
             }
         }
         .folderNaming($naming, name: $folderName)
+        .folderDeleting($deleting)
         .overlay {
             if vault.rootURL != nil ? vault.contents.meetings.isEmpty && waiting.isEmpty : vault.local.meetings.isEmpty && vault.folders.isEmpty {
-                ContentUnavailableView("No meetings yet", systemImage: "folder", description: Text("Your recordings and the desktop's meetings appear here."))
+                ContentUnavailableView("No meetings yet", systemImage: "folder", description: Text("Meetings from all your devices appear here."))
             } else if !query.isEmpty && matches.isEmpty {
                 ContentUnavailableView.search(text: query)
             }
@@ -722,7 +722,25 @@ private struct FolderNaming: ViewModifier {
     }
 }
 
+/// Asks before a folder goes from every device
+private struct FolderDeleting: ViewModifier {
+    @Environment(VaultStore.self) private var vault
+    @Environment(Housekeeper.self) private var housekeeper
+    @Binding var folder: Folder?
+
+    func body(content: Content) -> some View {
+        content.alert("Delete this folder?", isPresented: Binding(get: { folder != nil }, set: { if !$0 { folder = nil } }), presenting: folder) { folder in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete folder", role: .destructive) { Task { await housekeeper.deleteFolder(folder.id, vault: vault) } }
+        } message: { folder in
+            Text("\u{201C}\(folder.name)\u{201D} goes from all your devices. The meetings in it stay, in no folder.")
+        }
+    }
+}
+
 extension View {
+    func folderDeleting(_ folder: Binding<Folder?>) -> some View { modifier(FolderDeleting(folder: folder)) }
+
     func folderNaming(_ naming: Binding<String?>, name: Binding<String>) -> some View {
         modifier(FolderNaming(naming: naming, folderName: name))
     }
@@ -733,12 +751,13 @@ func newestFirst(_ meetings: [VaultMeeting]) -> [VaultMeeting] {
 }
 
 struct MeetingRow: View {
+    @Environment(VaultStore.self) private var vault
     let meeting: VaultMeeting
     var body: some View {
         NavigationLink { MeetingView(meeting: meeting) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(meeting.note.title).foregroundStyle(Theme.ink)
-                Text(subtitle(meeting.note)).font(.footnote).foregroundStyle(Theme.inkMuted)
+                Text([subtitle(meeting.note), vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
             }
         }
         .listRowBackground(Theme.surface)
@@ -765,7 +784,7 @@ struct MeetingList: View {
             }
         }
         .overlay {
-            if meetings.isEmpty { ContentUnavailableView("No meetings", systemImage: "doc.text", description: Text("Meetings from the desktop vault appear here.")) }
+            if meetings.isEmpty { ContentUnavailableView("No meetings", systemImage: "doc.text", description: Text("Meetings moved into this folder appear here.")) }
         }
     }
 }
@@ -794,6 +813,7 @@ struct MeetingView: View {
     @State private var asking = false
     @State private var suggested: String?
     @State private var suggesting = false
+    @State private var newName: String?
 
     /// The meeting as it is now (a summary or a move into the vault changes it)
     private var current: VaultMeeting {
@@ -805,6 +825,12 @@ struct MeetingView: View {
     private func move(to folderID: String?) {
         let id = current.id
         Task { await housekeeper.move(id, toFolder: folderID, vault: vault) }
+    }
+
+    private func rename(_ name: String) {
+        let (meeting, name) = (current, name.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !name.isEmpty else { return }
+        Task { await housekeeper.rename(meeting, to: name, vault: vault) }
     }
 
     private func suggestName() {
@@ -858,7 +884,7 @@ struct MeetingView: View {
                     if mine {
                         Label(here("Recorded on this iPhone."), systemImage: deviceName == "iPad" ? "ipad" : "iphone").font(.footnote).foregroundStyle(Theme.sage)
                     } else {
-                        Label(here("From the desktop. Read-only on this iPhone for now."), systemImage: "lock")
+                        Label(editThere(vault.recordedOn(current.note) ?? "another device"), systemImage: "lock")
                             .font(.footnote).foregroundStyle(Theme.sage)
                     }
                 }
@@ -877,14 +903,15 @@ struct MeetingView: View {
                 Button { asking = true } label: { Image(systemName: "sparkles") }
                     .accessibilityLabel("Ask about this meeting")
             }
-            // A new name for the phone's own meetings (plan PL1); desktop meetings are read-only here
-            if mine {
+            // Any meeting can be renamed and moved (F-SYNC-5); only this phone's own are continued
+            if mine || vault.rootURL != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         // Record more onto this meeting (2026-12-01)
-                        if current.note.source == "recorded" {
+                        if mine, current.note.source == "recorded" {
                             Button("Continue recording", systemImage: "mic") { continueRequest.meetingID = current.id }
                         }
+                        Button("Rename", systemImage: "pencil") { newName = current.note.title }
                         Button("Suggest a name", systemImage: "character.cursor.ibeam") { suggestName() }
                             .disabled(suggesting || assistUnavailableReason() != nil)
                         // Into a folder (plan PN2), also before a vault folder is chosen
@@ -904,13 +931,15 @@ struct MeetingView: View {
         .alert("Use this name?", isPresented: Binding(get: { suggested != nil }, set: { if !$0 { suggested = nil } })) {
             Button("Cancel", role: .cancel) {}
             Button("Use this name") {
-                if let name = suggested {
-                    let id = current.id
-                    Task { await housekeeper.change(id, vault: vault) { setTitle(&$0, title: name, onlyIfDefault: false, now: Date(), deviceID: phoneDeviceID()) } }
-                }
+                if let name = suggested { rename(name) }
             }
         } message: {
             Text(suggested ?? "")
+        }
+        .alert("Meeting name", isPresented: Binding(get: { newName != nil }, set: { if !$0 { newName = nil } })) {
+            TextField("Name", text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { if let name = newName { rename(name) } }
         }
         .sheet(isPresented: $asking) {
             NavigationStack {
@@ -1115,23 +1144,44 @@ struct SettingsForm: View {
     @State private var showDisclosure = false
     @State private var picking = false
     @State private var askCellular = false
+    @State private var cannotShow = false
+    @Environment(Housekeeper.self) private var housekeeper
+    @Environment(\.openURL) private var openURL
+
+    /// The one line that says how sync is doing, and what only this device has
+    private var syncLine: String {
+        if case let .failed(why) = vault.state { return why }
+        if vault.state == .loading { return "Reading your library." }
+        let (here, coming) = (vault.onlyHere.count, vault.contents.waitingForICloud)
+        if here > 0 { return Quire.here(here == 1 ? "1 meeting is only on this iPhone so far." : "\(here) meetings are only on this iPhone so far.") }
+        if coming > 0 { return "Waiting for \(coming) file\(coming == 1 ? "" : "s") to arrive." }
+        return "Up to date. \(vault.contents.meetings.count) meeting\(vault.contents.meetings.count == 1 ? "" : "s")."
+    }
 
     var body: some View {
         Form {
             if shows(.sync) {
                 Section {
-                    if let name = vault.folderName {
-                        LabeledContent("Folder", value: name)
-                        Button("Read again") { vault.reload() }
+                    if vault.folderName != nil {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Folder")
+                            Text(vault.place ?? "").font(.footnote).foregroundStyle(Theme.inkMuted).textSelection(.enabled)
+                        }
+                        .accessibilityElement(children: .combine)
+                        if let url = vault.filesURL {
+                            Button("Show in Files") { openURL(url) { if !$0 { cannotShow = true } } }
+                        }
+                        Text(syncLine).font(.footnote).foregroundStyle(Theme.inkMuted).accessibilityIdentifier("sync-line")
+                        Button("Sync now") { Task { await housekeeper.run(vault: vault); vault.reload() } }
                         Button("Stop using this folder", role: .destructive) { vault.forget() }
                     } else {
-                        Button("Choose the vault folder") { showDisclosure = true }
+                        Button("Choose the folder") { showDisclosure = true }
                     }
-                    MoreAbout(here("Desktop meetings are read-only here; meetings you record on this iPhone are added to it. They show in the desktop app once it reads the vault (a later desktop update)."))
+                    MoreAbout("Every device shows every meeting. Move and rename a meeting anywhere. Its transcript, notes and summary are changed on the device that recorded it, so two devices never disagree. Audio stays where it was recorded.")
                 } header: {
-                    Text("Vault")
+                    Text("Sync your devices")
                 } footer: {
-                    Text("The Quire folder in iCloud Drive that the desktop app writes.")
+                    Text("Use the same folder as Quire on your computer. It is named there in Settings, Sync.")
                 }
             }
             if shows(.recordings) {
@@ -1139,7 +1189,7 @@ struct SettingsForm: View {
                     Picker("Keep audio", selection: $retention) {
                         ForEach(Retention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
-                    MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and never goes into the vault. Deleting removes it from this iPhone and from the vault folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
+                    MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and is never put in the Quire folder. Deleting removes it from this iPhone and from that folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
                 } header: {
                     Text("Audio retention")
                 } footer: {
@@ -1186,14 +1236,22 @@ struct SettingsForm: View {
                 }
             }
         }
-        .alert("Use a vault folder?", isPresented: $showDisclosure) {
+        .alert("Use a Quire folder?", isPresented: $showDisclosure) {
             Button("Cancel", role: .cancel) {}
             Button("Choose the folder") { picking = true }
         } message: {
             Text(vaultDisclosure)
         }
+        .alert("The Files app could not open this folder", isPresented: $cannotShow) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Open Files and go to: " + (vault.place ?? ""))
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            if case let .success(url) = result { vault.open(url) }
+            if case let .success(url) = result {
+                vault.open(url)
+                Task { await housekeeper.run(vault: vault) }
+            }
         }
     }
 

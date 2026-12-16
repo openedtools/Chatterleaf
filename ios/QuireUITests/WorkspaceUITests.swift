@@ -64,7 +64,10 @@ final class WorkspaceUITests: XCTestCase {
         XCTFail(what)
     }
 
-    @MainActor private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+    @MainActor private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        // Another device's meeting also says where it was recorded
+        app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@ OR label BEGINSWITH %@", name, name, "\(name), Recorded on ")).firstMatch
+    }
 
     @MainActor private func checkLabels(_ app: XCUIApplication, _ screen: String) {
         for control in app.buttons.allElementsBoundByIndex + app.switches.allElementsBoundByIndex + app.textViews.allElementsBoundByIndex where control.exists && control.isHittable {
@@ -120,7 +123,7 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["My notes"].tap()
         XCTAssertTrue(app.staticTexts["Ask about the water tap."].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textViews.count, 0, "a desktop meeting has no editor")
-        XCTAssertTrue(app.staticTexts["Recorded on another device. Read-only on this iPad for now."].exists)
+        XCTAssertTrue(app.staticTexts["Recorded on another device. Edit it there."].exists)
         keep(app, "desktop-meeting")
 
         row(app, "Pond benches").tap()
@@ -216,7 +219,7 @@ final class WorkspaceUITests: XCTestCase {
         checkLabels(app, "People")
         keep(app, "people")
         row(app, "Settings").tap()
-        for (tab, shows) in [("General", "Name meetings automatically"), ("Recordings", "Audio retention"), ("Models", "Parakeet v3"), ("Sync", "Vault"), ("Privacy", "Allow sending data to cloud services")] {
+        for (tab, shows) in [("General", "Name meetings automatically"), ("Recordings", "Audio retention"), ("Models", "Parakeet v3"), ("Sync", "Sync your devices"), ("Privacy", "Allow sending data to cloud services")] {
             app.buttons[tab].firstMatch.tap()
             XCTAssertTrue(app.descendants(matching: .any)[shows].firstMatch.waitForExistence(timeout: 5), tab)
             checkLabels(app, "Settings \(tab)")

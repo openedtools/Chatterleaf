@@ -85,7 +85,7 @@ struct PeoplePage: View {
                 if !others.isEmpty {
                     group("Meets most with", empty: "", rows: others.prefix(8).map { o in (o.person.id, o.person.name, "\(o.times) meeting\(o.times == 1 ? "" : "s") together", Page.people(o.person.id)) })
                 }
-                Label(here("People are named on the desktop. Read-only on this iPhone for now."), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
+                Label(here("People are named on your computer."), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
             }
             .padding(28).frame(maxWidth: 760).frame(maxWidth: .infinity)
         }

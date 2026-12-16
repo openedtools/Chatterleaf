@@ -49,7 +49,7 @@ final class MeetingsUITests: XCTestCase {
         field.typeText("Choir")
         app.buttons["Make folder"].tap()
         XCTAssertTrue(app.buttons.containing(.staticText, identifier: "Choir").firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'two-way sync'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'the same on all your devices'")).firstMatch.exists)
     }
 
     /// Folders before a vault folder is chosen (the owner's request, 2026-11-30)

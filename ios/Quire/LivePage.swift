@@ -54,7 +54,7 @@ struct LivePage: View {
     private var destination: String {
         let folder = vault.folders.first { $0.id == live.folderID }?.name
         guard vault.rootURL != nil else { return folder.map { here("On this iPhone") + " › \($0)" } ?? here("On this iPhone") }
-        return "Vault › " + (folder ?? "Unfiled")
+        return folder ?? "Unfiled"
     }
 
     private var notes: some View {

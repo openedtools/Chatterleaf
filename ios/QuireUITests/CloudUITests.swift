@@ -91,6 +91,8 @@ final class CloudUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Get a key"].waitForExistence(timeout: 3))
         app.swipeUp()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Add your Google key'")).firstMatch.exists)
+        // The swipe can carry the field off the top
+        for _ in 0..<4 where !(key.exists && key.isHittable) { app.swipeDown(velocity: .slow) }
         key.tap()
         key.typeText("test-key-not-real")
         app.buttons["Save key"].tap()

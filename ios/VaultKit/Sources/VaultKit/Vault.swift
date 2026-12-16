@@ -254,7 +254,7 @@ public func sidecarName(noteID: String, sha256: String) -> String { "\(noteID).\
 
 /// Strict JSON as the desktop reads it: UTF-8 only, exact types (a boolean or 1.9 is not an
 /// integer), and a duplicate key anywhere is an error.
-private func decodeStrict<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+func decodeStrict<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
     guard decodeUTF8(data) != nil, data.first == UInt8(ascii: "{") else { throw FormatError("not a UTF-8 JSON object") }
     guard !hasDuplicateKeys(data) else { throw FormatError("duplicate key") }
     do {

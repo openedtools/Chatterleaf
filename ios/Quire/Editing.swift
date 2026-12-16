@@ -10,41 +10,59 @@ import VaultKit
 /// or, for a new meeting not written yet (`draft`), by writing it for the first time, and only
 /// if the edit put something in it. Returns the meeting as it is after, or why it was not changed.
 func applyEdit(
-    _ id: String, draft: Note?, local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), _ edit: (inout Note) -> Void
+    _ id: String, draft: Note?, local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), _ change: @escaping (inout Note) -> Void
 ) -> (note: Note?, problem: String?) {
     let file = local.appendingPathComponent("\(id).md")
+    let filed = vaultRoot.flatMap { VaultWriter(root: $0).filing(of: id) }
+    // A title set from any device decides (section 9a): the edit starts from it, and a new one is
+    // written there too, or the older one would win
+    var shown: Note?
+    let edit: (inout Note) -> Void = { note in
+        let raw = note
+        if let filed { note.title = filed.title }
+        let start = note
+        change(&note)
+        shown = note
+        if note == start { note = raw }
+    }
+    func fileTitle() {
+        guard let vaultRoot, let filed, let title = shown?.title, title != filed.title else { return }
+        try? VaultWriter(root: vaultRoot).file(id, title: title, folder: filed.folder, deviceID: deviceID, now: Date())
+    }
+    defer { fileTitle() }
     func writeLocal(_ note: Note) -> (Note?, String?) {
         do {
             try Data(renderNote(note).utf8).write(to: file, options: .atomic)
-            return (note, nil)
+            return (shown ?? note, nil)
         } catch {
+            shown = nil
             return (nil, "The change could not be saved.")
         }
     }
     if let data = try? Data(contentsOf: file), var note = try? parseNote(data) {
         let before = note
         edit(&note)
-        return note == before ? (note, nil) : writeLocal(note)
+        return note == before ? (shown, nil) : writeLocal(note)
     }
     if let vaultRoot {
         var bases = BaseStore(file: basesFile)
         let writer = VaultWriter(root: vaultRoot)
         if let base = bases.records[id] ?? writer.recoverBase(id, deviceID: deviceID) {
-            var after: Note?
-            let change: (inout Note) -> Void = { edit(&$0); after = $0 }
             do {
                 do {
-                    try bases.set(try writer.update(base, change: change))
+                    try bases.set(try writer.update(base, change: edit))
                 } catch VaultWriteError.missing {
                     // The file moved since (a folder renamed elsewhere): find it again
                     guard let found = writer.recoverBase(id, deviceID: deviceID) else { throw VaultWriteError.missing }
-                    try bases.set(try writer.update(found, change: change))
+                    try bases.set(try writer.update(found, change: edit))
                 }
-                return (after, nil)
+                return (shown, nil)
             } catch VaultWriteError.changedElsewhere {
+                shown = nil
                 return (nil, "This meeting was changed on another device, so it was not changed here.")
             } catch {
-                return (nil, "The vault could not be written. Try again in a moment.")
+                shown = nil
+                return (nil, "The Quire folder could not be written. Try again in a moment.")
             }
         }
     }
@@ -53,7 +71,7 @@ func applyEdit(
         edit(&note)
         return note == before ? (note, nil) : writeLocal(note)
     }
-    return (nil, vaultRoot == nil ? "The vault folder cannot be reached right now. Try again in a moment." : here("This meeting is read-only on this iPhone."))
+    return (nil, vaultRoot == nil ? "The Quire folder cannot be reached right now. Try again in a moment." : "This meeting was recorded on another device. Edit it there.")
 }
 
 /// Notes that could not be written into their meeting (changed on another device, the vault out of

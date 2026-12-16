@@ -146,6 +146,11 @@ private struct MeetingWorkspace: View {
 
     private func rename(_ name: String) {
         let (id, new) = (current.id, workspace.draft.flatMap { $0.id == current.id ? $0 : nil })
+        guard mine else {
+            let (meeting, name) = (current, name.trimmingCharacters(in: .whitespacesAndNewlines))
+            if !name.isEmpty { Task { await housekeeper.rename(meeting, to: name, vault: vault) } }
+            return
+        }
         Task {
             await draft?.flush()
             let still = vault.meeting(id) == nil ? new : nil
@@ -295,7 +300,7 @@ private struct MeetingWorkspace: View {
                     CopyAll(text: notesAndTranscript, short: false)
                     CopyAll(text: notesAndTranscript, short: true)
                 }
-                if mine { more }
+                if mine || vault.meeting(current.id) != nil { more }
             }
             .padding(.horizontal, 16).padding(.top, 8)
             if pane == .transcript, !split {
@@ -355,7 +360,7 @@ private struct MeetingWorkspace: View {
             Button("Suggest a name", systemImage: "character.cursor.ibeam", action: suggestName)
                 .disabled(suggesting || opening || assistUnavailableReason() != nil || (current.segments ?? []).isEmpty)
             if vault.meeting(current.id) != nil { MoveMenu(meeting: current) }
-            if !typedOnly { Button("Continue recording", systemImage: "mic", action: record).disabled(recording || starting) }
+            if mine, !typedOnly { Button("Continue recording", systemImage: "mic", action: record).disabled(recording || starting) }
         } label: {
             Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
         }
@@ -367,7 +372,7 @@ private struct MeetingWorkspace: View {
             Text(current.note.title).font(.serifTitle(28)).foregroundStyle(Theme.ink).lineLimit(2).accessibilityAddTraits(.isHeader)
             Text([subtitle(current.note), folderName].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.inkMuted)
             if !mine {
-                Label(here("Recorded on another device. Read-only on this iPhone for now."), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
+                Label(editThere(vault.recordedOn(current.note) ?? "another device"), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
             }
         }
         .frame(maxWidth: 760, alignment: .leading)

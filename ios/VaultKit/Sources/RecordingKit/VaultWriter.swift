@@ -24,8 +24,6 @@ public enum VaultWriteError: Error, Equatable {
     case changedElsewhere
     /// A folder needs a name
     case emptyName
-    /// Only folders this phone made can be renamed here (the desktop owns its own)
-    case notThisPhonesFolder
     /// The note is no longer where the phone wrote it
     case missing
     /// The local copy changed while it was being moved; it stays and moves next time
@@ -214,19 +212,19 @@ public struct VaultWriter: Sendable {
         try coordinatedDelete(dir)
     }
 
-    /// Renames a folder this phone made: its directory and its `_folder.json`. Notes inside keep
-    /// their bytes. Returns the folder and its directory before and after, for `BaseStore.rebase`.
+    /// Renames a folder: its `_folder.json`, and its directory unless another device's files are in
+    /// it (section 9). Notes inside keep their bytes. Returns the folder and its directory before and after, for `BaseStore.rebase`.
     public func renameFolder(_ id: String, to name: String, deviceID: String, now: Date) throws -> (folder: Folder, from: String, to: String) {
         try checkMarker()
         let clean = nfc(name.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !clean.isEmpty else { throw VaultWriteError.emptyName }
         let current = try directory(of: id)
         var folder = try parseFolder(try coordinatedRead(root.appendingPathComponent(current).appendingPathComponent("_folder.json")))
-        guard folder.updatedBy == deviceID else { throw VaultWriteError.notThisPhonesFolder }
         folder.name = clean
-        folder.updated = timestampString(now)
+        folder.updated = later(than: folder.updated, now)
+        folder.updatedBy = deviceID
         var dir = root.appendingPathComponent(current)
-        let wanted = freeDirName(for: clean, except: current)
+        let wanted = holdsOthersFiles(dir, deviceID: deviceID) ? current : freeDirName(for: clean, except: current)
         if wanted != current {
             let target = root.appendingPathComponent(wanted)
             if wanted.lowercased() == current.lowercased() {
@@ -242,6 +240,95 @@ public struct VaultWriter: Sendable {
         }
         try writeFolder(folder, in: dir)
         return (folder, current, wanted)
+    }
+
+    /// Deletes a folder for every device: the mark first, then its `_folder.json`, then the
+    /// directory if nothing is left in it. Meetings stay (the phone's own are moved out before).
+    public func deleteFolder(_ id: String, deviceID: String, now: Date) throws {
+        try checkMarker()
+        let dir = root.appendingPathComponent(try directory(of: id))
+        // Other devices' meetings stay where they are, so each is said to be in no folder now: once
+        // the folder's file is gone, nothing else would say so
+        let inside = try VaultReader(root: root).read().meetings.filter { $0.folderID == id && $0.note.updatedBy != deviceID }
+        for m in inside { try file(m.id, title: m.note.title, folder: nil, deviceID: deviceID, now: now) }
+        _ = try ownDir("_trash")
+        let trash = try ownDir("_trash/\(id)")
+        try coordinatedWrite(Data(renderFolderTombstone(id: id, deviceID: deviceID, at: timestampString(now)).utf8), to: trash.appendingPathComponent("_deleted.json"))
+        try coordinatedDelete(dir.appendingPathComponent("_folder.json"))
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? ["?"]
+        if left.allSatisfy({ $0 == ".DS_Store" }) { try? coordinatedDelete(dir) }
+    }
+
+    /// A file in `dir` this device did not write, or cannot read: the directory keeps its name
+    private func holdsOthersFiles(_ dir: URL, deviceID: String) -> Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return true }
+        let own = Set(names.filter { $0.hasSuffix(".md") }.map { String($0.dropLast(3)) }.filter { id in
+            (try? coordinatedRead(dir.appendingPathComponent("\(id).md"))).flatMap { try? parseNote($0) }?.updatedBy == deviceID
+        })
+        return names.contains { name in
+            if name == "_folder.json" || name == ".DS_Store" { return false }
+            let id = String(name.prefix(26))
+            return !(own.contains(id) && (name == "\(id).md" || name.hasSuffix(".transcript.json")))
+        }
+    }
+
+    /// A directory of Quire's own in the vault, made when missing; a link in its place is refused,
+    /// so nothing is written outside the vault
+    private func ownDir(_ name: String) throws -> URL {
+        let dir = root.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let values = try dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else { throw VaultWriteError.notAVault }
+        return dir
+    }
+
+    /// `now`, or just after `known` when this clock is behind, so the change made last wins
+    private func later(than known: String?, _ now: Date) -> String {
+        guard let known = known.flatMap(parseTimestamp), known >= now else { return timestampString(now) }
+        return timestampString(known.addingTimeInterval(0.001))
+    }
+
+    /// The title and folder set for a meeting from any device, or nil when nothing was (section 9a)
+    public func filing(of id: String) -> Filing? {
+        guard isULID(id), let data = try? coordinatedRead(root.appendingPathComponent("_filing/\(id).json")),
+              let f = try? parseFiling(data), f.id == id else { return nil }
+        return f
+    }
+
+    /// Renames or moves a meeting for every device, without touching its note.
+    public func file(_ id: String, title: String, folder: String?, deviceID: String, now: Date) throws {
+        try checkMarker()
+        let clean = nfc(title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces))
+        guard isULID(id), !clean.isEmpty else { throw VaultWriteError.emptyName }
+        let before = filing(of: id)
+        if let before, before.title == clean, before.folder == folder { return }
+        let f = Filing(id: id, title: String(clean.prefix(500)), folder: folder, updated: later(than: before?.updated, now), updatedBy: deviceID)
+        let dir = try ownDir("_filing")
+        let (url, out) = (dir.appendingPathComponent("\(id).json"), Data(renderFiling(f).utf8))
+        try coordinatedWrite(out, to: url)
+        guard (try? coordinatedRead(url)) == out else { throw VaultWriteError.readBackFailed }
+    }
+
+    /// Says which device this is, for the labels on its meetings (section 9b).
+    public func announce(deviceID: String, name: String) throws {
+        try checkMarker()
+        let dir = root.appendingPathComponent("_devices")
+        let (url, out) = (dir.appendingPathComponent("\(deviceID).json"), Data(renderDevice(id: deviceID, name: name).utf8))
+        if (try? coordinatedRead(url)) == out { return }
+        _ = try ownDir("_devices")
+        try coordinatedWrite(out, to: url)
+    }
+
+    /// Takes away the copy a continued meeting left in the folder it was in before, only if it is
+    /// still exactly what the phone wrote there.
+    public func removeOldCopy(_ old: BaseRecord, now current: BaseRecord) {
+        guard old.id == current.id, old.path != current.path else { return }
+        let url = root.appendingPathComponent(old.path)
+        guard let data = try? coordinatedRead(url), sha256Hex(data) == old.sha256, let note = try? parseNote(data), note.id == old.id else { return }
+        try? coordinatedDelete(url)
+        if let ref = note.transcript, isSHA256(ref.sha256), ref.file == sidecarName(noteID: note.id, sha256: ref.sha256) {
+            try? coordinatedDelete(url.deletingLastPathComponent().appendingPathComponent(ref.file))
+        }
     }
 
     /// Moves one of the phone's notes (and its transcript) into a folder or to the vault root,

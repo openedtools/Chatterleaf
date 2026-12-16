@@ -361,6 +361,7 @@ private struct MeetingTreeView: View {
     let liveID: String?
     /// Asks for a folder's name: "" and no name for a new folder
     let onName: (String, String) -> Void
+    @State private var deleting: Folder?
     @State private var hits: [MeetingHit] = []
     @State private var searched = ""
 
@@ -394,6 +395,7 @@ private struct MeetingTreeView: View {
             // Dropped beside the folders: out of its folder
             .dropDestination(for: String.self) { ids, _ in drop(ids, into: nil) }
         }
+        .folderDeleting($deleting)
         .task(id: SearchKey(query: query, meetings: query.isEmpty ? [] : meetings.map { "\($0.id) \($0.note.rev)" })) { await search(meetings) }
     }
 
@@ -456,9 +458,8 @@ private struct MeetingTreeView: View {
             .accessibilityValue(open ? "Open" : "Closed")
             .contextMenu {
                 Button("New meeting here", systemImage: "square.and.pencil") { workspace.newMeeting(in: group.id) }
-                if group.folder.updatedBy == phoneDeviceID() {
-                    Button("Rename", systemImage: "pencil") { onName(group.id, group.folder.name) }
-                }
+                Button("Rename", systemImage: "pencil") { onName(group.id, group.folder.name) }
+                Button("Delete folder", systemImage: "trash", role: .destructive) { deleting = group.folder }
             }
             .dropDestination(for: String.self) { ids, _ in drop(ids, into: group.id) }
             if open {
@@ -470,7 +471,7 @@ private struct MeetingTreeView: View {
         }
         ForEach(tree.unfiled) { row($0) }
         if meetings.isEmpty {
-            Text(vault.state == .loading ? "Reading the vault" : "No meetings yet").font(.footnote).foregroundStyle(Theme.inkMuted).padding(8)
+            Text(vault.state == .loading ? "Reading your library" : "No meetings yet").font(.footnote).foregroundStyle(Theme.inkMuted).padding(8)
         }
     }
 
@@ -482,6 +483,10 @@ private struct MeetingTreeView: View {
                     .foregroundStyle(meeting.id == liveID ? Theme.danger : Theme.inkMuted).accessibilityHidden(true)
                 Text(meeting.note.title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1)
                 Spacer(minLength: 0)
+                if let device = vault.recordedOn(meeting.note) {
+                    Text(device == "another device" ? "Other" : device.replacingOccurrences(of: "Windows ", with: "")).font(.caption2).foregroundStyle(Theme.inkMuted)
+                        .accessibilityLabel("Recorded on \(device)")
+                }
             }
             .padding(.horizontal, 8).frame(minHeight: 40)
             .background(selected ? Theme.surfaceHover : .clear, in: .rect(cornerRadius: 6))
@@ -489,8 +494,8 @@ private struct MeetingTreeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        // Only meetings this device may change can be moved, by dragging or from the menu
-        if housekeeper.isPhoneMeeting(meeting.note), meeting.id != liveID {
+        // Any meeting can be moved, by dragging or from the menu
+        if meeting.id != liveID {
             button
                 .contextMenu { MoveMenu(meeting: meeting) }
                 .draggable(meeting.id)
@@ -501,13 +506,13 @@ private struct MeetingTreeView: View {
 
     private func drop(_ ids: [String], into folderID: String?) -> Bool {
         // Text dragged in from elsewhere is not one of our meetings
-        guard let id = ids.first, id != liveID, let meeting = vault.meeting(id), housekeeper.isPhoneMeeting(meeting.note), vault.home(of: meeting) != folderID else { return false }
+        guard let id = ids.first, id != liveID, let meeting = vault.meeting(id), vault.home(of: meeting) != folderID else { return false }
         Task { await housekeeper.move(id, toFolder: folderID, vault: vault) }
         return true
     }
 }
 
-/// "Move to folder", for a meeting of this device
+/// "Move to folder", for any meeting
 struct MoveMenu: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
@@ -604,11 +609,11 @@ struct HomePage: View {
         switch vault.state {
         case .none:
             VStack(spacing: 8) {
-                Text("To see your desktop meetings, choose the Quire vault folder in iCloud Drive.").foregroundStyle(Theme.inkMuted)
-                Button("Choose the vault folder", action: onVault).foregroundStyle(Theme.accentStrong).frame(minHeight: 32)
+                Text("To see the same meetings as your computer, choose the folder it syncs with.").foregroundStyle(Theme.inkMuted)
+                Button("Choose the folder", action: onVault).foregroundStyle(Theme.accentStrong).frame(minHeight: 32)
             }
             .font(.subheadline)
-        case .loading: ProgressView("Reading the vault")
+        case .loading: ProgressView("Reading your library")
         case let .failed(message):
             VStack(spacing: 8) {
                 Text(message).foregroundStyle(Theme.warning)
@@ -617,7 +622,7 @@ struct HomePage: View {
             .font(.subheadline)
         case .ready:
             if vault.contents.newerFormat {
-                Text("This vault was made by a newer version of Quire. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
+                Text("This library was made by a newer version of Quire. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
             }
             if vault.contents.waitingForICloud > 0 {
                 Text("Waiting for iCloud to download \(vault.contents.waitingForICloud) file(s)").font(.footnote).foregroundStyle(Theme.inkMuted)

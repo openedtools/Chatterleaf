@@ -142,7 +142,7 @@ struct RecordingView: View {
     private var destination: String {
         let folder = vault.folders.first { $0.id == folderID }?.name
         guard vault.rootURL != nil else { return folder.map { here("On this iPhone") + " › \($0)" } ?? here("On this iPhone") }
-        return "Vault › " + (folder ?? "Unfiled")
+        return folder ?? "Unfiled"
     }
 
     private var controls: some View {
@@ -270,8 +270,8 @@ struct RecordStartView: View {
                     Text("Where")
                 } footer: {
                     Text(vault.rootURL != nil
-                        ? "The recording moves into the vault when it ends. \(retentionSentence(currentRetention())) Change this in Settings."
-                        : "Recordings move into the vault once you choose its folder in Settings.")
+                        ? "The recording moves into your Quire folder when it ends. \(retentionSentence(currentRetention())) Change this in Settings."
+                        : "Recordings stay on this device until you choose a Quire folder in Settings.")
                 }
                 Section("Transcription") { ModelRow(askCellular: $askCellular) }
                 Section {
