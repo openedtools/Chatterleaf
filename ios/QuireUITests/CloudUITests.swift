@@ -55,7 +55,7 @@ final class CloudUITests: XCTestCase {
         app.launchEnvironment["QUIRE_DEVICE_ID"] = device
         app.launchEnvironment["QUIRE_CLOUD_STUB"] = "1"
         app.launch()
-        XCTAssertTrue(app.staticTexts["Unfiled"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Not in a folder"].waitForExistence(timeout: 10))
 
         openSettings(app)
         let toggle = app.switches["Allow sending data to cloud services"]
@@ -108,7 +108,7 @@ final class CloudUITests: XCTestCase {
         app.buttons["Done"].tap()
 
         // Ask: the answer comes from the stand-in provider, with a time to tap
-        app.buttons.containing(.staticText, identifier: "Unfiled").firstMatch.tap()
+        app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
         app.staticTexts["Pond benches"].tap()
         app.buttons["Ask about this meeting"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Answers are made by Google'")).firstMatch.waitForExistence(timeout: 3))

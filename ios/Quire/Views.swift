@@ -332,7 +332,10 @@ struct RootView: View {
         TabView {
             Tab("Home", systemImage: "house") { NavigationStack { HomeView(showSettings: $showSettings, showStart: $showStart, importNote: importNote, onRecord: record, onThoughts: recordThoughts, latest: latestOwn, onContinue: continueMeeting) } }
             Tab("Meetings", systemImage: "folder") { NavigationStack { MeetingsView() } }
-            Tab("People", systemImage: "person.2") { NavigationStack { PeopleView() } }
+            // People come from a computer's library; with none there is nothing to see
+            if !vault.contents.people.isEmpty {
+                Tab("People", systemImage: "person.2") { NavigationStack { PeopleView() } }
+            }
         }
     }
 
@@ -356,6 +359,7 @@ struct RootView: View {
                 vault.show(recorded: saved)
                 if workspace.draft?.id == saved.id { workspace.draft = nil }
             }
+            housekeeper.recordingNote = live.recorder.interruptionNote
             finished(live.recorder)
             if workspace.page == .live { workspace.page = live.recorder.meetingID.map(Page.meeting) ?? .home }
         }
@@ -486,6 +490,9 @@ struct HomeView: View {
                         .accessibilityHint("Records more onto your most recent recording")
                     }
                 }
+                if let latest {
+                    NavigationLink { MeetingView(meeting: latest) } label: { LatestRow(meeting: latest) }
+                }
                 if !vault.local.meetings.isEmpty {
                     NavigationLink {
                         MeetingList(title: here("On this iPhone"), meetings: vault.local.meetings)
@@ -493,7 +500,7 @@ struct HomeView: View {
                         FolderRow(name: here("On this iPhone"), count: vault.local.meetings.count)
                     }
                 }
-                if let notice = housekeeper.notice {
+                if let notice = housekeeper.shownNotice {
                     Card {
                         HStack(alignment: .top) {
                             Text(notice).font(.footnote).foregroundStyle(Theme.ink)
@@ -533,13 +540,14 @@ struct HomeView: View {
                         FolderRow(name: "Not in a folder", count: vault.meetings(in: nil).count)
                     }
                 }
-                Card {
+                // Not on the first day: there is nothing to sync yet, and it is optional
+                if latest != nil || !vault.folders.isEmpty { Card {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Sync your devices").font(.headline).foregroundStyle(Theme.ink)
                         Text("Optional. Put your meetings in a folder, such as one in iCloud Drive, to see them on your other devices too.").foregroundStyle(Theme.inkMuted)
-                        Button("Choose the folder") { showSettings = true }.buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                        Button("Choose the folder") { showSettings = true }.foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
                     }
-                }
+                } }
             }
         case .loading:
             ProgressView("Reading your library")
@@ -556,7 +564,7 @@ struct HomeView: View {
                 }
                 let unfiled = vault.meetings(in: nil)
                 if !unfiled.isEmpty {
-                    NavigationLink { MeetingList(title: "Unfiled", meetings: unfiled) } label: { FolderRow(name: "Unfiled", count: unfiled.count) }
+                    NavigationLink { MeetingList(title: "Not in a folder", meetings: unfiled) } label: { FolderRow(name: "Not in a folder", count: unfiled.count) }
                 }
                 if vault.contents.newerFormat {
                     Text("This library was made by a newer version of Quire. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
@@ -569,6 +577,28 @@ struct HomeView: View {
     }
 }
 
+/// The newest recording, one tap from Home, so stopping never leaves the person looking for it
+private struct LatestRow: View {
+    let meeting: VaultMeeting
+    var body: some View {
+        HStack(spacing: 16) {
+            Image(systemName: "doc.text.fill").font(.title2).foregroundStyle(Theme.accent.opacity(0.42)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Latest recording").font(.footnote).foregroundStyle(Theme.inkMuted)
+                Text(meeting.note.title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
+                Text(subtitle(meeting.note)).font(.subheadline).foregroundStyle(Theme.inkMuted)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct FolderRow: View {
     let name: String
     let count: Int
@@ -577,7 +607,7 @@ struct FolderRow: View {
             Image(systemName: "folder.fill").font(.title2).foregroundStyle(Theme.accent.opacity(0.42)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.body.weight(.medium)).foregroundStyle(Theme.ink)
-                Text("\(count) item\(count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(Theme.inkMuted)
+                Text("\(count) meeting\(count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(Theme.inkMuted)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
@@ -597,6 +627,9 @@ struct MeetingsView: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
     @State private var query = ""
+    @State private var hits: [MeetingHit] = []
+    /// The words `hits` are for, so "No results" is never said while still looking
+    @State private var searched = ""
     /// The folder being named: "" for a new one, or the ID of the one being renamed
     @State private var naming: String?
     @State private var folderName = ""
@@ -649,7 +682,7 @@ struct MeetingsView: View {
                     Section("Not in a folder") { ForEach(unfiled) { MeetingRow(meeting: $0) } }
                 }
             } else {
-                Section { ForEach(matches) { MeetingRow(meeting: $0) } }
+                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet) } }
             }
         }
         .scrollContentBackground(.hidden)
@@ -666,26 +699,36 @@ struct MeetingsView: View {
                 }
             }
         }
+        .task(id: SearchKey(query: query, meetings: query.isEmpty ? [] : vault.allMeetings.map { "\($0.id) \($0.note.rev)" })) { await search() }
         .folderNaming($naming, name: $folderName)
         .folderDeleting($deleting)
         .overlay {
             if vault.rootURL != nil ? vault.contents.meetings.isEmpty && waiting.isEmpty : vault.local.meetings.isEmpty && vault.folders.isEmpty {
                 ContentUnavailableView("No meetings yet", systemImage: "folder", description: Text("Meetings from all your devices appear here."))
-            } else if !query.isEmpty && matches.isEmpty {
+            } else if !query.trimmingCharacters(in: .whitespaces).isEmpty && searched == query && hits.isEmpty {
                 ContentUnavailableView.search(text: query)
             }
         }
     }
 
-    private var matches: [VaultMeeting] {
-        let words = query.lowercased().split(separator: " ")
-        let folderName = Dictionary(vault.folders.map { ($0.id, $0.name.lowercased()) }, uniquingKeysWith: { a, _ in a })
-        let all = vault.rootURL != nil ? waiting + vault.contents.meetings : vault.local.meetings
-        return newestFirst(all.filter { m in
-            let text = m.note.title.lowercased() + " " + (vault.folderID(of: m).flatMap { folderName[$0] } ?? "")
-            return words.allSatisfy { text.contains($0) }
-        })
+    /// The same search as the iPad: names, folders, and what was said and written
+    private func search() async {
+        let words = query
+        guard !words.trimmingCharacters(in: .whitespaces).isEmpty else {
+            (hits, searched) = ([], words)
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        guard !Task.isCancelled else { return }
+        let folders = Dictionary(vault.folders.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let meetings = vault.allMeetings
+        let names = Dictionary(meetings.compactMap { m in vault.home(of: m).flatMap { folders[$0] }.map { (m.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        let result = await Task.detached { searchMeetings(words, in: meetings) { names[$0.id] } }.value
+        guard !Task.isCancelled else { return }
+        (hits, searched) = (result, words)
     }
+
+    private struct SearchKey: Equatable { let query: String, meetings: [String] }
 }
 
 /// The New folder and Rename folder dialog: `naming` is "" for a new folder, or a folder's ID.
@@ -753,12 +796,15 @@ func newestFirst(_ meetings: [VaultMeeting]) -> [VaultMeeting] {
 struct MeetingRow: View {
     @Environment(VaultStore.self) private var vault
     let meeting: VaultMeeting
+    /// The line a search found
+    var snippet: String? = nil
     @Environment(Housekeeper.self) private var housekeeper
     @State private var deleting: VaultMeeting?
     var body: some View {
         NavigationLink { MeetingView(meeting: meeting) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(meeting.note.title).foregroundStyle(Theme.ink)
+                if let snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3) }
                 Text([subtitle(meeting.note), vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
             }
         }
@@ -819,6 +865,7 @@ struct MeetingView: View {
     @State private var tab = 0
     @State private var jump: Int?
     @State private var asking = false
+    @State private var writing = false
     @State private var suggested: String?
     @State private var suggesting = false
     @State private var newName: String?
@@ -887,7 +934,10 @@ struct MeetingView: View {
                     switch tab {
                     case 0: transcript
                     case 1: SummarySection(meeting: current)
-                    default: section(bodySections(current.note.body).notes, empty: "No notes.")
+                    default:
+                        let notes = bodySections(current.note.body).notes
+                        section(notes, empty: mine ? "Add what you want to remember. The summary builds on your notes." : "No notes.")
+                        if mine { Button(notes == nil ? "Write notes" : "Edit notes", systemImage: "square.and.pencil") { writing = true }.buttonStyle(.bordered) }
                     }
                     if mine {
                         Label(here("Recorded on this iPhone."), systemImage: deviceName == "iPad" ? "ipad" : "iphone").font(.footnote).foregroundStyle(Theme.sage)
@@ -919,6 +969,9 @@ struct MeetingView: View {
                         if mine, current.note.source == "recorded" {
                             Button("Continue recording", systemImage: "mic") { continueRequest.meetingID = current.id }
                         }
+                        ShareLink(item: shareText(
+                            current.note, date: subtitle(current.note),
+                            transcript: transcriptText(current.segments ?? [], timestamps: copyTimestamps, speakers: copySpeakers, paragraphs: copyParagraphs, breaks: RecordingSession.continuedParts(of: current.note).map(\.offset), speakerName: { $0 == nil ? nil : speakerName($0) })))
                         Button("Rename", systemImage: "pencil") { newName = current.note.title }
                         Button("Suggest a name", systemImage: "character.cursor.ibeam") { suggestName() }
                             .disabled(suggesting || assistUnavailableReason() != nil)
@@ -951,6 +1004,7 @@ struct MeetingView: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { if let name = newName { rename(name) } }
         }
+        .sheet(isPresented: $writing) { PhoneNotesEditor(meeting: current) }
         .sheet(isPresented: $asking) {
             NavigationStack {
                 ScrollView {
@@ -994,12 +1048,12 @@ struct MeetingView: View {
                     ContinuedDivider(started: part.started)
                 }
                 HStack(alignment: .top, spacing: 14) {
-                    Circle().fill(Theme.speaker(first.speaker)).frame(width: 34, height: 34)
+                    if hasSpeakers(current) { Circle().fill(Theme.speaker(first.speaker)).frame(width: 34, height: 34)
                         .overlay(Text(String(name.prefix(1))).font(.subheadline.weight(.medium)).foregroundStyle(Theme.speakerInk(first.speaker)))
-                        .accessibilityHidden(true)
+                        .accessibilityHidden(true) }
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 10) {
-                            Text(name).font(.body.weight(.semibold)).foregroundStyle(Theme.ink)
+                            if hasSpeakers(current) { Text(name).font(.body.weight(.semibold)).foregroundStyle(Theme.ink) }
                             Text(clock(first.start)).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.inkMuted)
                         }
                         Text(group.count == 1 ? first.text : joinedText(group.map { segments[$0] })).foregroundStyle(Theme.ink).lineSpacing(3).textSelection(.enabled)
@@ -1080,9 +1134,9 @@ struct SummarySection: View {
                 }
             case let .failed(message)?:
                 Text(message).font(.footnote).foregroundStyle(Theme.warning)
-                summarizeButton
+                makeSummary
             case nil:
-                summarizeButton
+                makeSummary
             }
         }
         }
@@ -1095,6 +1149,15 @@ struct SummarySection: View {
         }
         .buttonStyle(.bordered)
         .disabled(current.segments?.isEmpty ?? true)
+    }
+
+    /// The button, or why there cannot be a summary now, said before it is tapped
+    @ViewBuilder private var makeSummary: some View {
+        if let reason = assistUnavailableReason() {
+            Text("\(reason) Your transcript works as usual.").font(.footnote).foregroundStyle(Theme.inkMuted)
+        } else {
+            summarizeButton
+        }
     }
 }
 

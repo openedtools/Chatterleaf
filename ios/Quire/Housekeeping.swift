@@ -260,6 +260,10 @@ final class Housekeeper {
     /// Recordings the guard held back; a yes deletes exactly these
     private(set) var heldBack: [String] = []
     var notice: String?
+    /// Why the last recording ended by itself, or what it could not save. Kept apart from `notice`,
+    /// which every run writes again, so it stays until the person has read it
+    var recordingNote: String?
+    var shownNotice: String? { recordingNote ?? notice }
     /// Meetings this iPhone recorded: local, in the vault with a base, or last written by this iPhone
     private(set) var phoneIDs: Set<String>
     /// Runs and edits happen one after another, never at the same time
@@ -494,7 +498,10 @@ final class Housekeeper {
         return gone
     }
 
-    func dismissNotice() { notice = nil }
+    func dismissNotice() {
+        // The one shown goes first, so a notice behind it is not lost unseen
+        if recordingNote != nil { recordingNote = nil } else { notice = nil }
+    }
 
     /// "Not now" on the guard: asked again at the next run
     func postpone() { heldBack = [] }

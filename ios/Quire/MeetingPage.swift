@@ -107,23 +107,12 @@ private struct MeetingWorkspace: View {
     private var opening: Bool { starting || request.opening }
 
     private func makeDraft() -> NotesDraft {
-        let (id, vault, housekeeper, workspace) = (current.id, vault, housekeeper, workspace)
+        let (id, vault, workspace) = (current.id, vault, workspace)
         // Held here: another new meeting may take the workspace's place for one before this is saved
         let unwritten = workspace.draft.flatMap { $0.id == id ? $0 : nil }
-        let unsaved = UnsavedNotes()
-        let draft = NotesDraft(text: notes, rev: current.note.rev, keep: { left in
-            if let left { unsaved.keep(id, text: left.text, over: left.over) } else { unsaved.drop(id) }
-        }) { text in
-            let new = vault.meeting(id) == nil ? unwritten : nil
-            let note = await housekeeper.edit(id, draft: new?.note, folderID: new?.folderID, vault: vault) {
-                setNotes(&$0, text: text, now: Date(), deviceID: phoneDeviceID())
-            }
+        return notesDraft(of: current, unwritten: unwritten, vault: vault, housekeeper: housekeeper) {
             if vault.meeting(id) != nil, workspace.draft?.id == id { workspace.draft = nil }
-            return note?.rev
         }
-        // Typed before and refused: shown again, and tried again
-        if let kept = unsaved.text(id, now: notes) { draft.text = kept }
-        return draft
     }
 
     /// Saves as the app leaves the screen, asking iOS for the moment that takes
@@ -260,7 +249,8 @@ private struct MeetingWorkspace: View {
                             }
                             HStack(spacing: 8) {
                                 Text("[\(clock(first.start))]").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                                SpeakerChip(name: vault.speakerName(first.speaker, in: current.note), slot: first.speaker)
+                                // With nobody told apart, "Speaker" over every paragraph says nothing
+                                if hasSpeakers(current) { SpeakerChip(name: vault.speakerName(first.speaker, in: current.note), slot: first.speaker) }
                             }
                             Text(group.count == 1 ? first.text : joinedText(group.map { segments[$0] }))
                                 .foregroundStyle(Theme.ink).lineSpacing(4).textSelection(.enabled)

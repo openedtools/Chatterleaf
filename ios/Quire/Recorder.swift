@@ -407,7 +407,7 @@ final class Recorder {
     /// Why a start failed, in plain words with the step and a short error label, so a failure can be
     /// told apart from the next one (it used to say only that the recording could not start).
     nonisolated static func startFailureMessage(step: String, error: Error) -> String {
-        "The recording could not start (\(step): \(failureKind(error))). Close Quire and try again."
+        "The recording could not start. Close Quire and try again. If it keeps happening, report this: \(step), \(failureKind(error))."
     }
 
     /// The line shown while speech waits for the model, or nil when nothing is behind. It stays

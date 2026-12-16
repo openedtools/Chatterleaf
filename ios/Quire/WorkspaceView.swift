@@ -69,7 +69,7 @@ struct WorkspaceView: View {
                 }
                 Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea()
                 VStack(spacing: 0) {
-                    if let notice = housekeeper.notice { banner(notice) }
+                    if let notice = housekeeper.shownNotice { banner(notice) }
                     page(layout).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(height: geo.size.height)

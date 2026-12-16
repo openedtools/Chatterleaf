@@ -209,3 +209,25 @@ final class NotesDraft {
         text = fromFile
     }
 }
+
+/// The draft behind a meeting's notes editor, on the iPhone and the iPad. `unwritten` is a new
+/// meeting that has no file yet; `saved` runs after each save.
+@MainActor
+func notesDraft(
+    of meeting: VaultMeeting, unwritten: VaultMeeting? = nil, vault: VaultStore, housekeeper: Housekeeper, saved: @escaping () -> Void = {}
+) -> NotesDraft {
+    let (id, notes, unsaved) = (meeting.id, bodySections(meeting.note.body).notes ?? "", UnsavedNotes())
+    let draft = NotesDraft(text: notes, rev: meeting.note.rev, keep: { left in
+        if let left { unsaved.keep(id, text: left.text, over: left.over) } else { unsaved.drop(id) }
+    }) { text in
+        let new = vault.meeting(id) == nil ? unwritten : nil
+        let note = await housekeeper.edit(id, draft: new?.note, folderID: new?.folderID, vault: vault) {
+            setNotes(&$0, text: text, now: Date(), deviceID: phoneDeviceID())
+        }
+        saved()
+        return note?.rev
+    }
+    // Typed before and refused: shown again, and tried again
+    if let kept = unsaved.text(id, now: notes) { draft.text = kept }
+    return draft
+}

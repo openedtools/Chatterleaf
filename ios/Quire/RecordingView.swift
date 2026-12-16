@@ -47,7 +47,7 @@ struct ConsentReminder: View {
                     if never { UserDefaults.standard.set(false, forKey: reminderKey) }
                     shown = false
                 }
-                .buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                .foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
             }
         }
         .padding(16)
@@ -143,7 +143,7 @@ struct RecordingView: View {
     private var destination: String {
         let folder = vault.folders.first { $0.id == folderID }?.name
         guard vault.rootURL != nil else { return folder.map { here("On this iPhone") + " › \($0)" } ?? here("On this iPhone") }
-        return folder ?? "Unfiled"
+        return folder ?? "Not in a folder"
     }
 
     private var controls: some View {
@@ -209,7 +209,7 @@ struct MicrophoneButton: View {
 
     var body: some View {
         if case .failed = phase, AVAudioApplication.shared.recordPermission == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
-            Button("Open Settings") { openURL(url) }.buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+            Button("Open Settings") { openURL(url) }.foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
         }
     }
 }
@@ -266,6 +266,10 @@ struct RecordStartView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // The first time, the one thing that has to happen comes first
+                if models.state != .ready {
+                    Section { ModelRow(askCellular: $askCellular) } header: { Text("Before your first recording") }
+                }
                 Section {
                     Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)
                 } footer: {
@@ -274,7 +278,7 @@ struct RecordStartView: View {
                 Section {
                     if vault.rootURL != nil || !vault.folders.isEmpty {
                         Picker("Save in", selection: $folderID) {
-                            Text("Unfiled").tag(String?.none)
+                            Text("Not in a folder").tag(String?.none)
                             ForEach(vault.folders, id: \.id) { Text($0.name).tag(Optional($0.id)) }
                         }
                     } else {
@@ -284,10 +288,10 @@ struct RecordStartView: View {
                     Text("Where")
                 } footer: {
                     Text(vault.rootURL != nil
-                        ? "The recording moves into your Quire folder when it ends. \(retentionSentence(currentRetention())) Change this in Settings."
-                        : "Recordings stay on this device until you choose a Quire folder in Settings.")
+                        ? "The meeting moves into your Quire folder when it ends. " + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings.")
+                        : here("Your meetings stay on this iPhone. ") + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings."))
                 }
-                Section("Transcription") { ModelRow(askCellular: $askCellular) }
+                if models.state == .ready { Section("Transcription") { ModelRow(askCellular: $askCellular) } }
                 Section {
                     Button("Start recording") {
                         onStart(transcriptOnly, folderID)

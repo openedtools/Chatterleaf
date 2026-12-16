@@ -88,7 +88,7 @@ final class AccessibilityUITests: XCTestCase {
         checkLabels(app, "Home")
         keep(app, "\(prefix)-home")
 
-        app.buttons.containing(.staticText, identifier: "Unfiled").firstMatch.tap()
+        app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
         app.staticTexts["Pond benches"].tap()
         XCTAssertTrue(app.buttons["Ask about this meeting"].waitForExistence(timeout: 5))
         checkLabels(app, "Meeting")

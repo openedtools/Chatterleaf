@@ -46,8 +46,8 @@ final class AssistUITests: XCTestCase {
 
     @MainActor func testAQuestionIsAnsweredWithTimesToTapAndASummaryIsMade() throws {
         let app = try launch()
-        XCTAssertTrue(app.staticTexts["Unfiled"].waitForExistence(timeout: 10))
-        app.buttons.containing(.staticText, identifier: "Unfiled").firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Not in a folder"].waitForExistence(timeout: 10))
+        app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
         app.staticTexts["Pond benches"].tap()
         XCTAssertTrue(app.staticTexts["Recorded on this iPhone."].waitForExistence(timeout: 5))
 
@@ -122,8 +122,8 @@ final class ContinueUITests: XCTestCase {
         app.launchEnvironment["QUIRE_DEVICE_ID"] = device
         app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
         app.launch()
-        XCTAssertTrue(app.staticTexts["Unfiled"].waitForExistence(timeout: 10))
-        app.buttons.containing(.staticText, identifier: "Unfiled").firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Not in a folder"].waitForExistence(timeout: 10))
+        app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
         app.staticTexts["Pond benches"].tap()
         app.buttons["More"].tap()
         app.buttons["Continue recording"].tap()

@@ -26,10 +26,12 @@ final class QuireUITests: XCTestCase {
         return app
     }
 
-    @MainActor func testWithoutAVaultTheHomeScreenOffersToChooseOne() {
+    @MainActor func testWithoutAVaultSettingsOfferToChooseOne() {
         let app = launch(vault: nil)
         XCTAssertTrue(app.staticTexts["Record & Transcribe"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Choose the folder"].exists)
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Choose the folder"].firstMatch.exists)
     }
 
     @MainActor func testAMeetingFromAnotherDeviceIsRenamedHereAndSyncSaysHowItIs() {
@@ -105,7 +107,7 @@ final class QuireUITests: XCTestCase {
         app.buttons["Record"].tap()
         let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save in'")).firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        XCTAssertEqual(picker.label, "Save in, Unfiled", "unfiled unless a folder is chosen (PI14)")
+        XCTAssertEqual(picker.label, "Save in, Not in a folder", "unfiled unless a folder is chosen (PI14)")
         picker.tap()
         app.buttons["Garden Club"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Save in, Garden Club"].waitForExistence(timeout: 5))

@@ -131,3 +131,10 @@ private func traces(of id: String, in root: URL) -> [String] {
     #expect(removeMeeting(s.id, local: local, vaultRoot: nil, vaultChosen: false, deviceID: me, basesFile: bases, now: Date()) == nil)
     #expect(traces(of: s.id, in: local).isEmpty)
 }
+
+@Test func aMeetingIsSharedAsTextWithOnlyWhatItHas() throws {
+    var note = typedMeeting(title: "Bench vote", now: Date(), deviceID: me)
+    #expect(shareText(note, date: "Today", transcript: "") == "Bench vote\nToday")
+    setNotes(&note, text: "Ask about paint.", now: Date(), deviceID: me)
+    #expect(shareText(note, date: "Today", transcript: "Two more benches.") == "Bench vote\nToday\n\nNOTES\nAsk about paint.\n\nTRANSCRIPT\nTwo more benches.")
+}
