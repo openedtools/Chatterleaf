@@ -15,7 +15,22 @@ let appleEngine = "apple"
 func cloudModelKey(_ provider: CloudProvider) -> String { "cloudModel.\(provider.rawValue)" }
 
 /// The desktop's confirmation, for this iPhone (desktop `CLOUD_CONFIRMATION`).
-let cloudConfirmation = here("Turning this on lets Quire send a meeting's transcript, your notes and your questions to the cloud provider you choose for summaries and Ask, using your own key. They are sent only when a summary, answer or name is made, and only to that provider, whose own terms then apply. Recording and transcription stay on this iPhone. You can turn this off at any time.")
+let cloudConfirmation = here("This lets you choose Google, OpenAI or Anthropic for summaries and Ask, with your own key. Quire asks again before anything goes to the one you pick, and sends only to that provider. Recording and transcription stay on this iPhone. You can turn this off at any time.")
+
+// ===== Agreeing to each provider (App Review 5.1.2(i)) =====
+
+private func agreedKey(_ provider: CloudProvider) -> String { "agreedToSend.\(provider.rawValue)" }
+
+/// Whether the person has agreed to send meetings to this provider, named.
+func agreed(to provider: CloudProvider) -> Bool { UserDefaults.standard.bool(forKey: agreedKey(provider)) }
+
+func setAgreed(_ yes: Bool, to provider: CloudProvider) { UserDefaults.standard.set(yes, forKey: agreedKey(provider)) }
+
+/// What goes to a provider, and when, said before the first time.
+func providerConfirmation(_ provider: CloudProvider) -> String {
+    "To write summaries, answers and meeting names, Quire will send the meeting's transcript, your notes and your questions to \(provider.company), with your key. "
+        + "This includes summaries made when a recording ends. \(provider.company)'s own terms and privacy policy apply to what it receives. Audio is never sent."
+}
 
 func cloudAllowed() -> Bool { UserDefaults.standard.bool(forKey: cloudAllowedKey) }
 
@@ -24,8 +39,9 @@ func chosenProvider() -> CloudProvider? {
     UserDefaults.standard.string(forKey: summaryEngineKey).flatMap(CloudProvider.init(rawValue:))
 }
 
-/// The provider actually used now: the chosen one, only while the cloud switch is on.
-func activeProvider() -> CloudProvider? { cloudAllowed() ? chosenProvider() : nil }
+/// The provider actually used now: the chosen one, only while the cloud switch is on and the
+/// person has agreed to that provider.
+func activeProvider() -> CloudProvider? { cloudAllowed() ? chosenProvider().flatMap { agreed(to: $0) ? $0 : nil } : nil }
 
 /// The desktop's price file, built into the app (one file for both apps).
 let cloudPrices: CloudPrices? = Bundle.main.url(forResource: "cloud-prices", withExtension: "json")
@@ -88,7 +104,7 @@ private let cloudSession = URLSession(configuration: .ephemeral)
 /// that answers without any network (QUIRE_CLOUD_STUB).
 let cloudSend: CloudSend = { request in
     // Sent only when the cloud switch is on, and only to a provider's own address
-    guard cloudAllowed(), let host = request.url?.host, CloudProvider.allCases.contains(where: { $0.endpoint.host == host }) else {
+    guard cloudAllowed(), let host = request.url?.host, CloudProvider.allCases.contains(where: { $0.endpoint.host == host && agreed(to: $0) }) else {
         throw TextModelError.unavailable("Cloud services are off.")
     }
     #if DEBUG
@@ -207,9 +223,16 @@ struct SummaryModelSection: View {
     @State private var hasKey = false
     @State private var keyProblem: String?
     @State private var modelChoice = ""
+    @State private var asking: CloudProvider?
+    @State private var hasAgreed = false
     @Environment(\.openURL) private var openURL
 
     private var provider: CloudProvider? { CloudProvider(rawValue: engine) }
+
+    /// The question that names the provider, before anything can go to it
+    private func askIfNeeded() {
+        if allowed, let provider, !agreed(to: provider) { asking = provider }
+    }
 
     var body: some View {
         Section {
@@ -221,6 +244,11 @@ struct SummaryModelSection: View {
                 if !allowed {
                     Text(here("Turn on cloud services above to use \(provider.company). Until then Apple's model on this iPhone is used."))
                         .font(.footnote).foregroundStyle(Theme.warning)
+                } else if !hasAgreed {
+                    Button("Allow sending to \(provider.company)") { asking = provider }
+                    Text(here("Until you allow it, Apple's model on this iPhone is used.")).font(.footnote).foregroundStyle(Theme.warning)
+                } else {
+                    Button("Stop sending to \(provider.company)", role: .destructive) { setAgreed(false, to: provider); engine = appleEngine }
                 }
                 modelPicker(provider)
                 keyRow(provider)
@@ -233,7 +261,12 @@ struct SummaryModelSection: View {
             Text(footer)
         }
         .onAppear(perform: refresh)
-        .onChange(of: engine) { refresh() }
+        .onChange(of: engine) { refresh(); askIfNeeded() }
+        .onChange(of: allowed) { askIfNeeded() }
+        .alert("Send meetings to \(asking?.company ?? "")?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { provider in
+            Button("Don't allow", role: .cancel) { engine = appleEngine }
+            Button("Allow") { setAgreed(true, to: provider); refresh() }
+        } message: { Text(providerConfirmation($0)) }
     }
 
     private var footer: String {
@@ -249,6 +282,7 @@ struct SummaryModelSection: View {
         keyText = ""
         guard let provider else { return }
         hasKey = SavedKeys.shared.has(provider)
+        hasAgreed = agreed(to: provider)
         modelChoice = chosenModel(provider)
     }
 
@@ -269,9 +303,6 @@ struct SummaryModelSection: View {
                 .accessibilityIdentifier("cloud-cost-line")
             if let note = prices.prices(provider)?.freeTierNote {
                 Text(note).font(.footnote).foregroundStyle(Theme.inkMuted)
-            }
-            if let url = prices.prices(provider).flatMap({ URL(string: $0.pricesUrl) }) {
-                Button("\(provider.company)'s prices") { openURL(url) }.font(.footnote)
             }
         }
     }

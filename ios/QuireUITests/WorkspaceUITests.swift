@@ -219,7 +219,7 @@ final class WorkspaceUITests: XCTestCase {
         checkLabels(app, "People")
         keep(app, "people")
         row(app, "Settings").tap()
-        for (tab, shows) in [("General", "Name meetings automatically"), ("Recordings", "Audio retention"), ("Models", "Parakeet v3"), ("Sync", "Sync your devices"), ("Privacy", "Allow sending data to cloud services")] {
+        for (tab, shows) in [("General", "Name meetings automatically"), ("Recordings", "Audio retention"), ("Models", "Speech model"), ("Sync", "Sync your devices"), ("Privacy", "Allow sending data to cloud services")] {
             app.buttons[tab].firstMatch.tap()
             XCTAssertTrue(app.descendants(matching: .any)[shows].firstMatch.waitForExistence(timeout: 5), tab)
             checkLabels(app, "Settings \(tab)")

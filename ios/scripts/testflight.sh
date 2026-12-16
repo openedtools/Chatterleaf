@@ -12,13 +12,21 @@
 #
 # Usage: ios/scripts/testflight.sh            build and upload
 #        ios/scripts/testflight.sh --check    build and sign only, no upload
+#        ios/scripts/testflight.sh --app-store   build and upload one that can be submitted for
+#                                       review (the others are for internal testing only)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 settings="${QUIRE_TESTFLIGHT_ENV:-$HOME/.config/quire/testflight.env}"
 work="${QUIRE_BUILD_DIR:-$HOME/Developer/cargo-target}/testflight"
 upload=1
-[[ "${1:-}" == "--check" ]] && upload=0
+internal=true
+case "${1:-}" in
+  "") ;;
+  --check) upload=0 ;;
+  --app-store) internal=false ;;
+  *) echo "Unknown option: $1 (see the top of this script)." >&2; exit 1 ;;
+esac
 
 [[ -f "$settings" ]] || { echo "Missing $settings (see the top of this script)." >&2; exit 1; }
 # shellcheck disable=SC1090
@@ -61,7 +69,7 @@ cat > "$work/ExportOptions.plist" <<PLIST
   <key>signingStyle</key><string>automatic</string>
   <key>uploadSymbols</key><true/>
   <key>manageAppVersionAndBuildNumber</key><false/>
-  <key>testFlightInternalTestingOnly</key><true/>
+  <key>testFlightInternalTestingOnly</key><$internal/>
 </dict>
 </plist>
 PLIST

@@ -253,10 +253,31 @@ public struct VaultWriter: Sendable {
         for m in inside { try file(m.id, title: m.note.title, folder: nil, deviceID: deviceID, now: now) }
         _ = try ownDir("_trash")
         let trash = try ownDir("_trash/\(id)")
-        try coordinatedWrite(Data(renderFolderTombstone(id: id, deviceID: deviceID, at: timestampString(now)).utf8), to: trash.appendingPathComponent("_deleted.json"))
+        try coordinatedWrite(Data(renderTombstone(id: id, deviceID: deviceID, at: timestampString(now)).utf8), to: trash.appendingPathComponent("_deleted.json"))
         try coordinatedDelete(dir.appendingPathComponent("_folder.json"))
         let left = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? ["?"]
         if left.allSatisfy({ $0 == ".DS_Store" }) { try? coordinatedDelete(dir) }
+    }
+
+    /// Deletes one of this device's own meetings for every device: the mark first, so a copy that
+    /// turns up later is known for a deleted one, then its note, transcript and filing. The text
+    /// is not kept in `_trash`: the person was asked, and was told it cannot be undone.
+    public func deleteNote(_ id: String, deviceID: String, now: Date) throws {
+        try checkMarker()
+        guard let first = find(id) else { throw VaultWriteError.missing }
+        guard let note = try? parseNote(coordinatedRead(root.appendingPathComponent(first))), note.updatedBy == deviceID else { throw VaultWriteError.changedElsewhere }
+        _ = try ownDir("_trash")
+        let trash = try ownDir("_trash/\(id)")
+        try coordinatedWrite(Data(renderTombstone(id: id, deviceID: deviceID, at: timestampString(now)).utf8), to: trash.appendingPathComponent("_deleted.json"))
+        while let path = find(id) {
+            let dir = root.appendingPathComponent(path).deletingLastPathComponent()
+            for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where name.hasPrefix(id) && name.hasSuffix(".transcript.json") {
+                try coordinatedDelete(dir.appendingPathComponent(name))
+            }
+            try coordinatedDelete(root.appendingPathComponent(path))
+        }
+        let filing = root.appendingPathComponent("_filing/\(id).json")
+        if FileManager.default.fileExists(atPath: filing.path) { try? coordinatedDelete(filing) }
     }
 
     /// A file in `dir` this device did not write, or cannot read: the directory keeps its name

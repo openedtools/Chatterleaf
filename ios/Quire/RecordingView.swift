@@ -1,6 +1,7 @@
 // The recording screen from the concept (plan I2): title and folder, a level waveform, the
 // timer, pause, stop and bookmark, the live transcript, and the consent reminder at the start.
 
+import AVFAudio
 import RecordingKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -179,6 +180,7 @@ struct RecordingView: View {
                             if recorder.preparingModel { ProgressView() }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
+                        MicrophoneButton(phase: recorder.phase)
                     }
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         HStack(alignment: .top, spacing: 8) {
@@ -196,6 +198,18 @@ struct RecordingView: View {
                 withAnimation { proxy.scrollTo(index, anchor: .center) }
                 jump = nil
             }
+        }
+    }
+}
+
+/// After a recording could not start because the microphone is off for Quire: the way to turn it on.
+struct MicrophoneButton: View {
+    let phase: Recorder.Phase
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if case .failed = phase, AVAudioApplication.shared.recordPermission == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+            Button("Open Settings") { openURL(url) }.buttonStyle(.borderedProminent).tint(Theme.accentStrong)
         }
     }
 }
@@ -282,7 +296,7 @@ struct RecordStartView: View {
                     .disabled(models.state != .ready)
                     Button("Import a recording") { importing = true }.disabled(models.state != .ready)
                 } footer: {
-                    Text(here("Recording and transcription happen on this iPhone."))
+                    Text(here("Recording and transcription happen on this iPhone. Tell everyone you're recording and get a clear yes first."))
                 }
             }
             .navigationTitle("Record")
@@ -309,13 +323,14 @@ struct ModelRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Parakeet v3").foregroundStyle(Theme.ink)
-            Text(here("25 European languages and Japanese. Runs on this iPhone.")).font(.footnote).foregroundStyle(Theme.inkMuted)
+            Text("Speech model").foregroundStyle(Theme.ink)
+            Text(here("Turns speech into text on this iPhone, in English and 24 other European languages. Your recordings are never sent anywhere for this.")).font(.footnote).foregroundStyle(Theme.inkMuted)
             switch models.state {
             case .ready:
                 Label("Downloaded and checked", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.sage)
             case let .downloading(done):
-                ProgressView(value: done) { Text("Downloading \(Int(done * 100))%").font(.footnote) }
+                ProgressView(value: done) { Text("Downloading \(Int(done * 100))% of \(models.sizeText). Keep Quire open.").font(.footnote) }
+                Button("Cancel download") { models.cancelDownload() }.font(.footnote)
             case let .failed(message):
                 Text(message).font(.footnote).foregroundStyle(Theme.warning)
                 Button("Try again") { askDownload = true }
@@ -323,7 +338,7 @@ struct ModelRow: View {
                 Button("Download (\(models.sizeText))") { askDownload = true }
             }
         }
-        .alert("Download the transcription model?", isPresented: $askDownload) {
+        .alert("Download the speech model?", isPresented: $askDownload) {
             Button("Cancel", role: .cancel) {}
             Button("Download") {
                 Task {

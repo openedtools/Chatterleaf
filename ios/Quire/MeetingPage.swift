@@ -60,6 +60,7 @@ private struct MeetingWorkspace: View {
     @State private var draft: NotesDraft?
     @State private var jump: Int?
     @State private var starting = false
+    @State private var deleting: VaultMeeting?
     @State private var newName: String?
     @State private var suggesting = false
 
@@ -361,10 +362,14 @@ private struct MeetingWorkspace: View {
                 .disabled(suggesting || opening || assistUnavailableReason() != nil || (current.segments ?? []).isEmpty)
             if vault.meeting(current.id) != nil { MoveMenu(meeting: current) }
             if mine, !typedOnly { Button("Continue recording", systemImage: "mic", action: record).disabled(recording || starting) }
+            if mine, vault.meeting(current.id) != nil {
+                Button("Delete meeting", systemImage: "trash", role: .destructive) { deleting = current }.disabled(opening)
+            }
         } label: {
             Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
         }
         .tint(Theme.ink).accessibilityLabel("More")
+        .deleteMeeting($deleting) { _ in workspace.page = .home }
     }
 
     private var heading: some View {

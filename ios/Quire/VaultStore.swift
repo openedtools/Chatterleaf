@@ -3,6 +3,7 @@
 
 import Foundation
 import Observation
+import RecordingKit
 import VaultKit
 
 @MainActor
@@ -118,7 +119,7 @@ final class VaultStore {
 
     private static func message(_ error: Error) -> String {
         switch error as? VaultReadError {
-        case .notAVault?: return "This folder has no Quire library in it. Choose the folder named in Settings, Sync in Quire on your computer."
+        case .notAVault?: return "This folder has other files in it and no Quire library. Choose the folder Quire uses on your other device, or an empty one to start with."
         case .notReady?: return "Your library is still arriving. Try again in a moment."
         default: return "Your library could not be read."
         }
@@ -132,6 +133,31 @@ final class VaultStore {
         if let i = contents.meetings.firstIndex(where: { $0.id == note.id }) { contents.meetings[i].note = note }
         if reading { reload() }
         if readingLocal { reloadLocal() }
+    }
+
+    /// Nothing in the folder but what the system keeps there. A file iCloud has yet to download
+    /// (".name.icloud") counts as something.
+    static func isEmptyFolder(_ url: URL) -> Bool {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return false }
+        return names.allSatisfy { $0 == ".DS_Store" }
+    }
+
+    /// Makes an empty folder a Quire library, so a person with no computer can sync too.
+    static func startLibrary(in url: URL) -> Bool {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard isEmptyFolder(url) else { return false }
+        let now = Date()
+        let marker = Marker(format: "quire-vault", version: 1, minReader: 1, vaultID: newULID(at: now), created: timestampString(now), createdBy: phoneDeviceID())
+        var problem: NSError?
+        var written = false
+        NSFileCoordinator().coordinate(writingItemAt: url.appendingPathComponent("quire-format.json"), options: [], error: &problem) { target in
+            // Never over a marker that has just arrived from another device
+            written = (try? Data(renderMarker(marker).utf8).write(to: target, options: .withoutOverwriting)) != nil
+        }
+        return written && problem == nil
     }
 
     /// Shows a recording just saved in the app's own folder, over any older copy
@@ -152,6 +178,12 @@ final class VaultStore {
         contents.meetings = withNewer(contents.meetings, from: local.meetings)
         reloadLocal()
         reload()
+    }
+
+    /// A meeting just deleted leaves the screen at once, before the folders are read again.
+    func forget(meeting id: String) {
+        local.meetings.removeAll { $0.id == id }
+        contents.meetings.removeAll { $0.id == id }
     }
 
     func reloadLocal() {

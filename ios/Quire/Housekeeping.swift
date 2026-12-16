@@ -219,6 +219,39 @@ func housekeep(
     return result
 }
 
+/// The file work of deleting a meeting this device recorded. The synced folder goes first: if it
+/// cannot be reached nothing is deleted, or the meeting would come back from there.
+/// Returns what went wrong, or nil.
+func removeMeeting(_ id: String, local: URL, vaultRoot: URL?, vaultChosen: Bool, deviceID: String, basesFile: URL, now: Date) -> String? {
+    guard isULID(id) else { return "The meeting could not be deleted." }
+    var bases = BaseStore(file: basesFile)
+    if let vaultRoot {
+        do {
+            try VaultWriter(root: vaultRoot).deleteNote(id, deviceID: deviceID, now: now)
+        } catch VaultWriteError.missing where bases.records[id] == nil {
+            // Never in the folder: only this device has it
+        } catch VaultWriteError.missing {
+            return "This meeting's file in your Quire folder could not be found, so nothing was deleted. Try again in a moment."
+        } catch VaultWriteError.changedElsewhere {
+            return "This meeting was changed on another device, so it was not deleted here."
+        } catch {
+            return "The Quire folder cannot be reached right now, so nothing was deleted. Try again in a moment."
+        }
+    } else if vaultChosen {
+        return "The Quire folder cannot be reached right now, so nothing was deleted. Try again in a moment."
+    }
+    let fm = FileManager.default
+    var left = false
+    // Its note, transcript and every audio file, all named by its ID
+    for name in (try? fm.contentsOfDirectory(atPath: local.path)) ?? [] where name.hasPrefix(id) {
+        let url = local.appendingPathComponent(name)
+        try? fm.removeItem(at: url)
+        if fm.fileExists(atPath: url.path) { left = true }
+    }
+    try? bases.remove(id)
+    return left ? here("Some files of this meeting could not be deleted from this iPhone. Try again.") : nil
+}
+
 @MainActor
 @Observable
 final class Housekeeper {
@@ -432,6 +465,33 @@ final class Housekeeper {
             if let problem { self.notice = problem }
             vault.reload()
         }
+    }
+
+    /// Deletes one of this device's own meetings everywhere: its recording, transcript, notes and
+    /// summary. Returns whether it went (the notice says why not).
+    @discardableResult
+    func deleteMeeting(_ id: String, vault: VaultStore) async -> Bool {
+        var gone = false
+        await serially {
+            guard !InProgress.contains(id) else {
+                self.notice = "This meeting is being recorded. Stop the recording first."
+                return
+            }
+            let (local, root, chosen, device) = (localVaultFolder(), vault.rootURL, vault.isChosen, phoneDeviceID())
+            let problem = await Task.detached { removeMeeting(id, local: local, vaultRoot: root, vaultChosen: chosen, deviceID: device, basesFile: baseStoreURL(), now: Date()) }.value
+            if let problem {
+                self.notice = problem
+            } else {
+                gone = true
+                PendingFolders().set(id, nil)
+                UnsavedNotes().drop(id)
+                self.phoneIDs.remove(id)
+                vault.forget(meeting: id)
+            }
+            vault.reload()
+            vault.reloadLocal()
+        }
+        return gone
     }
 
     func dismissNotice() { notice = nil }

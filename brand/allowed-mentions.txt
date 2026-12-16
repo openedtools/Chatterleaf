@@ -9,6 +9,3 @@ frontend/src-tauri/src/audio/recording_preferences.rs | the earlier default reco
 # The check itself has to name what it looks for
 frontend/scripts/lint/brand.mjs | the pattern this lint searches for
 frontend/tests/lint/brand-*.test.ts | test input for this lint
-
-# The planning record: old identifiers, folder names and hosts are quoted where the work changed them
-intent/private-meeting-recorder/*.md | historical identifiers in backticks; prose says "the upstream project"

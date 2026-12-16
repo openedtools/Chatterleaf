@@ -132,6 +132,7 @@ struct LivePage: View {
                             if recorder.preparingModel { ProgressView() }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
+                        MicrophoneButton(phase: recorder.phase)
                     }
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         VStack(alignment: .leading, spacing: 3) {

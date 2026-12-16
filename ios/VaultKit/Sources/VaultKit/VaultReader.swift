@@ -200,7 +200,7 @@ public struct VaultReader {
         for (dir, folderID, folderUnknown) in noteDirs {
             for name in logicalNames(in: dir) where name.hasSuffix(".md") {
                 let stem = String(name.dropLast(3))
-                guard isULID(stem) else { continue }
+                guard isULID(stem), !deleted.contains(stem) else { continue }
                 let url = dir.appendingPathComponent(name)
                 if needsDownload(url) {
                     out.waitingForICloud += 1

@@ -536,7 +536,7 @@ struct HomeView: View {
                 Card {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Sync your devices").font(.headline).foregroundStyle(Theme.ink)
-                        Text("Choose the folder your computer syncs with to see the same meetings here.").foregroundStyle(Theme.inkMuted)
+                        Text("Optional. Put your meetings in a folder, such as one in iCloud Drive, to see them on your other devices too.").foregroundStyle(Theme.inkMuted)
                         Button("Choose the folder") { showSettings = true }.buttonStyle(.borderedProminent).tint(Theme.accentStrong)
                     }
                 }
@@ -753,6 +753,8 @@ func newestFirst(_ meetings: [VaultMeeting]) -> [VaultMeeting] {
 struct MeetingRow: View {
     @Environment(VaultStore.self) private var vault
     let meeting: VaultMeeting
+    @Environment(Housekeeper.self) private var housekeeper
+    @State private var deleting: VaultMeeting?
     var body: some View {
         NavigationLink { MeetingView(meeting: meeting) } label: {
             VStack(alignment: .leading, spacing: 4) {
@@ -760,6 +762,10 @@ struct MeetingRow: View {
                 Text([subtitle(meeting.note), vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
             }
         }
+        .swipeActions(edge: .trailing) {
+            if housekeeper.isPhoneMeeting(meeting.note) { Button("Delete", systemImage: "trash") { deleting = meeting }.tint(.red) }
+        }
+        .deleteMeeting($deleting)
         .listRowBackground(Theme.surface)
     }
 }
@@ -796,6 +802,8 @@ func subtitle(_ note: Note) -> String {
 }
 
 struct MeetingView: View {
+    @State private var deleting: VaultMeeting?
+    @Environment(\.dismiss) private var dismiss
     // What Copy puts in a transcript (2026-12-01), observed so the copied text follows the choice
     @AppStorage(copyTimestampsKey) private var copyTimestamps = true
     @AppStorage(copySpeakersKey) private var copySpeakers = true
@@ -922,12 +930,14 @@ struct MeetingView: View {
                                 Button(folder.name) { move(to: folder.id) }.disabled(inFolder == folder.id)
                             }
                         }
+                        if mine { Button("Delete meeting", systemImage: "trash", role: .destructive) { deleting = current } }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                     }
                 }
             }
         }
+        .deleteMeeting($deleting) { _ in dismiss() }
         .alert("Use this name?", isPresented: Binding(get: { suggested != nil }, set: { if !$0 { suggested = nil } })) {
             Button("Cancel", role: .cancel) {}
             Button("Use this name") {
@@ -1145,6 +1155,9 @@ struct SettingsForm: View {
     @State private var picking = false
     @State private var askCellular = false
     @State private var cannotShow = false
+    /// An empty folder just chosen, waiting for a yes to start a library in it
+    @State private var starting: URL?
+    @State private var cannotStart = false
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(\.openURL) private var openURL
 
@@ -1181,7 +1194,7 @@ struct SettingsForm: View {
                 } header: {
                     Text("Sync your devices")
                 } footer: {
-                    Text("Use the same folder as Quire on your computer. It is named there in Settings, Sync.")
+                    Text("Optional. Pick the folder Quire already uses on your other device, or an empty one to start with.")
                 }
             }
             if shows(.recordings) {
@@ -1230,11 +1243,7 @@ struct SettingsForm: View {
                     Text("The model chosen under Summaries and Ask names a recording when it ends.")
                 }
             }
-            if shows(.privacy) {
-                Section("This version") {
-                    Text("The app's network requests: the transcription model download you start, and, only with cloud services on, summaries, answers and names from the provider you chose.").foregroundStyle(Theme.inkMuted)
-                }
-            }
+            if shows(.privacy) { AboutSection() }
         }
         .alert("Use a Quire folder?", isPresented: $showDisclosure) {
             Button("Cancel", role: .cancel) {}
@@ -1249,10 +1258,30 @@ struct SettingsForm: View {
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             if case let .success(url) = result {
-                vault.open(url)
-                Task { await housekeeper.run(vault: vault) }
+                use(url)
             }
         }
+        .alert("Start a new library here?", isPresented: Binding(get: { starting != nil }, set: { if !$0 { starting = nil } }), presenting: starting) { url in
+            Button("Cancel", role: .cancel) {}
+            Button("Start here") {
+                if VaultStore.startLibrary(in: url) { use(url) } else { cannotStart = true }
+            }
+        } message: { url in
+            Text("\u{201C}\(url.lastPathComponent)\u{201D} is empty. If you already use Quire with this folder on another device, cancel and let the folder finish syncing first.")
+        }
+        .alert("A library could not be started there", isPresented: $cannotStart) { Button("OK", role: .cancel) {} } message: {
+            Text("Choose another folder and try again.")
+        }
+    }
+
+    /// Opens a chosen folder, or offers to start a library in an empty one.
+    private func use(_ url: URL) {
+        guard !VaultStore.isEmptyFolder(url) else {
+            starting = url
+            return
+        }
+        vault.open(url)
+        Task { await housekeeper.run(vault: vault) }
     }
 
     private func shows(_ wanted: SettingsGroup) -> Bool { group == nil || group == wanted }

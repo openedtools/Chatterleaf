@@ -271,7 +271,7 @@ final class Recorder {
         do {
             let allowed = if Recorder.pretends { true } else { await AVAudioApplication.requestRecordPermission() }
             guard allowed else {
-                phase = .failed("Quire needs the microphone to record. Allow it in Settings, Privacy, Microphone.")
+                phase = .failed("Quire needs the microphone to record. Turn on Microphone for Quire in Settings, then try again.")
                 return
             }
             guard !cancelled else { return }

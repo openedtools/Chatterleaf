@@ -157,6 +157,12 @@ struct AboutPage: View {
                 Text("Version \(appVersion)").foregroundStyle(Theme.inkMuted)
                 Text(here("Meeting notes that stay yours. Recording and transcription happen on this iPhone, and your meetings are plain files in a folder you choose."))
                     .foregroundStyle(Theme.ink).multilineTextAlignment(.center).frame(maxWidth: 460)
+                VStack(spacing: 12) {
+                    NavigationLink("Your privacy") { PrivacyView() }
+                    Link("Help and feedback", destination: supportURL)
+                    NavigationLink("Licences") { LicencesView() }
+                }
+                .tint(Theme.accentStrong).padding(.top, 12)
             }
             .padding(.top, 120).padding(24).frame(maxWidth: .infinity)
         }
