@@ -197,10 +197,10 @@ pub fn one_line(text: &str) -> String {
 }
 
 /// One meeting as a part of a longer document: its title, date and speakers in plain lines
-/// instead of properties, then the same sections as its own file.
-pub fn render_section(meeting: &ExportMeeting) -> String {
-    let mut body = render_body(meeting, false);
-    if !is_inert(&body) {
+/// instead of properties, then the same sections as its own file. `strict` as in `render_body`.
+pub fn render_section(meeting: &ExportMeeting, strict: bool) -> String {
+    let mut body = render_body(meeting, strict);
+    if !strict && !is_inert(&body) {
         body = render_body(meeting, true);
     }
     let mut out = format!("# {}\n\nDate: {}\n", one_line(&meeting.title), meeting.created_local.format("%Y-%m-%d %H:%M"));

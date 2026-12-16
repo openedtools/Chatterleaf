@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight, File, Folder, FolderOpen, FolderPlus, Users,
 import { useRouter, usePathname } from 'next/navigation';
 import { useSidebar } from './SidebarProvider';
 import { RowMenu, type RowMenuTarget } from './RowMenu';
-import { fullDate, listTitle, shortDate } from '@/lib/meetingLabel';
+import { fullDate, meetingLabel, shortDate } from '@/lib/meetingLabel';
 import type { CurrentMeeting, SidebarItem } from '@/components/Sidebar/SidebarProvider';
 import { FolderNameDialog } from './FolderNameDialog';
 import { MoveToFolderMenu } from './MoveToFolderMenu';
@@ -646,7 +646,7 @@ const Sidebar: React.FC = () => {
     // A click, or the keyboard's menu key, which gives no position: open by the element instead
     const box = e.currentTarget.getBoundingClientRect();
     const atPointer = e.type === 'contextmenu' && (e.clientX || e.clientY);
-    setRowMenu({ kind, id, title, x: atPointer ? e.clientX : box.left, y: atPointer ? e.clientY : box.bottom });
+    setRowMenu({ kind, id, title, x: atPointer ? e.clientX : box.left, y: atPointer ? e.clientY : box.bottom, opener: e.currentTarget as HTMLElement });
   };
 
   const startMeetingDrag = (e: React.PointerEvent, meetingId: string, title: string) => {
@@ -721,11 +721,12 @@ const Sidebar: React.FC = () => {
     const isMeetingItem = item.id.includes('-') && !item.id.startsWith('intro-call');
     const listed = isMeetingItem ? meetings.find((m) => m.id === item.id) : undefined;
     const recordedOn = listed?.recorded_on ?? null;
-    const when = shortDate(listed?.created_at);
+    const label = meetingLabel(item.title, listed?.created_at);
+    const when = isMeetingItem ? shortDate(label) : '';
     const hasMenu = isMeetingItem || !!item.userFolder;
     const openMenu = (e: React.MouseEvent) => openRowMenu(e, item.type === 'folder' ? 'folder' : 'meeting', item.id, item.title);
     // Out of the way until the row is pointed at or reached with the keyboard, so the name has the room
-    const rowButtons = 'flex items-center w-0 overflow-hidden opacity-0 group-hover:w-auto group-hover:opacity-100 group-focus-within:w-auto group-focus-within:opacity-100 transition-opacity duration-150';
+    const rowButtons = 'flex items-center w-0 overflow-hidden opacity-0 group-hover:w-auto group-hover:opacity-100 group-focus-visible:w-auto group-focus-visible:opacity-100 has-[:focus-visible]:w-auto has-[:focus-visible]:opacity-100 has-[[data-state=open]]:w-auto has-[[data-state=open]]:opacity-100 transition-opacity duration-150';
     const menuButton = (
       <button
         onClick={openMenu}
@@ -833,13 +834,13 @@ const Sidebar: React.FC = () => {
                     <Plus className="w-3.5 h-3.5 text-accent-strong" />
                   </div>
                 )}
-                <span className="flex-1 truncate" title={when ? `${item.title}\n${fullDate(listed?.created_at)}` : item.title}>{listTitle(item.title, listed?.created_at)}</span>
+                <span className="flex-1 truncate" title={when ? `${item.title}\n${fullDate(label.when)}` : item.title}>{isMeetingItem ? label.title : item.title}</span>
                 {recordedOn && (
-                  <span className="ml-1 flex-shrink-0 rounded-control border border-line px-1.5 text-xs text-ink-muted group-hover:hidden group-focus-within:hidden" title={recordedOnLabel(recordedOn)}>
+                  <span className="ml-1 flex-shrink-0 rounded-control border border-line px-1.5 text-xs text-ink-muted group-hover:hidden group-focus-visible:hidden group-has-[button:focus-visible]:hidden group-has-[[data-state=open]]:hidden" title={recordedOnLabel(recordedOn)}>
                     {recordedOn === 'another device' ? 'Other' : recordedOn.replace('Windows ', '')}
                   </span>
                 )}
-                {when && <span className="ml-2 flex-shrink-0 text-xs font-normal tabular-nums text-ink-muted group-hover:hidden group-focus-within:hidden">{when}</span>}
+                {when && <span className="ml-2 flex-shrink-0 text-xs font-normal tabular-nums text-ink-muted group-hover:hidden group-focus-visible:hidden group-has-[button:focus-visible]:hidden group-has-[[data-state=open]]:hidden">{when}</span>}
                 {isMeetingItem && (
                   <div className={rowButtons}>
                     <MoveToFolderMenu
@@ -1058,7 +1059,7 @@ const Sidebar: React.FC = () => {
       {/* Confirmation Modal for Delete */}
       <ConfirmationModal
         isOpen={deleteModalState.isOpen}
-        text="Are you sure you want to delete this meeting? This action cannot be undone."
+        text={`Are you sure you want to delete "${meetings.find((m) => m.id === deleteModalState.itemId)?.title ?? 'this meeting'}"? This action cannot be undone.`}
         onConfirm={handleDeleteConfirm}
         onCancel={() => setDeleteModalState({ isOpen: false, itemId: null })}
       />

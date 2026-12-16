@@ -28,7 +28,7 @@ export interface CurrentMeeting {
   folder_id?: string | null;
   /** The device it was recorded on, or null when that was this computer (F-SYNC-6) */
   recorded_on?: string | null;
-  /** When it started (RFC 3339) */
+  /** When it was saved, or made when notes came first (RFC 3339) */
   created_at?: string | null;
 }
 

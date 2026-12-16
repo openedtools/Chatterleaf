@@ -275,11 +275,47 @@ test('a meeting has the menu too, from its button and the keyboard, without open
   const more = meeting(page, 'Course design sync').getByRole('button', { name: 'More actions', exact: true });
   await more.focus();
   await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('menuitem', { name: /Export each/ })).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Export as a file…' }).click();
   await expect.poll(() => sent(page, 'api_bundle_save_file')).toEqual([{ meetingId: 'meeting-3' }]);
   await expect(page).not.toHaveURL(/meeting-details/);
   await meeting(page, 'Course design sync').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete' }).click();
-  await expect(page.getByRole('heading', { name: 'Confirm Delete' })).toBeVisible();
+  const ask = page.getByRole('alertdialog', { name: 'Confirm Delete' });
+  await expect(ask).toContainText('Course design sync');
+  await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+});
+
+test('the folder list of a meeting stays put when the pointer moves into it, and has no second menu', async ({ page }) => {
+  await open(page);
+  const row = meeting(page, 'Course design sync');
+  await row.hover();
+  await row.getByRole('button', { name: 'Move to folder' }).click();
+  const list = page.getByRole('dialog');
+  await page.waitForTimeout(300);
+  const before = (await list.boundingBox())!;
+  await page.mouse.move(before.x + 60, before.y + before.height - 20, { steps: 6 });
+  await page.waitForTimeout(300);
+  expect(Math.abs((await list.boundingBox())!.x - before.x)).toBeLessThan(2);
+  await page.mouse.click(before.x + 60, before.y + 60, { button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Copy everything for AI' })).toHaveCount(0);
+});
+
+test('a menu opened while another one is closing stays open', async ({ page }) => {
+  await open(page);
+  for (let i = 0; i < 4; i++) {
+    await folder(page, 'Planning').click({ button: 'right' });
+    await page.keyboard.press('Escape');
+    await meeting(page, 'Course design sync').click({ button: 'right' });
+    await page.waitForTimeout(350);
+    await expect(page.getByRole('menuitem', { name: 'Export as a file…' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitem')).toHaveCount(0);
+  }
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ClipboardCopy, FileDown, Files, FolderSearch, Pencil, Trash2 } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { copyForAI, exportEachFile, exportOneFile, savesMarkdownFiles, showFiles } from '@/lib/bundle';
@@ -11,6 +11,8 @@ export interface RowMenuTarget {
   title: string;
   x: number;
   y: number;
+  /** Where the keyboard goes back to when the menu closes */
+  opener: HTMLElement;
 }
 
 interface RowMenuProps {
@@ -24,11 +26,15 @@ interface RowMenuProps {
 export function RowMenu({ target, onClose, onRename, onDelete }: RowMenuProps) {
   // The last target stays while the menu closes, so its items do not change under the pointer
   const [shown, setShown] = useState<RowMenuTarget | null>(null);
+  const opensDialog = useRef(false);
+  const isOpen = useRef(false);
+  isOpen.current = !!target;
   const [hasFiles, setHasFiles] = useState(false);
 
   useEffect(() => {
     if (!target) return;
     setShown(target);
+    opensDialog.current = false;
     if (target.kind !== 'folder') return;
     let gone = false;
     void savesMarkdownFiles().then((on) => { if (!gone) setHasFiles(on); });
@@ -52,6 +58,12 @@ export function RowMenu({ target, onClose, onRename, onDelete }: RowMenuProps) {
         sideOffset={2}
         className="w-60"
         aria-label={`Actions for ${row.title}`}
+        onCloseAutoFocus={(e) => {
+          // The trigger is only a point on the page. A dialog takes the keyboard itself.
+          e.preventDefault();
+          // A menu opened while this one fades out keeps the keyboard, or it would close at once
+          if (!opensDialog.current && !isOpen.current) row.opener.focus();
+        }}
         onContextMenu={(e) => e.preventDefault()}
       >
         <DropdownMenuItem onSelect={() => void copyForAI(bundle)}>
@@ -71,10 +83,10 @@ export function RowMenu({ target, onClose, onRename, onDelete }: RowMenuProps) {
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onRename(row)}>
+        <DropdownMenuItem onSelect={() => { opensDialog.current = true; onRename(row); }}>
           <Pencil aria-hidden="true" /> Rename
         </DropdownMenuItem>
-        <DropdownMenuItem className="text-danger focus:text-danger" onSelect={() => onDelete(row)}>
+        <DropdownMenuItem className="text-danger focus:text-danger" onSelect={() => { opensDialog.current = true; onDelete(row); }}>
           <Trash2 aria-hidden="true" /> Delete
         </DropdownMenuItem>
       </DropdownMenuContent>

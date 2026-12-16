@@ -35,8 +35,8 @@ export function MoveToFolderMenu({ meetingId, currentFolderId, onNewFolder }: Mo
           <FolderInput className="w-4 h-4" />
         </button>
       </PopoverTrigger>
-      {/* The popover is portaled but React events still bubble to the meeting row, which would open the meeting */}
-      <PopoverContent align="start" className="w-56 p-0" onClick={(e) => e.stopPropagation()}>
+      {/* The popover is portaled but React events still bubble to the meeting row, which would open it, drag it or show its menu */}
+      <PopoverContent align="start" className="w-56 p-0" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
         <Command>
           <CommandList>
             <CommandGroup heading="Move to">

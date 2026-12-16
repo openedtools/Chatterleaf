@@ -176,8 +176,10 @@ pub async fn load_meeting(pool: &SqlitePool, meeting_id: &str) -> Result<Option<
         .fetch_optional(pool)
         .await?;
 
+    // Whatever the last run's status: after a cancelled or failed one the earlier summary is put
+    // back and the app still shows it, and while one is running it waits in the backup
     let summary: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT result FROM summary_processes WHERE meeting_id = ? AND LOWER(status) = 'completed'",
+        "SELECT COALESCE(result_backup, result) FROM summary_processes WHERE meeting_id = ?",
     )
     .bind(meeting_id)
     .fetch_optional(pool)

@@ -29,7 +29,7 @@ pub struct Meeting {
     pub folder_id: Option<String>,
     /// Being deleted, waiting for a recording file that is in use (spec F-RET-12)
     pub deleting: bool,
-    /// When it started, as RFC 3339; None when the stored time cannot be read
+    /// When it was saved, or made when notes came first, as RFC 3339; None when the stored time cannot be read
     pub created_at: Option<String>,
     /// The device it was recorded on, or None when that was this computer (F-SYNC-6)
     pub recorded_on: Option<String>,
