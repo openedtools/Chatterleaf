@@ -19,6 +19,10 @@ async function open(page: Page, url = '/') {
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __mockArgs: Call[] }).__mockArgs);
 const named = async (page: Page, cmd: string) => (await calls(page)).filter(([c]) => c === cmd);
 
+/** A meeting in the list: an unnamed one reads "New meeting", with its saved name in the tooltip. */
+const inList = (page: Page, title: string) =>
+  page.getByRole('complementary', { name: 'Meetings sidebar' }).locator(`[title^="${title}"]`);
+
 async function newMeeting(page: Page) {
   await page.getByRole('button', { name: 'New meeting' }).first().click();
   await expect(page).toHaveURL(/meeting-details\?id=meeting-new-/);
@@ -45,12 +49,12 @@ test('leaving an untouched new meeting removes it', async ({ page }) => {
   await open(page);
   await newMeeting(page);
   const title = String((await named(page, 'api_create_meeting'))[0][1].title);
-  await expect(page.getByText(title).first()).toBeVisible();
+  await expect(inList(page, title).first()).toBeVisible();
   await page.getByRole('button', { name: 'Home' }).first().click();
   await expect.poll(async () => (await named(page, 'api_discard_empty_meeting')).length, { timeout: 5000 }).toBe(1);
   const [[, args]] = await named(page, 'api_discard_empty_meeting');
   expect(args.defaultTitle).toBe(title);
-  await expect(page.getByText(title)).toHaveCount(0);
+  await expect(inList(page, title)).toHaveCount(0);
 });
 
 test('a new meeting with notes stays after leaving', async ({ page }) => {
@@ -62,7 +66,7 @@ test('a new meeting with notes stays after leaving', async ({ page }) => {
   await page.getByRole('button', { name: 'Home' }).first().click();
   await expect.poll(async () => (await named(page, 'api_discard_empty_meeting')).length, { timeout: 5000 }).toBe(1);
   await page.waitForTimeout(300);
-  await expect(page.getByText(title).first()).toBeVisible();
+  await expect(inList(page, title).first()).toBeVisible();
 });
 
 test('Record in a new meeting records under its title and keeps the meeting', async ({ page }) => {
