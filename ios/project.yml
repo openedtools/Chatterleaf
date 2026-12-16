@@ -46,7 +46,7 @@ targets:
         # iPad: every way up, and any window size (spec-ipad.md F-PAD-1)
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
-        NSMicrophoneUsageDescription: Chatterleaf records meetings and transcribes them on this device.
+        NSMicrophoneUsageDescription: Chatterleaf records your meetings and turns them into text.
         UIBackgroundModes: [audio, fetch]
         # Share → Chatterleaf: a call recording from the Phone app (saved in Notes), a voice memo or any
         # audio file can be sent to Chatterleaf, which copies it in and transcribes it on this iPhone

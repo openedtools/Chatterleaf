@@ -51,7 +51,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Chatterleaf records meetings and transcribes them on this device.</string>
+	<string>Chatterleaf records your meetings and turns them into text.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>QuireSans-Regular.ttf</string>
