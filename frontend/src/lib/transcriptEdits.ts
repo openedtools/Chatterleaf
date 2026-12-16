@@ -17,8 +17,9 @@ export interface Suggestion {
   reason: string;
 }
 
-export const editLine = (meetingId: string, lineId: string, text: string) =>
-  invoke<void>('api_edit_transcript_line', { meetingId, lineId, text });
+/** `before` is the text the edit started from: it is refused when the line has changed since. */
+export const editLine = (meetingId: string, lineId: string, text: string, before: string) =>
+  invoke<void>('api_edit_transcript_line', { meetingId, lineId, text, before });
 export const undoLine = (meetingId: string, lineId: string) => invoke<string>('api_undo_transcript_line', { meetingId, lineId });
 /** Applies one suggestion to the line as it is now, so earlier fixes to it stay; returns the new text. */
 export const applySuggestion = (meetingId: string, s: Pick<Suggestion, 'lineId' | 'find' | 'replace'>) =>

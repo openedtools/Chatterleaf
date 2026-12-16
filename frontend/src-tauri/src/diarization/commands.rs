@@ -372,6 +372,8 @@ async fn hear_lines<R: Runtime>(
     .await
     .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?;
     match heard {
+        // Nobody heard (a very faint recording): the ordinary way still tells lines apart
+        Ok(outcome) if outcome.voices.is_empty() => Ok(None),
         Ok(outcome) => Ok(Some((ids.into_iter().zip(outcome.lines.iter().cloned()).collect(), outcome, lines_total))),
         Err(e) if STOP.load(Ordering::SeqCst) => Err(why_it_failed(e)),
         Err(e) => {
@@ -423,10 +425,21 @@ pub(crate) async fn detect_speakers<R: Runtime>(
     Ok(DetectSpeakersResult { speakers, lines_labeled, lines_total, suggestions })
 }
 
-/// The two people heard most in one speaker's lines, the one with more lines first, and the lines
-/// of each. Every line that is not the second's goes to the first. `None` when only one is really there.
-fn two_people(lines: &[(String, Said)]) -> Option<([usize; 2], [Vec<String>; 2])> {
-    let mut count = [0usize; MAX_VOICES];
+/// A second person must be heard for at least this long to be given a speaker of their own.
+const SECOND_PERSON_SECS: f64 = 3.0;
+
+struct HeardLine {
+    id: String,
+    said: Said,
+    secs: f64,
+    /// One of the lines of the speaker being split
+    theirs: bool,
+}
+
+/// The two people heard most in one speaker's lines, the one who spoke more first, and the lines
+/// of each. Every line that is not the second's goes to the first. `None` when only one is really
+/// there: a voice heard more in other speakers' lines already has a speaker.
+fn two_people(lines: &[HeardLine]) -> Option<([usize; 2], [Vec<String>; 2])> {
     let who = |said: &Said| match said {
         Said::Whole(who) => *who,
         Said::Split(pieces) => {
@@ -434,12 +447,13 @@ fn two_people(lines: &[(String, Said)]) -> Option<([usize; 2], [Vec<String>; 2])
             pieces.iter().map(|p| p.voice).max_by(|&a, &b| spoke(a).total_cmp(&spoke(b)))
         }
     };
-    lines.iter().filter_map(|(_, said)| who(said)).for_each(|v| count[v] += 1);
-    let mut order: Vec<usize> = (0..MAX_VOICES).filter(|&v| count[v] > 0).collect();
-    order.sort_by_key(|&v| (std::cmp::Reverse(count[v]), v));
-    let [more, less] = [*order.first()?, *order.get(1)?];
-    let (second, first): (Vec<_>, Vec<_>) = lines.iter().partition(|(_, said)| who(said) == Some(less));
-    let ids = |lines: Vec<&(String, Said)>| lines.into_iter().map(|(id, _)| id.clone()).collect();
+    let secs = |v: usize, theirs: bool| -> f64 { lines.iter().filter(|l| l.theirs == theirs && who(&l.said) == Some(v)).map(|l| l.secs).sum() };
+    let mut order: Vec<usize> = (0..MAX_VOICES).filter(|&v| secs(v, true) > 0.0).collect();
+    order.sort_by(|&a, &b| secs(b, true).total_cmp(&secs(a, true)));
+    let more = *order.first()?;
+    let less = order[1..].iter().copied().find(|&v| secs(v, true) >= SECOND_PERSON_SECS && secs(v, true) > secs(v, false))?;
+    let (second, first): (Vec<_>, Vec<_>) = lines.iter().filter(|l| l.theirs).partition(|l| who(&l.said) == Some(less));
+    let ids = |lines: Vec<&HeardLine>| lines.into_iter().map(|l| l.id.clone()).collect();
     Some(([more, less], [ids(first), ids(second)]))
 }
 
@@ -460,14 +474,20 @@ pub async fn api_split_meeting_speaker<R: Runtime>(
     STOP.store(false, Ordering::SeqCst);
     // The turn model may already hear two people where this meeting has one
     if let Some((lines, outcome, _)) = hear_lines(&app, pool, &meeting_id, None).await? {
-        let theirs: Vec<(String,)> = sqlx::query_as("SELECT id FROM transcripts WHERE meeting_id = ? AND speaker = ?")
-            .bind(&meeting_id)
+        let facts: Vec<(String, f64, bool)> = sqlx::query_as(
+            "SELECT id, audio_end_time - audio_start_time, COALESCE(speaker = ?, 0) FROM transcripts
+             WHERE meeting_id = ? AND audio_end_time > audio_start_time",
+        )
             .bind(&speaker_key)
+            .bind(&meeting_id)
             .fetch_all(pool)
             .await
             .map_err(|e| format!("Could not load the transcript: {e}"))?;
-        let theirs: std::collections::HashSet<String> = theirs.into_iter().map(|(id,)| id).collect();
-        let lines: Vec<_> = lines.into_iter().filter(|(id, _)| theirs.contains(id)).collect();
+        let facts: std::collections::HashMap<String, (f64, bool)> = facts.into_iter().map(|(id, secs, theirs)| (id, (secs, theirs))).collect();
+        let lines: Vec<HeardLine> = lines
+            .into_iter()
+            .filter_map(|(id, said)| facts.get(&id).map(|&(secs, theirs)| HeardLine { id, said, secs, theirs }))
+            .collect();
         if let Some(([more, less], sides)) = two_people(&lines) {
             let voices = [outcome.voices[more].as_ref(), outcome.voices[less].as_ref()];
             let (speakers, new_key, moved) = PeopleRepository::split_speaker(pool, &meeting_id, &speaker_key, [&sides[0], &sides[1]], voices)
@@ -510,13 +530,15 @@ mod tests {
 
     #[test]
     fn two_people_in_one_speakers_lines_are_found_and_one_is_not_made_two() {
-        let line = |id: &str, who: Option<usize>| (id.to_string(), Said::Whole(who));
-        let lines = [line("a", Some(3)), line("b", Some(1)), line("c", Some(3)), line("d", None), line("e", Some(5)), line("f", Some(1)), line("g", Some(3))];
+        let line = |id: &str, who: Option<usize>, secs: f64, theirs: bool| HeardLine { id: id.to_string(), said: Said::Whole(who), secs, theirs };
+        let mut lines = vec![line("a", Some(3), 9.0, true), line("b", Some(1), 4.0, true), line("d", None, 2.0, true), line("e", Some(5), 1.0, true), line("other", Some(2), 9.0, false)];
         let (who, sides) = two_people(&lines).unwrap();
         assert_eq!(who, [3, 1]);
-        assert_eq!(sides[1], ["b", "f"]);
-        assert_eq!(sides[0], ["a", "c", "d", "e", "g"]);
-        assert!(two_people(&lines[2..4]).is_none());
+        assert_eq!(sides, [vec!["a".to_string(), "d".into(), "e".into()], vec!["b".to_string()]]);
+        // That voice already has a speaker: these are stray lines, not a hidden person
+        lines.push(line("ben", Some(1), 30.0, false));
+        assert!(two_people(&lines).is_none());
+        assert!(two_people(&lines[..1]).is_none());
         assert!(two_people(&[]).is_none());
     }
 }

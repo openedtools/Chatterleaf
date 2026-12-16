@@ -199,7 +199,8 @@ fn word_times(words: &[&str], heard: &[SpokenWord], start: f64, end: f64) -> Opt
     let (mut i, mut j) = (0, 0);
     while i < a.len() && j < b.len() {
         if !a[i].is_empty() && a[i] == b[j] {
-            times[i] = Some(heard[j].at.clamp(start, end));
+            // A little before the end, so a last word never makes a line of no length
+            times[i] = Some(heard[j].at.min(end - 0.1).max(start));
             i += 1;
             j += 1;
         } else if best[i + 1][j] >= best[i][j + 1] {
@@ -290,6 +291,13 @@ mod tests {
         let heard = said(&[("we", 0.2), ("need", 0.6), ("too", 1.0), ("benches", 1.6), ("think", 3.0), ("robin", 4.4), ("says", 5.0), ("three", 6.0)]);
         let pieces = split_line(text, 0.0, 8.0, &t.turns(0.0, 8.0), &heard).unwrap();
         assert_eq!(pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["We need two benches, I think.", "Robin said three."]);
+    }
+
+    #[test]
+    fn a_last_word_timed_past_the_end_still_has_length() {
+        let t = timeline(5.0, &[(0.0, 3.5, 0), (3.5, 4.1, 1)]);
+        let pieces = split_line("one two", 0.0, 4.0, &t.turns(0.0, 4.0), &said(&[("one", 1.0), ("two", 4.08)])).unwrap();
+        assert!(pieces[1].end > pieces[1].start);
     }
 
     #[test]

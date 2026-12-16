@@ -315,6 +315,9 @@ export function DetectSpeakersDialog({
                 Found {result.speakers.length} {result.speakers.length === 1 ? 'speaker' : 'speakers'} across{' '}
                 {result.lines_labeled} lines. Click a speaker label in the transcript to give them a name. If two
                 people were mixed up, run it again and set the number of people.
+                {count !== 'auto' && result.speakers.length < Number(count) && (
+                  <> You said {count}, but only {result.speakers.length} could be told apart. Click a line&rsquo;s label to give it to someone else.</>
+                )}
               </div>
             </div>
           )}

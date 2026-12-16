@@ -53,6 +53,8 @@ test('a line can be edited, and Escape leaves it as it was', async ({ page }) =>
   await box.fill('Thanks for joining. The goal today is to agree on the plan.');
   await page.getByRole('button', { name: 'Save the line at [00:00]' }).click();
   expect(await calls(page)).toContain('api_edit_transcript_line');
+  const sent = await page.evaluate(() => (window as unknown as { __phaseL: { calls: [string, Record<string, unknown>][] } }).__phaseL.calls.find(([c]) => c === 'api_edit_transcript_line')?.[1]);
+  expect(sent?.before).toBe('Thanks for joining. The goal today is to agree the plan for next month.');
   await expect(page.getByRole('button', { name: 'Undo the change to the line at [00:00]' })).toBeVisible();
 });
 
