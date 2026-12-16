@@ -423,6 +423,12 @@ final class Recorder {
 
     nonisolated static let silentMicNote = "The recording stopped because the microphone stopped sending sound and could not be restarted. What was recorded is saved."
 
+    /// What the empty transcript says while recording: that Quire is listening and why nothing is
+    /// there yet, then that the first words were heard.
+    nonisolated static func waitingForFirstLine(wordsWaiting: Bool) -> String {
+        wordsWaiting ? "Writing down the first words\u{2026}" : "Listening. The first words take a few seconds to appear. After that, a new line comes each time someone pauses."
+    }
+
     nonisolated static func catchingUpNote(backlogSeconds: Double) -> String? {
         backlogSeconds >= 20 ? "Catching up: \(Int(backlogSeconds.rounded())) s of speech waiting to be transcribed." : nil
     }

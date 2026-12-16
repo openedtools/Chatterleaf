@@ -60,3 +60,8 @@ func theRealModelIsPreparedOnceAndStillTranscribes() async throws {
     let recorder = Recorder(transcriber: Transcriber())
     #expect(recorder.preparingModel == false)
 }
+
+@Test func theEmptyTranscriptSaysWhyNothingIsThereYet() {
+    #expect(Recorder.waitingForFirstLine(wordsWaiting: false).hasPrefix("Listening."))
+    #expect(Recorder.waitingForFirstLine(wordsWaiting: true) != Recorder.waitingForFirstLine(wordsWaiting: false))
+}

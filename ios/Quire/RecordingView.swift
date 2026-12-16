@@ -224,7 +224,7 @@ extension Recorder {
             if preparingModel {
                 return "Getting ready to transcribe. The first time after an update this can take a minute. Recording starts as soon as it is ready."
             }
-            return "The transcript appears here after each pause."
+            return Recorder.waitingForFirstLine(wordsWaiting: backlogSeconds > 0)
         }
     }
 }

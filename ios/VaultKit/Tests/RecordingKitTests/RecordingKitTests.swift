@@ -28,6 +28,25 @@ private func quiet(_ seconds: Double) -> [Float] { [Float](repeating: 0.0005, co
     #expect(pieces.allSatisfy { $0.end - $0.start <= 14.01 })
 }
 
+@Test func theFirstLineComesSoonerThanTheRest() {
+    // Breaths of a quarter of a second are too short to end a line, except the first one, so
+    // somebody who starts by talking without a stop soon sees that it works
+    var seg = PauseSegmenter()
+    let breathing = (0..<5).flatMap { _ in tone(2.5) + quiet(0.3) }
+    let pieces = seg.push(breathing)
+    #expect(pieces.first.map { $0.end < 3.5 } == true, "cut at the first breath")
+    #expect(pieces.count == 1, "later lines still wait for a real pause")
+    var steady = PauseSegmenter()
+    #expect(steady.push(tone(8.2)).count == 1, "talk with no breath at all is cut at 8 s the first time")
+}
+
+@Test func quietBeforeTheFirstWordsDoesNotCutThemShort() {
+    var seg = PauseSegmenter()
+    #expect(seg.push(quiet(9) + tone(1.5)).isEmpty)
+    let pieces = seg.push(tone(1.5) + quiet(0.3))
+    #expect(pieces.count == 1)
+}
+
 @Test func silenceAloneProducesNothing() {
     var seg = PauseSegmenter()
     #expect(seg.push(quiet(40)).isEmpty)
