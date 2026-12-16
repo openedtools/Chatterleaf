@@ -13,7 +13,9 @@ import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, f
 import { Hash, Network, Table } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
-import type { MapLink, PeopleMap } from '@/types';
+import { Sprig, initial } from '@/components/Drawn';
+import { leafColour } from '@/lib/leaf';
+import type { MapLink, PeopleMap, PersonSummary } from '@/types';
 import { TopicsPanel } from './TopicsPanel';
 
 const W = 760;
@@ -50,7 +52,10 @@ interface Node extends SimulationNodeDatum {
 
 type Point = { x: number; y: number };
 
-const radius = (meetings: number) => 6 + Math.min(14, Math.sqrt(meetings) * 3);
+/** A bigger dot for more meetings, with room for an initial (the iPhone's `webRadius`). */
+const radius = (meetings: number) => 9 + Math.min(13, Math.sqrt(meetings) * 3);
+/** A larger map cannot be read; the table still lists every link (plan PY7) */
+const MOST = 40;
 const linkKey = (l: MapLink) => `${l.kind}:${l.a}:${l.b}`;
 
 /** Positions for the people, the same every time for the same map (no random start, no animation). */
@@ -116,6 +121,17 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
   const [failed, setFailed] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  // The person pointed at or reached with the keyboard: their links light up and the rest fade
+  const [person, setPerson] = useState<string | null>(null);
+  // The folder each person is mostly met in, for their colour
+  const [homes, setHomes] = useState<Map<string, string | null>>(new Map());
+  useEffect(() => {
+    let gone = false;
+    invoke<PersonSummary[]>('api_list_people', { query: null })
+      .then((all) => { if (!gone) setHomes(new Map(all.map((p) => [p.id, p.folder_id ?? null]))); })
+      .catch(() => { /* everyone keeps the app's own colour */ });
+    return () => { gone = true; };
+  }, []);
 
   // Typing a date or stepping through options waits a moment, so one search runs, not one per key
   const filter = useDebounced(
@@ -152,7 +168,18 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
     return { people: map.people.filter((p) => p.id !== hidden), links: map.links.filter((l) => l.a !== hidden && l.b !== hidden) };
   }, [map, hideMe, me]);
 
-  const positions = useMemo(() => layout(people.map((p) => ({ id: p.id, name: p.name, meetings: p.meetings })), links), [people, links]);
+  // Who is drawn: the people met most, with the links between them
+  const drawn = useMemo(() => {
+    const most = [...people].sort((a, b) => b.meetings - a.meetings || a.name.localeCompare(b.name)).slice(0, MOST);
+    const kept = new Set(most.map((p) => p.id));
+    return { people: people.filter((p) => kept.has(p.id)), links: links.filter((l) => kept.has(l.a) && kept.has(l.b)), left: people.length - most.length };
+  }, [people, links]);
+  const colour = (id: string) => `rgb(var(${leafColour(homes.get(id), folders)}))`;
+  const legend = folders.filter((f) => drawn.people.some((p) => homes.get(p.id) === f.id));
+  const near = new Set(person ? drawn.links.filter((l) => l.a === person || l.b === person).flatMap((l) => [l.a, l.b]) : []);
+  const faded = (id: string) => near.size > 0 && !near.has(id);
+
+  const positions = useMemo(() => layout(drawn.people.map((p) => ({ id: p.id, name: p.name, meetings: p.meetings })), drawn.links), [drawn]);
   const sizes = useMemo(() => new Map(people.map((p) => [p.id, radius(p.meetings)])), [people]);
   const name = (id: string) => map?.people.find((p) => p.id === id)?.name ?? map?.me?.name ?? '';
   const meeting = (id: string) => map?.meetings.find((m) => m.id === id);
@@ -254,9 +281,12 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
       {view === 'topics' && <TopicsPanel filter={filter} onOpenPerson={onOpenPerson} onOpenMeeting={onOpenMeeting} />}
 
       {view !== 'topics' && map && links.length === 0 && (
-        <p className="text-sm text-ink bg-paper border border-line rounded-lg p-4">
+        <div className="flex items-center gap-4 text-sm text-ink bg-paper border border-line rounded-lg p-4">
+          <Sprig height={64} />
+          <p>
           No links to show. Name the speakers in a few meetings (click a speaker label in the transcript), or loosen the filters.
-        </p>
+          </p>
+        </div>
       )}
 
       {map && links.length > 0 && view === 'map' && (
@@ -264,12 +294,12 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
           <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="group" aria-label="People map. Tab to a person, then to the lines; the Table view lists the same links.">
             {/* The lines as seen; not focusable themselves */}
             <g aria-hidden="true">
-              {links.map((l) => {
+              {drawn.links.map((l) => {
                 const a = positions.get(l.a);
                 const b = positions.get(l.b);
                 if (!a || !b) return null;
                 const key = linkKey(l);
-                const lit = key === selected || key === hovered;
+                const lit = key === selected || key === hovered || l.a === person || l.b === person;
                 return (
                   <path
                     key={key}
@@ -279,12 +309,13 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
                     strokeWidth={(l.kind === 'met' ? 1.5 + Math.min(6, l.meeting_ids.length) : 1.5) + (lit ? 2 : 0)}
                     strokeDasharray={l.kind === 'mentioned' ? '5 5' : undefined}
                     strokeLinecap="round"
+                    opacity={near.size > 0 && !lit ? 0.25 : 1}
                   />
                 );
               })}
             </g>
             {/* People: first in the tab order */}
-            {people.map((p) => {
+            {drawn.people.map((p) => {
               const at = positions.get(p.id);
               if (!at) return null;
               const r = radius(p.meetings);
@@ -301,10 +332,28 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
                       onOpenPerson(p.id);
                     }
                   }}
+                  onMouseEnter={() => setPerson(p.id)}
+                  onMouseLeave={() => setPerson((now) => (now === p.id ? null : now))}
+                  onFocus={() => setPerson(p.id)}
+                  onBlur={() => setPerson((now) => (now === p.id ? null : now))}
+                  opacity={faded(p.id) ? 0.35 : 1}
                   className="cursor-pointer outline-none group"
                 >
                   <title>{p.name}</title>
-                  <circle cx={at.x} cy={at.y} r={r} className={p.meetings > 0 ? 'fill-accent' : 'fill-paper stroke-accent'} strokeWidth={p.meetings > 0 ? 0 : 2} />
+                  {/* Paper under it, so a faded dot does not show the lines behind */}
+                  <circle cx={at.x} cy={at.y} r={r} className="fill-paper" />
+                  <circle cx={at.x} cy={at.y} r={r} style={p.meetings > 0 ? { fill: colour(p.id) } : { fill: 'none', stroke: colour(p.id) }} strokeWidth={p.meetings > 0 ? 0 : 2} />
+                  <text
+                    x={at.x}
+                    y={at.y}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    aria-hidden="true"
+                    className={cn('pointer-events-none font-semibold', p.meetings > 0 ? 'fill-paper' : 'fill-ink')}
+                    style={{ fontSize: r * 0.9 }}
+                  >
+                    {initial(p.name)}
+                  </text>
                   {/* Hover and focus ring in ink, which stands out in both themes */}
                   <circle cx={at.x} cy={at.y} r={r + 4} className="fill-none stroke-transparent group-hover:stroke-ink-muted group-focus-visible:stroke-ink" strokeWidth={2} />
                   <text
@@ -322,7 +371,7 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
               );
             })}
             {/* Lines to click or focus: after the people in the tab order, trimmed to the dots' edges */}
-            {links.map((l) => {
+            {drawn.links.map((l) => {
               const a = positions.get(l.a);
               const b = positions.get(l.b);
               if (!a || !b) return null;
@@ -356,7 +405,22 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
               );
             })}
           </svg>
-          <div className="flex gap-4 px-4 py-2 border-t border-line text-xs text-ink-muted" aria-hidden="true">
+          {drawn.left > 0 && (
+            <p className="px-4 pb-2 text-xs text-ink-muted" data-testid="map-left">
+              Showing the {MOST} people you meet most. {plural(drawn.left, 'person')} more {drawn.left === 1 ? 'is' : 'are'} in the table; narrow by folder or date to see them here.
+            </p>
+          )}
+          {legend.length > 0 && (
+            <ul aria-label="Folder colours" className="flex flex-wrap gap-x-4 gap-y-1 px-4 pb-2 text-xs text-ink-muted">
+              {legend.map((f) => (
+                <li key={f.id} className="inline-flex items-center gap-1.5">
+                  <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: `rgb(var(${leafColour(f.id, folders)}))` }} />
+                  {f.name}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2 border-t border-line text-xs text-ink-muted" aria-hidden="true">
             <span className="inline-flex items-center gap-1.5">
               <svg width="28" height="6"><line x1="0" y1="3" x2="28" y2="3" className="stroke-line-strong" strokeWidth={3} /></svg>
               Meetings together (thicker for more)

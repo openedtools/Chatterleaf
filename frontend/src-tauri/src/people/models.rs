@@ -23,6 +23,8 @@ pub struct PersonSummary {
     pub name: String,
     pub meeting_count: i64,
     pub last_meeting_at: Option<String>,
+    /// The folder they are mostly met in (plan PY6); the first by ID when two are level
+    pub folder_id: Option<String>,
 }
 
 /// A speaker slot in one meeting. `speaker_key` is "S1", "S2", ...; the UI shows

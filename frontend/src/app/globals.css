@@ -152,7 +152,18 @@
     78% { transform: scaleY(0.78); }
   }
 
+  /* A drawn sprig, as if in a light wind (plan PY3) */
+  .sprig-sway {
+    transform-origin: 50% 100%;
+    animation: sprig-sway 8s ease-in-out infinite;
+  }
+  @keyframes sprig-sway {
+    0%, 100% { transform: rotate(-2.5deg); }
+    50% { transform: rotate(3deg); }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .sprig-sway { animation: none; }
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;

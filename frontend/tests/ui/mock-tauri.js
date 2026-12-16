@@ -13,17 +13,17 @@
     { id: 'meeting-4', title: 'One to one', folder_id: 'f2', created_at: now, updated_at: now },
   ];
   const folders = [
-    { id: 'f1', name: 'Planning', meeting_count: 2 },
-    { id: 'f2', name: 'People', meeting_count: 1 },
+    { id: 'f1', name: 'Planning', meeting_count: 2, created_at: '2026-01-05T09:00:00Z' },
+    { id: 'f2', name: 'People', meeting_count: 1, created_at: '2026-02-05T09:00:00Z' },
   ];
   // The person marked as yourself on the people map (Phase G)
   let me = null;
   const topics = new Map([['Board note', ['meeting-1', 'meeting-2']], ['Venue booking', ['meeting-1']]]);
   let lookedAt = false;
   const people = [
-    { id: 'p1', name: 'Alex Morgan', meeting_count: 3, last_meeting_at: now },
-    { id: 'p2', name: 'Sam Lee', meeting_count: 2, last_meeting_at: now },
-    { id: 'p3', name: 'Jordan Patel', meeting_count: 1, last_meeting_at: now },
+    { id: 'p1', name: 'Alex Morgan', meeting_count: 3, last_meeting_at: now, folder_id: 'f1' },
+    { id: 'p2', name: 'Sam Lee', meeting_count: 2, last_meeting_at: now, folder_id: 'f1' },
+    { id: 'p3', name: 'Jordan Patel', meeting_count: 1, last_meeting_at: now, folder_id: 'f2' },
   ];
   const lines = [
     ['S1', 'Thanks for joining. The goal today is to agree the plan for next month.'],
@@ -139,6 +139,8 @@
     api_latest_recorded_meeting: () => ({ id: 'meeting-1', title: 'Weekly planning', kind: null, transcript_only: false }),
     api_continue_prepare: ({ meetingId }) => ({ id: meetingId, title: meetings.find((m) => m.id === meetingId)?.title ?? 'Weekly planning', kind: null, transcript_only: false }),
     api_list_folders: () => folders,
+    // Made-up rhythms (plan PY1): characters said in each sixth of the meeting
+    api_meeting_leaves: () => ({ 'meeting-1': [120, 480, 60, 500, 260, 560], 'meeting-2': [500, 200, 340, 80, 420, 150], 'meeting-3': [60, 120, 260, 380, 520, 300] }),
     api_get_meeting: ({ meetingId }) => ({ ...meetingFor(meetingId), transcripts: isEmpty(meetingId) ? [] : transcriptsFor(meetingId) }),
     api_get_meeting_metadata: ({ meetingId }) => ({ ...meetingFor(meetingId), folder_path: isEmpty(meetingId) ? null : 'C:/Recordings/Weekly planning' }),
     api_get_meeting_transcripts: ({ meetingId }) => (isEmpty(meetingId)

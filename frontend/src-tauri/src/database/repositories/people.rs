@@ -136,7 +136,10 @@ impl PeopleRepository {
         let people = sqlx::query_as::<_, PersonSummary>(
             r#"SELECT p.id, p.name,
                       COUNT(DISTINCT ms.meeting_id) AS meeting_count,
-                      MAX(m.created_at) AS last_meeting_at
+                      MAX(m.created_at) AS last_meeting_at,
+                      (SELECT m2.folder_id FROM meeting_speakers s2 JOIN meetings m2 ON m2.id = s2.meeting_id
+                       WHERE s2.person_id = p.id AND m2.folder_id IS NOT NULL
+                       GROUP BY m2.folder_id ORDER BY COUNT(DISTINCT m2.id) DESC, m2.folder_id LIMIT 1) AS folder_id
                FROM people p
                LEFT JOIN meeting_speakers ms ON ms.person_id = p.id
                LEFT JOIN meetings m ON m.id = ms.meeting_id

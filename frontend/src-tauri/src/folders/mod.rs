@@ -5,4 +5,5 @@
 //! location on disk.
 
 pub mod commands;
+pub mod leaves;
 pub mod models;

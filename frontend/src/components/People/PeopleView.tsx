@@ -1,16 +1,19 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { AudioLines, Check, Merge, Network, Pencil, Search, Trash2, User, UserCheck, Users, X } from 'lucide-react';
+import { AudioLines, Check, Merge, Network, Pencil, Search, Trash2, UserCheck, Users, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import type { Person, PersonDetail, PersonLine, PersonSummary } from '@/types';
+import { PersonDot, Sprig } from '@/components/Drawn';
+import { leafColour } from '@/lib/leaf';
+import { PEOPLE_ORDERS, groupPeople, sortPeople, type PeopleOrder } from '@/lib/peopleList';
 import { PersonLinksSections } from './PersonLinksSections';
 import { PeopleMapView } from './PeopleMapView';
 
@@ -60,13 +63,34 @@ function Highlight({ text, query }: { text: string; query: string }) {
   );
 }
 
+/** A choice kept between visits. Storage that cannot be read only loses the choice. */
+function useKept<T extends string>(key: string, fallback: T, allowed: readonly T[]): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(fallback);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(key) as T | null;
+      if (saved && allowed.includes(saved)) setValue(saved);
+    } catch { /* the default stays */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return [value, (v) => {
+    setValue(v);
+    try { localStorage.setItem(key, v); } catch { /* for this visit only */ }
+  }];
+}
+
+const ORDERS = PEOPLE_ORDERS.map((o) => o.id);
+const YES_NO = ['no', 'yes'] as const;
+
 /** Everyone you have named, with a detail panel for the selected person. */
 export function PeopleView() {
   const router = useRouter();
   const params = useSearchParams();
   const selectedId = params.get('id');
   const showMap = !selectedId && params.get('view') === 'map';
-  const { setCurrentMeeting } = useSidebar();
+  const { setCurrentMeeting, folders } = useSidebar();
+  const [order, setOrder] = useKept<PeopleOrder>('people-order', 'name', ORDERS);
+  const [byFolder, setByFolder] = useKept<'no' | 'yes'>('people-by-folder', 'no', YES_NO);
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [filter, setFilter] = useState('');
@@ -91,6 +115,9 @@ export function PeopleView() {
     setCurrentMeeting({ id: meetingId, title });
     router.push(`/meeting-details?id=${meetingId}`);
   };
+
+  const sorted = useMemo(() => sortPeople(people, order), [people, order]);
+  const groups = byFolder === 'yes' ? groupPeople(sorted, folders) : [{ folderId: null, title: '', people: sorted }];
 
   return (
     <div className="flex h-screen min-w-0 bg-surface">
@@ -123,31 +150,60 @@ export function PeopleView() {
               className="w-full pl-8 pr-3 py-2 text-sm border border-line rounded-md focus:outline-none focus:ring-2 focus:ring-accent"
             />
           </div>
+          <div className="mt-3 flex items-center justify-between gap-3 text-sm text-ink-muted">
+            <label className="inline-flex items-center gap-1.5">
+              Sort by
+              <select value={order} onChange={(e) => setOrder(e.target.value as PeopleOrder)} className="rounded-md border border-line bg-paper px-1.5 py-1 text-sm text-ink">
+                {PEOPLE_ORDERS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-1.5">
+              <input type="checkbox" checked={byFolder === 'yes'} onChange={(e) => setByFolder(e.target.checked ? 'yes' : 'no')} className="accent-accent-strong" />
+              By folder
+            </label>
+          </div>
         </div>
         <div className="flex-1 overflow-y-auto">
           {isLoaded && people.length === 0 && (
-            <p className="p-4 text-sm text-ink-muted">
-              {filter.trim()
-                ? 'No one matches that name.'
-                : 'No one here yet. Open a meeting, click a speaker label and give them a name; they will show up here.'}
-            </p>
+            <div className="flex flex-col items-center gap-3 p-6 text-center text-sm text-ink-muted">
+              {!filter.trim() && <Sprig height={64} />}
+              <p>
+                {filter.trim()
+                  ? 'No one matches that name.'
+                  : 'No one here yet. Open a meeting, click a speaker label and give them a name; they will show up here.'}
+              </p>
+            </div>
           )}
-          {people.map((person) => (
+          {groups.map((group) => (
+          <section key={group.folderId ?? 'none'} aria-label={group.title || undefined}>
+          {group.title && (
+            <h2 className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-surface px-4 py-1.5 font-sans text-xs font-semibold text-ink-muted">
+              <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: `rgb(var(${leafColour(group.folderId, folders)}))` }} />
+              <span className="truncate">{group.title}</span>
+              <span className="ml-auto font-normal">{group.people.length}</span>
+            </h2>
+          )}
+          {group.people.map((person) => (
             <button
               key={person.id}
               onClick={() => select(person.id)}
               className={cn(
-                'w-full text-left px-4 py-3 border-b border-line hover:bg-surface-hover transition-colors',
+                'w-full text-left px-4 py-2.5 border-b border-line hover:bg-surface-hover transition-colors flex items-center gap-3',
                 person.id === selectedId && 'bg-accent-tint hover:bg-accent-tint',
               )}
             >
-              <div className="font-medium text-ink truncate">{person.name}</div>
-              <div className="text-xs text-ink-muted mt-0.5">
-                {person.meeting_count === 0
-                  ? 'Not in any meeting yet'
-                  : `${plural(person.meeting_count, 'meeting')} · last ${formatDate(person.last_meeting_at)}`}
-              </div>
+              <PersonDot name={person.name} token={leafColour(person.folder_id, folders)} />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-ink truncate">{person.name}</span>
+                <span className="block text-xs text-ink-muted mt-0.5 truncate">
+                  {person.meeting_count === 0
+                    ? 'Not in any meeting yet'
+                    : `${plural(person.meeting_count, 'meeting')} · last ${formatDate(person.last_meeting_at)}`}
+                </span>
+              </span>
             </button>
+          ))}
+          </section>
           ))}
         </div>
       </div>
@@ -166,7 +222,7 @@ export function PeopleView() {
           />
         ) : (
           <div className="h-full flex flex-col items-center justify-center text-center text-ink-muted px-6">
-            <User className="w-10 h-10 mb-3 text-ink-muted" />
+            <Sprig height={84} className="mb-4" />
             <p className="font-medium text-ink-muted">Select a person</p>
             <p className="text-sm mt-1 max-w-sm">
               See every meeting you have had with them, search what they said, and keep notes.
@@ -190,7 +246,7 @@ function PersonPanel({
   onSelect: (id: string | null) => void;
 }) {
   const router = useRouter();
-  const { setCurrentMeeting } = useSidebar();
+  const { setCurrentMeeting, folders } = useSidebar();
   const [detail, setDetail] = useState<PersonDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -339,6 +395,7 @@ function PersonPanel({
     <div className="max-w-3xl mx-auto p-6 space-y-6">
       {/* Name and actions */}
       <div className="flex items-start gap-3">
+        <PersonDot name={person.name} token={leafColour(allPeople.find((p) => p.id === personId)?.folder_id, folders)} size={44} />
         <div className="flex-1 min-w-0">
           {isRenaming ? (
             <input

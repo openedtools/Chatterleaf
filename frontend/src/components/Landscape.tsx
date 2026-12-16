@@ -1,32 +1,32 @@
-// The iPhone app's landscapes, drawn for a window (plan PL6): sage hills with a small sun behind
-// the home header, terracotta hills along the bottom while recording. Decorative only, drawn from
+import { HILLS } from '@/lib/drawings.generated';
+import { Sprig } from './Drawn';
+
+// The landscapes the iPhone app has too, drawn for a window (plan PL6, PY3): paper hills with a low
+// sun across the top of Home, terracotta hills along the bottom while recording. Decorative only, drawn from
 // the colour tokens so both themes follow.
 
 // Solid mixes with the page colour, so a hill in front hides what is behind it
 const fill = (token: string, share: number) => ({ fill: `color-mix(in srgb, rgb(var(--${token})) ${Math.round(share * 100)}%, rgb(var(--paper)))` });
 // See-through, for the hills that lie over the live transcript
 const tint = (token: string, alpha: number) => ({ fill: `rgb(var(--${token}) / ${alpha})` });
-const line = (token: string, alpha: number) => ({ fill: 'none', stroke: `rgb(var(--${token}) / ${alpha})`, strokeWidth: 1.4 });
 
-/** Layered sage hills sweeping down from the top-left corner, with a half-set sun. */
+/**
+ * Paper hills under a low sun, across the top of Home, with two sprigs that sway (plan PY3). The
+ * front hill is the page itself.
+ */
 export function HomeHills({ className = '', style }: { className?: string; style?: React.CSSProperties }) {
+  const hill = (d: string, fillStyle: React.CSSProperties) => (
+    <svg viewBox="0 0 640 180" preserveAspectRatio="none" focusable="false" className="absolute inset-0 h-full w-full"><path d={d} style={fillStyle} /></svg>
+  );
   return (
-    <svg
-      data-home-hills
-      style={style}
-      aria-hidden="true"
-      focusable="false"
-      viewBox="0 0 640 280"
-      preserveAspectRatio="xMinYMin meet"
-      className={`pointer-events-none select-none ${className}`}
-    >
-      <path d="M0 0 H640 C560 40 470 70 380 88 C250 114 120 150 0 250 Z" style={fill('sage', 0.16)} />
-      <path d="M0 0 H520 C450 52 360 92 270 118 C170 146 80 178 0 222 Z" style={fill('sage', 0.3)} />
-      <path d="M0 0 H380 C320 50 250 84 170 108 C110 126 50 150 0 178 Z" style={fill('sage', 0.46)} />
-      <path d="M0 150 C70 118 150 92 240 70 C320 50 400 30 470 0" style={line('paper', 0.55)} />
-      <path d="M0 118 C60 92 130 70 200 52 C260 36 310 20 350 0" style={line('paper', 0.45)} />
-      <circle cx="420" cy="132" r="17" style={fill('accent', 0.9)} />
-    </svg>
+    <div data-home-hills aria-hidden="true" style={style} className={`pointer-events-none select-none overflow-hidden bg-accent-tint ${className}`}>
+      <span className="absolute rounded-full bg-accent/75" style={{ left: '72%', top: '20%', width: 36, height: 36 }} />
+      {hill(HILLS[0], fill('sage', 0.3))}
+      {hill(HILLS[1], fill('sage', 0.55))}
+      <Sprig height={74} className="absolute" style={{ left: '9%', bottom: '12%' }} />
+      <Sprig height={48} token="--sage" className="absolute" style={{ left: 'calc(9% + 44px)', bottom: '12%', animationDelay: '-3s' }} />
+      {hill(HILLS[2], { fill: 'rgb(var(--paper))' })}
+    </div>
   );
 }
 

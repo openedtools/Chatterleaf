@@ -183,7 +183,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const createFolder = async (name: string): Promise<Folder | null> => {
     try {
       const folder = await invoke('api_create_folder', { name }) as Folder;
-      setFolders(prev => sortFolders([...prev, { id: folder.id, name: folder.name, meeting_count: 0 }]));
+      setFolders(prev => sortFolders([...prev, { id: folder.id, name: folder.name, meeting_count: 0, created_at: folder.created_at }]));
       return folder;
     } catch (error) {
       folderErrorToast('Could not create folder', error);

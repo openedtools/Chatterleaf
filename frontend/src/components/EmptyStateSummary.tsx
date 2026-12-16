@@ -1,7 +1,8 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import { ClipboardPaste, FileQuestion, Sparkles } from 'lucide-react';
+import { ClipboardPaste, Sparkles } from 'lucide-react';
+import { Sprig } from '@/components/Drawn';
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -33,7 +34,7 @@ export function EmptyStateSummary({
       transition={{ duration: 0.3, ease: 'easeOut' }}
       className="flex flex-col items-center justify-center h-full p-8 text-center"
     >
-      <FileQuestion className="w-16 h-16 text-ink-muted mb-4" />
+      <Sprig height={72} className="mb-4" />
       <h3 className="text-lg font-semibold text-ink mb-2">
         No summary yet
       </h3>

@@ -773,6 +773,7 @@ pub fn run() {
             api::api_discard_empty_meeting,
             // Folders for organizing meetings
             folders::commands::api_list_folders,
+            folders::commands::api_meeting_leaves,
             ask::commands::api_ask_readiness,
             ask::commands::api_ask_transcript,
             ask::commands::api_cancel_ask,

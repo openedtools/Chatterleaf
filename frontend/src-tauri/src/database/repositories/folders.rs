@@ -36,10 +36,10 @@ impl FoldersRepository {
     /// All folders (alphabetical) with their meeting counts.
     pub async fn list_folders(pool: &SqlitePool) -> Result<Vec<FolderSummary>, FolderError> {
         let folders = sqlx::query_as::<_, FolderSummary>(
-            r#"SELECT f.id, f.name, COUNT(m.id) AS meeting_count
+            r#"SELECT f.id, f.name, COUNT(m.id) AS meeting_count, f.created_at
                FROM folders f
                LEFT JOIN meetings m ON m.folder_id = f.id
-               GROUP BY f.id, f.name
+               GROUP BY f.id, f.name, f.created_at
                ORDER BY f.name COLLATE NOCASE"#,
         )
         .fetch_all(pool)
