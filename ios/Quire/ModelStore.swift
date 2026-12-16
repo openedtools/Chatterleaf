@@ -90,16 +90,21 @@ final class ModelStore {
 
     func download() {
         guard task == nil else { return }
-        // The files, and room to check them
-        if let free = Self.freeSpace(), free < manifest.totalBytes + 200_000_000 {
-            state = .failed(here("There is not enough space on this iPhone. Free up about \(sizeText) and try again."))
+        // The files still missing, and some room to work in
+        let directory = directory
+        let needed = manifest.files.reduce(Int64(200_000_000)) { total, file in
+            let size = (try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(file.path).path)[.size] as? Int64) ?? 0
+            return size == file.bytes ? total : total + file.bytes
+        }
+        if let free = Self.freeSpace(), free < needed {
+            let more = ByteCountFormatter.string(fromByteCount: needed - free, countStyle: .file)
+            state = .failed(here("There is not enough space on this iPhone. Free up \(more) more and try again."))
             return
         }
         state = .downloading(0)
         // A locked phone would stop the download
         UIApplication.shared.isIdleTimerDisabled = true
         let manifest = manifest
-        let directory = directory
         task = Task {
             do {
                 try await Self.fetch(manifest: manifest, into: directory) { done in

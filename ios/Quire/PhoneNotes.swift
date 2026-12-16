@@ -5,7 +5,9 @@ import SwiftUI
 import VaultKit
 
 struct PhoneNotesEditor: View {
-    let meeting: VaultMeeting
+    /// Stays the meeting it was opened for, like the page behind it
+    @State private var meeting: VaultMeeting
+    init(meeting: VaultMeeting) { _meeting = State(initialValue: meeting) }
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(\.dismiss) private var dismiss

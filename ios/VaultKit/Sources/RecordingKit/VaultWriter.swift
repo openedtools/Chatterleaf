@@ -269,15 +269,37 @@ public struct VaultWriter: Sendable {
         _ = try ownDir("_trash")
         let trash = try ownDir("_trash/\(id)")
         try coordinatedWrite(Data(renderTombstone(id: id, deviceID: deviceID, at: timestampString(now)).utf8), to: trash.appendingPathComponent("_deleted.json"))
-        while let path = find(id) {
-            let dir = root.appendingPathComponent(path).deletingLastPathComponent()
-            for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where name.hasPrefix(id) && name.hasSuffix(".transcript.json") {
-                try coordinatedDelete(dir.appendingPathComponent(name))
-            }
-            try coordinatedDelete(root.appendingPathComponent(path))
+        // The mark decides: what cannot be removed now goes the next time Quire tidies up
+        finishDeletion(id, deviceID: deviceID)
+    }
+
+    /// Meetings and folders whose deletion mark this device wrote
+    public func deletedHere(deviceID: String) -> [String] {
+        struct Mark: Decodable { let id: String, deleted_by: String }
+        let trash = root.appendingPathComponent("_trash")
+        return ((try? FileManager.default.contentsOfDirectory(atPath: trash.path)) ?? []).filter { id in
+            guard isULID(id), let data = try? Data(contentsOf: trash.appendingPathComponent("\(id)/_deleted.json")),
+                  let mark = try? JSONDecoder().decode(Mark.self, from: data) else { return false }
+            return mark.id == id && mark.deleted_by == deviceID
         }
-        let filing = root.appendingPathComponent("_filing/\(id).json")
-        if FileManager.default.fileExists(atPath: filing.path) { try? coordinatedDelete(filing) }
+    }
+
+    /// Removes the files of a meeting whose mark is written, also after a deletion that was cut
+    /// short. The note goes last: while it is there, the rest is still known to be unfinished.
+    public func finishDeletion(_ id: String, deviceID: String) {
+        while let path = find(id) {
+            let url = root.appendingPathComponent(path)
+            guard let data = try? coordinatedRead(url), let note = try? parseNote(data), note.updatedBy == deviceID else { return }
+            let dir = url.deletingLastPathComponent()
+            let filing = root.appendingPathComponent("_filing/\(id).json")
+            do {
+                for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where name.hasPrefix(id) && name.hasSuffix(".transcript.json") {
+                    try coordinatedDelete(dir.appendingPathComponent(name))
+                }
+                if FileManager.default.fileExists(atPath: filing.path) { try coordinatedDelete(filing) }
+                try coordinatedDelete(url)
+            } catch { return }
+        }
     }
 
     /// A file in `dir` this device did not write, or cannot read: the directory keeps its name

@@ -514,15 +514,18 @@ async fn notes(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, repor
     let here: HashMap<String, (String, Option<String>)> =
         sqlx::query_as::<_, (String, String, Option<String>)>("SELECT sync_id, id, origin_device FROM meetings WHERE sync_id IS NOT NULL").fetch_all(pool).await?
             .into_iter().map(|(sync, id, origin)| (sync, (id, origin))).collect();
+    // Its recorder marked it deleted, though its file may still be here (a deletion cut short, or
+    // files that arrive out of order): the mark decides
+    let marked = |n: &FoundNote| n.note.updated_by != device && s.tombstones.get(&n.note.id) == Some(&n.note.updated_by);
     for (sync_id, (id, origin)) in &here {
         // Only its recorder deletes a meeting
-        if origin.is_some() && s.tombstones.get(sync_id) == origin.as_ref() && !s.notes.contains_key(sync_id) {
+        if origin.is_some() && s.tombstones.get(sync_id) == origin.as_ref() && s.notes.get(sync_id).map_or(true, |n| marked(n)) {
             remove_meeting(pool, id, sync_id).await?;
             report.removed += 1;
             report.changed_ids.push(id.clone());
         }
     }
-    let mut found: Vec<&FoundNote> = s.notes.values().collect();
+    let mut found: Vec<&FoundNote> = s.notes.values().filter(|n| !marked(n)).collect();
     found.sort_by(|a, b| a.note.id.cmp(&b.note.id));
     for f in found {
         let local = here.get(&f.note.id);

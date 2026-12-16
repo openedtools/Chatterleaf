@@ -149,7 +149,9 @@ struct SettingsPage: View {
 }
 
 struct AboutPage: View {
-    var body: some View {
+    var body: some View { NavigationStack { page } }
+
+    private var page: some View {
         ScrollView {
             VStack(spacing: 14) {
                 Image("Mark").resizable().frame(width: 96, height: 96).accessibilityHidden(true)
@@ -166,5 +168,6 @@ struct AboutPage: View {
             }
             .padding(.top, 120).padding(24).frame(maxWidth: .infinity)
         }
+        .background(Theme.paper)
     }
 }

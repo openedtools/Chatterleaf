@@ -123,6 +123,9 @@ final class OpenDrafts {
         return draft
     }
 
+    /// The meeting was deleted
+    func discard(_ id: String) { held.removeValue(forKey: id)?.draft?.discard() }
+
     func draft(_ id: String, make: () -> NotesDraft) -> NotesDraft {
         if let draft = unsettled(id) { return draft }
         let draft = make()
@@ -140,6 +143,7 @@ final class NotesDraft {
         didSet { if text != oldValue, text != saved || notSaved { schedule() } }
     }
     private(set) var notSaved = false
+    private var discarded = false
     private var saved: String
     /// Every word is in the meeting's file
     var settled: Bool { text == saved && saving == nil && !notSaved }
@@ -161,7 +165,14 @@ final class NotesDraft {
         self.keep = keep
     }
 
+    /// The meeting was deleted: nothing more is saved or kept
+    func discard() {
+        discarded = true
+        waiting?.cancel()
+    }
+
     private func schedule() {
+        guard !discarded else { return }
         waiting?.cancel()
         waiting = Task { [weak self, pause] in
             try? await Task.sleep(for: pause)
@@ -174,6 +185,7 @@ final class NotesDraft {
     func flush() async {
         // Cleared by the save itself, so nobody waiting can find a finished one still standing
         while let running = saving { await running.value }
+        guard !discarded else { return }
         guard text != saved else {
             if notSaved {
                 notSaved = false
@@ -185,6 +197,7 @@ final class NotesDraft {
             while text != saved {
                 let now = text
                 guard let rev = await save(now) else {
+                    guard !discarded else { break }
                     notSaved = true
                     keep((now, saved))
                     break

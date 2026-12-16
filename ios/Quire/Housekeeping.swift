@@ -150,6 +150,13 @@ func housekeep(
     if let vaultRoot {
         let writer = VaultWriter(root: vaultRoot)
         try? writer.announce(deviceID: deviceID, name: deviceName)
+        // A deletion the app was ended in the middle of is finished before anything moves, or the
+        // copy still here would go back into the folder
+        for id in writer.deletedHere(deviceID: deviceID) where !InProgress.contains(id) {
+            writer.finishDeletion(id, deviceID: deviceID)
+            _ = removeLocalFiles(of: id, in: local)
+            if bases.records[id] != nil { try? bases.remove(id) }
+        }
         // Folders made on this iPhone before the vault was chosen join it, matched by name, and
         // their meetings go into them
         let phoneFolders = (try? VaultReader(root: local).read().folders) ?? []
@@ -240,16 +247,23 @@ func removeMeeting(_ id: String, local: URL, vaultRoot: URL?, vaultChosen: Bool,
     } else if vaultChosen {
         return "The Quire folder cannot be reached right now, so nothing was deleted. Try again in a moment."
     }
+    let done = removeLocalFiles(of: id, in: local)
+    try? bases.remove(id)
+    return done ? nil : here("Some files of this meeting could not be deleted from this iPhone. Try again.")
+}
+
+/// A meeting's note, transcript and every audio file in the app's own folder, all named by its ID.
+/// The note goes last, so a deletion cut short leaves a meeting that can be deleted again and not
+/// audio nobody knows of. Returns whether everything went.
+private func removeLocalFiles(of id: String, in local: URL) -> Bool {
     let fm = FileManager.default
-    var left = false
-    // Its note, transcript and every audio file, all named by its ID
-    for name in (try? fm.contentsOfDirectory(atPath: local.path)) ?? [] where name.hasPrefix(id) {
+    let names = ((try? fm.contentsOfDirectory(atPath: local.path)) ?? []).filter { $0.hasPrefix(id) }
+    for name in names.sorted(by: { !$0.hasSuffix(".md") && $1.hasSuffix(".md") }) {
         let url = local.appendingPathComponent(name)
         try? fm.removeItem(at: url)
-        if fm.fileExists(atPath: url.path) { left = true }
+        if fm.fileExists(atPath: url.path) { return false }
     }
-    try? bases.remove(id)
-    return left ? here("Some files of this meeting could not be deleted from this iPhone. Try again.") : nil
+    return true
 }
 
 @MainActor
@@ -266,6 +280,9 @@ final class Housekeeper {
     var shownNotice: String? { recordingNote ?? notice }
     /// Meetings this iPhone recorded: local, in the vault with a base, or last written by this iPhone
     private(set) var phoneIDs: Set<String>
+    /// Meetings deleted since the app opened: a save or summary still on its way to one is dropped,
+    /// or it would write the meeting back
+    private var deleted: Set<String> = []
     /// Runs and edits happen one after another, never at the same time
     private var tail: Task<Void, Never>?
 
@@ -320,6 +337,7 @@ final class Housekeeper {
     /// "Keep this one" or "Delete audio now" on one of the phone's meetings, wherever it is now.
     func change(_ id: String, vault: VaultStore, _ edit: @escaping @Sendable (inout Note) -> Void) async {
         await serially {
+            guard !self.deleted.contains(id) else { return }
             let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
             let problem = await Task.detached { applyEdit(id, draft: nil, local: local, vaultRoot: root, deviceID: device, edit).problem }.value
             await self.runNow(vault: vault, confirmed: [])
@@ -334,6 +352,7 @@ final class Housekeeper {
     func edit(_ id: String, draft: Note? = nil, folderID: String? = nil, vault: VaultStore, _ edit: @escaping @Sendable (inout Note) -> Void) async -> Note? {
         var after: Note?
         await serially {
+            guard !self.deleted.contains(id) else { return }
             let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
             let file = local.appendingPathComponent("\(id).md")
             let result = await Task.detached { () -> (note: Note?, problem: String?, new: Bool) in
@@ -357,6 +376,7 @@ final class Housekeeper {
     func open(toContinue id: String, vault: VaultStore) async -> VaultMeeting? {
         var meeting: VaultMeeting?
         await serially {
+            guard !self.deleted.contains(id) else { return }
             InProgress.add(id)
             meeting = await loadMeeting(id, vaultRoot: vault.rootURL)
         }
@@ -487,6 +507,8 @@ final class Housekeeper {
                 self.notice = problem
             } else {
                 gone = true
+                self.deleted.insert(id)
+                OpenDrafts.shared.discard(id)
                 PendingFolders().set(id, nil)
                 UnsavedNotes().drop(id)
                 self.phoneIDs.remove(id)

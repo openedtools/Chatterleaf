@@ -25,7 +25,7 @@ Quire records your meetings and turns them into notes, on your own iPhone or iPa
 There is no account to make and nothing to pay. Your recordings are never uploaded to be transcribed.
 
 RECORD
-• One tap to start, with the screen locked if you like
+• One tap to start, and it keeps going when the screen locks
 • See the transcript as you go, and bookmark the moments that matter
 • Carry on recording into a meeting you already stopped
 • Import a voice memo or another recording
@@ -43,8 +43,8 @@ KEEP IT TIDY
 • Copy a transcript or your notes in one tap
 
 YOURS
-• Meetings are plain text files you can read without Quire
-• Choose a folder, such as one in iCloud Drive, to see them on your other devices
+• Choose a folder, such as one in iCloud Drive, and your meetings are kept there as plain text files
+• See them on your other devices, or read them without Quire
 • Works with the free Quire apps for Mac and Windows
 • Open source, so anyone can check what it does
 

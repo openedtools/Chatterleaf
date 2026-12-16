@@ -659,3 +659,23 @@ async fn a_person_deleted_elsewhere_stays_when_a_meeting_here_names_them() {
     settle(&pc, &mac, &root).await;
     assert_eq!(one(&mac, "SELECT p.name FROM meeting_speakers s JOIN people p ON p.id = s.person_id WHERE s.meeting_id = 'm2'").await.as_deref(), Some("Robin Fern"));
 }
+
+#[tokio::test]
+async fn a_meeting_its_recorder_marked_deleted_goes_though_its_file_is_still_there() {
+    let (pc, mac, _d, root) = pair().await;
+    let (id, by): (String, String) = sqlx::query_as("SELECT sync_id, origin_device FROM meetings WHERE origin_device IS NOT NULL").fetch_one(&mac).await.unwrap();
+    let mark = |by: &str| {
+        fs::create_dir_all(root.join(format!("_trash/{id}"))).unwrap();
+        fs::write(root.join(format!("_trash/{id}/_deleted.json")), format!("{{\"id\":\"{id}\",\"deleted_at\":\"2026-12-15T10:00:00.000Z\",\"deleted_by\":\"{by}\",\"folder_at_deletion\":null}}\n")).unwrap();
+    };
+    let device = store::device_id(&mac).await.unwrap();
+    mark("dev-0000cccc");
+    import::import(&mac, &root, &device).await.unwrap();
+    assert_eq!(count(&mac, "SELECT COUNT(*) FROM meetings WHERE origin_device IS NOT NULL").await, 1, "another device's mark says nothing");
+    mark(&by);
+    for _ in 0..2 {
+        import::import(&mac, &root, &device).await.unwrap();
+        assert_eq!(count(&mac, "SELECT COUNT(*) FROM meetings WHERE origin_device IS NOT NULL").await, 0, "it goes, and does not come back");
+    }
+    assert_eq!(count(&pc, "SELECT COUNT(*) FROM meetings").await, 1, "the recorder's own copy is its own to remove");
+}

@@ -24,6 +24,7 @@ Quire contacts another computer only in these cases, and only after you choose i
 * **Summaries, answers and names from a cloud provider.** This is off until you turn on cloud services and choose a provider. On iPhone and iPad the choices are Google (Gemini), OpenAI and Anthropic (Claude), and Quire asks you by name before it first sends anything to each one. Computers also offer Groq, OpenRouter or an address you enter. Quire sends the meeting's transcript, your notes and your questions, with your own API key, straight from your device to that provider. Audio is not sent. Summaries made automatically when a recording ends are included while this is on.
 * **Live transcription with Soniox** (computers only), if you choose it and add your own key. The sound of your recordings is sent to Soniox while you record.
 * **Downloading a speech or summary model**, when you ask for one. Files come from Hugging Face (huggingface.co). Like any website, it sees your internet address. Nothing about your meetings is sent.
+* **Claude or another assistant** (computers only), if you connect it to Quire in Settings. It can then search and read your meetings, and what it reads goes to the company behind it.
 * **Checking for updates** (computers only), when you ask, or once a day if you turn that on. This contacts GitHub.
 * **Links you tap**, which open in your browser.
 
@@ -37,7 +38,7 @@ Each provider handles what it receives under its own privacy policy and your agr
 
 ## Keeping and deleting
 
-You decide how long audio is kept: not at all, for a set time, or until you delete it. Deleting a meeting deletes its recording, transcript, notes and summary from the app and from your synced folder. When you delete it on a computer, the text is first kept in the synced folder's `_trash` for 30 days. A small file saying that a meeting was deleted, without its name or content, stays so that your other devices delete it too. Copies in device backups, or in a sync service's recently deleted files, are outside Quire's control. Deleting the app removes what it stored on that device. API keys stay in the system's key store until you remove them in Settings. Because we never receive your data, we have none to look up or delete for you.
+You decide how long audio is kept: not at all, for a set time, or until you delete it. Deleting a meeting deletes its recording, transcript, notes and summary from the app and from your synced folder. When you delete it on a computer that uses a synced folder, its notes and summary are first kept in that folder's `_trash` for 30 days and its transcript file for 7 days, and Quire removes them the next time it runs after that. A small file saying that a meeting was deleted, without its name or content, stays so that your other devices delete it too. Copies in device backups, or in a sync service's recently deleted files, are outside Quire's control. Deleting the app removes what it stored on that device. API keys stay in the system's key store until you remove them in Settings. Because we never receive your data, we have none to look up or delete for you.
 
 ## People you record
 

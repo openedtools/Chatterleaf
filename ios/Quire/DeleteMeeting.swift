@@ -14,6 +14,7 @@ extension View {
 private struct DeleteMeetingAlert: ViewModifier {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
+    @Environment(Assistant.self) private var assistant
     @Binding var meeting: VaultMeeting?
     let onDeleted: (String) -> Void
 
@@ -21,6 +22,7 @@ private struct DeleteMeetingAlert: ViewModifier {
         content.alert("Delete this meeting?", isPresented: Binding(get: { meeting != nil }, set: { if !$0 { meeting = nil } }), presenting: meeting) { meeting in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
+                assistant.forget(meeting.id)
                 Task { if await housekeeper.deleteMeeting(meeting.id, vault: vault) { onDeleted(meeting.id) } }
             }
         } message: { meeting in

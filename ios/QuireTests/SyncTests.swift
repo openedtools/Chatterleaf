@@ -138,3 +138,26 @@ private func traces(of id: String, in root: URL) -> [String] {
     setNotes(&note, text: "Ask about paint.", now: Date(), deviceID: me)
     #expect(shareText(note, date: "Today", transcript: "Two more benches.") == "Bench vote\nToday\n\nNOTES\nAsk about paint.\n\nTRANSCRIPT\nTwo more benches.")
 }
+
+@Test func aDeletionCutShortIsFinishedAndTheMeetingDoesNotComeBack() throws {
+    let (phone, id) = try phoneWithAMeeting()
+    let note = try Data(contentsOf: phone.vault.appendingPathComponent(try #require(VaultWriter(root: phone.vault).find(id))))
+    // Ended right after the mark, with a copy and its audio still in the app's own folder
+    let trash = phone.vault.appendingPathComponent("_trash/\(id)")
+    try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+    try Data(renderTombstone(id: id, deviceID: me, at: "2026-12-15T10:00:00.000Z").utf8).write(to: trash.appendingPathComponent("_deleted.json"))
+    try note.write(to: phone.local.appendingPathComponent("\(id).md"))
+    try Data("audio".utf8).write(to: phone.local.appendingPathComponent("\(id).m4a"))
+    #expect(try VaultReader(root: phone.vault).read().meetings.isEmpty, "hidden at once")
+    phone.run()
+    #expect(traces(of: id, in: phone.local).isEmpty && traces(of: id, in: phone.vault).isEmpty)
+}
+
+@MainActor @Test func notesOfADeletedMeetingAreNeitherSavedNorKept() async {
+    var (saves, kept) = (0, 0)
+    let draft = NotesDraft(text: "", rev: 1, pause: .milliseconds(1), keep: { if $0 != nil { kept += 1 } }) { _ in saves += 1; return nil }
+    draft.discard()
+    draft.text = "Still typing"
+    await draft.flush()
+    #expect(saves == 0 && kept == 0)
+}

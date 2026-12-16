@@ -861,7 +861,10 @@ struct MeetingView: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(Assistant.self) private var assistant
-    let meeting: VaultMeeting
+    /// The meeting this page was opened for. State, so it stays that one when the row or link
+    /// that opened it comes to show another (Home's latest recording)
+    @State private var meeting: VaultMeeting
+    init(meeting: VaultMeeting) { _meeting = State(initialValue: meeting) }
     @State private var tab = 0
     @State private var jump: Int?
     @State private var asking = false

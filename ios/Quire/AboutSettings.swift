@@ -20,7 +20,7 @@ struct AboutSection: View {
 struct PrivacyView: View {
     private let points: [(String, String)] = [
         ("No account, no tracking", "Quire has no sign-in, no ads and no usage statistics. Its makers never receive your recordings, transcripts or notes."),
-        ("Recording stays with you", "Sound is recorded and turned into text on this iPhone. Audio never leaves it."),
+        ("Recording stays with you", "Sound is recorded and turned into text on this iPhone. Quire never sends the audio anywhere. Your own backups of this iPhone may include it."),
         ("Summaries", "Apple's model on this iPhone writes them. If you turn on cloud services and allow a provider, the transcript, your notes and your questions go to that provider, with your own key."),
         ("Your folder", "If you choose a folder to sync, Quire writes meetings there as plain files. A folder in iCloud Drive is uploaded by Apple, under your Apple account."),
         ("The speech model", "Downloaded once from Hugging Face, when you ask. Like any website, it sees your internet address. Nothing about your meetings is sent."),
