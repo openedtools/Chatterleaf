@@ -40,3 +40,21 @@ export const iconSvg = (rounded) => {
   const scale = rounded ? 0.92 : 0.96;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${tile} fill="${TERRACOTTA}"/><g transform="translate(256 256) scale(${scale}) translate(-259 -249)"><path d="${LEAF}" fill="${CREAM}"/>${line(TERRACOTTA)}</g></svg>\n`;
 };
+
+/** Decoration for both apps (plan PY3). One closed or open curve each, written as absolute M, C and Z. */
+export const SPRIG_STEM = 'M40 118C38 90 45 60 38 22';
+export const SPRIG_LEAVES = [
+  'M41 86C51 67 68 64 77 69C72 84 58 92 41 86Z',
+  'M42 67C31 52 14 50 5 55C10 69 26 77 42 67Z',
+  'M41 47C49 30 64 27 72 31C68 44 56 52 41 47Z',
+  'M39 35C31 20 18 18 10 22C14 33 26 41 39 35Z',
+  'M38 22C31 11 35 3 42 0C49 7 48 17 38 22Z',
+];
+export const UNDERLINE = 'M2 7C28 2 52 11 82 6C112 1 134 10 158 5';
+const down = 'C640 180 640 180 640 180C0 180 0 180 0 180Z';
+/** Back, middle and front, on 640 by 180. The front one is the page itself. */
+export const HILLS = [
+  `M0 92C80 58 170 60 262 88C352 114 470 66 640 78${down}`,
+  `M0 124C120 78 210 88 318 116C430 144 540 108 640 96${down}`,
+  `M0 150C110 132 220 118 342 142C450 162 560 150 640 132${down}`,
+];

@@ -338,6 +338,14 @@ public struct Person: Equatable, Sendable {
     public var extra: [(String, Value)]
     public var body: String
 
+    public init(
+        id: String, name: String, aliases: [String], created: String, updated: String, updatedBy: String, rev: Int64, mergedInto: String?,
+        extra: [(String, Value)], body: String
+    ) {
+        self.id = id; self.name = name; self.aliases = aliases; self.created = created; self.updated = updated; self.updatedBy = updatedBy
+        self.rev = rev; self.mergedInto = mergedInto; self.extra = extra; self.body = body
+    }
+
     public static func == (a: Person, b: Person) -> Bool {
         a.id == b.id && a.name == b.name && a.aliases == b.aliases && a.created == b.created && a.updated == b.updated && a.updatedBy == b.updatedBy
             && a.rev == b.rev && a.mergedInto == b.mergedInto && Value.map(a.extra) == Value.map(b.extra) && a.body == b.body

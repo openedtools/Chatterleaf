@@ -218,6 +218,16 @@ struct TranscriptEditor: View {
             if let checkProblem { Text(checkProblem).font(.footnote).foregroundStyle(Theme.warning) }
             if let found {
                 if found.isEmpty { Text("Nothing left to check.").font(.footnote).foregroundStyle(Theme.inkMuted) }
+                if found.count > 1 {
+                    // Into the lines above, like every other: Save keeps them, Cancel leaves them out
+                    let ready = found.filter { !$0.replace.trimmingCharacters(in: .whitespaces).isEmpty }
+                    HStack {
+                        Text("Skip any that look wrong, then accept the rest.").font(.footnote).foregroundStyle(Theme.inkMuted)
+                        Spacer()
+                        Button("Accept all \(ready.count) changes") { accept(ready) }
+                            .buttonStyle(.borderedProminent).tint(Theme.accentStrong).foregroundStyle(Theme.onAccent).font(.subheadline).disabled(ready.isEmpty)
+                    }
+                }
                 ForEach(found) { card($0) }
             }
         }

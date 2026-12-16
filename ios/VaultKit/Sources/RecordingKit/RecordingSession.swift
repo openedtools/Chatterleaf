@@ -162,7 +162,14 @@ public struct RecordingSession: Sendable {
     public func note(sidecar: TranscriptRef?, rev: Int64? = nil) -> Note {
         let rev = rev ?? self.rev
         if var note = base {
-            if keepsSpeakers, note.speakers.isEmpty { note.speakers = heardSpeakers }
+            if keepsSpeakers {
+                // People added by hand before the recording have numbers the voices now need
+                let heard = heardSpeakers
+                let next = (heard.last?.slot ?? 0) + 1
+                note.speakers = heard + note.speakers.enumerated().map { i, s in
+                    Speaker(slot: heard.isEmpty ? s.slot : next + Int64(i), name: s.name, person: s.person)
+                }
+            }
             // Continuing: only what the recording changes
             let end = ended.map(timestampString) ?? timestampString(Date())
             note.updated = end

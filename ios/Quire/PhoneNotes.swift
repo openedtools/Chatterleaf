@@ -47,7 +47,8 @@ struct PhoneNotesEditor: View {
 
 /// Whether the people in a meeting are told apart at all
 func hasSpeakers(_ meeting: VaultMeeting) -> Bool {
-    !meeting.note.speakers.isEmpty || (meeting.segments ?? []).contains { $0.speaker != nil }
+    // Not the list of speakers: someone added by hand has no line
+    (meeting.segments ?? []).contains { $0.speaker != nil }
 }
 
 /// A meeting as plain text to send to someone: its name and date, then what there is of summary,

@@ -108,35 +108,6 @@ struct SectionTabs: View {
     }
 }
 
-/// The sage hill and sun from the concept's home screen
-struct HomeLandscape: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            ZStack(alignment: .topLeading) {
-                Path { p in
-                    p.move(to: .zero)
-                    p.addLine(to: CGPoint(x: w * 0.62, y: 0))
-                    p.addCurve(to: CGPoint(x: 0, y: 190), control1: CGPoint(x: w * 0.45, y: 70), control2: CGPoint(x: w * 0.2, y: 60))
-                    p.closeSubpath()
-                }
-                .fill(Theme.sage.opacity(0.45))
-                Path { p in
-                    p.move(to: CGPoint(x: w * 0.5, y: 0))
-                    p.addCurve(to: CGPoint(x: 0, y: 150), control1: CGPoint(x: w * 0.36, y: 52), control2: CGPoint(x: w * 0.14, y: 44))
-                }
-                .stroke(Theme.paper.opacity(0.5), lineWidth: 1.2)
-                Circle().fill(Theme.accent.opacity(0.85)).frame(width: 30, height: 30)
-                    .offset(x: w / 2 - 15, y: 92)
-                    .mask(Rectangle().frame(height: 15).offset(y: -7.5))
-            }
-        }
-        .frame(height: 200)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 /// The terracotta hills along the bottom of the recording screen
 struct RecordingHills: View {
     var body: some View {
@@ -175,7 +146,7 @@ struct PulseRings: View {
             ForEach(0..<2, id: \.self) { i in
                 Circle()
                     .fill(Theme.accent.opacity(0.14))
-                    .frame(width: 136, height: 136)
+                    .frame(width: 100, height: 100)
                     .scaleEffect(out ? 1.45 : 1)
                     .opacity(out ? 0 : 1)
                     .animation(reduceMotion ? nil : .easeOut(duration: 2.4).repeatForever(autoreverses: false).delay(Double(i) * 1.2), value: out)

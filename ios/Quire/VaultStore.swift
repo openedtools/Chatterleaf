@@ -278,7 +278,24 @@ extension VaultStore {
 
     func speakerName(_ slot: Int64?, in note: Note) -> String {
         guard let speaker = note.speakers.first(where: { $0.slot == slot }) else { return "Speaker" }
-        return contents.person(speaker.person)?.name ?? speaker.name
+        return (contents.person(speaker.person) ?? local.person(speaker.person))?.name ?? speaker.name
+    }
+
+    /// People in the synced folder, and those added here that are not in it yet
+    var people: [Person] {
+        let there = Set(contents.people.map(\.id))
+        return contents.people + local.people.filter { !there.contains($0.id) }
+    }
+
+    func web(folder: String? = nil, since: Date? = nil) -> PeopleWeb {
+        PeopleWeb(people: people, meetings: allMeetings.map { ($0.note, home(of: $0)) }, folder: folder, since: since)
+    }
+
+    var web: PeopleWeb { web() }
+
+    func meetings(with id: String) -> [VaultMeeting] {
+        let same = samePeople(people)
+        return newestFirst(allMeetings.filter { $0.note.speakers.contains { $0.person.flatMap { same[$0] } == id } })
     }
 }
 
