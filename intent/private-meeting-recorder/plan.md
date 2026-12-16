@@ -1290,7 +1290,7 @@ Six AMI clips, ten minutes each, four people, from the part AMI keeps back for t
 
 ### As built (2026-12-16)
 * **A smaller file.** Our engine (ONNX Runtime 1.22) refuses the published file. `scripts/models/convert-speaker-turns.py` rewrites the 31 steps it does not know and makes the numbers smaller: 106 MB instead of 402, same accuracy. The engine was not upgraded, because it also runs transcription.
-* **Hosting.** The converted file has to be hosted by us, as a release of its own (`speaker-model-1`) with the licence. **Not published yet: needs the owner's yes.** Until then the download in the app fails.
+* **Hosting.** The converted file has to be hosted by us, as a release of its own (`speaker-model-1`) with the licence. Published 2026-12-16 on the owner's yes, not marked as the latest release, so app updates are not affected.
 * **Word times are not stored.** A line where the speaker changes is heard again with Parakeet during detection, to place its own words in time. So older meetings, and lines first written by Whisper, are split too. Without Parakeet, or when the second hearing is too different, the line stays whole.
 * **Z4 left out.** It changes the live recording path, which cannot be tested on Windows here, and at 98 percent there is little left for it to fix. Waits for the owner's view.
 * **Measured on the finished code**, same six recordings, in the app's own engine. Share of the written words that sit with somebody speaking at that moment: 89.2 percent today, 93.6 with one person per line, **98.5 with lines split**. Lowest recording 94.8. Counted in time it is 86 against 92: the rest is speech the recogniser wrote no words for, which no split can place.
