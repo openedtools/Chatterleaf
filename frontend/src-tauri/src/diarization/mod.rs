@@ -18,6 +18,9 @@ pub mod embedder;
 pub mod fbank;
 pub mod labeling;
 pub mod model;
+pub mod timeline;
+pub mod turns;
+pub mod who;
 
 #[cfg(test)]
 mod accuracy_check;

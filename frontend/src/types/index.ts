@@ -312,6 +312,9 @@ export interface PersonDetail {
 export interface SpeakerModelStatus {
   downloaded: boolean;
   size_bytes: number;
+  /** The optional model that hears who speaks at every moment. */
+  turns_downloaded: boolean;
+  turns_size_bytes: number;
 }
 
 export interface SpeakerSuggestion {

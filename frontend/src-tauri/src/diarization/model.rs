@@ -18,14 +18,101 @@ pub const MODEL_URL: &str = "https://huggingface.co/csukuangfj/speaker-embedding
 pub const MODEL_SHA256: &str = "5ef208a9da1453335308a6b6f4e6dfbd7e183a38b604de0a57664f45d257fe94";
 pub const MODEL_SIZE_BYTES: u64 = 26_534_365;
 
-pub fn model_path(models_dir: &Path) -> PathBuf {
-    models_dir.join(MODEL_FILE)
+/// One model file: its name, where it comes from, and what it must be.
+pub struct ModelFile {
+    pub file: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
 }
 
-/// Cheap presence check: right name and right size. Not proof the file is the right one; use
-/// [`is_verified`] before loading it.
-pub fn is_downloaded(models_dir: &Path) -> bool {
-    std::fs::metadata(model_path(models_dir)).map_or(false, |m| m.len() == MODEL_SIZE_BYTES)
+/// Tells one voice from another.
+pub const VOICE: ModelFile = ModelFile { file: MODEL_FILE, url: MODEL_URL, sha256: MODEL_SHA256, bytes: MODEL_SIZE_BYTES };
+
+/// Hears who speaks at every moment (plan Phase Z): an optional download. NVIDIA's
+/// Nemotron-3-Diarization (OpenMDW 1.1), made smaller and readable by our engine with
+/// `scripts/models/convert-speaker-turns.py`.
+pub const TURNS: ModelFile = ModelFile {
+    file: "nemotron3-diarization-int8.onnx",
+    url: "https://github.com/openedtools/Quire/releases/download/speaker-model-1/nemotron3-diarization-int8.onnx",
+    sha256: "d6fe309c1f95514cdb027718970f52196a242bf29a49b58f710229c0aea56b99",
+    bytes: 105_940_330,
+};
+
+impl ModelFile {
+    pub fn path(&self, models_dir: &Path) -> PathBuf {
+        models_dir.join(self.file)
+    }
+
+    /// Cheap presence check: right name and right size. Not proof the file is the right one; use
+    /// [`ModelFile::is_verified`] before loading it.
+    pub fn is_downloaded(&self, models_dir: &Path) -> bool {
+        std::fs::metadata(self.path(models_dir)).map_or(false, |m| m.len() == self.bytes)
+    }
+
+    /// True only when the file is present and is exactly the expected one (size and SHA-256).
+    ///
+    /// Checked every time before the model is loaded, not just after download: a model file is
+    /// parsed by a native library, so a swapped, corrupted or hand-copied wrong file must never
+    /// reach it. Takes a fraction of a second.
+    pub fn is_verified(&self, models_dir: &Path) -> bool {
+        self.is_downloaded(models_dir) && sha256_file(&self.path(models_dir)).map_or(false, |hash| hash == self.sha256)
+    }
+
+    /// Download into `models_dir`, reporting `(bytes_so_far, total_bytes)`. The file only appears
+    /// under its final name once the checksum matches.
+    pub async fn download(&self, models_dir: &Path, mut on_progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
+        tokio::fs::create_dir_all(models_dir).await.context("Could not create the models folder")?;
+        let final_path = self.path(models_dir);
+        let part_path = models_dir.join(format!("{}.part", self.file));
+        match self.download_to(&part_path, &mut on_progress).await {
+            Ok(()) => {
+                tokio::fs::rename(&part_path, &final_path).await.context("Could not save the model")?;
+                Ok(final_path)
+            }
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                Err(e)
+            }
+        }
+    }
+
+    async fn download_to(&self, part_path: &Path, on_progress: &mut impl FnMut(u64, u64)) -> Result<()> {
+        // net: model download the person starts (speaker models, pinned)
+        let response = reqwest::Client::new()
+            .get(self.url)
+            .send()
+            .await
+            .context("Could not reach the model download server")?;
+        if !response.status().is_success() {
+            bail!("Model download failed: HTTP {}", response.status());
+        }
+        let total = response.content_length().unwrap_or(self.bytes);
+
+        let mut file = tokio::fs::File::create(part_path).await.context("Could not write the model file")?;
+        let mut hasher = Sha256::new();
+        let mut downloaded = 0u64;
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.context("Model download was interrupted")?;
+            // Never write more than the real file's size, whatever the server keeps sending
+            if downloaded + chunk.len() as u64 > self.bytes {
+                return Err(anyhow!("The download is larger than expected, so it was stopped."));
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk).await?;
+            downloaded += chunk.len() as u64;
+            on_progress(downloaded, total);
+        }
+        file.flush().await?;
+        drop(file);
+
+        let digest = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        if digest != self.sha256 {
+            return Err(anyhow!("Downloaded model failed its integrity check, so it was discarded. Please try again."));
+        }
+        Ok(())
+    }
 }
 
 /// SHA-256 of a file as lowercase hex, read in chunks.
@@ -44,72 +131,6 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// True only when the model file is present and is exactly the expected file (size and SHA-256).
-///
-/// Checked every time before the model is loaded, not just after download: a model file is parsed by
-/// a native library, so a swapped, corrupted or hand-copied wrong file must never reach it. Takes a
-/// fraction of a second for ~26 MB.
-pub fn is_verified(models_dir: &Path) -> bool {
-    is_downloaded(models_dir) && sha256_file(&model_path(models_dir)).map_or(false, |hash| hash == MODEL_SHA256)
-}
-
-/// Download the model into `models_dir`, reporting `(bytes_so_far, total_bytes)`.
-/// The file only appears under its final name once the checksum matches.
-pub async fn download(models_dir: &Path, mut on_progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
-    tokio::fs::create_dir_all(models_dir).await.context("Could not create the models folder")?;
-    let final_path = model_path(models_dir);
-    let part_path = models_dir.join(format!("{MODEL_FILE}.part"));
-
-    let result = download_to(&part_path, &mut on_progress).await;
-    match result {
-        Ok(()) => {
-            tokio::fs::rename(&part_path, &final_path).await.context("Could not save the model")?;
-            Ok(final_path)
-        }
-        Err(e) => {
-            let _ = tokio::fs::remove_file(&part_path).await;
-            Err(e)
-        }
-    }
-}
-
-async fn download_to(part_path: &Path, on_progress: &mut impl FnMut(u64, u64)) -> Result<()> {
-    // net: model download the person starts (speaker model, pinned)
-    let response = reqwest::Client::new()
-        .get(MODEL_URL)
-        .send()
-        .await
-        .context("Could not reach the model download server")?;
-    if !response.status().is_success() {
-        bail!("Model download failed: HTTP {}", response.status());
-    }
-    let total = response.content_length().unwrap_or(MODEL_SIZE_BYTES);
-
-    let mut file = tokio::fs::File::create(part_path).await.context("Could not write the model file")?;
-    let mut hasher = Sha256::new();
-    let mut downloaded = 0u64;
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.context("Model download was interrupted")?;
-        // Never write more than the real file's size, whatever the server keeps sending
-        if downloaded + chunk.len() as u64 > MODEL_SIZE_BYTES {
-            return Err(anyhow!("The download is larger than expected, so it was stopped."));
-        }
-        hasher.update(&chunk);
-        file.write_all(&chunk).await?;
-        downloaded += chunk.len() as u64;
-        on_progress(downloaded, total);
-    }
-    file.flush().await?;
-    drop(file);
-
-    let digest = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
-    if digest != MODEL_SHA256 {
-        return Err(anyhow!("Downloaded model failed its integrity check, so it was discarded. Please try again."));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,9 +138,9 @@ mod tests {
     #[test]
     fn presence_check_requires_the_exact_size() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!is_downloaded(dir.path()));
-        std::fs::write(model_path(dir.path()), b"truncated").unwrap();
-        assert!(!is_downloaded(dir.path()), "a partial file does not count");
+        assert!(!VOICE.is_downloaded(dir.path()));
+        std::fs::write(VOICE.path(dir.path()), b"truncated").unwrap();
+        assert!(!VOICE.is_downloaded(dir.path()), "a partial file does not count");
     }
 
     #[test]
@@ -134,9 +155,9 @@ mod tests {
     #[test]
     fn a_wrong_file_of_the_right_size_is_not_accepted() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(model_path(dir.path()), vec![0u8; MODEL_SIZE_BYTES as usize]).unwrap();
-        assert!(is_downloaded(dir.path()), "size alone passes the cheap check");
-        assert!(!is_verified(dir.path()), "but the checksum catches it");
+        std::fs::write(VOICE.path(dir.path()), vec![0u8; MODEL_SIZE_BYTES as usize]).unwrap();
+        assert!(VOICE.is_downloaded(dir.path()), "size alone passes the cheap check");
+        assert!(!VOICE.is_verified(dir.path()), "but the checksum catches it");
     }
 
     #[test]

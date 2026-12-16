@@ -7,6 +7,8 @@ Parts of the Mac and Windows app are used under the MIT licence; that copyright 
 * **Parakeet TDT 0.6B v3** (NVIDIA), speech recognition. Licence: Creative Commons Attribution 4.0 (CC BY 4.0). The computer apps use an ONNX conversion and the iPhone and iPad app a Core ML conversion by FluidInference; both are downloaded from Hugging Face.
 * **Whisper** (OpenAI), speech recognition, through the whisper.cpp model files (`ggerganov/whisper.cpp` on Hugging Face). Licence: MIT.
 * **WeSpeaker ResNet34 (VoxCeleb)**, speaker detection, as the ONNX export published by the sherpa-onnx project (k2-fsa). WeSpeaker is licensed under the Apache License 2.0. Confirm the terms of the pretrained model on its model card before redistributing it.
+* **Nemotron-3-Diarization** (NVIDIA), optional better speaker detection. Licence: OpenMDW 1.1. Chatterleaf downloads a copy converted from the ONNX export by Enes Altun (`altunenes/parakeet-rs` on Hugging Face) and made smaller; the licence is published beside it.
+* The way that model's memory of each voice is kept follows **NVIDIA NeMo** (Apache License 2.0) and the Rust version in **parakeet-rs** (Copyright (c) 2025 Enes Altun, MIT licence).
 * **Silero VAD**, voice activity detection, through the silero-rs crate. Licence: MIT.
 
 ## Summary models (optional downloads)

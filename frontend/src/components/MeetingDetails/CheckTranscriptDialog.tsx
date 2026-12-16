@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
-import { announceEdits, applySuggestion, checkTranscript, clock, kindOf, repeatedKinds, replaceEverywhere, type Suggestion } from '@/lib/transcriptEdits';
+import { announceEdits, applySuggestion, checkTranscript, clock, editLine, kindOf, repeatedKinds, replaceEverywhere, type Suggestion } from '@/lib/transcriptEdits';
 
 const buttonClass =
   'min-h-8 px-3 rounded-control border text-sm transition-colors bg-surface border-line-strong text-ink hover:bg-surface-hover disabled:opacity-60';
@@ -25,6 +25,11 @@ export function CheckTranscriptDialog({ open, onOpenChange, meetingId, onChanged
   const [busy, setBusy] = useState(false);
   /** The card whose correction is being edited, by line and words (not by position) */
   const [editing, setEditing] = useState<string | null>(null);
+  /** While every card is being accepted: how many are done */
+  const [accepting, setAccepting] = useState<{ done: number; total: number } | null>(null);
+  /** What Accept all changed, so one Undo can put it back: each line before and after */
+  const [accepted, setAccepted] = useState<{ count: number; lines: Map<string, { before: string; after: string }> } | null>(null);
+  const [handled, setHandled] = useState(false);
   const keyOf = (s: Suggestion) => `${s.lineId}\u0000${s.find}`;
 
   useEffect(() => {
@@ -34,6 +39,8 @@ export function CheckTranscriptDialog({ open, onOpenChange, meetingId, onChanged
     setSuggestions(null);
     setProblem(null);
     setProgress(null);
+    setAccepted(null);
+    setHandled(false);
     listen<{ meetingId: string; done: number; total: number }>('transcript-check-progress', ({ payload }) => {
       if (payload.meetingId === meetingId) setProgress({ done: payload.done, total: payload.total });
     }).then((u) => (gone ? u() : (stop = u))).catch(() => {});
@@ -48,7 +55,58 @@ export function CheckTranscriptDialog({ open, onOpenChange, meetingId, onChanged
 
   const repeated = useMemo(() => repeatedKinds(suggestions ?? []), [suggestions]);
 
-  const drop = (match: (s: Suggestion, i: number) => boolean) => setSuggestions((all) => (all ?? []).filter((s, i) => !match(s, i)));
+  const drop = (match: (s: Suggestion, i: number) => boolean) => {
+    setHandled(true);
+    setSuggestions((all) => (all ?? []).filter((s, i) => !match(s, i)));
+  };
+
+  /** Accepts every card still shown, as it reads now. One that cannot be applied stays. */
+  const acceptEverything = async () => {
+    const todo = (suggestions ?? []).filter((s) => s.replace.trim());
+    setBusy(true);
+    setEditing(null);
+    const lines = new Map<string, { before: string; after: string }>();
+    const failed = new Set<string>();
+    for (const [i, s] of todo.entries()) {
+      setAccepting({ done: i, total: todo.length });
+      try {
+        const after = await applySuggestion(meetingId, s);
+        lines.set(s.lineId, { before: lines.get(s.lineId)?.before ?? s.lineText, after });
+      } catch {
+        failed.add(keyOf(s));
+      }
+    }
+    const count = todo.length - failed.size;
+    drop((s) => s.replace.trim() !== '' && !failed.has(keyOf(s)));
+    setSuggestions((all) => (all ?? []).map((o) => ({ ...o, lineText: lines.get(o.lineId)?.after ?? o.lineText })));
+    if (count > 0) setAccepted({ count, lines });
+    if (failed.size > 0) toast.error(`${failed.size} could not be changed, because the line's words are different now`);
+    setAccepting(null);
+    announceEdits();
+    await onChanged().catch(() => {});
+    setBusy(false);
+  };
+
+  /** Puts back the lines Accept all changed, to how they read just before. Earlier edits stay. */
+  const undoEverything = async () => {
+    if (!accepted) return;
+    setBusy(true);
+    const left = new Map(accepted.lines);
+    for (const [lineId, { before, after }] of accepted.lines) {
+      try {
+        await editLine(meetingId, lineId, before, after);
+        left.delete(lineId);
+      } catch {
+        // Changed again since: that newer text stays
+      }
+    }
+    setAccepted(null);
+    if (left.size > 0) toast.error(`${left.size} line${left.size === 1 ? ' was' : 's were'} changed again since, so ${left.size === 1 ? 'it was' : 'they were'} left`);
+    else toast.success('The changes were undone');
+    announceEdits();
+    await onChanged().catch(() => {});
+    setBusy(false);
+  };
 
   const accept = async (s: Suggestion, i: number) => {
     setBusy(true);
@@ -95,6 +153,14 @@ export function CheckTranscriptDialog({ open, onOpenChange, meetingId, onChanged
             change can be undone from the line.
           </DialogDescription>
         </DialogHeader>
+        {suggestions && suggestions.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+            <p className="text-sm text-ink-muted" aria-live="polite">
+              {accepting ? `Changing ${accepting.done + 1} of ${accepting.total}...` : 'Skip any that look wrong, then accept the rest.'}
+            </p>
+            <button className={primaryClass} disabled={busy} onClick={() => void acceptEverything()}>Accept all {suggestions.length}</button>
+          </div>
+        )}
         <div aria-live="polite" className="max-h-[60vh] space-y-3 overflow-y-auto py-2">
           {problem && <p className="text-sm text-danger">{problem}</p>}
           {!problem && suggestions === null && (
@@ -103,7 +169,13 @@ export function CheckTranscriptDialog({ open, onOpenChange, meetingId, onChanged
               {progress ? `Checking part ${Math.min(progress.done + 1, progress.total)} of ${progress.total}...` : 'Checking...'}
             </p>
           )}
-          {suggestions?.length === 0 && <p className="text-sm text-ink">No likely mistakes found.</p>}
+          {suggestions?.length === 0 && !accepted && <p className="text-sm text-ink">{handled ? 'Nothing left to check.' : 'No likely mistakes found.'}</p>}
+          {accepted && (
+            <div className="flex flex-wrap items-center gap-3 text-sm text-ink">
+              <span>Accepted {accepted.count} change{accepted.count === 1 ? '' : 's'}.</span>
+              <button className={buttonClass} disabled={busy} onClick={() => void undoEverything()}>Undo {accepted.count === 1 ? 'it' : 'them all'}</button>
+            </div>
+          )}
           {suggestions?.map((s, i) => (
             <div key={`${s.lineId}-${s.find}`} className="space-y-2 rounded-card border border-line bg-surface p-3">
               <p className="text-xs text-ink-muted">{clock(s.start)} {s.reason}</p>

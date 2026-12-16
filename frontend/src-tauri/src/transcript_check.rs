@@ -45,6 +45,21 @@ pub async fn edit_line(pool: &SqlitePool, meeting_id: &str, line_id: &str, text:
     Ok(())
 }
 
+/// Refuses an edit made to a line as it no longer is: finding speakers may have cut it into two
+/// since the page showed it, and the old words would then be there twice.
+pub async fn still_reads(pool: &SqlitePool, meeting_id: &str, line_id: &str, before: &str) -> Result<(), String> {
+    let now: Option<String> = sqlx::query_scalar("SELECT transcript FROM transcripts WHERE id = ? AND meeting_id = ?")
+        .bind(line_id)
+        .bind(meeting_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    match now {
+        Some(now) if now.split_whitespace().eq(before.split_whitespace()) => Ok(()),
+        _ => Err("This line changed while you were editing it. Open the meeting again, then make your change.".to_string()),
+    }
+}
+
 /// Puts a changed line back to its first text; returns that text.
 pub async fn undo_line(pool: &SqlitePool, meeting_id: &str, line_id: &str) -> Result<String, String> {
     let original: Option<Option<String>> = sqlx::query_scalar("SELECT original_text FROM transcripts WHERE id = ? AND meeting_id = ?")
@@ -295,8 +310,12 @@ fn pool_of<R: Runtime>(app: &AppHandle<R>) -> Result<SqlitePool, String> {
 }
 
 #[tauri::command]
-pub async fn api_edit_transcript_line<R: Runtime>(app: AppHandle<R>, meeting_id: String, line_id: String, text: String) -> Result<(), String> {
-    edit_line(&pool_of(&app)?, &meeting_id, &line_id, &text).await
+pub async fn api_edit_transcript_line<R: Runtime>(app: AppHandle<R>, meeting_id: String, line_id: String, text: String, before: Option<String>) -> Result<(), String> {
+    let pool = pool_of(&app)?;
+    if let Some(before) = before {
+        still_reads(&pool, &meeting_id, &line_id, &before).await?;
+    }
+    edit_line(&pool, &meeting_id, &line_id, &text).await
 }
 
 #[tauri::command]
@@ -380,6 +399,8 @@ mod tests {
         edit_line(&pool, "m1", "c", "Ana will bring the paint.").await.unwrap();
         assert_eq!(text(&pool, "c").await.1, None);
         assert!(edit_line(&pool, "m1", "c", "   ").await.is_err());
+        assert!(still_reads(&pool, "m1", "c", " Ana will bring  the paint.").await.is_ok());
+        assert!(still_reads(&pool, "m1", "c", "Ana will bring the paint. And brushes.").await.is_err());
         assert!(edit_line(&pool, "m2", "c", "Elsewhere").await.is_err(), "only this meeting's lines");
     }
 
