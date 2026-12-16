@@ -1299,7 +1299,7 @@ struct SettingsForm: View {
                             start: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date()),
                             topic: "Budget review", folder: "Garden Club")))
                             .font(.footnote).foregroundStyle(Theme.ink)
-                        MoreAbout("In the format, {date} is the day (2026-11-03), {time} the start time (14.05), {topic} what the meeting was about and {folder} its folder. A name you typed is never replaced.")
+                        MoreAbout("In the format, {date} is the day (2026-11-03), {short date} a shorter one (11.03.26), {time} the start time (14.05), {topic} what the meeting was about and {folder} its folder. A name you typed is never replaced.")
                     } header: {
                         Text("Meeting names")
                     } footer: {

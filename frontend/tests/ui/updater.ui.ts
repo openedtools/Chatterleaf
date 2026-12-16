@@ -31,11 +31,27 @@ test('a newer version shows its notes; Install and restart downloads it, Not now
   await expect(found).toContainText('A tidier live transcript.');
   await found.getByRole('button', { name: 'Not now' }).click();
   await expect(found).toHaveCount(0);
-  expect(await calls(page)).not.toContain('plugin:updater|download_and_install');
+  expect(await calls(page)).not.toContain('plugin:updater|download');
   await page.getByRole('button', { name: 'Check for updates' }).click();
   await page.getByRole('button', { name: 'Install and restart' }).click();
-  await expect.poll(() => calls(page)).toContain('plugin:updater|download_and_install');
+  await expect.poll(() => calls(page)).toContain('plugin:updater|install');
+  expect(await calls(page)).toContain('plugin:updater|download');
   await expect.poll(() => calls(page)).toContain('plugin:process|restart');
+});
+
+test('a recording that starts during the download stops the install; it installs once the recording ends', async ({ page }) => {
+  await page.addInitScript(() => { (window as unknown as { __recordDuringDownload: boolean }).__recordDuringDownload = true; });
+  await open(page, { version: '0.9.0', body: 'A tidier live transcript.' });
+  await page.getByRole('button', { name: 'Check for updates' }).click();
+  await page.getByRole('button', { name: 'Install and restart' }).click();
+  const found = page.getByTestId('update-found');
+  await expect(found).toContainText('Finish the recording first');
+  expect(await calls(page)).not.toContain('plugin:updater|install');
+  expect(await calls(page)).not.toContain('plugin:process|restart');
+  await page.evaluate(() => { (window as unknown as { __mockRecording: boolean }).__mockRecording = false; });
+  await found.getByRole('button', { name: 'Install and restart' }).click();
+  await expect.poll(() => calls(page)).toContain('plugin:updater|install');
+  expect((await calls(page)).filter((c) => c === 'plugin:updater|download').length).toBe(1);
 });
 
 test('the automatic switch is remembered', async ({ page }) => {

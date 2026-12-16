@@ -1,7 +1,7 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import { FileQuestion, Sparkles } from 'lucide-react';
+import { ClipboardPaste, FileQuestion, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -12,6 +12,8 @@ import {
 
 interface EmptyStateSummaryProps {
   onGenerate: () => void;
+  /** Add a summary made elsewhere (plan PW5) */
+  onPaste: () => void;
   hasModel: boolean;
   isGenerating?: boolean;
   error?: string | null;
@@ -19,6 +21,7 @@ interface EmptyStateSummaryProps {
 
 export function EmptyStateSummary({
   onGenerate,
+  onPaste,
   hasModel,
   isGenerating = false,
   error = null,
@@ -32,10 +35,11 @@ export function EmptyStateSummary({
     >
       <FileQuestion className="w-16 h-16 text-ink-muted mb-4" />
       <h3 className="text-lg font-semibold text-ink mb-2">
-        No Summary Generated Yet
+        No summary yet
       </h3>
       <p className="text-sm text-ink-muted mb-6 max-w-md">
-        Generate an AI-powered summary of your meeting transcript to get key points, action items, and decisions.
+        Have the key points, action items and decisions written here. Or use your own AI: click Copy notes + transcript
+        above, give it to your AI, then paste its answer.
       </p>
 
       {error && (
@@ -65,6 +69,11 @@ export function EmptyStateSummary({
           )}
         </Tooltip>
       </TooltipProvider>
+
+      <Button variant="outline" onClick={onPaste} disabled={isGenerating} className="mt-3 gap-2">
+        <ClipboardPaste className="w-4 h-4" />
+        Paste my own summary
+      </Button>
 
       {!hasModel && (
         <p className="text-xs text-warning mt-3">

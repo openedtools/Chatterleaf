@@ -19,6 +19,10 @@ async function open(page: Page) {
 const named = async (page: Page, cmd: string) =>
   (await page.evaluate(() => (window as unknown as { __mockArgs: Call[] }).__mockArgs)).filter(([c]) => c === cmd);
 
+/** A meeting in the list: an unnamed one reads "New meeting", with its saved name in the tooltip. */
+const inList = (page: Page, title: string) =>
+  page.getByRole('complementary', { name: 'Meetings sidebar' }).locator(`[title^="${title}"]`);
+
 async function newMeeting(page: Page) {
   await page.getByRole('button', { name: 'New meeting' }).first().click();
   await expect(page.getByText('No recording yet')).toBeVisible();
@@ -66,5 +70,5 @@ test('coming back to a new meeting within the wait keeps it', async ({ page }) =
   await expect(page.getByText('No recording yet')).toBeVisible();
   await page.waitForTimeout(3000);
   expect(await named(page, 'api_discard_empty_meeting')).toEqual([]);
-  await expect(page.getByText(title).first()).toBeVisible();
+  await expect(inList(page, title).first()).toBeVisible();
 });

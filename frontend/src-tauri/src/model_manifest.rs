@@ -244,10 +244,11 @@ mod tests {
 
     #[test]
     fn the_speaker_model_pin_matches_its_check() {
-        let pin = pinned("speaker", "wespeaker-resnet34", crate::diarization::model::MODEL_FILE).expect("pinned");
-        assert_eq!(pin.sha256, crate::diarization::model::MODEL_SHA256);
-        assert_eq!(pin.bytes, crate::diarization::model::MODEL_SIZE_BYTES);
-        assert_eq!(pin.url, crate::diarization::model::MODEL_URL);
+        use crate::diarization::model::{TURNS, VOICE};
+        for (name, model) in [("wespeaker-resnet34", VOICE), ("nemotron3-diarization", TURNS)] {
+            let pin = pinned("speaker", name, model.file).expect("pinned");
+            assert_eq!((pin.sha256.as_str(), pin.bytes, pin.url.as_str()), (model.sha256, model.bytes, model.url));
+        }
     }
 
     #[tokio::test]

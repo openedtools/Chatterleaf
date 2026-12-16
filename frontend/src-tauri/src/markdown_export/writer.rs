@@ -201,7 +201,7 @@ fn ensure_dir(root: &Path, dir: Option<&str>) -> Result<PathBuf, ExportError> {
 /// Writes through a hidden staging file in the same folder, then moves it into place, so
 /// Obsidian never sees half a file. With `replace` false the move fails rather than replace a
 /// file that appeared since the name was chosen.
-fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
+pub(super) fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent"))?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("export.md");
     let staging = dir.join(format!(".{name}.quire-part"));

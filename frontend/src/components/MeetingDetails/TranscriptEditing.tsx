@@ -8,7 +8,7 @@ import { EDITED_EVENT, editLine, lineEdits, undoLine } from '@/lib/transcriptEdi
 interface EditState {
   /** Changed lines and their first text */
   edited: Record<string, string>;
-  save: (lineId: string, text: string) => Promise<boolean>;
+  save: (lineId: string, text: string, before: string) => Promise<boolean>;
   undo: (lineId: string) => Promise<void>;
   /** Reload after changes made elsewhere (the transcript check) */
   refresh: () => Promise<void>;
@@ -36,9 +36,9 @@ export function TranscriptEditProvider({ meetingId, onChanged, children }: { mee
     return () => window.removeEventListener(EDITED_EVENT, load);
   }, [meetingId]);
 
-  const save = useCallback(async (lineId: string, text: string) => {
+  const save = useCallback(async (lineId: string, text: string, before: string) => {
     try {
-      await editLine(meetingId, lineId, text);
+      await editLine(meetingId, lineId, text, before);
       await refresh();
       return true;
     } catch (error) {
@@ -65,13 +65,16 @@ export const useTranscriptEditing = () => useContext(EditContext);
 export function LineText({ lineId, text, shown, time, inline = false }: { lineId: string; text: string; shown: string; time: string; inline?: boolean }) {
   const editing = useTranscriptEditing();
   const [draft, setDraft] = useState<string | null>(null);
+  // The page may reload the line while it is being edited
+  const [before, setBefore] = useState(text);
+  const start = () => { setBefore(text); setDraft(text); };
 
   if (!editing) return inline ? <>{shown}</> : <p className="text-base text-ink leading-relaxed">{shown}</p>;
   const original = editing.edited[lineId];
 
   if (draft !== null) {
     const done = async () => {
-      if (draft.trim() === text.trim() || (await editing.save(lineId, draft))) setDraft(null);
+      if (draft.trim() === before.trim() || (await editing.save(lineId, draft, before))) setDraft(null);
     };
     return (
       <div className="space-y-2">
@@ -110,7 +113,7 @@ export function LineText({ lineId, text, shown, time, inline = false }: { lineId
         <span className="relative inline-block h-0 w-0 align-baseline">
           <button
             type="button"
-            onClick={() => setDraft(text)}
+            onClick={start}
             aria-label={`Edit the line at ${time}`}
             className="absolute -top-5 left-0.5 inline-flex h-6 w-6 items-center justify-center rounded-control bg-paper text-ink-muted opacity-0 shadow-sm outline-none hover:bg-surface-hover group-hover/line:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -136,7 +139,7 @@ export function LineText({ lineId, text, shown, time, inline = false }: { lineId
         {shown}
         <button
           type="button"
-          onClick={() => setDraft(text)}
+          onClick={start}
           aria-label={`Edit the line at ${time}`}
           className="ml-2 inline-flex h-6 w-6 items-center justify-center rounded-control align-middle text-ink-muted opacity-0 hover:bg-surface-hover focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
         >

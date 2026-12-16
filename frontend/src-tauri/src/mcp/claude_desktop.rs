@@ -13,11 +13,16 @@ pub const ENTRY: &str = "quire";
 pub enum ConfigError {
     /// The file exists but is not a JSON object, or its `mcpServers` is not an object.
     Unreadable,
+    /// A settings file could not be written.
+    NotSaved,
 }
 
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Claude Desktop's settings file could not be read, so it was left as it is. Fix or remove it in Claude Desktop, then try again.")
+        f.write_str(match self {
+            Self::Unreadable => "Claude Desktop's settings file could not be read, so it was left as it is. Fix or remove it in Claude Desktop, then try again.",
+            Self::NotSaved => "Claude Desktop's settings could not all be saved. Quit Claude Desktop, then try again.",
+        })
     }
 }
 
@@ -66,6 +71,21 @@ pub fn without_entry(existing: Option<&str>) -> Result<Option<String>, ConfigErr
     Ok(removed.then(|| write(map)))
 }
 
+/// The file's new text when Chatterleaf's entry starts a copy that is no longer there, as after the
+/// Windows installer moved the app to a folder with its new name. None when there is nothing to
+/// repair: no entry, an entry for this copy, or one for another copy that still exists.
+pub fn repaired_entry(existing: Option<&str>, command: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    if state(existing, command).ok()? != EntryState::Stale {
+        return None;
+    }
+    let map = parse(existing).ok()?;
+    let old = map.get("mcpServers")?.get(ENTRY)?.get("command")?.as_str()?;
+    if old == command || exists(old) {
+        return None;
+    }
+    with_entry(existing, command).ok()
+}
+
 /// Whether the file holds Chatterleaf's entry, and whether it starts this copy of Chatterleaf.
 pub fn state(existing: Option<&str>, command: &str) -> Result<EntryState, ConfigError> {
     let map = parse(existing)?;
@@ -84,16 +104,129 @@ pub enum EntryState {
     Current,
     /// Present but starts another copy (Chatterleaf moved or was reinstalled elsewhere).
     Stale,
+    /// Current in some of Claude Desktop's settings files and missing from others.
+    Partial,
 }
 
-/// Claude Desktop's settings file on this computer.
-pub fn config_path() -> Option<PathBuf> {
+const FILE: &str = "claude_desktop_config.json";
+
+/// Every settings file Claude Desktop may read on this computer.
+pub fn config_paths() -> Vec<PathBuf> {
     #[cfg(target_os = "linux")]
     let base = dirs::config_dir();
     // macOS: ~/Library/Application Support; Windows: %APPDATA%
     #[cfg(not(target_os = "linux"))]
     let base = dirs::data_dir();
-    base.map(|dir| dir.join("Claude").join("claude_desktop_config.json"))
+    let Some(base) = base else { return Vec::new() };
+    if cfg!(target_os = "windows") {
+        return windows_config_paths(&base, dirs::data_local_dir().as_deref());
+    }
+    vec![base.join("Claude").join(FILE)]
+}
+
+/// On Windows the folder depends on how Claude Desktop was installed, and more than one can be left
+/// behind, with nothing in them that says which one is in use. So every one that exists is returned;
+/// an entry in a file Claude does not read does no harm. Without any, the usual one, ready for Claude.
+/// * `%APPDATA%\Claude`: the usual place
+/// * `%LOCALAPPDATA%\Claude-Data\claude_<id>`: where an installed package (MSIX) was seen to keep it
+/// * `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude`: where Windows redirects
+///   a package's `%APPDATA%`
+fn windows_config_paths(roaming: &Path, local: Option<&Path>) -> Vec<PathBuf> {
+    let usual = roaming.join("Claude");
+    let mut folders = vec![usual.clone()];
+    if let Some(local) = local {
+        folders.extend(claude_packages(&local.join("Claude-Data")));
+        let redirected = Path::new("LocalCache").join("Roaming").join("Claude");
+        folders.extend(claude_packages(&local.join("Packages")).into_iter().map(|dir| dir.join(&redirected)));
+    }
+    folders.retain(|dir| dir.is_dir());
+    if folders.is_empty() {
+        folders.push(usual);
+    }
+    folders.into_iter().map(|dir| dir.join(FILE)).collect()
+}
+
+/// What is in `dir` under a Claude package's name (`Claude_<id>`, in any case), in a steady order.
+fn claude_packages(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("claude_"))
+        .map(|e| e.path())
+        .collect();
+    found.sort();
+    found
+}
+
+/// The state over every settings file: connected only when all of them start this copy of Chatterleaf.
+pub fn state_in(paths: &[PathBuf], command: &str) -> Result<EntryState, ConfigError> {
+    let mut states = Vec::new();
+    for (_, text) in read_all(paths)? {
+        states.push(state(text.as_deref(), command)?);
+    }
+    Ok(if states.contains(&EntryState::Stale) {
+        EntryState::Stale
+    } else if !states.contains(&EntryState::Current) {
+        EntryState::Absent
+    } else if states.contains(&EntryState::Absent) {
+        EntryState::Partial
+    } else {
+        EntryState::Current
+    })
+}
+
+/// The first settings file that cannot be read, so the person can be told which one it is.
+pub fn unreadable_in(paths: &[PathBuf]) -> Option<&PathBuf> {
+    paths.iter().find(|p| !matches!(read(p).map(|text| parse(text.as_deref()).is_ok()), Ok(true)))
+}
+
+/// Adds or updates Chatterleaf's entry in every settings file. If any of them cannot be read, none is changed.
+pub fn add_to(paths: &[PathBuf], command: &str) -> Result<(), ConfigError> {
+    let mut changes = Vec::new();
+    for (path, text) in read_all(paths)? {
+        // A file that is already right is left untouched
+        if state(text.as_deref(), command)? != EntryState::Current {
+            changes.push((path, with_entry(text.as_deref(), command)?));
+        }
+    }
+    save_all(changes)
+}
+
+/// Repairs every settings file whose entry starts a copy that is gone. Returns how many were
+/// repaired and how many could not be saved.
+pub fn repair_in(paths: &[PathBuf], command: &str) -> (usize, usize) {
+    let mut done = (0, 0);
+    for path in paths {
+        let Ok(text) = read(path) else { continue };
+        let Some(fixed) = repaired_entry(text.as_deref(), command, |old| Path::new(old).exists()) else { continue };
+        match save(path, &fixed) {
+            Ok(()) => done.0 += 1,
+            Err(_) => done.1 += 1,
+        }
+    }
+    done
+}
+
+/// Takes Chatterleaf's entry out of every settings file. If any of them cannot be read, none is changed.
+pub fn remove_from(paths: &[PathBuf]) -> Result<(), ConfigError> {
+    let mut changes = Vec::new();
+    for (path, text) in read_all(paths)? {
+        if let Some(text) = without_entry(text.as_deref())? {
+            changes.push((path, text));
+        }
+    }
+    save_all(changes)
+}
+
+fn read_all(paths: &[PathBuf]) -> Result<Vec<(&PathBuf, Option<String>)>, ConfigError> {
+    // No permission, or not UTF-8, counts as unreadable too
+    paths.iter().map(|p| read(p).map(|text| (p, text)).map_err(|_| ConfigError::Unreadable)).collect()
+}
+
+/// Tries every file, so one that cannot be written does not hold back the others.
+fn save_all(changes: Vec<(&PathBuf, String)>) -> Result<(), ConfigError> {
+    let failed = changes.iter().filter(|(path, text)| save(path, text).is_err()).count();
+    if failed > 0 { Err(ConfigError::NotSaved) } else { Ok(()) }
 }
 
 /// Reads the file, None when it does not exist.
@@ -154,6 +287,36 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_to_a_copy_that_is_gone_is_repaired_and_nothing_else_is() {
+        let moved = r#"{"mcpServers":{"other":{"command":"x"},"quire":{"command":"C:\\Quire\\quire.exe","args":["--mcp"]}}}"#;
+        let fixed = repaired_entry(Some(moved), CMD, |_| false).expect("repaired");
+        assert_eq!(state(Some(&fixed), CMD).unwrap(), EntryState::Current);
+        assert!(servers(&fixed).contains_key("other"));
+        assert_eq!(repaired_entry(Some(moved), CMD, |_| true), None, "another copy that still exists is left alone");
+        assert_eq!(repaired_entry(Some(&fixed), CMD, |_| false), None);
+        assert_eq!(repaired_entry(Some(r#"{"mcpServers":{}}"#), CMD, |_| false), None, "never added unasked");
+        assert_eq!(repaired_entry(None, CMD, |_| false), None);
+        assert_eq!(repaired_entry(Some("not json"), CMD, |_| false), None);
+    }
+
+    #[test]
+    fn every_settings_file_is_repaired_even_beside_one_that_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<PathBuf> = ["broken", "usual", "package", "empty"].iter().map(|d| dir.path().join(d).join(FILE)).collect();
+        let gone = with_entry(None, &dir.path().join("Quire/quire.exe").to_string_lossy()).unwrap();
+        for (file, text) in files.iter().zip(["not json", &gone, &gone, "{}"]) {
+            save(file, text).unwrap();
+        }
+        assert_eq!(repair_in(&files, CMD), (2, 0));
+        assert_eq!(read(&files[0]).unwrap().unwrap(), "not json");
+        for file in &files[1..3] {
+            assert_eq!(state(read(file).unwrap().as_deref(), CMD).unwrap(), EntryState::Current);
+        }
+        assert_eq!(read(&files[3]).unwrap().unwrap(), "{}");
+        assert_eq!(repair_in(&files, CMD), (0, 0));
+    }
+
+    #[test]
     fn an_unreadable_file_is_refused() {
         for bad in ["{not json", "[1,2]", r#"{"mcpServers":[]}"#, "\"text\""] {
             assert_eq!(with_entry(Some(bad), CMD), Err(ConfigError::Unreadable), "{bad}");
@@ -187,5 +350,121 @@ mod tests {
         save(&path, "{\"a\":1}\n").unwrap();
         assert_eq!(read(&path).unwrap().as_deref(), Some("{\"a\":1}\n"));
         assert!(!path.with_extension("json.quire-tmp").exists());
+    }
+
+    /// A made-up Windows profile: (roaming, local) app data folders.
+    fn windows_profile(root: &Path) -> (PathBuf, PathBuf) {
+        let (roaming, local) = (root.join("Roaming"), root.join("Local"));
+        std::fs::create_dir_all(&roaming).unwrap();
+        std::fs::create_dir_all(&local).unwrap();
+        (roaming, local)
+    }
+
+    #[test]
+    fn windows_without_claude_uses_the_usual_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let (roaming, local) = windows_profile(dir.path());
+        let usual = vec![roaming.join("Claude").join(FILE)];
+        assert_eq!(windows_config_paths(&roaming, Some(&local)), usual);
+        assert_eq!(windows_config_paths(&roaming, None), usual);
+    }
+
+    #[test]
+    fn windows_finds_the_folder_a_packaged_claude_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let (roaming, local) = windows_profile(dir.path());
+        let data = local.join("Claude-Data").join("claude_abc123");
+        let store = local.join("Packages").join("Claude_abc123").join("LocalCache").join("Roaming").join("Claude");
+        for folder in [&data, &store, &local.join("Claude-Data").join("other"), &local.join("Packages").join("Claude_empty")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(local.join("Claude-Data").join("claude_notes.txt"), "a file, not a folder").unwrap();
+        assert_eq!(windows_config_paths(&roaming, Some(&local)), vec![data.join(FILE), store.join(FILE)]);
+
+        // The usual folder is there too (an older install, or an earlier version): it is kept up to date as well
+        let usual = roaming.join("Claude");
+        std::fs::create_dir_all(&usual).unwrap();
+        assert_eq!(
+            windows_config_paths(&roaming, Some(&local)),
+            vec![usual.join(FILE), data.join(FILE), store.join(FILE)]
+        );
+    }
+
+    #[test]
+    fn an_entry_only_in_the_place_claude_does_not_read_is_not_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let (roaming, local) = windows_profile(dir.path());
+        let usual = roaming.join("Claude").join(FILE);
+        let data = local.join("Claude-Data").join("claude_abc123").join(FILE);
+        save(&usual, &with_entry(None, CMD).unwrap()).unwrap();
+        save(&data, r#"{"preferences":{"a":1}}"#).unwrap();
+
+        let paths = windows_config_paths(&roaming, Some(&local));
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Partial);
+
+        add_to(&paths, CMD).unwrap();
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Current);
+        let value: Value = serde_json::from_str(&read(&data).unwrap().unwrap()).unwrap();
+        assert_eq!(value["preferences"]["a"], 1);
+        assert_eq!(value["mcpServers"][ENTRY], entry(CMD));
+
+        remove_from(&paths).unwrap();
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Absent);
+        assert!(!read(&usual).unwrap().unwrap().contains("--mcp"));
+        assert!(!read(&data).unwrap().unwrap().contains("--mcp"));
+    }
+
+    #[test]
+    fn one_unreadable_file_means_no_file_is_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (good, bad) = (dir.path().join("good.json"), dir.path().join("bad.json"));
+        std::fs::write(&good, "{}").unwrap();
+        std::fs::write(&bad, "{not json").unwrap();
+        let paths = [good.clone(), bad.clone()];
+        assert_eq!(state_in(&paths, CMD), Err(ConfigError::Unreadable));
+        assert_eq!(unreadable_in(&paths), Some(&bad));
+        assert_eq!(unreadable_in(&paths[..1]), None);
+        assert_eq!(add_to(&paths, CMD), Err(ConfigError::Unreadable));
+        assert_eq!(remove_from(&paths), Err(ConfigError::Unreadable));
+        assert_eq!(read(&good).unwrap().as_deref(), Some("{}"));
+        assert_eq!(read(&bad).unwrap().as_deref(), Some("{not json"));
+    }
+
+    #[test]
+    fn a_file_that_is_already_right_is_not_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.json");
+        let compact = serde_json::to_string(&json!({ "mcpServers": { ENTRY: entry(CMD) } })).unwrap();
+        std::fs::write(&path, &compact).unwrap();
+        add_to(&[path.clone()], CMD).unwrap();
+        assert_eq!(read(&path).unwrap(), Some(compact));
+    }
+
+    #[test]
+    fn one_file_that_cannot_be_saved_does_not_hold_back_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let (blocked, good) = (dir.path().join("blocked.json"), dir.path().join("good.json"));
+        for path in [&blocked, &good] {
+            std::fs::write(path, with_entry(None, CMD).unwrap()).unwrap();
+        }
+        // A folder where the staging file goes makes the write fail on every system
+        std::fs::create_dir(blocked.with_extension("json.quire-tmp")).unwrap();
+        let paths = [blocked.clone(), good.clone()];
+        assert_eq!(remove_from(&paths), Err(ConfigError::NotSaved));
+        assert!(read(&blocked).unwrap().unwrap().contains("--mcp"));
+        assert!(!read(&good).unwrap().unwrap().contains("--mcp"));
+        // Claude may still start Chatterleaf, so this must not read as "not connected"
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Partial);
+    }
+
+    #[test]
+    fn an_old_entry_in_any_file_asks_for_an_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [dir.path().join("a.json"), dir.path().join("b.json"), dir.path().join("missing.json")];
+        save(&paths[0], &with_entry(None, CMD).unwrap()).unwrap();
+        save(&paths[1], &with_entry(None, "/old/place/quire").unwrap()).unwrap();
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Stale);
+        add_to(&paths, CMD).unwrap();
+        assert_eq!(state_in(&paths, CMD).unwrap(), EntryState::Current);
     }
 }

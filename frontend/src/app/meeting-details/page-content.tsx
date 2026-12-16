@@ -1,4 +1,5 @@
 "use client";
+import { isOwnSummary } from '@/lib/summary-content';
 import { meetingKind, THOUGHTS } from '@/lib/thoughts';
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
@@ -204,6 +205,8 @@ export default function PageContent({
     if (
       !shouldAutoGenerate
       || recordedOn !== null
+      // Your own summary is only ever replaced when you say so (plan PW5)
+      || isOwnSummary(meetingData.aiSummary)
       || !(summaryGeneration.summaryStatus === 'idle' || (regenerate && summaryGeneration.summaryStatus === 'completed'))
       || isModelConfigLoading
       || meetingData.transcripts.length === 0
@@ -228,6 +231,7 @@ export default function PageContent({
     templates.selectedTemplate,
     meeting.id,
     meetingData.transcripts.length,
+    meetingData.aiSummary,
     isModelConfigLoading,
     modelConfig.provider,
     modelConfig.model,
@@ -309,6 +313,11 @@ export default function PageContent({
                   onStopGeneration={summaryGeneration.handleStopGeneration}
                   customPrompt={customPrompt}
                   onSaveSummary={meetingData.handleSaveSummary}
+                  onPasteSummary={async (text) => {
+                    await meetingData.handlePasteSummary(text);
+                    await summaryGeneration.giveWayToOwnSummary();
+                  }}
+                  pasteCount={meetingData.pasteCount}
                   onSummaryChange={meetingData.handleSummaryChange}
                   onDirtyChange={meetingData.setIsSummaryDirty}
                   summaryError={summaryGeneration.summaryError}

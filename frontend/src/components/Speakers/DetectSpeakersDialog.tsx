@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { AlertCircle, CheckCircle2, Download, Loader2, Sparkles, Users } from 'lucide-react';
@@ -27,7 +27,7 @@ type Phase = 'idle' | 'running' | 'done' | 'error';
 
 interface DetectionProgress {
   meeting_id: string;
-  phase: 'decoding' | 'analyzing' | 'clustering';
+  phase: 'decoding' | 'listening' | 'analyzing' | 'clustering';
   done: number;
   total: number;
 }
@@ -70,6 +70,8 @@ export function DetectSpeakersDialog({
   const [progress, setProgress] = useState<DetectionProgress | null>(null);
   const [result, setResult] = useState<DetectSpeakersResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isStopping, setIsStopping] = useState(false);
+  const stopping = useRef(false);
 
   // Start fresh each time the dialog opens
   useEffect(() => {
@@ -111,12 +113,12 @@ export function DetectSpeakersDialog({
     };
   }, [open, meetingId]);
 
-  const downloadModel = async () => {
+  const downloadModel = async (turns: boolean) => {
     setIsDownloading(true);
     setDownloadError(null);
     setDownload(null);
     try {
-      await invoke('speaker_model_download');
+      await invoke('speaker_model_download', { turns });
       setModel(await invoke<SpeakerModelStatus>('speaker_model_status'));
     } catch (e) {
       setDownloadError(String(e));
@@ -125,7 +127,15 @@ export function DetectSpeakersDialog({
     }
   };
 
+  const stop = () => {
+    stopping.current = true;
+    setIsStopping(true);
+    void invoke('api_stop_detecting_speakers');
+  };
+
   const detect = async () => {
+    stopping.current = false;
+    setIsStopping(false);
     setPhase('running');
     setProgress(null);
     setError(null);
@@ -139,14 +149,31 @@ export function DetectSpeakersDialog({
       setPhase('done');
       await onDetected();
     } catch (e) {
-      setError(String(e));
-      setPhase('error');
+      // Their own Stop is not a failure: back to the choices, as they were
+      if (stopping.current) {
+        setPhase('idle');
+      } else {
+        setError(String(e));
+        setPhase('error');
+      }
     }
   };
 
   const isRunning = phase === 'running';
   const modelReady = model?.downloaded === true;
-  const analyzeFraction = progress?.phase === 'analyzing' && progress.total > 0 ? progress.done / progress.total : null;
+  const hasSteps = progress?.phase === 'analyzing' || progress?.phase === 'listening';
+  const analyzeFraction = hasSteps && progress.total > 0 ? progress.done / progress.total : null;
+
+  const downloadBar = (
+    <>
+      <ProgressBar fraction={download && download.total > 0 ? download.downloaded / download.total : null} />
+      <p className="text-xs text-ink-muted">
+        {download
+          ? `Downloading… ${megabytes(download.downloaded)} of ${megabytes(download.total)} MB`
+          : 'Starting download…'}
+      </p>
+    </>
+  );
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!isRunning) onOpenChange(next); }}>
@@ -179,21 +206,35 @@ export function DetectSpeakersDialog({
                 detection works offline.
               </p>
               {isDownloading ? (
-                <>
-                  <ProgressBar fraction={download && download.total > 0 ? download.downloaded / download.total : null} />
-                  <p className="text-xs text-ink-muted">
-                    {download
-                      ? `Downloading… ${megabytes(download.downloaded)} of ${megabytes(download.total)} MB`
-                      : 'Starting download…'}
-                  </p>
-                </>
+                downloadBar
               ) : (
                 <button
-                  onClick={() => void downloadModel()}
+                  onClick={() => void downloadModel(false)}
                   className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-on-accent bg-accent-strong hover:bg-accent-strong-hover rounded-md"
                 >
                   <Download className="w-4 h-4 mr-2" />
                   Download voice model
+                </button>
+              )}
+              {downloadError && <p className="text-sm text-danger">{downloadError}</p>}
+            </div>
+          )}
+
+          {hasRecording && model && modelReady && !model.turns_downloaded && phase === 'idle' && (
+            <div className="border border-line rounded-md p-3 space-y-2">
+              <p className="text-sm text-ink">
+                <strong>Better detection</strong> (optional, {megabytes(model.turns_size_bytes)} MB, once). It follows who
+                is speaking from moment to moment, so a line where two people talk becomes a line for each.
+              </p>
+              {isDownloading ? (
+                downloadBar
+              ) : (
+                <button
+                  onClick={() => void downloadModel(true)}
+                  className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-accent-strong bg-paper hover:bg-accent-tint border border-accent/40 rounded-md"
+                >
+                  <Download className="w-4 h-4 mr-2" />
+                  Download better detection
                 </button>
               )}
               {downloadError && <p className="text-sm text-danger">{downloadError}</p>}
@@ -243,7 +284,7 @@ export function DetectSpeakersDialog({
               {hasSpeakers && (
                 <p className="text-xs text-ink-muted bg-surface border border-line rounded-md p-2">
                   This replaces the current speaker labels. Names you have already given stay with the voices that
-                  still match.
+                  still match, and lines whose speaker you chose yourself stay as they are.
                 </p>
               )}
             </div>
@@ -254,8 +295,12 @@ export function DetectSpeakersDialog({
               <ProgressBar fraction={analyzeFraction} />
               <p className="text-sm text-ink-muted flex items-center">
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                {progress?.phase === 'analyzing'
-                  ? `Listening to voices… ${progress.done} of ${progress.total} lines`
+                {isStopping
+                  ? 'Stopping…'
+                  : progress?.phase === 'listening'
+                  ? `Hearing who speaks when… ${progress.done}%`
+                  : progress?.phase === 'analyzing'
+                  ? `Matching voices to lines… ${progress.done} of ${progress.total}`
                   : progress?.phase === 'clustering'
                     ? 'Grouping voices…'
                     : 'Reading the recording…'}
@@ -270,6 +315,9 @@ export function DetectSpeakersDialog({
                 Found {result.speakers.length} {result.speakers.length === 1 ? 'speaker' : 'speakers'} across{' '}
                 {result.lines_labeled} lines. Click a speaker label in the transcript to give them a name. If two
                 people were mixed up, run it again and set the number of people.
+                {count !== 'auto' && result.speakers.length < Number(count) && (
+                  <> You said {count}, but only {result.speakers.length} could be told apart. Click a line&rsquo;s label to give it to someone else.</>
+                )}
               </div>
             </div>
           )}
@@ -330,11 +378,11 @@ export function DetectSpeakersDialog({
           ) : (
             <>
               <button
-                onClick={() => onOpenChange(false)}
-                disabled={isRunning}
+                onClick={() => (isRunning ? stop() : onOpenChange(false))}
+                disabled={isStopping && isRunning}
                 className="px-4 py-2 text-sm font-medium text-ink bg-surface hover:bg-surface-hover rounded-md disabled:opacity-50"
               >
-                Cancel
+                {isRunning ? 'Stop' : 'Cancel'}
               </button>
               <button
                 onClick={() => void detect()}

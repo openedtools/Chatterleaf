@@ -19,6 +19,8 @@ export interface MeetingSpeakersApi {
   addSpeaker: () => Promise<string | null>;
   /** Fold one speaker into another (used when one person was split in two). */
   mergeSpeakers: (fromKey: string, intoKey: string) => Promise<boolean>;
+  /** One speaker is really two people: give the second voice a speaker of their own (needs the recording). */
+  splitSpeaker: (speakerKey: string) => Promise<SplitSpeakerResult | null>;
   /** Remove a speaker; its lines become unlabelled. */
   removeSpeaker: (speakerKey: string) => Promise<boolean>;
   /** Re-read speakers and people from the backend (e.g. after automatic detection). */
@@ -29,6 +31,12 @@ export interface MeetingSpeakersApi {
   acceptSuggestion: (speakerKey: string, personId: string) => Promise<boolean>;
   /** Accept the best suggestion for every speaker that has one. */
   acceptAllSuggestions: () => Promise<void>;
+}
+
+export interface SplitSpeakerResult {
+  speakers: MeetingSpeaker[];
+  new_key: string;
+  moved: string[];
 }
 
 type PatchTranscripts = (update: (transcript: Transcript) => Transcript) => void;
@@ -169,6 +177,24 @@ export function useMeetingSpeakers(
     [meetingId, run, patchTranscripts, refreshSuggestions],
   );
 
+  const splitSpeaker = useCallback(
+    async (speakerKey: string) => {
+      try {
+        const result = await invoke<SplitSpeakerResult>('api_split_meeting_speaker', { meetingId, speakerKey });
+        if (activeMeetingRef.current !== meetingId) return null;
+        setSpeakers(result.speakers);
+        const moved = new Set(result.moved);
+        patchTranscripts?.((t) => (moved.has(t.id) ? { ...t, speaker: result.new_key } : t));
+        await refreshSuggestions();
+        return result;
+      } catch (error) {
+        toast.error('Could not tell two people apart', { description: String(error), duration: 10000 });
+        return null;
+      }
+    },
+    [meetingId, patchTranscripts, refreshSuggestions],
+  );
+
   const removeSpeaker = useCallback(
     async (speakerKey: string) => {
       const ok = await run(
@@ -204,6 +230,7 @@ export function useMeetingSpeakers(
     moveLine,
     addSpeaker,
     mergeSpeakers,
+    splitSpeaker,
     removeSpeaker,
     reload,
     suggestions,

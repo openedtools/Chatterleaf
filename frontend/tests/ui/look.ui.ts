@@ -19,7 +19,7 @@ async function open(page: Page, url: string) {
       get_recording_state: state,
       is_recording: () => recording,
       api_recording_level: () => 0.25 + 0.35 * Math.abs(Math.sin((t += 0.45))),
-      api_naming_get_settings: () => ({ autoName: true, titleFormat: '{date} {topic}' }),
+      api_naming_get_settings: () => ({ autoName: true, titleFormat: '{topic}' }),
       api_model_guide: () => ({
         machine: { appleSilicon: false, memoryGb: 16, cores: 8, nvidia: true },
         recommendation: {

@@ -280,6 +280,12 @@ async fn is_recording() -> bool {
     audio::recording_commands::is_recording().await
 }
 
+/// Whether installing an update must wait: a recording runs or is still being saved.
+#[tauri::command]
+fn update_install_blocked() -> bool {
+    audio::recording_commands::recording_or_stopping()
+}
+
 #[tauri::command]
 fn get_transcription_status() -> TranscriptionStatus {
     TranscriptionStatus {
@@ -492,6 +498,7 @@ pub fn run() {
             if let Ok(dir) = _app.path().app_data_dir() {
                 retention::scheduled::hold_app_lock(dir);
             }
+            std::thread::spawn(mcp::commands::repair_connection);
             // Models downloaded before the manifest are checked once, in the background (plan PC4)
             if let Ok(models_root) = _app.path().app_data_dir().map(|d| d.join("models")) {
                 let handle = _app.handle().clone();
@@ -660,6 +667,7 @@ pub fn run() {
             start_recording,
             stop_recording,
             is_recording,
+            update_install_blocked,
             get_transcription_status,
             read_audio_file,
             save_transcript,
@@ -785,6 +793,10 @@ pub fn run() {
             markdown_export::commands::api_markdown_export_all,
             markdown_export::commands::api_markdown_export_replace,
             markdown_export::commands::api_markdown_export_pick_folder,
+            markdown_export::bundle::api_bundle_text,
+            markdown_export::bundle::api_bundle_save_file,
+            markdown_export::bundle::api_bundle_save_each,
+            markdown_export::bundle::api_show_exported_folder,
             // Audio retention (spec F-RET)
             retention::commands::api_finalize_recording,
             summary::auto_name::api_naming_get_settings,
@@ -815,6 +827,8 @@ pub fn run() {
             diarization::commands::speaker_model_status,
             diarization::commands::speaker_model_download,
             diarization::commands::api_detect_speakers,
+            diarization::commands::api_stop_detecting_speakers,
+            diarization::commands::api_split_meeting_speaker,
             // People directory and speaker labels
             people::commands::api_list_people,
             continuation::api_continue_prepare,
@@ -856,6 +870,7 @@ pub fn run() {
             summary::commands::api_process_transcript,
             summary::commands::api_get_summary,
             summary::commands::api_save_meeting_summary,
+            summary::commands::api_paste_meeting_summary,
             summary::commands::api_get_meeting_summary_language,
             summary::commands::api_save_meeting_summary_language,
             summary::commands::api_get_meeting_detected_summary_language,

@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Merge, ScanSearch, Sparkles, Trash2, Users } from 'lucide-react';
+import { Loader2, Merge, ScanSearch, Sparkles, Split, Trash2, Users } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
@@ -29,6 +30,7 @@ export function SpeakersMenu({ meetingId, meetingFolderPath, onRefetchTranscript
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [showDetect, setShowDetect] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [splitting, setSplitting] = useState<string | null>(null);
   const noAudioReason = useNoAudioReason(meetingFolderPath ? meetingId : undefined);
 
   if (!ctx) return null;
@@ -44,6 +46,21 @@ export function SpeakersMenu({ meetingId, meetingFolderPath, onRefetchTranscript
     if (action.kind === 'merge') await ctx.mergeSpeakers(action.from, action.into);
     else await ctx.removeSpeaker(action.key);
     setExpandedKey(null);
+  };
+
+  const split = async (key: string) => {
+    const before = nameOf(key);
+    setSplitting(key);
+    const result = await ctx.splitSpeaker(key);
+    setSplitting(null);
+    if (!result) return;
+    const added = speakerDisplayName(result.new_key);
+    // The new speaker opens, ready for a name
+    setExpandedKey(result.new_key);
+    toast.success(`${before} is now two speakers`, {
+      description: `${added} has ${result.moved.length} ${result.moved.length === 1 ? 'line' : 'lines'}. Not right? Choose "Same person as" to put them back together.`,
+      duration: 8000,
+    });
   };
 
   const openDetect = () => {
@@ -139,6 +156,25 @@ export function SpeakersMenu({ meetingId, meetingFolderPath, onRefetchTranscript
                                   </button>
                                 ))}
                               </div>
+                            </div>
+                          )}
+                          {s.segment_count > 1 && (
+                            <div>
+                              <button
+                                onClick={() => void split(s.speaker_key)}
+                                disabled={splitting !== null || !meetingFolderPath || !!noAudioReason}
+                                className="text-xs text-accent-strong inline-flex items-center disabled:text-ink-muted"
+                              >
+                                {splitting === s.speaker_key
+                                  ? <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                                  : <Split className="w-3 h-3 mr-1" />}
+                                {splitting === s.speaker_key ? 'Listening to their lines...' : 'This is really two people'}
+                              </button>
+                              {(!meetingFolderPath || noAudioReason) && (
+                                <p className="mt-1 text-xs text-ink-muted">
+                                  This needs the recording. Without it, click the name on a line and choose This line only.
+                                </p>
+                              )}
                             </div>
                           )}
                           <button

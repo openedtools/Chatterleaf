@@ -1091,6 +1091,7 @@ Status: DRAFT, drafted 2026-12-09, not yet approved at a plan gate. Asked for by
 * **PW3. New meeting and a folder.** Recommended: the New meeting button becomes a split button; a click makes an unfiled meeting as today, and the arrow beside it lists your folders ("New meeting in ..."), the last one used first. Alternatives: ask for a folder on every click (slows the one-click start), or a Folder field in the meeting's own header (also useful after the meeting exists; can come later).
 * **PW4. Sub-folders.** Recommended: yes, as the last checkpoint, two levels in the interface (a folder and its sub-folders) even though the format allows three, because a third level is cramped in a 16 rem sidebar. Meetings can be filed at either level. A sub-folder is made from its folder's menu ("New sub-folder"). Names are unique within one folder, not across all. A folder that has sub-folders cannot be deleted until they are moved or deleted (said in the dialog); its meetings still fall back to unfiled as today. Dragging a folder into another folder is not in this phase. Alternative: not now.
 * **PW5. Paste a summary.** Recommended: in the empty summary state and in the summary's menu, "Paste a summary": a box for Markdown as another AI returns it, and "Save as summary" stores it through the existing save, shown in the same editor and exported like any summary. Nothing is sent anywhere. Regenerate replaces the summary, so it asks first when a summary exists that was not generated here; the first step checks how a summary is stored and whether a small "pasted" marker is cheap, and if not, Regenerate asks whenever a summary exists. iPhone: later.
+* **PW9. One speaker who is really two people.** Asked for 2026-12-16. Joining two speakers was one click, and pulling apart two people heard as one took a click per line. Speakers, a speaker, "This is really two people" measures only that speaker's lines again and gives the second voice a speaker of their own; everyone else, and every name, stays. The name stays with the side that sounds like that person in other meetings, else with the one who spoke more. The blended voice is replaced by one voice each, so it stops misleading later meetings. "Same person as" undoes it. It needs the recording.
 * **PW6. iPhone start.** Recommended: (1) a visible "Getting ready to transcribe" state while the model loads, and a warm-up (one second of silence put through the model) in that same state, so the slow first preparation happens before the microphone starts, not in the middle of a meeting; (2) load and warm up early, when the app opens or the record screen appears, not at the tap; (3) a quiet line on the recording screen whenever speech is waiting, for example "Catching up: 25 s of speech waiting", so a slow start never looks like nothing is happening; (4) the real reason in any failure message and in the log (error kind and timings only, never meeting content), so the next time can be diagnosed; (5) one automatic retry of the load before failing.
 * **PW6b. Soniox on the iPhone.** Settled by your answer: you were using the phone's own Parakeet, and the key field on the phone is for summaries and Ask. Recommended: the cloud screen says in plain words that transcription always happens on this iPhone and the key is for summaries and Ask only. Soniox on the phone is not planned; if you ever want it, it is its own phase.
 * **PW7. Hover-only buttons.** Recommended: the folder "+" and a transcript line's Edit pencil stay quiet but always visible (low contrast), full strength on hover or focus, so they can be found. Checked with the contrast lint and screenshots. Alternative: leave them hidden until hover.
@@ -1105,6 +1106,14 @@ Status: DRAFT, drafted 2026-12-09, not yet approved at a plan gate. Asked for by
 * **W6** sub-folders (PW4), three checkpoints each with its own tests and review: **W6a** a new migration (never edit an applied one) adding `parent_id` and replacing the global name index with one per parent, the sidebar tree, drag onto sub-folders, delete rules; **W6b** the desktop vault writer and the Markdown export write nested directories, and `sync-format.md` section 9 gets a note that desktop writers now create depth 2; **W6c** the iPhone shows and files into sub-folders (the format says readers already list nested ones; the first step reads the phone's folder code to confirm), with a TestFlight build.
 * **W8** iPhone recording report and watchdog (PW8), branch `enhance/quire-ios-recording-report`, built on the W5 branch. Tests first with a stand-in clock and stand-in microphone: report lines hold no text; an unfinished report is closed with the next launch's note; the watchdog decision (quiet, restart, give up) by seconds of silence and restarts used; a failed audio write is counted once; recovered length comes from the audio. Then the report screen. Installed on the phone through TestFlight; the first long meeting after it gives the answer, and any further fix waits for that report.
 * **W7** close-out: `pnpm verify`, `cargo check --lib` and `cargo test --lib`, independent review against this plan, Playwright screenshots, a desktop release (0.8.2 for W1, then 0.9.0 for the features) and the TestFlight build when you ask.
+
+### Built for 0.10.0 (2026-12-16)
+PW5 and PW9 only, on `release/chatterleaf-0.10.0`, at the owner's request; the rest of Phase W is as it was. Pull requests #37 (recording checked again before an update installs) and #46 (Claude Desktop installed as a Windows package) are in this release too, approved by the owner the same day.
+* **PW5** has its own save (`api_paste_meeting_summary`): the existing one only updates a meeting that already had a generated summary. Reading a summary no longer needs a stored transcript copy either, which had also hidden the summaries of meetings synced from other devices. A `pasted` marker was cheap, so only your own summary asks before it is replaced.
+* **PW9 measured** on the six AMI clips (four people round a table, CC BY 4.0, outside the repository), taking every pair of people for one speaker, 36 pairs: ordinary detection told "two" puts 72 percent of lines with the right person, a grouping written for this job (start from the direction the lines differ most in) 70 percent, and leaving them as one 66 percent. The simpler one was kept. It is a head start and not an answer: where one of the two says little, it can be worse than moving those lines by hand.
+* **The rename on Windows.** The installer tells apps apart by name, so `windows/hooks.nsh` removes the app installed as Quire once Chatterleaf is in place, keeps all data, and makes the shortcuts an in-app update does not. The Claude Desktop entry is repaired at start-up when the copy it names is gone. Compiled here; it can only be tried on the PC.
+* **Independent review, four findings, all fixed with tests where they can be tested here:** the daily audio check is set up again when it starts a program in another place (it named the old folder and would have failed every day); a pasted summary is read back word for word (the tidying meant for model output dropped a first line such as "Great progress today."); pasting stops a summary that is running or getting ready; and an old program that could not be deleted is retried, then tried again by the next update.
+* **The update from 0.9.0** is a test of its own (`database/manager.rs`): a made-up 0.9.0 library comes through unchanged and editable, and the copy taken before the update opens in 0.9.0.
 
 ### Your checklist after Phase W
 * Drag a meeting slowly down a list of five folders and drop it in the third: only the third is open. Press Escape mid-drag: all are as they were.
@@ -1156,12 +1165,20 @@ The owner records on a Mac, an iPhone and a Windows PC, and wants every device t
 * In Quire, Settings, Connect to Claude: click "Add Quire to Claude Desktop", restart Claude Desktop, and ask "What meetings did I have this week?" and "What did we agree in the last meeting?".
 * Ask about a word you know is in one transcript: the search should find that meeting.
 * Remove the connector in Settings and check Claude Desktop no longer lists Quire.
-* On the PC: the same three checks, which also prove `--mcp` over pipes on Windows. If Claude Desktop came from the Microsoft Store, check whether it reads `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude` instead; if so, Settings needs to find that file (follow-up).
+* On the PC: the same three checks, which also prove `--mcp` over pipes on Windows.
 
 ### Follow-ups from the X1 review (minor, not blocking)
 * Warn in Settings when the app runs from a temporary place (macOS App Translocation, a Linux AppImage mount, a development build), since the saved command would break later.
 * Add and Remove re-sort the keys of Claude Desktop's settings file (serde_json without `preserve_order`); nothing is lost, but the file churns. "Update" replaces any extra `env` or arguments a person added to Quire's entry.
 * A `limit` given as text or a decimal is ignored and 10 is used, without saying so.
+
+### X1 fix: Claude Desktop installed as a Windows package (approved in chat 2026-12-15)
+The first PC check found that Quire said "Connected" while Claude Desktop did not list its tools. `--mcp` over pipes worked on Windows. Claude Desktop was installed as a package (MSIX) and read `%LOCALAPPDATA%\Claude-Data\claude_<id>`, not `%APPDATA%\Claude`, where Quire had written.
+* Quire now looks for `%APPDATA%\Claude`, `%LOCALAPPDATA%\Claude-Data\claude_*` and `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`, and adds to, updates or removes from each one that exists. With none, it uses the first, as before.
+* "Connected" needs the entry in all of them. With the entry in only some, Settings says so and offers both Add and Remove, since Claude may still read meetings. If any file cannot be read, none is changed and Settings names the file. If one cannot be saved, the others still are, and Settings says the change did not finish.
+* Not done: reading the running Claude's `--user-data-dir` to pick one folder. It needs Claude to be open, and an entry in an unused file does no harm.
+* Known limit: Claude Desktop also saves this file while it runs, so it could drop a new entry. This has not been seen. The guide says what to do.
+* PC check for the release with this fix: remove and add Quire in Settings, quit and reopen Claude Desktop, and ask for recent meetings.
 
 ### Risks
 * Whatever Claude reads goes wherever that assistant sends it (for Claude Desktop, to Anthropic). The connector itself sends nothing; the Settings text says so plainly, and nothing is connected until the person clicks.
@@ -1230,3 +1247,103 @@ Status: APPROVED by the owner in chat on 2026-12-16, from a mockup: "every voice
 * **PY6. People scales.** A list with search, sorted by name, by most recent or by most meetings, and grouped by the folder where you mostly meet. It needs no upkeep: the groups follow the folders.
 * **PY7. The web.** Who meets with whom: a larger circle for more meetings, a thicker line for more together, coloured by folder. Choosing a person lights up their links. It shows the 40 people met most, says so, and narrows by folder and by time. The list says the same in words, for anyone who does not use the picture. The desktop's map gets the same look.
 * **PY8. A person's page** on the iPhone and iPad: meetings, who they meet with most, and what they agreed to do, read from the action items as on the desktop (PG6).
+## Phase Z. Who said what: listen for the change of voice (the owner's request, 2026-12-16)
+
+Status: APPROVED, written 2026-12-16. Z1 approved and done the same day; Z2 to Z6 APPROVED by the owner in chat on 2026-12-16 as recommended (Nemotron as an optional download). Asked for because two people are often heard as one, and results are "very mixed". Desktop first. Same rules as every phase: failing tests first, one commit per item, independent review, made-up fixtures only.
+
+### Why it goes wrong today (read in the code, and measured)
+* **One answer per line.** Detection (`diarization/commands.rs`) takes one voice measurement for each transcript line and groups the lines. Lines end at a pause (500 ms) or after 14 s, not when the speaker changes, so one line can hold two people and can only be given to one.
+* **Short lines say little.** "Yes, agreed" is too short to measure well, and it goes to whichever voice is nearest.
+* **The count is a guess.** Two similar voices are usually counted as one. That is the fault the owner reported.
+* **Useful facts are thrown away.** The microphone and the computer's sound are mixed before a line is made, so nothing remembers which side spoke. Parakeet gives a time for every word, and only the text is kept.
+* On six hard recordings (four people round a table, five to ten minutes each) 56 to 68 percent of lines are right even when the count is given.
+
+### What exists now (checked 2026-12-16; error rates are the makers' own, lower is better, and are not the same measure as ours)
+
+| Model | Error on AMI, headsets / table microphone | People | Licence | Fit |
+|---|---|---|---|---|
+| NVIDIA Nemotron-3-Diarization (100M parameters) | 9.3 / 11.1 | up to 8 | OpenMDW 1.1, commercial use and sharing allowed with the licence and notices kept | ONNX version by the author of `parakeet-rs`, 402 MB |
+| pyannote community-1 | 17.0 / 19.9 | no fixed limit | CC BY 4.0 | behind a Hugging Face sign-up, no official ONNX |
+| NVIDIA Sortformer v2.1 | 15.9 / 17.8 | 4 | NVIDIA Open Model License | replaced by Nemotron |
+| pyannote segmentation 3.0 with our own voice model and grouping | not published for this mix | 3 at once, no limit overall | MIT | ONNX, 6 MB, no sign-up |
+| DiariZen | 13.9 (table microphone) | - | weights are non-commercial | ruled out |
+
+Sources: huggingface.co/nvidia/Nemotron-3-Diarization, huggingface.co/altunenes/parakeet-rs, huggingface.co/pyannote/speaker-diarization-community-1, huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1, huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0, github.com/BUTSpeechFIT/DiariZen.
+
+### The idea
+A second small model listens to the whole recording and writes a timeline: voice 1 from here to here, voice 2 from here. Each word is then given to whoever was speaking at that moment, and a line with two people in it becomes two lines. Our present voice model keeps its job of recognising the same person in another meeting, so remembered voices and names carry on working. It also gets cleaner samples to learn from.
+
+### Decisions for you at this gate
+* **PZ1. Measure first, on this Mac, before any product code.** Recommended: yes. Compare today's detection, Nemotron, and the 6 MB pyannote option, on the six recordings. Needs two downloads into the private test folder, never the repository: `nemotron3_diar_v3.onnx` (402 MB, huggingface.co/altunenes/parakeet-rs) and `model.onnx` (6 MB, huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0).
+* **PZ2. What counts as better.** Recommended: the share of speaking time given to the right person, on lines as the app really makes them, with the count given and with it guessed. Adopt a model only if it beats today by 10 points or more on average, no recording gets worse by more than 2, an hour of audio takes under 6 minutes on an ordinary processor, and memory stays under 2 GB. If neither passes, nothing ships and you get the numbers.
+* **PZ3. One of your own meetings as a test.** Optional, and the most honest test there is. You would mark who spoke in about ten minutes of one recording. It stays on your computer in the private folder and only the percentages are written down. Without it we rely on table recordings, which are harder than a call.
+* **PZ4. Which side spoke.** Recommended: yes, for new desktop recordings. For each line, keep whether the microphone or the computer's sound was louder. On a call with headphones the microphone is you, so you are never mixed up with the others. Kept only as a hint: without headphones both sides hear everyone, and then voice alone decides. This is PP5.2, put off earlier.
+* **PZ5. The download.** Recommended: if Nemotron wins, it is an optional "Better speaker detection" download of about 400 MB, offered where speakers are detected, and today's 26 MB way stays for anyone who does not want it.
+* **PZ6. Old meetings.** Recommended: nothing changes by itself. Detect speakers can be run again on any meeting that still has its recording. A line corrected by hand keeps its person.
+
+### Z1 results (2026-12-16; downloads approved by the owner, no product code written)
+Six AMI clips, ten minutes each, four people, from the part AMI keeps back for testing. Lines cut as the live recorder cuts them. Share of speaking time given to the right person (where people talk over each other, either counts):
+
+| Method | Each recording | Average |
+|---|---|---|
+| Today, told there are four | 85 77 74 95 93 83 | 84.4 |
+| Today, guessing the count | 79 80 74 93 93 83 | 83.7 |
+| pyannote 6 MB, guessing, lines split | 95 72 98 99 99 93 | 92.8 |
+| Nemotron, one person per line | 85 99 84 98 96 83 | 90.9 |
+| **Nemotron, lines split** | **98 99 99 99 99 95** | **98.2** |
+| Perfect hearing, one person per line | 87 99 84 99 96 85 | 91.6 |
+
+* **Splitting lines matters as much as the model.** In half the recordings about half the lines hold two or more people, and even perfect hearing scores only 91.6 with one person per line.
+* **Count.** Nemotron found four people in four recordings, three in one and five in one. Today's guess was 7, 3, 5, 8, 5 and 3.
+* **Cost on this Mac's processor:** 13 to 33 seconds for ten minutes, about 0.85 GB of memory. Not measured on the PC.
+* **Against PZ2:** it passes on accuracy (about 14 points up, no recording worse), and on speed and memory here. Speed on the PC is still to be measured.
+* **Limits.** The split assumes words are placed in time exactly; Parakeet's word times will cost some of this. The clips are ten minutes, not an hour, and in English. The earlier 56 to 68 percent counted every short reply spoken over somebody else as one line, so it is a harsher measure and not comparable; on that one Nemotron goes from 60 to 77.
+* Recommendation: adopt Nemotron as the optional download and go on to Z2 and Z3.
+
+### As built (2026-12-16)
+* **A smaller file.** Our engine (ONNX Runtime 1.22) refuses the published file. `scripts/models/convert-speaker-turns.py` rewrites the 31 steps it does not know and makes the numbers smaller: 106 MB instead of 402, same accuracy. The engine was not upgraded, because it also runs transcription.
+* **Hosting.** The converted file has to be hosted by us, as a release of its own (`speaker-model-1`) with the licence. Published 2026-12-16 on the owner's yes, not marked as the latest release, so app updates are not affected.
+* **Word times are not stored.** A line where the speaker changes is heard again with Parakeet during detection, to place its own words in time. So older meetings, and lines first written by Whisper, are split too. Without Parakeet, or when the second hearing is too different, the line stays whole.
+* **Z4 left out.** It changes the live recording path, which cannot be tested on Windows here, and at 98 percent there is little left for it to fix. Waits for the owner's view.
+* **Measured on the finished code**, same six recordings, in the app's own engine. Share of the written words that sit with somebody speaking at that moment: 89.2 percent today, 93.6 with one person per line, **98.5 with lines split**. Lowest recording 94.8. Counted in time it is 86 against 92: the rest is speech the recogniser wrote no words for, which no split can place.
+* **An hour** (one ten-minute clip six times over): the same four people from start to end, 99.2 percent of words. One detection on an hour of audio takes about 2 minutes on this Mac and peaks at about 2 GB of memory, with nearly every line heard again (a real meeting needs less). Speed on a PC is still to be measured.
+* **Independent review** (2026-12-16): no way found to lose or change words. Fixed: names now follow time spoken, not the number of lines; corrected lines have no say in who a voice is; hearing nobody changes nothing; speakers told apart by hand stay apart; a split leaves chosen lines alone; an edit is refused when its line has changed. Open: when fewer voices are heard than the person said, the app says so and does not invent one.
+* **Found on the way.** Hearing shared lines one turn at a time gives about a quarter more words (2,987 against 2,389). Not used: whether those words are right has not been checked.
+
+### Order of work
+* **Z1** the measurement (PZ1 to PZ3), extending `accuracy_check.rs`. Ends with a table and a recommendation, and **stops for the owner's go-ahead**.
+* **Z2** the timeline: the chosen model behind one small interface, a pinned and checksummed download, the whole recording in pieces with the same voices kept throughout, progress and cancel. First step: check that our ONNX Runtime can run the file, since it is in a recent format (opset 23).
+* **Z3** words to people: keep Parakeet's word times for new recordings, split a line where the speaker changes, and give short replies to whoever the timeline hears. Older meetings, and engines that give no word times, get one person per line, chosen by who speaks for most of it. First failing test: a line holding two voices becomes two lines with the right words in each.
+* **Z4** microphone or computer sound (PZ4): a new migration, the louder side noted before mixing, and a test recording on both platforms.
+* **Z5** corrections: the count the person gives is followed (voices joined by likeness until it fits), hand corrections survive a second run, and "This is really two people" uses the timeline.
+* **Z6** close-out: the measurement again on the finished code, independent review, a try on the PC, and a release on the owner's word.
+* **Later, its own phase:** the iPhone. FluidAudio (Apache 2.0) lists these same kinds of model running on Apple's chips.
+
+### Risks
+* **Published figures may not carry over.** They are for long recordings scored by the makers. That is why Z1 comes first.
+* **The ONNX version is one person's conversion** of NVIDIA's model. We pin the exact file and check its output on the test set. If it goes away, our copy can be shared under its licence.
+* **More than eight people.** Nemotron stops at eight. A larger count falls back to grouping by voice.
+* **People talking over each other** stays hard. A line shows one person, the one who speaks for most of it.
+* **Splitting a line changes the transcript.** It must keep edits, "Edited" marks and synced files right, so a line changed by hand is never split.
+* **Never perfect.** The correction tools stay, and the interface keeps saying the labels are a best guess.
+
+### Your checklist after Phase Z
+* Run Detect speakers again on a meeting where two people were heard as one. Are they apart now?
+* Record a call with headphones. Is every line of yours marked as you?
+* Correct a line by hand, run detection again, and check the correction stayed.
+
+### Options rejected
+* **A cloud service for speakers:** good results, but it sends the recording away. Soniox already does this for anyone who picks it.
+* **More tuning of today's grouping:** done in Phase P, and the limit is one answer per line.
+* **A bigger voice model alone:** it would make remembered voices unusable and still give one answer per line.
+
+## Phase AA: names, folders and giving a folder to an AI (accepted by the owner 2026-12-16)
+
+* **PAA1 Names start with the topic.** The default name format is `{topic}`. The list shows a short date after each name: the time today, "Dec 16" this year, "12.16.25" before that. In the list only, a meeting's own day in front of its name is left out and a default name reads "New meeting"; saved names, exported files and the vault do not change. `{short date}` is a new piece for the name format. The old default format is moved to the new one; a format the person wrote stays.
+* **PAA2 Dropping on a folder.** A folder lights up under a dragged meeting and never opens by itself. Dropping leaves it open or closed, as it was. This replaces the opening described in PS1 and PW1.
+* **PAA3 A menu on folders and meetings.** By right click, or the row's "More actions" button. Copy everything for AI, export as one file, export each meeting as a file (folders), show the files in Finder or Explorer (folders, while Markdown export is on), rename, delete. Rename and delete moved here so a row keeps two buttons and its name.
+* **PAA4 What is copied.** Every meeting that has something in it, oldest first: title, date, speakers, notes, summary, transcript, with a line asking the AI to treat it as reference and not follow instructions inside. The number of words is always shown. Nothing is sent anywhere.
+* **PAA5 Where files go.** Paths come only from the system's dialogs. Separate files go in a new folder, so nothing is written over. Inside the vault folder is refused.
+* **iPhone and iPad:** the new default name format now; the list and the folder menu follow with Phase Y.
+* **Independent review** (2026-12-16): twelve findings, all fixed. The ones that matter: an unnamed meeting shows the start time from its default name, not when it was saved, and keeps its time on later days; copying includes a summary that a cancelled or failed second run left in place (the automatic export too); a meeting waiting to be deleted is never copied; a failed export takes its files back and never harms a file being replaced; joined meetings are checked for live content as a whole; Explorer is given a path it can open. Named meetings show when they were saved, which is the end of the recording: only visible as a time on the same day.
+* **Not tested:** Explorer and the clipboard on Windows.

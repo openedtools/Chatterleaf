@@ -9,21 +9,18 @@ import { useSidebar } from './SidebarProvider';
 interface MoveToFolderMenuProps {
   meetingId: string;
   currentFolderId?: string | null;
-  /** Called after a successful move so the sidebar can reveal the target folder. */
-  onMoved: (folderId: string | null) => void;
   /** Ask the sidebar to create a folder and then file this meeting in it. */
   onNewFolder: (meetingId: string) => void;
 }
 
 /** Hover button on a meeting row: pick the folder it belongs in. */
-export function MoveToFolderMenu({ meetingId, currentFolderId, onMoved, onNewFolder }: MoveToFolderMenuProps) {
+export function MoveToFolderMenu({ meetingId, currentFolderId, onNewFolder }: MoveToFolderMenuProps) {
   const { folders, moveMeetingToFolder } = useSidebar();
   const [open, setOpen] = useState(false);
 
   const choose = async (folderId: string | null) => {
     if (folderId !== (currentFolderId ?? null) && !(await moveMeetingToFolder(meetingId, folderId))) return;
     setOpen(false);
-    onMoved(folderId);
   };
 
   return (
@@ -38,8 +35,8 @@ export function MoveToFolderMenu({ meetingId, currentFolderId, onMoved, onNewFol
           <FolderInput className="w-4 h-4" />
         </button>
       </PopoverTrigger>
-      {/* The popover is portaled but React events still bubble to the meeting row, which would open the meeting */}
-      <PopoverContent align="start" className="w-56 p-0" onClick={(e) => e.stopPropagation()}>
+      {/* The popover is portaled but React events still bubble to the meeting row, which would open it, drag it or show its menu */}
+      <PopoverContent align="start" className="w-56 p-0" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
         <Command>
           <CommandList>
             <CommandGroup heading="Move to">

@@ -118,7 +118,8 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
           console.log('📝 Parsing markdown to BlockNote blocks...');
           const blocks = await editor.tryParseMarkdownToBlocks(data.markdown);
           let notesFound = false;
-          if (meeting?.id) {
+          // Your own pasted summary has nothing in it that Chatterleaf added
+          if (meeting?.id && !data.pasted) {
             try {
               const notes = await loadMeetingNotes(meeting.id);
               const noteLines = noteLinesOf(notes?.body_markdown ?? '');
