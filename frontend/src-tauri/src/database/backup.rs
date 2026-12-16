@@ -83,6 +83,29 @@ fn remove_partial_files(dir: &Path) {
     }
 }
 
+/// A copy taken before the first sync with a folder brings other devices' meetings in (Phase F).
+/// Only the newest is kept, apart from the migration copies. `None` for a database in memory.
+pub async fn backup_before_sync(pool: &SqlitePool) -> Result<Option<PathBuf>, sqlx::Error> {
+    const START: &str = "meeting_minutes.before-sync.";
+    let file: String = sqlx::query_scalar("SELECT file FROM pragma_database_list WHERE name = 'main'").fetch_one(pool).await?;
+    if file.is_empty() {
+        return Ok(None);
+    }
+    let dir = backups_dir(Path::new(&file));
+    fs::create_dir_all(&dir).map_err(backup_error)?;
+    let done = dir.join(format!("{START}{}{SUFFIX}", Utc::now().format("%Y%m%dT%H%M%S%3fZ")));
+    let part = done.with_extension("part");
+    let _ = fs::remove_file(&part);
+    sqlx::query("VACUUM INTO ?").bind(part.to_string_lossy().to_string()).execute(pool).await?;
+    fs::rename(&part, &done).map_err(backup_error)?;
+    for entry in fs::read_dir(&dir).map_err(backup_error)?.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(START) && entry.path() != done {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(Some(done))
+}
+
 /// Make a backup if the database holds data and is about to be migrated.
 ///
 /// Returns the backup path, or `None` when no backup was needed or one already exists for this

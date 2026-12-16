@@ -191,6 +191,36 @@ fn self_described(root: &Path, rel: &str, kind: &str, id: &str, device: &str) ->
     }
 }
 
+/// Notes this device wrote that its records have lost (the folder was changed and changed back),
+/// wherever they are now: their `rev` goes on, and one left in an old place is cleaned up.
+/// Only for meetings still here, so a library restored from a copy never deletes newer ones.
+async fn unrecorded(pool: &SqlitePool, root: &Path, device: &str, known: &HashSet<String>, now: &str) -> Result<Vec<StateRow>, sqlx::Error> {
+    let own: HashSet<String> = sqlx::query_scalar("SELECT sync_id FROM meetings WHERE sync_id IS NOT NULL AND origin_device IS NULL").fetch_all(pool).await?.into_iter().collect();
+    let names = |dir: &Path| fs::read_dir(dir).map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut dirs = vec![String::new()];
+    dirs.extend(names(root).into_iter().filter(|n| !n.starts_with('_') && !n.starts_with('.') && root.join(n).is_dir()).map(|n| format!("{n}/")));
+    let mut out = Vec::new();
+    for dir in dirs {
+        for name in names(&root.join(&dir)) {
+            let Some(id) = name.strip_suffix(".md").filter(|id| own.contains(*id)) else { continue };
+            let rel = format!("{dir}{name}");
+            if known.contains(&format::fold(&rel)) {
+                continue;
+            }
+            let (Some((rev, updated, key)), Some(bytes)) = (self_described(root, &rel, "note", id, device), read_owned(root, &rel)) else { continue };
+            if let Some(t) = std::str::from_utf8(&bytes).ok().and_then(|t| format::parse_note(t).ok()).and_then(|n| n.transcript) {
+                let side = format!("{dir}{}", format::sidecar_name(id, &t.sha256));
+                if let Some(b) = read_owned(root, &side).filter(|_| !known.contains(&format::fold(&side))) {
+                    out.push(row("sidecar", id, &side, &b, now));
+                }
+            }
+            out.push(StateRow { rev: Some(rev), updated: Some(updated), content_key: Some(key), ..row("note", id, &rel, &bytes, now) });
+        }
+    }
+    out.sort_by(|a, b| b.rev.cmp(&a.rev));
+    Ok(out)
+}
+
 /// `rev` and `updated` stay while the canonical content stays (section 11); a change bumps
 /// `rev` and stamps `updated` with now.
 fn bookkeeping(previous: Option<(i64, String, String)>, key: &str, first_updated: &str) -> (i64, String) {
@@ -220,6 +250,26 @@ fn foreign_dirs(root: &Path, ours: &HashSet<&str>) -> Vec<String> {
         .collect()
 }
 
+/// This app's folders as they are in the vault: the directory, its `_folder.json`, and whether it
+/// holds a file this app did not write.
+fn disk_folders(root: &Path, ours: &HashSet<&str>, records: &Records) -> HashMap<String, (String, String, bool)> {
+    let Ok(entries) = fs::read_dir(root) else { return HashMap::new() };
+    let mut out = HashMap::new();
+    for e in entries.filter_map(Result::ok) {
+        let Ok(dir) = e.file_name().into_string() else { continue };
+        if dir.starts_with('_') || dir.starts_with('.') || !e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) {
+            continue;
+        }
+        let Some(bytes) = read_owned(root, &format!("{dir}/_folder.json")).and_then(|b| String::from_utf8(b).ok()) else { continue };
+        let Some(folder) = format::parse_folder(&bytes).ok().filter(|f| ours.contains(f.id.as_str())) else { continue };
+        let shared = fs::read_dir(e.path()).map_or(true, |files| {
+            files.flatten().filter_map(|f| f.file_name().into_string().ok()).any(|name| !name.starts_with('.') && records.at(&format!("{dir}/{name}")).is_empty())
+        });
+        out.insert(folder.id, (dir, bytes, shared));
+    }
+    out
+}
+
 fn previous_of(records: &Records, root: &Path, kind: &str, id: &str, rel: &str, device: &str) -> Option<(i64, String, String)> {
     match records.for_id(kind, id) {
         Some(r) => Some((r.rev.unwrap_or(0), r.updated.clone().unwrap_or_default(), r.content_key.clone().unwrap_or_default())),
@@ -232,13 +282,27 @@ async fn plan(pool: &SqlitePool, root: &Path, device: &str, records: &Records) -
 
     let folders = store::folders(pool).await?;
     let ours: HashSet<&str> = folders.iter().map(|f| f.sync_id.as_str()).collect();
-    let dirs: HashMap<String, String> = format::folder_dirs_avoiding(
-        &folders.iter().map(|f| (f.sync_id.clone(), f.name.clone())).collect::<Vec<_>>(),
-        &foreign_dirs(root, &ours),
+    // A directory holding another device's files keeps its name, so those files are never moved
+    let kept = disk_folders(root, &ours, records);
+    let mut reserved = foreign_dirs(root, &ours);
+    reserved.extend(kept.values().filter(|(_, _, shared)| *shared).map(|(dir, _, _)| dir.clone()));
+    let mut dirs: HashMap<String, String> = format::folder_dirs_avoiding(
+        &folders.iter().filter(|f| !kept.get(&f.sync_id).map_or(false, |(_, _, shared)| *shared)).map(|f| (f.sync_id.clone(), f.name.clone())).collect::<Vec<_>>(),
+        &reserved,
     )
     .into_iter()
     .collect();
+    dirs.extend(kept.iter().filter(|(_, (_, _, shared))| *shared).map(|(id, (dir, _, _))| (id.clone(), dir.clone())));
+    let bases = store::folder_names(pool).await?;
     for f in &folders {
+        // Shared folders (section 9): the file stays as it is unless the name changed here
+        let at = kept.get(&f.sync_id);
+        if let (Some((_, bytes, _)), Some(base)) = (at, bases.get(&f.sync_id)) {
+            if *base == f.name {
+                out.push(Planned { kind: "folder", sync_id: f.sync_id.clone(), rel: format!("{}/_folder.json", dirs[&f.sync_id]), bytes: bytes.clone(), content_key: None, rev: None, updated: None });
+                continue;
+            }
+        }
         let folder = Folder { quire: format::FORMAT_LEVEL, id: f.sync_id.clone(), name: f.name.clone(), created: f.created.clone(), updated: f.updated.clone(), updated_by: device.into() };
         out.push(Planned { kind: "folder", sync_id: f.sync_id.clone(), rel: format!("{}/_folder.json", dirs[&f.sync_id]), bytes: format::render_folder(&folder), content_key: None, rev: None, updated: None });
     }
@@ -332,7 +396,7 @@ fn ensure_parent(root: &Path, rel: &str) -> io::Result<PathBuf> {
 
 /// Writes through `_tmp/<random>.part` and renames into place, so a reader never sees half a
 /// file and the staging name is one every reader ignores (section 15).
-fn write_atomic(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
     let target = ensure_parent(root, rel)?;
     let staging_rel = format!("_tmp/{:016x}.part", rand::random::<u64>());
     let staging = ensure_parent(root, &staging_rel)?;
@@ -349,7 +413,7 @@ fn write_atomic(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-fn remove_owned(root: &Path, rel: &str) -> io::Result<()> {
+pub(crate) fn remove_owned(root: &Path, rel: &str) -> io::Result<()> {
     if read_owned(root, rel).is_none() {
         return Ok(());
     }
@@ -504,8 +568,11 @@ pub async fn export(pool: &SqlitePool, folder: &str) -> Result<ExportReport, Str
     let state = store::state(pool).await.map_err(db)?;
     let mut rows = store::pending(pool).await.map_err(db)?;
     rows.extend(state.iter().cloned());
+    let known: HashSet<String> = rows.iter().map(|r| format::fold(&r.rel_path)).collect();
+    rows.extend(unrecorded(pool, &root, &device, &known, &now).await.map_err(db)?);
     let records = Records { rows };
     let planned = plan(pool, &root, &device, &records).await.map_err(db)?;
+    let shared_folders = store::folder_names(pool).await.map_err(db)?;
     let mut report = ExportReport::default();
     let mut next_state: Vec<StateRow> = Vec::new();
     let keep = |next: &mut Vec<StateRow>, rel: &str| next.extend(state.iter().filter(|r| r.rel_path == rel).cloned());
@@ -547,6 +614,10 @@ pub async fn export(pool: &SqlitePool, folder: &str) -> Result<ExportReport, Str
         }
         let current = read_owned(&root, &p.rel);
         let ours = |bytes: &[u8]| {
+            // A folder's name is shared: the import has already settled whose is the latest
+            if p.kind == "folder" && shared_folders.contains_key(&p.sync_id) {
+                return String::from_utf8(bytes.to_vec()).ok().and_then(|t| format::parse_folder(&t).ok()).map_or(false, |f| f.id == p.sync_id);
+            }
             let sha = format::sha256_hex(bytes);
             let recorded = records.at(&p.rel);
             recorded.iter().any(|r| r.sha256 == sha) || (recorded.is_empty() && self_described(&root, &p.rel, p.kind, &p.sync_id, &device).is_some())
@@ -660,6 +731,8 @@ pub async fn export(pool: &SqlitePool, folder: &str) -> Result<ExportReport, Str
                     Ok(Some(new_rows)) => {
                         report.deleted += 1;
                         next_state.extend(new_rows);
+                        // Its title does not stay behind (section 9a)
+                        let _ = remove_owned(&root, &format!("_filing/{}.json", old.sync_id));
                     }
                     Ok(None) => {
                         kept = present;

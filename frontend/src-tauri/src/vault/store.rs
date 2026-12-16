@@ -54,9 +54,14 @@ pub async fn device_id(pool: &SqlitePool) -> Result<String, sqlx::Error> {
 pub async fn enable(pool: &SqlitePool, folder: &str) -> Result<(), sqlx::Error> {
     let previous = settings(pool).await?.folder;
     let mut tx = pool.begin().await?;
-    if previous.as_deref() != Some(folder) {
+    // The same folder written another way is the same folder
+    let real = |p: &str| std::fs::canonicalize(p).ok();
+    let same = previous.as_deref().map_or(false, |p| p == folder || real(p).is_some() && real(p) == real(folder));
+    if !same {
         sqlx::query("DELETE FROM sync_state").execute(&mut *tx).await?;
         sqlx::query("DELETE FROM sync_pending").execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM vault_imports").execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM vault_base").execute(&mut *tx).await?;
     }
     sqlx::query(
         "INSERT INTO vault_settings (id, enabled, folder, disclosed_at) VALUES (1, 1, ?, ?)
@@ -145,6 +150,16 @@ pub async fn folders(pool: &SqlitePool) -> Result<Vec<FolderRow>, sqlx::Error> {
         .collect())
 }
 
+pub async fn other_devices(pool: &SqlitePool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT name FROM vault_devices ORDER BY name").fetch_all(pool).await
+}
+
+/// The name each folder had in the vault when it was last read, by vault ID.
+pub async fn folder_names(pool: &SqlitePool) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT sync_id, name FROM vault_base WHERE kind = 'folder'").fetch_all(pool).await?;
+    Ok(rows.into_iter().collect())
+}
+
 #[derive(Debug, Clone)]
 pub struct PersonRow {
     pub sync_id: String,
@@ -156,7 +171,7 @@ pub struct PersonRow {
 
 pub async fn people(pool: &SqlitePool) -> Result<Vec<PersonRow>, sqlx::Error> {
     let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT sync_id, name, notes, CAST(created_at AS TEXT), CAST(updated_at AS TEXT) FROM people WHERE sync_id IS NOT NULL",
+        "SELECT sync_id, name, notes, CAST(created_at AS TEXT), CAST(updated_at AS TEXT) FROM people WHERE sync_id IS NOT NULL AND origin_device IS NULL",
     )
     .fetch_all(pool)
     .await?;
@@ -169,10 +184,10 @@ pub async fn people(pool: &SqlitePool) -> Result<Vec<PersonRow>, sqlx::Error> {
         .collect())
 }
 
-/// Meetings to export: every one with a vault ID, except those being deleted.
+/// Meetings to export: those recorded here, except those being deleted.
 pub async fn meeting_ids(pool: &SqlitePool) -> Result<Vec<String>, sqlx::Error> {
     let rows: Vec<(String,)> =
-        sqlx::query_as("SELECT id FROM meetings WHERE sync_id IS NOT NULL AND delete_requested_at IS NULL ORDER BY created_at, id")
+        sqlx::query_as("SELECT id FROM meetings WHERE sync_id IS NOT NULL AND delete_requested_at IS NULL AND origin_device IS NULL ORDER BY created_at, id")
             .fetch_all(pool)
             .await?;
     Ok(rows.into_iter().map(|(id,)| id).collect())

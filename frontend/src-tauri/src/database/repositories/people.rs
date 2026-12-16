@@ -208,11 +208,22 @@ impl PeopleRepository {
         }
     }
 
+    /// A person from another device is changed there (spec F-SYNC-5): a change here would be
+    /// replaced the next time that device's file is read.
+    async fn ensure_own(pool: &SqlitePool, person_id: &str) -> Result<(), PeopleError> {
+        let origin: Option<Option<String>> = sqlx::query_scalar("SELECT origin_device FROM people WHERE id = ?").bind(person_id).fetch_optional(pool).await?;
+        match origin.flatten() {
+            Some(_) => invalid("This person was added on another device. Change them there."),
+            None => Ok(()),
+        }
+    }
+
     pub async fn rename_person(
         pool: &SqlitePool,
         person_id: &str,
         new_name: &str,
     ) -> Result<Person, PeopleError> {
+        Self::ensure_own(pool, person_id).await?;
         let name = normalize_name(new_name)?;
         let mut conn = pool.acquire().await?;
 
@@ -240,6 +251,7 @@ impl PeopleRepository {
 
     /// Remove a person. Their speaker slots stay in each meeting, back to "Speaker N".
     pub async fn delete_person(pool: &SqlitePool, person_id: &str) -> Result<bool, PeopleError> {
+        Self::ensure_own(pool, person_id).await?;
         let mut tx = pool.begin().await?;
         // Their speaker slots stay as "Speaker N", without the voice that identified them
         sqlx::query(
@@ -273,6 +285,7 @@ impl PeopleRepository {
             return invalid(format!("Notes are too long (max {} characters)", MAX_NOTES_LEN));
         }
 
+        Self::ensure_own(pool, person_id).await?;
         let mut conn = pool.acquire().await?;
         let updated = sqlx::query("UPDATE people SET notes = ?, updated_at = ? WHERE id = ?")
             .bind(notes)
@@ -407,6 +420,8 @@ impl PeopleRepository {
         if from_id == into_id {
             return invalid("Choose two different people to merge");
         }
+        Self::ensure_own(pool, from_id).await?;
+        Self::ensure_own(pool, into_id).await?;
 
         let mut tx = pool.begin().await?;
         let (Some(from), Some(into)) = (

@@ -642,6 +642,7 @@ pub fn run() {
             if let tauri::WindowEvent::Focused(true) = event {
                 if window.label() == "main" {
                     crate::retention::commands::on_focus(window.app_handle());
+                    crate::vault::on_focus(window.app_handle());
                 }
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -745,6 +746,7 @@ pub fn run() {
             cloud::api_cloud_dismiss_notice,
             vault::api_vault_status,
             vault::api_vault_pick_folder,
+            vault::api_vault_preview,
             vault::api_vault_enable,
             vault::api_vault_disable,
             vault::api_vault_export_now,
