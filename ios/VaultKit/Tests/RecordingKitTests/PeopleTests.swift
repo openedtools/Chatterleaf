@@ -128,7 +128,7 @@ private let lines = [
     let web = PeopleWeb(people: people, meetings: meetings)
     #expect(web.links == [PeopleLink(a: "a", b: "b", meetings: 2), PeopleLink(a: "a", b: "c", meetings: 1)])
     #expect(web.sorted(.most).map(\.id) == ["a", "b", "c", "d"])
-    #expect(web.sorted(.recent).first?.person.name == "Alex")
+    #expect(web.sorted(.recent).map(\.id) == ["a", "c", "b", "d"])
     #expect(web.sorted(.name).map(\.person.name) == ["Alex", "Kim", "Nobody", "Sam"])
     #expect(web.people.first { $0.id == "a" }?.folder == "garden")
     #expect(web.meetsWith("a").map(\.person.id) == ["b", "c"])
@@ -163,4 +163,14 @@ private let lines = [
     #expect(!owns("Sam Smith", "Sam Lee", among: ["Sam Lee"]))
     #expect(!owns("Sam", "Sam Lee", among: ["Sam Lee", "Sam Brown"]), "a shared first name is never guessed")
     #expect(actionItems("| Owner | Task |").isEmpty)
+}
+
+@Test func aPersonWithTwoFilesIsAddedOnce() throws {
+    var note = try meeting(0, ["c"]).note
+    let before = note
+    // Their file here and the one another device made are one person
+    namePerson(&note, slot: nil, person: ("a", "Alex"), segments: [], same: ["a": "a", "c": "a"], now: now, deviceID: "dev")
+    #expect(note == before)
+    namePerson(&note, slot: nil, person: ("b", "Sam"), segments: [], same: ["a": "a", "c": "a"], now: now, deviceID: "dev")
+    #expect(note.speakers.count == 2)
 }

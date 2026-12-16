@@ -224,6 +224,15 @@
       ambiguous_mentions: 1, lines_capped: false,
     } : { meets_with: [], committed_to: [], mentioned_in: [], ambiguous_mentions: 0, lines_capped: false }),
     api_people_map: ({ filter } = {}) => {
+      // A library with many people (plan PY7): /people?view=map&crowd=45
+      const crowd = Number(new URLSearchParams(location.search).get('crowd'));
+      if (crowd) {
+        const many = Array.from({ length: crowd }, (_, i) => ({ id: `c${i}`, name: `Person ${i + 1}`, meetings: crowd - i, is_me: false }));
+        return {
+          people: many, links: many.slice(1).map((p) => ({ a: 'c0', b: p.id, kind: 'met', meeting_ids: ['meeting-1'] })), me: null,
+          meetings: meetings.slice(0, 1), meetings_in_range: crowd, meetings_without_names: 0, ambiguous_mentions: 0, unmatched_owners: [], lines_capped: false,
+        };
+      }
       const all = [
         { id: 'p1', name: 'Alex Morgan', meetings: 3, is_me: me === 'p1' },
         { id: 'p2', name: 'Sam Lee', meetings: 2, is_me: me === 'p2' },

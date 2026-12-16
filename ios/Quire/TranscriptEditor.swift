@@ -261,8 +261,11 @@ struct TranscriptEditor: View {
 
     private func accept(_ accepted: [Suggestion]) {
         editing = nil
-        checkProblem = accepted.filter { !draft.apply($0) }.isEmpty ? nil : "Those words are no longer in the line."
-        found?.removeAll { s in accepted.contains { $0.id == s.id } }
+        // The longest first: "Kris Lee" before "Kris", which would take its words away. What could not
+        // be changed stays in the list.
+        let failed = Set(accepted.sorted { $0.find.count > $1.find.count }.filter { !draft.apply($0) }.map(\.id))
+        checkProblem = failed.isEmpty ? nil : accepted.count == 1 ? "Those words are no longer in the line." : "\(failed.count) could not be changed: their words are no longer in the line. They are still below."
+        found?.removeAll { s in accepted.contains { $0.id == s.id } && !failed.contains(s.id) }
     }
 
     private func check() {

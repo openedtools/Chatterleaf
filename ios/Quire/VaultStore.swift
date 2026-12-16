@@ -224,8 +224,9 @@ final class VaultStore {
     func meetings(in folderID: String?) -> [VaultMeeting] {
         if root == nil {
             let known = Set(local.folders.map(\.id))
+            let filedIn = PendingFolders().all
             return local.meetings.filter { m in
-                let filed = PendingFolders().get(m.id).flatMap { known.contains($0) ? $0 : nil }
+                let filed = filedIn[m.id].flatMap { known.contains($0) ? $0 : nil }
                 return filed == folderID
             }
         }
@@ -288,13 +289,16 @@ extension VaultStore {
     }
 
     func web(folder: String? = nil, since: Date? = nil) -> PeopleWeb {
-        PeopleWeb(people: people, meetings: allMeetings.map { ($0.note, home(of: $0)) }, folder: folder, since: since)
+        // `home(of:)` for all of them, reading what is waiting once
+        let waiting = PendingFolders().all, here = Set(local.meetings.map(\.id))
+        let meetings = allMeetings.map { m in (note: m.note, folder: (rootURL == nil ? nil : m.folderID) ?? (here.contains(m.id) ? waiting[m.id] : nil)) }
+        return PeopleWeb(people: people, meetings: meetings, folder: folder, since: since)
     }
 
     var web: PeopleWeb { web() }
 
     func meetings(with id: String) -> [VaultMeeting] {
-        let same = samePeople(people)
+        let same = samePeople(people), id = same[id] ?? id
         return newestFirst(allMeetings.filter { $0.note.speakers.contains { $0.person.flatMap { same[$0] } == id } })
     }
 }

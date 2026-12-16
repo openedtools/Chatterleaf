@@ -258,6 +258,10 @@ async fn folders(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, rep
 
     let mut found: Vec<&(String, Folder)> = s.folders.iter().filter(|(_, f)| !s.tombstones.contains_key(&f.id)).collect();
     found.sort_by(|a, b| a.1.id.cmp(&b.1.id));
+    // When a folder was made is the file's word on every device: their colours follow that order
+    for (_, f) in &found {
+        sqlx::query("UPDATE folders SET created_at = ? WHERE sync_id = ? AND created_at <> ?").bind(&f.created).bind(&f.id).bind(&f.created).execute(pool).await?;
+    }
     // Renames made elsewhere go in together: a name one folder gives up can be another's new name
     let mut renamed: HashSet<&str> = HashSet::new();
     let mut tx = pool.begin().await?;
@@ -324,7 +328,7 @@ async fn folders(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, rep
                 match same {
                     // The same name, not in the vault yet: one folder from now on
                     Some((id, sync)) if sync.as_deref().map_or(true, |s| !in_vault.contains(s)) => {
-                        sqlx::query("UPDATE folders SET sync_id = ? WHERE id = ?").bind(&f.id).bind(&id).execute(pool).await?;
+                        sqlx::query("UPDATE folders SET sync_id = ?, created_at = ? WHERE id = ?").bind(&f.id).bind(&f.created).bind(&id).execute(pool).await?;
                         here = sqlx::query_scalar("SELECT name FROM folders WHERE id = ?").bind(&id).fetch_one(pool).await?;
                         // Keeps how it is written here from counting as a rename
                         if here != name {

@@ -159,10 +159,10 @@ struct PeopleBrowser: View {
         VStack(spacing: 0) {
             Button { open(p.id) } label: {
                 HStack(spacing: 12) {
-                    PersonDot(name: p.person.name, color: vault.leafColor(p.folder))
+                    PersonDot(name: p.person.name, color: vault.personColor(p.folder))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.person.name).font(.body.weight(.medium)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
-                        Text(count(p.meetings) + (p.last.map { " · last \(displayDate($0))" } ?? "")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                        Text(count(p.meetings) + (p.last.map { " · last \(displayDate($0))" } ?? "") + (byFolder ? "" : vault.folderName(p.folder).map { " · \($0)" } ?? "")).font(.footnote).foregroundStyle(Theme.inkMuted)
                     }
                     Spacer(minLength: 0)
                 }
@@ -190,6 +190,7 @@ private struct WebPage: View {
                 Spacer()
             } else {
                 PeopleWebView(web: web, chosen: $chosen)
+                legend
                 if web.left > 0 {
                     Text("The \(web.people.count) people met most. \(web.left) more are in the list, or choose a folder.")
                         .font(.footnote).foregroundStyle(Theme.inkMuted).multilineTextAlignment(.center).padding(.horizontal, 18).padding(.bottom, 8)
@@ -199,14 +200,33 @@ private struct WebPage: View {
         }
     }
 
+    /// Which colour is which folder, in words
+    @ViewBuilder private var legend: some View {
+        let used = Set(web.people.compactMap(\.folder)), folders = vault.folders.filter { used.contains($0.id) }
+        if !folders.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    ForEach(folders, id: \.id) { f in
+                        HStack(spacing: 6) {
+                            Circle().fill(vault.leafColor(f.id)).frame(width: 10, height: 10).accessibilityHidden(true)
+                            Text(f.name).font(.caption).foregroundStyle(Theme.inkMuted)
+                        }
+                    }
+                }
+                .padding(.horizontal, 18).padding(.bottom, 10)
+            }
+            .scrollIndicators(.hidden).accessibilityElement(children: .combine).accessibilityLabel("Folder colours: \(folders.map(\.name).joined(separator: ", "))")
+        }
+    }
+
     private var info: some View {
         HStack(spacing: 12) {
             if let p = web.people.first(where: { $0.id == chosen }) {
-                PersonDot(name: p.person.name, color: vault.leafColor(p.folder), size: 34)
+                PersonDot(name: p.person.name, color: vault.personColor(p.folder), size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.person.name).font(.body.weight(.semibold)).foregroundStyle(Theme.ink)
                     let others = web.meetsWith(p.id).prefix(3).map { "\($0.person.person.name) (\($0.meetings))" }
-                    Text(count(p.meetings) + (others.isEmpty ? "" : ". Mostly with " + others.joined(separator: ", "))).font(.footnote).foregroundStyle(Theme.inkMuted)
+                    Text(count(p.meetings) + (vault.folderName(p.folder).map { ", mostly in \($0)" } ?? "") + (others.isEmpty ? "" : ". Mostly with " + others.joined(separator: ", "))).font(.footnote).foregroundStyle(Theme.inkMuted)
                 }
                 Spacer(minLength: 0)
                 Button("Open") { open(p.id) }.buttonStyle(.bordered).tint(Theme.accentStrong).accessibilityLabel("Open \(p.person.name)")
@@ -280,7 +300,7 @@ struct PeopleWebView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("People web")
-        .accessibilityZoomAction { action in zoom = action.direction == .zoomIn ? min(4, zoom * 1.5) : max(1, zoom / 1.5) }
+        .accessibilityZoomAction { action in zoom = action.direction == .zoomIn ? min(4, zoom * 1.5) : max(1, zoom / 1.5); if zoom == 1 { move = .zero } }
     }
 
     /// The drawing never leaves the window
@@ -294,7 +314,7 @@ struct PeopleWebView: View {
         return Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chosen = chosen == p.id ? nil : p.id }
         } label: {
-            PersonDot(name: p.person.name, color: vault.leafColor(p.folder), size: r * 2)
+            PersonDot(name: p.person.name, color: vault.personColor(p.folder), size: r * 2)
                 .overlay(Circle().stroke(chosen == p.id ? Theme.ink : Theme.paper, lineWidth: 2))
                 .opacity(lit ? 1 : 0.35)
                 // Paper under it, so a faded person does not show the lines behind
@@ -318,19 +338,24 @@ struct PeopleWebView: View {
 struct PersonDetail: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
+    /// As it was opened; `samePeople` may have made it one with another since
     let id: String
     let openPerson: (String) -> Void
     let openMeeting: (VaultMeeting) -> Void
     @State private var newName: String?
+    @State private var agreed: [Agreed] = []
+
+    private struct Agreed: Sendable { let meeting: VaultMeeting; let item: ActionItem }
+    private struct AgreedKey: Equatable { let id: String; let names: [String]; let meetings: [String] }
 
     var body: some View {
-        let web = vault.web
+        let web = vault.web, id = samePeople(vault.people)[id] ?? id
         if let p = web.people.first(where: { $0.id == id }) {
             let meetings = vault.meetings(with: id)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 14) {
-                        PersonDot(name: p.person.name, color: vault.leafColor(p.folder), size: 44)
+                        PersonDot(name: p.person.name, color: vault.personColor(p.folder), size: 44)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.person.name).font(.serifTitle(28)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                             Text([count(p.meetings), vault.folders.first { $0.id == p.folder }.map { "mostly in \($0.name)" }].compactMap(\.self).joined(separator: ", "))
@@ -345,13 +370,13 @@ struct PersonDetail: View {
                     if !p.person.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Card { VStack(alignment: .leading, spacing: 8) { Text("Notes").font(.headline).foregroundStyle(Theme.ink); MarkdownBlocks(text: p.person.body) } }
                     }
-                    promised(p.person.name, meetings: meetings, names: web.people.map(\.person.name))
+                    promised
                     let others = web.meetsWith(id)
                     if !others.isEmpty {
                         group("Meets most with") {
                             ForEach(others.prefix(8), id: \.person.id) { o in
                                 line { openPerson(o.person.id) } label: {
-                                    PersonDot(name: o.person.person.name, color: vault.leafColor(o.person.folder), size: 26)
+                                    PersonDot(name: o.person.person.name, color: vault.personColor(o.person.folder), size: 26)
                                     Text(o.person.person.name).foregroundStyle(Theme.ink)
                                     Spacer()
                                     Text("\(count(o.meetings)) together").font(.footnote).foregroundStyle(Theme.inkMuted)
@@ -364,7 +389,10 @@ struct PersonDetail: View {
                         ForEach(meetings) { m in
                             line { openMeeting(m) } label: {
                                 MeetingLeaf(meeting: m, size: 24)
-                                Text(meetingLabel(m.note).title).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(meetingLabel(m.note).title).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                                    if let folder = vault.folderName(vault.home(of: m)) { Text(folder).font(.footnote).foregroundStyle(Theme.inkMuted) }
+                                }
                                 Spacer()
                                 Text(shortDate(meetingLabel(m.note))).font(.footnote).foregroundStyle(Theme.inkMuted)
                             }
@@ -372,6 +400,16 @@ struct PersonDetail: View {
                     }
                 }
                 .padding(20).frame(maxWidth: 760).frame(maxWidth: .infinity)
+            }
+            // Every summary in the library is read, so away from the screen's own work
+            .task(id: AgreedKey(id: id, names: web.people.map(\.person.name), meetings: vault.allMeetings.map { "\($0.id) \($0.note.rev)" })) {
+                let (name, names, all) = (p.person.name, web.people.map(\.person.name), vault.allMeetings)
+                let found = await Task.detached {
+                    Array(newestFirst(all).flatMap { m in
+                        actionItems(bodySections(m.note.body).summary ?? "").filter { owns($0.owner, name, among: names) }.map { Agreed(meeting: m, item: $0) }
+                    }.prefix(20))
+                }.value
+                if !Task.isCancelled { agreed = found }
             }
             .alert("Person's name", isPresented: Binding(get: { newName != nil }, set: { if !$0 { newName = nil } })) {
                 TextField("Name", text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
@@ -384,13 +422,10 @@ struct PersonDetail: View {
     }
 
     /// What they agreed to do, from every summary, the newest meeting first
-    @ViewBuilder private func promised(_ name: String, meetings: [VaultMeeting], names: [String]) -> some View {
-        let items = newestFirst(vault.allMeetings).flatMap { m in
-            actionItems(bodySections(m.note.body).summary ?? "").filter { owns($0.owner, name, among: names) }.map { (meeting: m, item: $0) }
-        }
-        if !items.isEmpty {
+    @ViewBuilder private var promised: some View {
+        if !agreed.isEmpty {
             group("Agreed to do") {
-                ForEach(Array(items.prefix(20).enumerated()), id: \.offset) { _, i in
+                ForEach(Array(agreed.enumerated()), id: \.offset) { _, i in
                     line { openMeeting(i.meeting) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(i.item.task).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
@@ -492,7 +527,8 @@ struct WhoWasThere: View {
 
     var body: some View {
         let names = meeting.note.speakers.filter { $0.person != nil }.map { vault.speakerName($0.slot, in: meeting.note) }
-        if mine {
+        // Not while the transcript is on its way: its voices are not known yet
+        if mine, !awaitsTranscript(meeting) {
             Button { naming = true } label: {
                 Label(names.isEmpty ? "Add people" : names.joined(separator: ", "), systemImage: names.isEmpty ? "person.badge.plus" : "person.2")
                     .multilineTextAlignment(.leading).lineLimit(2)
@@ -595,7 +631,8 @@ private struct ChoosePerson: View {
         let name = personName(typed)
         // People from this folder first, then the ones met most
         let folder = vault.home(of: meeting)
-        let there = Set(meeting.note.speakers.compactMap(\.person))
+        let same = samePeople(vault.people)
+        let there = Set(meeting.note.speakers.compactMap { $0.person.flatMap { same[$0] } })
         let all = web.sorted(.most)
         let sorted = all.filter { folder != nil && $0.folder == folder } + all.filter { folder == nil || $0.folder != folder }
         let shown = sorted.filter { !there.contains($0.id) && (name == nil || $0.person.name.range(of: name!, options: [.caseInsensitive, .diacriticInsensitive]) != nil) }
@@ -613,7 +650,7 @@ private struct ChoosePerson: View {
                     ForEach(shown.prefix(30)) { p in
                         Button { pick(p.person.name) } label: {
                             HStack(spacing: 12) {
-                                PersonDot(name: p.person.name, color: vault.leafColor(p.folder), size: 26)
+                                PersonDot(name: p.person.name, color: vault.personColor(p.folder), size: 26)
                                 Text(p.person.name).foregroundStyle(Theme.ink)
                             }
                         }

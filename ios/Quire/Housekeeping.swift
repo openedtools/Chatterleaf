@@ -64,6 +64,12 @@ struct PendingFolders: @unchecked Sendable {
         return raw.map { adopted[$0] ?? $0 }
     }
 
+    /// Every meeting waiting to be filed, as `get` gives it
+    var all: [String: String] {
+        let joined = adopted
+        return (defaults.dictionary(forKey: pendingFoldersKey) as? [String: String] ?? [:]).mapValues { joined[$0] ?? $0 }
+    }
+
     /// Phone folders that joined the vault: phone folder ID to the vault's.
     var adopted: [String: String] { defaults.dictionary(forKey: adoptedFoldersKey) as? [String: String] ?? [:] }
 
@@ -400,20 +406,29 @@ final class Housekeeper {
     /// Says who a speaker is, or (no `slot`) who else was there (plan PY5). A name not known yet is
     /// added to People first.
     func name(_ meeting: VaultMeeting, slot: Int64?, as typed: String, vault: VaultStore) async {
-        guard let name = personName(typed) else { return }
+        guard let name = personName(typed), hasItsVoices(meeting) else { return }
         var person = vault.web.people.first { $0.person.name.lowercased() == name.lowercased() }?.person
         if person == nil {
             let device = phoneDeviceID()
             person = await peopleWork(vault: vault) { try $0.createPerson(named: name, deviceID: device, now: Date()) }
         }
         guard let person else { return }
-        let (known, segments) = ((id: person.id, name: person.name), meeting.segments ?? [])
-        await nameEdit(meeting, vault: vault) { namePerson(&$0, slot: slot, person: known, segments: segments, now: Date(), deviceID: phoneDeviceID()) }
+        let (known, segments, same) = ((id: person.id, name: person.name), meeting.segments ?? [], samePeople(vault.people))
+        await nameEdit(meeting, vault: vault) { namePerson(&$0, slot: slot, person: known, segments: segments, same: same, now: Date(), deviceID: phoneDeviceID()) }
     }
 
     func unname(_ meeting: VaultMeeting, slot: Int64, vault: VaultStore) async {
+        guard hasItsVoices(meeting) else { return }
         let segments = meeting.segments ?? []
         await nameEdit(meeting, vault: vault) { unnamePerson(&$0, slot: slot, segments: segments, now: Date(), deviceID: phoneDeviceID()) }
+    }
+
+    /// Without the transcript nobody can tell a voice from someone added by hand, and taking a voice
+    /// out would lose its name for good
+    private func hasItsVoices(_ meeting: VaultMeeting) -> Bool {
+        guard awaitsTranscript(meeting) else { return true }
+        notice = "This meeting's transcript is still arriving. Try again in a moment."
+        return false
     }
 
     private func nameEdit(_ meeting: VaultMeeting, vault: VaultStore, _ change: @escaping @Sendable (inout Note) -> Void) async {

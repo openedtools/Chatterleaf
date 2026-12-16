@@ -62,6 +62,12 @@ export function leafVein(rhythm: number[] | null): string {
 /** Colour tokens for folders in the order they were made; a meeting in no folder is the mark's. */
 export const LEAF_COLOURS = ['--speaker-3-ink', '--speaker-2-ink', '--speaker-4-ink', '--speaker-8-ink'];
 
+/** Behind an initial: the app's leaf colour is too light for small letters, so its darker one. */
+export function personColour(folderId: string | null | undefined, folders: { id: string; created_at?: string }[]): string {
+  const colour = leafColour(folderId, folders);
+  return colour === '--mark' ? '--accent-strong' : colour;
+}
+
 export function leafColour(folderId: string | null | undefined, folders: { id: string; created_at?: string }[]): string {
   const order = [...folders].sort((a, b) => Date.parse(a.created_at ?? '') - Date.parse(b.created_at ?? '') || (a.id < b.id ? -1 : 1));
   const i = order.findIndex((f) => f.id === folderId);

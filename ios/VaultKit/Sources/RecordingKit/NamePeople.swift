@@ -14,8 +14,9 @@ public func personName(_ typed: String) -> String? {
 }
 
 /// Names a speaker, or with no `slot` adds someone who was there. Nobody is in a meeting twice as
-/// an added person.
-public func namePerson(_ note: inout Note, slot: Int64?, person: (id: String, name: String), segments: [Segment], now: Date, deviceID: String) {
+/// an added person. `same` says which person files are one person (`samePeople`).
+public func namePerson(_ note: inout Note, slot: Int64?, person: (id: String, name: String), segments: [Segment], same: [String: String] = [:], now: Date, deviceID: String) {
+    func isThem(_ id: String?) -> Bool { id.map { (same[$0] ?? $0) == (same[person.id] ?? person.id) } ?? false }
     let before = note.speakers
     let heard = Set(segments.compactMap(\.speaker))
     if let slot {
@@ -26,8 +27,8 @@ public func namePerson(_ note: inout Note, slot: Int64?, person: (id: String, na
             note.speakers.append(Speaker(slot: slot, name: person.name, person: person.id))
         }
         // Added by hand before their voice was named: once is enough
-        note.speakers.removeAll { $0.person == person.id && $0.slot != slot && !heard.contains($0.slot) }
-    } else if !note.speakers.contains(where: { $0.person == person.id }) {
+        note.speakers.removeAll { isThem($0.person) && $0.slot != slot && !heard.contains($0.slot) }
+    } else if !note.speakers.contains(where: { isThem($0.person) }) {
         let next = max(heard.max() ?? 0, note.speakers.map(\.slot).max() ?? 0) + 1
         note.speakers.append(Speaker(slot: next, name: person.name, person: person.id))
     }

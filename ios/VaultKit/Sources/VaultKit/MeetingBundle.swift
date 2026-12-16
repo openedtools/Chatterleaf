@@ -4,21 +4,64 @@
 import Foundation
 
 /// Live content made plain, so no app that opens the file fetches or runs anything: images and
-/// embeds, raw HTML, and code blocks in a language (Obsidian runs some of those).
+/// embeds, raw HTML, script links, and code that Obsidian's plugins run. Text with any sign of
+/// those has every Markdown character escaped, as the desktop does when in doubt; the rest keeps
+/// its formatting. Works on scalars: a joiner after "![" makes it one character to Swift but not
+/// to a Markdown reader.
 func plainMarkdown(_ text: String) -> String {
-    text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        .replacing("<", with: "&lt;")
-        .replacing("![", with: "\\!\\[")
-        .replacing(/(?m)^([ \t>]*)(`{3,}|~{3,})/) { "\($0.1)\\\($0.2)" }
-        .replacing(/`(\$?=)/) { "\\`\($0.1)" }
+    let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    let all = Array(lines.unicodeScalars)
+    guard mayBeLive(all) else { return lines }
+    var out = String.UnicodeScalarView()
+    for c in all {
+        if "\\`~<>![]*_#|=$".unicodeScalars.contains(c) { out.append("\\") }
+        out.append(c)
+    }
+    return String(out)
+}
+
+private func mayBeLive(_ s: [Unicode.Scalar]) -> Bool {
+    func starts(_ word: String, at i: Int) -> Bool {
+        let w = Array(word.unicodeScalars)
+        return i + w.count <= s.count && zip(s[i...], w).allSatisfy { $0.properties.lowercaseMapping == String($1) }
+    }
+    func skip(_ i: Int, _ also: String) -> Int {
+        var i = i
+        while i < s.count, s[i].properties.isWhitespace || also.unicodeScalars.contains(s[i]) { i += 1 }
+        return i
+    }
+    for i in s.indices {
+        let next = i + 1 < s.count ? s[i + 1] : nil
+        switch s[i] {
+        case "!": if next == "[" { return true }
+        case "<": if let next, next.properties.isAlphabetic || "/!?".unicodeScalars.contains(next) { return true }
+        case "~": if starts("~~~", at: i) { return true }
+        case "`":
+            if starts("```", at: i) { return true }
+            let code = skip(i + 1, "`>")
+            if starts("=", at: code) || starts("$=", at: code) { return true }
+        case "]":
+            // Only links to a web page or an address stay links
+            if next == "(" || next == ":" {
+                let to = skip(i + 2, "<")
+                if !["http://", "https://", "mailto:"].contains(where: { starts($0, at: to) }) { return true }
+            }
+        default: break
+        }
+    }
+    return false
 }
 
 private func oneLine(_ text: String) -> String { plainMarkdown(text.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }
 
-/// A meeting with nothing in it is left out.
+/// Its transcript has not reached this device yet
+public func awaitsTranscript(_ meeting: VaultMeeting) -> Bool { meeting.segments == nil && meeting.note.transcript != nil }
+
+/// A meeting with nothing in it is left out. One whose transcript is on its way stays in and says so.
 public func hasContent(_ meeting: VaultMeeting) -> Bool {
     let (summary, notes) = bodySections(meeting.note.body)
     return [summary, notes].contains { !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        || awaitsTranscript(meeting)
         || (meeting.segments ?? []).contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
@@ -47,7 +90,7 @@ public func meetingSection(_ meeting: VaultMeeting, timeZone: TimeZone = .curren
             let who = l.speaker.map { oneLine(speakerName($0)) } ?? ""
             return (who.isEmpty ? "" : "**\(who)** ") + "[\(time)] \(oneLine(l.text))"
         }.joined(separator: "\n\n") + "\n"
-    } else if meeting.segments == nil, note.source == "recorded" {
+    } else if awaitsTranscript(meeting) {
         out += "\nThe transcript has not reached this device yet.\n"
     }
     return out

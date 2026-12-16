@@ -87,3 +87,12 @@ test('reaching a person on the map lights their lines and fades everyone they ha
   await expect(riley).toHaveAttribute('opacity', '1');
   await expect(page.getByRole('list', { name: 'Folder colours' })).toContainText('Planning');
 });
+
+test('a large library draws the 40 people met most and says who is left (PY7)', async ({ page }) => {
+  await open(page, '/people?view=map&crowd=45');
+  await expect(page.getByTestId('map-left')).toContainText('5 people more are in the table');
+  await expect(page.getByRole('button', { name: /^Person \d+, \d+ meetings/ })).toHaveCount(40);
+  await expect(page.getByRole('button', { name: /^Person 45,/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Table' }).click();
+  await expect(page.getByTestId('people-map-table').locator('tbody tr')).toHaveCount(44);
+});

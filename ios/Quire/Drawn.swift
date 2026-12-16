@@ -15,6 +15,10 @@ extension Theme {
 
 extension VaultStore {
     func leafColor(_ folder: String?) -> Color { Theme.leaf(folderOrder(folder, in: folders)) }
+    /// Behind an initial: the app's leaf colour is too light for small letters, so its darker one
+    func personColor(_ folder: String?) -> Color { folderOrder(folder, in: folders) == nil ? Theme.accentStrong : leafColor(folder) }
+    /// Colour never says it alone (plan PY2)
+    func folderName(_ folder: String?) -> String? { folder.flatMap { id in folders.first { $0.id == id }?.name } }
 }
 
 /// A meeting's own leaf: the vein is the rhythm of its talk, the colour its folder's

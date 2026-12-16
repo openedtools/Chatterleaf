@@ -34,19 +34,39 @@ fn said(lines: &[Spoken]) -> Option<[f64; PARTS]> {
     Some(said)
 }
 
+/// What a meeting's leaf was worked out from: how many lines, and the newest of them. A new
+/// transcript changes both; correcting a word changes neither, and hardly changes the rhythm.
+type Version = (i64, i64);
+
+/// Leaves already worked out, so a change to one meeting does not read every transcript again.
+#[derive(Default)]
+pub struct Known(HashMap<String, (Version, Option<[f64; PARTS]>)>);
+
 /// By meeting. A meeting with no timed lines is left out: its leaf has a plain vein.
-pub async fn meeting_leaves(pool: &SqlitePool) -> Result<HashMap<String, [f64; PARTS]>, sqlx::Error> {
-    let lines: Vec<(String, f64, f64, i64)> = sqlx::query_as(
-        "SELECT meeting_id, audio_start_time, COALESCE(audio_end_time, audio_start_time), LENGTH(transcript)
-         FROM transcripts WHERE audio_start_time IS NOT NULL",
-    )
-    .fetch_all(pool)
-    .await?;
-    let mut by_meeting: HashMap<String, Vec<Spoken>> = HashMap::new();
-    for (meeting, start, end, characters) in lines {
-        by_meeting.entry(meeting).or_default().push((start, end, characters as f64));
+pub async fn meeting_leaves(pool: &SqlitePool, known: &mut Known) -> Result<HashMap<String, [f64; PARTS]>, sqlx::Error> {
+    // Answered from an index alone
+    let now: Vec<(String, i64, i64)> =
+        sqlx::query_as("SELECT meeting_id, COUNT(*), MAX(rowid) FROM transcripts GROUP BY meeting_id").fetch_all(pool).await?;
+    let mut next = HashMap::with_capacity(now.len());
+    for (meeting, lines, newest) in now {
+        let version = (lines, newest);
+        let leaf = match known.0.get(&meeting) {
+            Some((v, leaf)) if *v == version => *leaf,
+            _ => {
+                let lines: Vec<Spoken> = sqlx::query_as(
+                    "SELECT audio_start_time, COALESCE(audio_end_time, audio_start_time), CAST(LENGTH(transcript) AS REAL)
+                     FROM transcripts WHERE meeting_id = ? AND audio_start_time IS NOT NULL",
+                )
+                .bind(&meeting)
+                .fetch_all(pool)
+                .await?;
+                said(&lines)
+            }
+        };
+        next.insert(meeting, (version, leaf));
     }
-    Ok(by_meeting.into_iter().filter_map(|(id, lines)| said(&lines).map(|s| (id, s))).collect())
+    known.0 = next;
+    Ok(known.0.iter().filter_map(|(id, (_, leaf))| leaf.map(|l| (id.clone(), l))).collect())
 }
 
 #[cfg(test)]
@@ -77,8 +97,19 @@ mod tests {
             sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time) VALUES (?, ?, 'abcdef', '', ?, ?)")
                 .bind(id).bind(meeting).bind(start).bind(end).execute(&pool).await.unwrap();
         }
-        let leaves = meeting_leaves(&pool).await.unwrap();
+        let mut known = Known::default();
+        let leaves = meeting_leaves(&pool, &mut known).await.unwrap();
         assert_eq!(leaves.len(), 1);
         assert_eq!(leaves["m1"], [1.0, 1.0, 1.0, 1.0, 1.0, 7.0]);
+        // Kept until its lines change; a transcript that comes or goes is seen
+        assert_eq!(meeting_leaves(&pool, &mut known).await.unwrap(), leaves);
+        for q in [
+            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time) VALUES ('d', 'm3', 'abcdef', '', 0.0, 6.0)",
+            "DELETE FROM transcripts WHERE id = 'b'",
+        ] {
+            sqlx::query(q).execute(&pool).await.unwrap();
+        }
+        let leaves = meeting_leaves(&pool, &mut known).await.unwrap();
+        assert_eq!((leaves.len(), leaves["m1"], leaves["m3"]), (2, [1.0; 6], [1.0; 6]));
     }
 }

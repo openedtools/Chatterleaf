@@ -14,7 +14,7 @@ import { Hash, Network, Table } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { Sprig, initial } from '@/components/Drawn';
-import { leafColour } from '@/lib/leaf';
+import { leafColour, personColour } from '@/lib/leaf';
 import type { MapLink, PeopleMap, PersonSummary } from '@/types';
 import { TopicsPanel } from './TopicsPanel';
 
@@ -174,7 +174,7 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
     const kept = new Set(most.map((p) => p.id));
     return { people: people.filter((p) => kept.has(p.id)), links: links.filter((l) => kept.has(l.a) && kept.has(l.b)), left: people.length - most.length };
   }, [people, links]);
-  const colour = (id: string) => `rgb(var(${leafColour(homes.get(id), folders)}))`;
+  const colour = (id: string) => `rgb(var(${personColour(homes.get(id), folders)}))`;
   const legend = folders.filter((f) => drawn.people.some((p) => homes.get(p.id) === f.id));
   const near = new Set(person ? drawn.links.filter((l) => l.a === person || l.b === person).flatMap((l) => [l.a, l.b]) : []);
   const faded = (id: string) => near.size > 0 && !near.has(id);
@@ -340,6 +340,8 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
                   className="cursor-pointer outline-none group"
                 >
                   <title>{p.name}</title>
+                  {/* At least 24 px to press, however small the dot */}
+                  <circle cx={at.x} cy={at.y} r={Math.max(14, r)} className="fill-transparent" />
                   {/* Paper under it, so a faded dot does not show the lines behind */}
                   <circle cx={at.x} cy={at.y} r={r} className="fill-paper" />
                   <circle cx={at.x} cy={at.y} r={r} style={p.meetings > 0 ? { fill: colour(p.id) } : { fill: 'none', stroke: colour(p.id) }} strokeWidth={p.meetings > 0 ? 0 : 2} />

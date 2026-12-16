@@ -17,6 +17,8 @@ private let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "S
 /// The start written in a default name. It is better than the stored time, which can be when the
 /// recording was saved.
 private func fromDefaultName(_ title: String, saved: Date?, calendar: Calendar) -> MeetingLabel? {
+    // Most names are the person's own: no need to look closer
+    guard ["Meeting ", "Meeting, ", "Recording, ", "Thoughts, "].contains(where: title.hasPrefix) else { return nil }
     func date(_ y: Int, _ mo: Int, _ d: Int, _ h: Int, _ mi: Int, _ s: Int, in calendar: Calendar) -> Date? {
         guard (1...12).contains(mo), (1...31).contains(d), h < 24, mi < 60, s < 60 else { return nil }
         return calendar.date(from: DateComponents(year: y, month: mo, day: d, hour: h, minute: mi, second: s))

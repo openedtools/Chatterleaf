@@ -125,7 +125,7 @@ final class DrawnUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 4)
         folder.press(forDuration: 1.2)
         app.buttons["Export as one file"].tap()
-        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 10) || app.staticTexts["Garden Club"].exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Save to Files' OR identifier == 'ActivityListView'")).firstMatch.waitForExistence(timeout: 10))
         keep("9-share")
     }
 }

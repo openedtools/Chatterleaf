@@ -580,6 +580,7 @@ struct HomeView: View {
 
 /// The newest recording, one tap from Home, so stopping never leaves the person looking for it
 private struct LatestRow: View {
+    @Environment(VaultStore.self) private var vault
     let meeting: VaultMeeting
     var body: some View {
         HStack(spacing: 12) {
@@ -587,7 +588,7 @@ private struct LatestRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Latest recording").font(.footnote).foregroundStyle(Theme.inkMuted)
                 Text(meetingLabel(meeting.note).title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
-                Text(listSubtitle(meeting.note)).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                Text([listSubtitle(meeting.note), vault.folderName(vault.home(of: meeting))].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.inkMuted)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
@@ -687,7 +688,7 @@ struct MeetingsView: View {
                     Section("Not in a folder") { ForEach(unfiled) { MeetingRow(meeting: $0) } }
                 }
             } else {
-                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet) } }
+                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet, found: true) } }
             }
         }
         .scrollContentBackground(.hidden)
@@ -803,6 +804,7 @@ struct MeetingRow: View {
     let meeting: VaultMeeting
     /// The line a search found
     var snippet: String? = nil
+    var found = false
     @Environment(Housekeeper.self) private var housekeeper
     @State private var deleting: VaultMeeting?
     var body: some View {
@@ -812,7 +814,8 @@ struct MeetingRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meetingLabel(meeting.note).title).foregroundStyle(Theme.ink)
                     if let snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3) }
-                    Text([listSubtitle(meeting.note), vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                    // A search finds meetings in every folder, so it names the folder
+                    Text([listSubtitle(meeting.note), found ? vault.folderName(vault.home(of: meeting)) : nil, vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
                 }
             }
         }

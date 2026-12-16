@@ -426,7 +426,7 @@ private struct MeetingTreeView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meetingLabel(hit.meeting.note).title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2)
                     if let snippet = hit.snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.inkMuted).lineLimit(3) }
-                    Text(shortDate(meetingLabel(hit.meeting.note))).font(.caption).foregroundStyle(Theme.inkMuted)
+                    Text([shortDate(meetingLabel(hit.meeting.note)), vault.folderName(vault.home(of: hit.meeting))].compactMap(\.self).joined(separator: " · ")).font(.caption).foregroundStyle(Theme.inkMuted)
                 }
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 8).padding(.vertical, 8)
@@ -484,6 +484,7 @@ private struct MeetingTreeView: View {
 
     @ViewBuilder private func row(_ meeting: VaultMeeting) -> some View {
         let selected = workspace.page == .meeting(meeting.id) || (meeting.id == liveID && workspace.page == .live)
+        let label = meetingLabel(meeting.note)
         let button = Button { workspace.page = meeting.id == liveID ? .live : .meeting(meeting.id) } label: {
             HStack(spacing: 10) {
                 if meeting.id == liveID {
@@ -491,9 +492,9 @@ private struct MeetingTreeView: View {
                 } else {
                     MeetingLeaf(meeting: meeting, size: 22)
                 }
-                Text(meetingLabel(meeting.note).title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1)
+                Text(label.title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(shortDate(meetingLabel(meeting.note))).font(.caption).foregroundStyle(Theme.inkMuted).lineLimit(1).fixedSize()
+                Text(shortDate(label)).font(.caption).foregroundStyle(Theme.inkMuted).lineLimit(1).fixedSize()
                 if let device = vault.recordedOn(meeting.note) {
                     // A small picture, so the name keeps its room
                     Image(systemName: device == "iPhone" ? "iphone" : device == "iPad" ? "ipad" : "laptopcomputer").font(.caption2).foregroundStyle(Theme.inkMuted)

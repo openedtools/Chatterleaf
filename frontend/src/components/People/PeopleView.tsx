@@ -12,7 +12,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import type { Person, PersonDetail, PersonLine, PersonSummary } from '@/types';
 import { PersonDot, Sprig } from '@/components/Drawn';
-import { leafColour } from '@/lib/leaf';
+import { leafColour, personColour } from '@/lib/leaf';
 import { PEOPLE_ORDERS, groupPeople, sortPeople, type PeopleOrder } from '@/lib/peopleList';
 import { PersonLinksSections } from './PersonLinksSections';
 import { PeopleMapView } from './PeopleMapView';
@@ -116,6 +116,8 @@ export function PeopleView() {
     router.push(`/meeting-details?id=${meetingId}`);
   };
 
+  // Colour never says it alone (PY2)
+  const folderName = (id?: string | null) => folders.find((f) => f.id === id)?.name;
   const sorted = useMemo(() => sortPeople(people, order), [people, order]);
   const groups = byFolder === 'yes' ? groupPeople(sorted, folders) : [{ folderId: null, title: '', people: sorted }];
 
@@ -200,13 +202,14 @@ export function PeopleView() {
                 person.id === selectedId && 'bg-accent-tint hover:bg-accent-tint',
               )}
             >
-              <PersonDot name={person.name} token={leafColour(person.folder_id, folders)} />
+              <PersonDot name={person.name} token={personColour(person.folder_id, folders)} />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium text-ink truncate">{person.name}</span>
                 <span className="block text-xs text-ink-muted mt-0.5 truncate">
                   {person.meeting_count === 0
                     ? 'Not in any meeting yet'
                     : `${plural(person.meeting_count, 'meeting')} · last ${formatDate(person.last_meeting_at)}`}
+                  {byFolder === 'no' && folderName(person.folder_id) && ` · ${folderName(person.folder_id)}`}
                 </span>
               </span>
             </button>
@@ -403,7 +406,7 @@ function PersonPanel({
     <div className="max-w-3xl mx-auto p-6 space-y-6">
       {/* Name and actions */}
       <div className="flex items-start gap-3">
-        <PersonDot name={person.name} token={leafColour(allPeople.find((p) => p.id === personId)?.folder_id, folders)} size={44} />
+        <PersonDot name={person.name} token={personColour(allPeople.find((p) => p.id === personId)?.folder_id, folders)} size={44} />
         <div className="flex-1 min-w-0">
           {isRenaming ? (
             <input

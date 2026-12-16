@@ -50,11 +50,11 @@ private func name(_ title: String, _ date: Date? = day) -> String { meetingLabel
     #expect(show(nil) == "")
 }
 
-private func meeting(_ id: String, _ title: String, started: String, body: String = "", lines: [Segment]? = []) -> VaultMeeting {
+private func meeting(_ id: String, _ title: String, started: String, body: String = "", lines: [Segment]? = [], transcript: TranscriptRef? = nil) -> VaultMeeting {
     VaultMeeting(
         note: Note(
             id: id, title: title, created: started, updated: started, updatedBy: "d", rev: 1, started: started, ended: nil, durationS: nil, language: nil,
-            source: "recorded", mode: "meeting", speakers: [Speaker(slot: 1, name: "Sam", person: nil)], transcript: nil, summary: nil,
+            source: "recorded", mode: "meeting", speakers: [Speaker(slot: 1, name: "Sam", person: nil)], transcript: transcript, summary: nil,
             audio: AudioMeta(retention: "none", expires: nil, state: "none", deletedAt: nil), extra: [], body: body),
         folderID: nil, segments: lines)
 }
@@ -68,13 +68,15 @@ private func meeting(_ id: String, _ title: String, started: String, body: Strin
     #expect(text.range(of: "# Earlier")!.lowerBound < text.range(of: "# Later")!.lowerBound)
     #expect(text.contains("Date: 2026-11-03 10:00\nSpeakers: Sam\n"))
     #expect(text.contains("**Sam** [01:05] Hello there"))
-    #expect(!text.contains("![") && !text.contains("<img") && !text.contains("\n```"))
+    #expect(!text.contains("![") && !text.contains(" <img") && !text.contains("\n```"))
 }
 
 @Test func anEmptyMeetingIsLeftOutAndAMissingTranscriptIsSaid() {
     #expect(!hasContent(meeting("a", "A", started: "2026-11-04T10:00:00.000Z")))
     #expect(hasContent(meeting("a", "A", started: "2026-11-04T10:00:00.000Z", body: "## Notes\n\nx")))
-    let waiting = meeting("a", "A", started: "2026-11-04T10:00:00.000Z", body: "## Notes\n\nx", lines: nil)
+    // With nothing else in it either, so it is never left out without a word
+    let waiting = meeting("a", "A", started: "2026-11-04T10:00:00.000Z", lines: nil, transcript: TranscriptRef(file: "t", sha256: "", segments: 3))
+    #expect(hasContent(waiting))
     #expect(meetingSection(waiting) { _ in "" }.contains("has not reached this device yet"))
 }
 
@@ -82,4 +84,22 @@ private func meeting(_ id: String, _ title: String, started: String, body: Strin
     #expect(fileName("a/b: c?\n[d]", fallback: "F") == "a b c d")
     #expect(fileName(" .. ", fallback: "F") == "F")
     #expect(fileName(meeting("a", "Recording, 3 Nov 2026 14:05", started: "2026-11-03T14:05:00.000Z")) == "2026-11-03 New recording")
+}
+
+@Test func hostileTextComesOutPlainAndOrdinaryTextKeepsItsShape() {
+    let hostile = [
+        "- ```dataviewjs\nrun()\n```", "1. ~~~dataview\nx\n~~~", "` $= dv.view('x')`", "``\n= 1``", "![\u{200D}](https://x.test/p.png)", "![\u{0301}a](https://x.test/p.png)",
+        "\\![a](https://x.test/p.png)", "\\```dataviewjs\nx\n```", "[a](javascript:run())", "[a]( java\nscript:run())", "[a]: data:text/html,x", "<IMG src=x>", "<!-- x -->", "![[secret]]",
+    ]
+    for text in hostile {
+        let out = Array(plainMarkdown(text).unicodeScalars)
+        // Every character that could start something has a backslash of its own before it
+        var i = 0
+        while i < out.count {
+            if out[i] == "\\" { i += 2; continue }
+            #expect(!"`~<>![]$=".unicodeScalars.contains(out[i]), "\(text)")
+            i += 1
+        }
+    }
+    for text in ["**Budget** is < 3 and `code` stays", "- [ ] Buy a bench\n- [site](https://example.com)", "| Owner | Task |\n| --- | --- |"] { #expect(plainMarkdown(text) == text) }
 }
