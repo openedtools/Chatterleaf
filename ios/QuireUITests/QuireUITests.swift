@@ -111,7 +111,7 @@ final class QuireUITests: XCTestCase {
         picker.tap()
         app.buttons["Garden Club"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Save in, Garden Club"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'The recording moves into your Quire folder when it ends.'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'The meeting moves into your Quire folder when it ends.'")).firstMatch.exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "record-into-folder"
         shot.lifetime = .keepAlways
