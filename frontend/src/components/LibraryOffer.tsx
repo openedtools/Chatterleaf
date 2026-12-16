@@ -40,7 +40,7 @@ export function LibraryOffer() {
 
   return (
     <section aria-labelledby="library-offer" className="mx-auto -mt-24 mb-6 max-w-lg rounded-card border border-accent bg-accent-tint px-4 py-3 text-left text-sm text-ink">
-      <h2 id="library-offer" className="font-semibold">Found your Quire library in iCloud Drive</h2>
+      <h2 id="library-offer" className="font-semibold">Found your Chatterleaf library in iCloud Drive</h2>
       <p className="mt-1">{describePreview(offer.preview).replaceAll('\n', ' ')}</p>
       <div className="mt-3 flex gap-2">
         <button type="button" disabled={busy} onClick={join} className="min-h-9 rounded-control border border-accent-strong bg-accent-strong px-4 text-on-accent hover:opacity-90 disabled:opacity-60">Join</button>

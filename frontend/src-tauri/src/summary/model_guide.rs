@@ -55,7 +55,7 @@ pub fn recommend(p: &MachineProfile) -> Recommendation {
         };
     }
     let other = p.nvidia.then(|| {
-        "This computer has an NVIDIA graphics card. Quire's built-in engine does not use it, but Ollama and LM Studio do: \
+        "This computer has an NVIDIA graphics card. Chatterleaf's built-in engine does not use it, but Ollama and LM Studio do: \
          install one of them, choose it under Summaries and Ask, and a 4B model will run much faster."
             .to_string()
     });

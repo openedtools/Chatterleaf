@@ -45,6 +45,11 @@ final class CloudUITests: XCTestCase {
             app.swipeUp()
             tries += 1
         }
+        // Settings stays where it was left, so what is looked for can be above
+        while !element.isHittable && tries < 16 {
+            app.swipeDown()
+            tries += 1
+        }
     }
 
     @MainActor func testSonioxIsOffUntilItIsChosenAndAllowedByName() throws {

@@ -19,7 +19,7 @@ public func heatAction(_ state: ProcessInfo.ThermalState) -> HeatAction {
     }
 }
 
-public let heatHoldNote = "This iPhone is warm, so Quire keeps recording and the transcript catches up when it cools."
+public let heatHoldNote = "This iPhone is warm, so Chatterleaf keeps recording and the transcript catches up when it cools."
 public let heatStopNote = "The recording stopped because this iPhone got too hot. What was recorded is saved."
 public let heatSummaryWait = "This iPhone is warm. The summary starts by itself when it cools."
 public let heatFinishNote = "This iPhone is too hot to finish the transcript now. It continues when the phone cools; the audio is saved."

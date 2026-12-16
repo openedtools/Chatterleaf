@@ -774,8 +774,8 @@ mod gpu_fallback_tests {
 
     #[test]
     fn the_graphics_card_engine_is_used_until_it_fails() {
-        let cpu = Path::new("C:/Quire/llama-helper-x86_64-pc-windows-msvc.exe");
-        let gpu = Path::new("C:/Quire/llama-gpu-helper.exe");
+        let cpu = Path::new("C:/Chatterleaf/llama-helper-x86_64-pc-windows-msvc.exe");
+        let gpu = Path::new("C:/Chatterleaf/llama-gpu-helper.exe");
         assert_eq!(pick_helper(cpu, Some(gpu), false), (gpu.to_path_buf(), true));
         assert_eq!(pick_helper(cpu, Some(gpu), true), (cpu.to_path_buf(), false));
         assert_eq!(pick_helper(cpu, None, false), (cpu.to_path_buf(), false));

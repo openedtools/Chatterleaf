@@ -104,7 +104,7 @@ final class QuireUITests: XCTestCase {
         XCTAssertEqual(picker.label, "Keep audio, 7 days", "the desktop's default")
         // The limits are under the retention section's "More about this" (plan PN5): vault first, retention second
         app.buttons.matching(identifier: "More about this").element(boundBy: 1).tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'outside Quire\\'s control'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'outside Chatterleaf\\'s control'")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'cannot delete anything'")).firstMatch.exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "settings-retention"
@@ -122,7 +122,7 @@ final class QuireUITests: XCTestCase {
         picker.tap()
         app.buttons["Garden Club"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Save in, Garden Club"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'The meeting moves into your Quire folder when it ends.'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'The meeting moves into your Chatterleaf folder when it ends.'")).firstMatch.exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "record-into-folder"
         shot.lifetime = .keepAlways

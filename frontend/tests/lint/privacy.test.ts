@@ -44,7 +44,7 @@ describe('findPersonalData', () => {
 
   test('binary files and lockfiles are out of scope', () => {
     expect(inScope('README.md')).toBe(true);
-    expect(inScope('brand/source/mark.webp')).toBe(false);
+    expect(inScope('frontend/public/mark.png')).toBe(false);
     expect(inScope('frontend/pnpm-lock.yaml')).toBe(false);
   });
 });

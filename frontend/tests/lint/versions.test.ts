@@ -19,7 +19,7 @@ describe('release versions', () => {
   });
 
   test('setting a version changes only the quire entries', () => {
-    expect(setVersionText.tauri('{\n  "productName": "Quire",\n  "version": "0.4.1",\n  "x": "0.4.1"\n}', '0.5.0')).toBe('{\n  "productName": "Quire",\n  "version": "0.5.0",\n  "x": "0.4.1"\n}');
+    expect(setVersionText.tauri('{\n  "productName": "Chatterleaf",\n  "version": "0.4.1",\n  "x": "0.4.1"\n}', '0.5.0')).toBe('{\n  "productName": "Chatterleaf",\n  "version": "0.5.0",\n  "x": "0.4.1"\n}');
     expect(setVersionText.cargo('[package]\nname = "quire"\nversion = "0.4.1"\n\n[dependencies]\nfoo = { version = "0.4.1" }\n', '0.5.0')).toBe('[package]\nname = "quire"\nversion = "0.5.0"\n\n[dependencies]\nfoo = { version = "0.4.1" }\n');
     const lock = 'name = "other"\nversion = "0.4.1"\n\n[[package]]\nname = "quire"\nversion = "0.4.1"\ndependencies = []\n';
     expect(setVersionText.lock(lock, '0.5.0')).toBe('name = "other"\nversion = "0.4.1"\n\n[[package]]\nname = "quire"\nversion = "0.5.0"\ndependencies = []\n');

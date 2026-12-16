@@ -130,7 +130,7 @@ final class Recorder {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self, self.phase == .recording || self.phase == .paused else { return }
                 do { try self.session?.save() } catch {
-                    self.interruptionNote = here("Quire could not save your latest notes. Check that the iPhone has free space.")
+                    self.interruptionNote = here("Chatterleaf could not save your latest notes. Check that the iPhone has free space.")
                 }
             }
         }
@@ -285,7 +285,7 @@ final class Recorder {
         do {
             let allowed = if Recorder.pretends { true } else { await AVAudioApplication.requestRecordPermission() }
             guard allowed else {
-                phase = .failed("Quire needs the microphone to record. Turn on Microphone for Quire in Settings, then try again.")
+                phase = .failed("Chatterleaf needs the microphone to record. Turn on Microphone for Chatterleaf in Settings, then try again.")
                 return
             }
             guard !cancelled else { return }
@@ -428,7 +428,7 @@ final class Recorder {
     /// Why a start failed, in plain words with the step and a short error label, so a failure can be
     /// told apart from the next one (it used to say only that the recording could not start).
     nonisolated static func startFailureMessage(step: String, error: Error) -> String {
-        "The recording could not start. Close Quire and try again. If it keeps happening, report this: \(step), \(failureKind(error))."
+        "The recording could not start. Close Chatterleaf and try again. If it keeps happening, report this: \(step), \(failureKind(error))."
     }
 
     /// The line shown while speech waits for the model, or nil when nothing is behind. It stays
@@ -444,7 +444,7 @@ final class Recorder {
 
     nonisolated static let silentMicNote = "The recording stopped because the microphone stopped sending sound and could not be restarted. What was recorded is saved."
 
-    /// What the empty transcript says while recording: that Quire is listening and why nothing is
+    /// What the empty transcript says while recording: that Chatterleaf is listening and why nothing is
     /// there yet, then that the first words were heard.
     nonisolated static func waitingForFirstLine(wordsWaiting: Bool) -> String {
         wordsWaiting ? "Writing down the first words\u{2026}" : "Listening. The first words take a few seconds to appear. After that, a new line comes each time someone pauses."
@@ -637,7 +637,7 @@ final class Recorder {
             audioWriteFailures += 1
             if audioWriteFailures == 1 {
                 report("audio-write-failed", "\(failureKind(error)) \(snapshot())")
-                interruptionNote = interruptionNote ?? here("Quire could not save the audio from this point. The transcript continues. Check that the iPhone has free space.")
+                interruptionNote = interruptionNote ?? here("Chatterleaf could not save the audio from this point. The transcript continues. Check that the iPhone has free space.")
             }
         }
         let samples = converted.samples
@@ -694,7 +694,7 @@ final class Recorder {
                     try session?.add(text: text, start: piece.start, end: piece.end, speaker: speaker)
                     if let segs = session?.segments { lines = segs }
                 } catch {
-                    interruptionNote = here("Quire could not save the latest line. Check that the iPhone has free space.")
+                    interruptionNote = here("Chatterleaf could not save the latest line. Check that the iPhone has free space.")
                     report("line-not-saved", "at \(clock(piece.start))")
                 }
             } else {
@@ -774,7 +774,7 @@ final class Recorder {
         do {
             try session?.finish(at: Date(), duration: elapsed)
         } catch {
-            interruptionNote = here("Quire could not save the end of the recording. Check that the iPhone has free space.")
+            interruptionNote = here("Chatterleaf could not save the end of the recording. Check that the iPhone has free space.")
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         if let s = session {

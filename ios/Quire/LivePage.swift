@@ -130,7 +130,9 @@ struct LivePage: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            if recorder.preparingModel { ProgressView() }
+                            if recorder.preparingModel { ProgressView() } else if recorder.phase == .recording || recorder.phase == .paused {
+                                ListeningMark(moving: recorder.phase == .recording).frame(width: 44, height: 44)
+                            }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
                         MicrophoneButton(phase: recorder.phase)

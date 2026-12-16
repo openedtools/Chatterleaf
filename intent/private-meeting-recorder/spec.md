@@ -1,5 +1,7 @@
 # Spec: Quire desktop and shared vault (from intent.md 2026-11-01)
 
+> The app was renamed from Quire to Chatterleaf on 2026-12-16. These documents keep the name they were written with.
+
 Status: accepted by the owner on 2026-11-01 (draft 2, revised after an independent review, section 10). Date: 2026-11-01. Mode: solo.
 Working name: Quire (backup: Marginalia). Companion file: `sync-format.md` (the shared vault contract).
 Use limit: personal use only.

@@ -577,10 +577,10 @@ pub async fn export(pool: &SqlitePool, folder: &str) -> Result<ExportReport, Str
         Some(bytes) => {
             let marker = String::from_utf8(bytes).ok().and_then(|t| format::parse_marker(&t).ok());
             let Some(marker) = marker else {
-                return Err("That folder holds a quire-format.json that is not a Quire vault. Choose another folder.".into());
+                return Err("That folder holds a quire-format.json that is not a Chatterleaf vault. Choose another folder.".into());
             };
             if marker.min_reader > format::FORMAT_LEVEL {
-                return Err("This vault was made by a newer version of Quire. Update the app to write to it.".into());
+                return Err("This vault was made by a newer version of Chatterleaf. Update the app to write to it.".into());
             }
             if settings.vault_id.as_deref() != Some(marker.vault_id.as_str()) {
                 store::set_vault_id(pool, &marker.vault_id).await.map_err(db)?;

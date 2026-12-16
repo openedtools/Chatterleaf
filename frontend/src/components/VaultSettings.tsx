@@ -95,7 +95,7 @@ export function VaultSettings() {
   const removeFiles = async () => {
     const yes = await askConfirm({
       title: "Remove this computer's files from the folder?",
-      body: "This removes the files this computer wrote and turns sync off here. Other devices stop showing this computer's meetings. Other devices' files stay, and so do your meetings in Quire.",
+      body: "This removes the files this computer wrote and turns sync off here. Other devices stop showing this computer's meetings. Other devices' files stay, and so do your meetings in Chatterleaf.",
       confirmLabel: 'Remove the files',
     });
     if (!yes) return;
@@ -135,7 +135,7 @@ export function VaultSettings() {
         <div className="space-y-3">
           {found && (
             <div role="status" className="rounded-control border border-accent bg-accent-tint p-3 text-sm text-ink">
-              <p className="font-semibold">Found your Quire library in iCloud Drive</p>
+              <p className="font-semibold">Found your Chatterleaf library in iCloud Drive</p>
               <p className="whitespace-pre-line">{describePreview(found)}</p>
             </div>
           )}
@@ -175,7 +175,7 @@ export function VaultSettings() {
           </p>
           {report && report.changed_in_vault > 0 && (
             <p role="status" className="text-sm text-ink rounded-control border border-warning bg-warning-tint p-3">
-              {report.changed_in_vault} file{report.changed_in_vault === 1 ? ' was' : 's were'} changed in the folder since Quire wrote {report.changed_in_vault === 1 ? 'it' : 'them'}, so Quire left {report.changed_in_vault === 1 ? 'it' : 'them'} alone.
+              {report.changed_in_vault} file{report.changed_in_vault === 1 ? ' was' : 's were'} changed in the folder since Chatterleaf wrote {report.changed_in_vault === 1 ? 'it' : 'them'}, so Chatterleaf left {report.changed_in_vault === 1 ? 'it' : 'them'} alone.
             </p>
           )}
           {status.long_path && (

@@ -18,7 +18,7 @@ describe('validateBrand', () => {
 
   test.each([
     ['name', ''],
-    ['slug', 'Quire'],
+    ['slug', 'Chatterleaf'],
     ['slug', 'has space'],
     ['bundleId', 'notes'],
     ['bundleId', 'com.Open.Tools'],

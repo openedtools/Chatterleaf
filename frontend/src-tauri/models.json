@@ -1,5 +1,5 @@
 {
-  "_about": "Every model file Quire can download, pinned to a revision and by SHA-256 (spec F-MOD-8). Checked live against the sources on 2026-11-02. Change a pin only on purpose.",
+  "_about": "Every model file Chatterleaf can download, pinned to a revision and by SHA-256 (spec F-MOD-8). Checked live against the sources on 2026-11-02. Change a pin only on purpose.",
   "parakeet_languages": {
     "model": "parakeet-tdt-0.6b-v3-int8",
     "codes": [

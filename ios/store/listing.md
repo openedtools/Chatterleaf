@@ -4,7 +4,7 @@ Kept here so each release starts from the last one. Limits are Apple's, counted 
 
 ## Name (30)
 
-Quire: Private Meeting Notes
+Chatterleaf: Meeting Notes
 
 ## Subtitle (30)
 
@@ -20,9 +20,9 @@ transcribe,recorder,transcription,voice,memo,summary,minutes,offline,dictation,l
 
 ## Description (4000)
 
-Quire records your meetings and turns them into notes, on your own iPhone or iPad. The words appear as people speak. When you stop, you have a transcript, a summary and a list of who said they would do what.
+Chatterleaf records your meetings and turns them into notes, on your own iPhone or iPad. The words appear as people speak. When you stop, you have a transcript, a summary and a list of who said they would do what.
 
-There is no account to make and nothing to pay. Your recordings are never uploaded to be transcribed.
+There is no account to make and nothing to pay. Recordings are transcribed on your device, unless you choose a cloud service with your own key.
 
 RECORD
 • One tap to start, and it keeps going when the screen locks
@@ -44,16 +44,16 @@ KEEP IT TIDY
 
 YOURS
 • Choose a folder, such as one in iCloud Drive, and your meetings are kept there as plain text files
-• See them on your other devices, or read them without Quire
-• Works with the free Quire apps for Mac and Windows
+• See them on your other devices, or read them without Chatterleaf
+• Works with the free Chatterleaf apps for Mac and Windows
 • Open source, so anyone can check what it does
 
 GOOD TO KNOW
-• Quire downloads a speech model of about 480 MB once, before your first recording. After that, recording and transcription work offline.
+• Chatterleaf downloads a speech model of about 480 MB once, before your first recording. After that, recording and transcription work offline.
 • Transcription covers 25 European languages, including English. Summaries are written in English.
 • Summaries and Ask need a device with Apple Intelligence turned on. Or, if you prefer, add your own API key for Google, OpenAI or Anthropic.
 • Live transcription with Soniox is there too, with your own key. It sends the sound of your recordings to Soniox.
-• Cloud services are off until you turn them on, Quire asks before it sends anything to one, and the provider may charge you.
+• Cloud services are off until you turn them on, Chatterleaf asks before it sends anything to one, and the provider may charge you.
 
 Tell people when you record them, and get a clear yes. The rules differ from place to place.
 
@@ -66,11 +66,11 @@ Tell people when you record them, and get a clear yes. The rules differ from pla
 
 ## Notes for the reviewer
 
-Quire needs no account. Before the first recording it downloads a speech model (about 480 MB, from Hugging Face), so please use Wi-Fi: Home, Recording options, Speech model, Download. The model is data for Core ML, pinned to one version and checked against a fixed fingerprint. It contains no code.
+Chatterleaf needs no account. Before the first recording it downloads a speech model (about 480 MB, from Hugging Face), so please use Wi-Fi: Home, Recording options, Speech model, Download. The model is data for Core ML, pinned to one version and checked against a fixed fingerprint. It contains no code.
 
 To try it: tap the record button, allow the microphone, speak for half a minute with a pause or two, and tap Stop. The transcript appears on the recording screen after each pause. The summary is made after Stop, on a device with Apple Intelligence on.
 
-Everything else is optional. Choosing a folder in Settings only matters for seeing meetings on another device. Cloud services are off; they use the person's own API key with Google, OpenAI or Anthropic for summaries, or Soniox for live transcription, and Quire names the provider and what is sent, and asks, before anything goes to each. Quire sells nothing.
+Everything else is optional. Choosing a folder in Settings only matters for seeing meetings on another device. Cloud services are off; they use the person's own API key with Google, OpenAI or Anthropic for summaries, or Soniox for live transcription, and Chatterleaf names the provider and what is sent, and asks, before anything goes to each. Chatterleaf sells nothing.
 
 Background audio is used only to keep recording when the screen locks or another app is in front. Background refresh deletes audio whose keeping time is over.
 

@@ -8,7 +8,7 @@ import Foundation
 import VaultKit
 
 public enum VaultWriteError: Error, Equatable {
-    /// No Quire marker in the folder
+    /// No Chatterleaf marker in the folder
     case notAVault
     /// Made by a newer app: read, never written (section 13)
     case newerFormat
@@ -269,7 +269,7 @@ public struct VaultWriter: Sendable {
         _ = try ownDir("_trash")
         let trash = try ownDir("_trash/\(id)")
         try coordinatedWrite(Data(renderTombstone(id: id, deviceID: deviceID, at: timestampString(now)).utf8), to: trash.appendingPathComponent("_deleted.json"))
-        // The mark decides: what cannot be removed now goes the next time Quire tidies up
+        // The mark decides: what cannot be removed now goes the next time Chatterleaf tidies up
         finishDeletion(id, deviceID: deviceID)
     }
 
@@ -315,7 +315,7 @@ public struct VaultWriter: Sendable {
         }
     }
 
-    /// A directory of Quire's own in the vault, made when missing; a link in its place is refused,
+    /// A directory of Chatterleaf's own in the vault, made when missing; a link in its place is refused,
     /// so nothing is written outside the vault
     private func ownDir(_ name: String) throws -> URL {
         let dir = root.appendingPathComponent(name)

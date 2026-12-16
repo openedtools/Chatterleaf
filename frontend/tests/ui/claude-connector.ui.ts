@@ -28,7 +28,7 @@ test('nothing changes until Add is clicked, and Remove takes it out again', asyn
   await expect(section).toContainText('Not connected.');
   await expect(section).toContainText('never change or delete them');
   expect(await named(page, 'api_claude_connector_add')).toEqual([]);
-  await expect(section.locator('code')).toHaveText('claude mcp add quire -- "/Applications/Quire.app/Contents/MacOS/quire" --mcp');
+  await expect(section.locator('code')).toHaveText('claude mcp add quire -- "/Applications/Chatterleaf.app/Contents/MacOS/quire" --mcp');
   await page.screenshot({ path: path.join(OUT, `11-claude-connector-${test.info().project.name}.png`), fullPage: true, animations: 'disabled' });
 
   await section.getByRole('button', { name: /^Add .+ to Claude Desktop$/ }).click();

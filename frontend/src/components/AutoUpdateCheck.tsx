@@ -12,7 +12,7 @@ export function AutoUpdateCheck({ ready }: { ready: boolean }) {
     checkForUpdate()
       .then((update) => {
         if (!update) return;
-        toast.info(`Quire ${update.version} is available`, {
+        toast.info(`Chatterleaf ${update.version} is available`, {
           id: 'update-available',
           duration: Infinity,
           action: {
@@ -20,7 +20,7 @@ export function AutoUpdateCheck({ ready }: { ready: boolean }) {
             onClick: async () => {
               // read when pressed: this component sits outside the recording state
               if (await invoke<boolean>('is_recording').catch(() => false)) {
-                toast.warning('Finish the recording first', { description: 'Installing restarts Quire.' });
+                toast.warning('Finish the recording first', { description: 'Installing restarts Chatterleaf.' });
                 return;
               }
               installUpdate(update).catch((error) => toast.error('Could not install the update', { description: String(error) }));

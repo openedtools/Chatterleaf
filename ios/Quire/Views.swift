@@ -130,7 +130,7 @@ struct RootView: View {
     @State private var recording: LiveRecording?
     @State private var continueRequest = ContinueRequest()
     @State private var importNote: String?
-    /// Recordings shared to Quire, waiting to be transcribed in turn
+    /// Recordings shared to Chatterleaf, waiting to be transcribed in turn
     @State private var shared: [URL] = []
     @State private var importingShared = false
     @State private var importing = false
@@ -294,7 +294,7 @@ struct RootView: View {
         }
     }
 
-    /// Share → Quire: shared recordings are transcribed one at a time, never during a recording
+    /// Share → Chatterleaf: shared recordings are transcribed one at a time, never during a recording
     /// (the speech model is busy then). Each gets the default name, so it is named and summarized
     /// afterwards like a recording, and its copy is removed once imported.
     private func importNextShared() {
@@ -319,7 +319,7 @@ struct RootView: View {
                 await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
                 if autoSummaryOn() { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
             } catch {
-                importNote = "That recording could not be imported. Quire takes audio files such as call recordings and voice memos."
+                importNote = "That recording could not be imported. Chatterleaf takes audio files such as call recordings and voice memos."
                 await housekeeper.run(vault: vault)
             }
         }
@@ -404,7 +404,7 @@ struct RootView: View {
                 importAudio(url, transcriptOnly: UserDefaults.standard.bool(forKey: "transcriptOnly"), folderID: nil)
             }
         }
-        // Share → Quire: a recording sent from another app (a call recording in Notes, a voice
+        // Share → Chatterleaf: a recording sent from another app (a call recording in Notes, a voice
         // memo, Files) arrives here as a copy and is transcribed on this iPhone
         .onOpenURL { url in
             guard url.isFileURL else { return }
@@ -438,7 +438,7 @@ struct RootView: View {
                 Task { await housekeeper.run(vault: vault, confirmed: asked) }
             }
         } message: {
-            Text("Their retention time has passed. This many at once can mean the clock or a file is wrong, so Quire asks first. Transcripts stay.")
+            Text("Their retention time has passed. This many at once can mean the clock or a file is wrong, so Chatterleaf asks first. Transcripts stay.")
         }
     }
 }
@@ -564,7 +564,7 @@ struct HomeView: View {
                     NavigationLink { MeetingList(title: "Not in a folder", meetings: unfiled) } label: { FolderRow(name: "Not in a folder", count: unfiled.count) }
                 }
                 if vault.contents.newerFormat {
-                    Text("This library was made by a newer version of Quire. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
+                    Text("This library was made by a newer version of Chatterleaf. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
                 }
                 if vault.contents.waitingForICloud > 0 {
                     Text("Waiting for iCloud to download \(vault.contents.waitingForICloud) file(s)").font(.footnote).foregroundStyle(Theme.inkMuted)
@@ -671,7 +671,7 @@ struct MeetingsView: View {
                     } footer: {
                         Text(vault.rootURL != nil
                              ? "Folders are the same on all your devices."
-                             : here("These folders are on this iPhone. When you choose the Quire folder in Settings, they join it, matched by name."))
+                             : here("These folders are on this iPhone. When you choose the Chatterleaf folder in Settings, they join it, matched by name."))
                     }
                 }
                 let unfiled = newestFirst(vault.meetings(in: nil))
@@ -1256,7 +1256,7 @@ struct SettingsForm: View {
                     } header: {
                         Text("Sync your devices")
                     } footer: {
-                        Text("Optional. Pick the folder Quire already uses on your other device, or an empty one to start with.")
+                        Text("Optional. Pick the folder Chatterleaf already uses on your other device, or an empty one to start with.")
                     }
                 }
                 if shows(.recordings) {
@@ -1264,13 +1264,13 @@ struct SettingsForm: View {
                         Picker("Keep audio", selection: $retention) {
                             ForEach(Retention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                         }
-                        MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and is never put in the Quire folder. Deleting removes it from this iPhone and from that folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
+                        MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and is never put in the Chatterleaf folder. Deleting removes it from this iPhone and from that folder, checked file by file. Deletion runs when Chatterleaf opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
                     } header: {
                         Text("Audio retention")
                     } footer: {
                         // What deletion cannot reach stays in view (Phase N review)
                         Text((Retention(rawValue: retention) ?? .standard).explanation
-                            + " iCloud's Recently Deleted, backups and low-level storage recovery are outside Quire's control.")
+                            + " iCloud's Recently Deleted, backups and low-level storage recovery are outside Chatterleaf's control.")
                     }
                 }
                 if shows(.models) {
@@ -1311,7 +1311,7 @@ struct SettingsForm: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .scrollContentBackground(.hidden).background(Theme.paper)
-        .alert("Use a Quire folder?", isPresented: $showDisclosure) {
+        .alert("Use a Chatterleaf folder?", isPresented: $showDisclosure) {
             Button("Cancel", role: .cancel) {}
             Button("Choose the folder") { picking = true }
         } message: {
@@ -1333,7 +1333,7 @@ struct SettingsForm: View {
                 if VaultStore.startLibrary(in: url) { use(url) } else { cannotStart = true }
             }
         } message: { url in
-            Text("\u{201C}\(url.lastPathComponent)\u{201D} is empty. If you already use Quire with this folder on another device, cancel and let the folder finish syncing first.")
+            Text("\u{201C}\(url.lastPathComponent)\u{201D} is empty. If you already use Chatterleaf with this folder on another device, cancel and let the folder finish syncing first.")
         }
         .alert("A library could not be started there", isPresented: $cannotStart) { Button("OK", role: .cancel) {} } message: {
             Text("Choose another folder and try again.")
@@ -1385,12 +1385,12 @@ struct ContinuedDivider: View {
     }
 }
 
-/// Where iOS puts a copy of a file shared to Quire (LSSupportsOpeningDocumentsInPlace is off).
+/// Where iOS puts a copy of a file shared to Chatterleaf (LSSupportsOpeningDocumentsInPlace is off).
 func sharedInbox() -> URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox", isDirectory: true)
 }
 
-/// Only Quire's own copy of a shared file is ever removed, never a file elsewhere.
+/// Only Chatterleaf's own copy of a shared file is ever removed, never a file elsewhere.
 func isSharedCopy(_ url: URL) -> Bool {
     let inbox = sharedInbox().standardizedFileURL.resolvingSymlinksInPath().path + "/"
     return url.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(inbox)

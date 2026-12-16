@@ -183,7 +183,7 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image("Mark").resizable().frame(width: 28, height: 28).accessibilityHidden(true)
-                Text("Quire").font(.serif(.title2)).foregroundStyle(Theme.ink)
+                Text("Chatterleaf").font(.serif(.title2)).foregroundStyle(Theme.ink)
                 Spacer()
                 Button(action: toggle) { Image(systemName: "sidebar.left").frame(width: 44, height: 44) }
                     .tint(Theme.inkMuted).accessibilityLabel("Close the sidebar").hoverEffect()
@@ -248,7 +248,7 @@ struct WorkspaceView: View {
                 SideRow(name: "Import audio", symbol: "square.and.arrow.down", action: onImport)
                 SideRow(name: "Settings", symbol: "gearshape", selected: workspace.page == .settings) { workspace.page = .settings }
                 SideRow(name: "About", symbol: "info.circle", selected: workspace.page == .about) { workspace.page = .about }
-                Text("Quire \(appVersion)").font(.caption).foregroundStyle(Theme.inkMuted).padding(.horizontal, 8).padding(.top, 4)
+                Text("Chatterleaf \(appVersion)").font(.caption).foregroundStyle(Theme.inkMuted).padding(.horizontal, 8).padding(.top, 4)
             }
             .padding(.horizontal, 8).padding(.vertical, 8)
         }
@@ -559,7 +559,7 @@ struct HomePage: View {
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(spacing: 12) {
-                        Text("Welcome to Quire").font(.serifTitle(34)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                        Text("Welcome to Chatterleaf").font(.serifTitle(34)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                         Text("Start a meeting to take notes, or record to see live transcription.").foregroundStyle(Theme.inkMuted)
                         Button(action: onNew) {
                             Label("New meeting", systemImage: "square.and.pencil").font(.body.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 46)
@@ -628,7 +628,7 @@ struct HomePage: View {
             .font(.subheadline)
         case .ready:
             if vault.contents.newerFormat {
-                Text("This library was made by a newer version of Quire. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
+                Text("This library was made by a newer version of Chatterleaf. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
             }
             if vault.contents.waitingForICloud > 0 {
                 Text("Waiting for iCloud to download \(vault.contents.waitingForICloud) file(s)").font(.footnote).foregroundStyle(Theme.inkMuted)

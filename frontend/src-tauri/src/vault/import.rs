@@ -729,7 +729,7 @@ async fn devices(pool: &SqlitePool, device: &str, s: &Snapshot) -> Result<(), sq
 /// What joining the library at a folder would do, for the person to see first (F-SYNC-11).
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct Preview {
-    /// A Quire library is already there
+    /// A Chatterleaf library is already there
     pub found: bool,
     /// Meetings there that this computer does not have
     pub to_add: usize,

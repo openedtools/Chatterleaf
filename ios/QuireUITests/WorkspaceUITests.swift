@@ -80,7 +80,7 @@ final class WorkspaceUITests: XCTestCase {
 
     @MainActor func testTheSidebarHasTheDesktopsItemsFoldsAndSearchesInside() throws {
         let app = launch()
-        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
         for name in ["New meeting", "Record now", "Home", "People", "Import audio", "Settings", "About"] { XCTAssertTrue(row(app, name).exists, name) }
         XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 10))
         checkLabels(app, "Home")
@@ -170,7 +170,7 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No recording yet"].exists)
         XCTAssertFalse(app.staticTexts["Tell people you're recording"].exists, "nothing is recorded by opening a meeting")
         row(app, "Home").tap()
-        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(try vaultNotes().count, before, "an empty meeting is not a file")
 
@@ -233,7 +233,7 @@ final class WorkspaceUITests: XCTestCase {
     @MainActor func testPortraitTurnsWithoutLosingTheRecording() throws {
         let app = launch(.portrait)
         defer { XCUIDevice.shared.orientation = .portrait }
-        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
         keep(app, "portrait-home")
         if app.buttons["Open the sidebar"].exists {
             app.buttons["Open the sidebar"].tap()
@@ -328,7 +328,7 @@ final class WorkspaceUITests: XCTestCase {
         defer { XCUIDevice.shared.appearance = .light }
         let app = launch(largeText: true)
         XCUIDevice.shared.appearance = .dark
-        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
         checkLabels(app, "Home, large text")
         keep(app, "dark-large-home")
         row(app, "Pond benches").tap()

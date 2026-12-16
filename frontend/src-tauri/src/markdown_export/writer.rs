@@ -1,6 +1,6 @@
 //! Writes, moves and removes exported files inside the chosen folder (spec F-MD-4, F-MD-6,
 //! F-MD-7). The app only ever changes a file whose bytes are still exactly what it last wrote,
-//! unless the person chose "Replace with Quire's version".
+//! unless the person chose "Replace with Chatterleaf's version".
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -251,7 +251,7 @@ fn remove_owned(root: &Path, rel: &str) -> io::Result<()> {
 }
 
 /// Brings one meeting's file up to date. `replace` is the person's explicit choice to put
-/// Quire's version back over a file changed in another app.
+/// Chatterleaf's version back over a file changed in another app.
 pub async fn export_meeting(pool: &SqlitePool, root: &Path, meeting_id: &str, replace: bool) -> Result<Outcome, ExportError> {
     let row = store::row(pool, meeting_id).await?;
     let Some(meeting) = store::load_meeting(pool, meeting_id).await? else {
@@ -492,7 +492,7 @@ mod tests {
         assert_eq!(export_meeting(&pool, &root, "m1", true).await.unwrap(), Outcome::Written);
         let now = rel(&pool, "m1").await;
         assert!(now.ends_with(" Renamed.md"));
-        assert_eq!(listing(&root), vec![now.clone()], "replace puts Quire's version in place of the edited file");
+        assert_eq!(listing(&root), vec![now.clone()], "replace puts Chatterleaf's version in place of the edited file");
         assert!(fs::read_to_string(root.join(&now)).unwrap().contains("newer"));
     }
 
@@ -631,13 +631,13 @@ mod tests {
         // The folder is swapped for a link to a folder holding a file of the same name
         let outside = tmp.path().join("outside");
         fs::create_dir(&outside).unwrap();
-        fs::write(outside.join(&name), "not Quire's").unwrap();
+        fs::write(outside.join(&name), "not Chatterleaf's").unwrap();
         fs::remove_dir_all(root.join("Work")).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("Work")).unwrap();
 
         file_into(&pool, "m1", None).await;
         let _ = export_meeting(&pool, &root, "m1", true).await;
-        assert_eq!(fs::read_to_string(outside.join(&name)).unwrap(), "not Quire's");
+        assert_eq!(fs::read_to_string(outside.join(&name)).unwrap(), "not Chatterleaf's");
     }
 
     #[tokio::test]

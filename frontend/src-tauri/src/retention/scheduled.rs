@@ -19,6 +19,7 @@ const LOCK_FILE: &str = "app.lock";
 #[cfg_attr(not(windows), allow(dead_code))]
 fn task_name() -> String {
     let user: String = std::env::var("USERNAME").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    // The name from before the app was renamed: a new one would leave the old task running too
     format!("Quire daily audio check ({})", if user.is_empty() { "this account" } else { &user })
 }
 
@@ -32,7 +33,7 @@ pub fn task_xml(exe: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Deletes recording audio whose retention period has ended, while Quire is closed.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Deletes recording audio whose retention period has ended, while Chatterleaf is closed.</Description></RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
       <StartBoundary>2026-01-01T12:00:00</StartBoundary>

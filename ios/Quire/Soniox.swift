@@ -13,7 +13,7 @@ let sonioxEngine = "soniox"
 let sonioxAgreedKey = "agreedToSend.soniox"
 let sonioxAccount = "soniox"
 
-let sonioxConfirmation = here("While you record, Quire will send the sound of the meeting to Soniox, with your key, to turn it into text. Transcription is then no longer done only on this iPhone. Soniox says it does not store live audio or its text, or train on them. Its own terms and privacy policy apply, and it may charge you. Make sure the people you record are fine with this. You can turn it off at any time.")
+let sonioxConfirmation = here("While you record, Chatterleaf will send the sound of the meeting to Soniox, with your key, to turn it into text. Transcription is then no longer done only on this iPhone. Soniox says it does not store live audio or its text, or train on them. Its own terms and privacy policy apply, and it may charge you. Make sure the people you record are fine with this. You can turn it off at any time.")
 
 /// The key, only when everything that has to be on is on: cloud services, Soniox, and the person's yes.
 func activeSonioxKey() -> String? {

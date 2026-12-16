@@ -23,7 +23,7 @@ func currentRetention() -> Retention {
 /// What happens to a new recording's audio, in one sentence.
 func retentionSentence(_ retention: Retention) -> String {
     switch retention {
-    case .off: "Its audio is deleted as soon as the transcript is safely in your Quire folder."
+    case .off: "Its audio is deleted as soon as the transcript is safely in your Chatterleaf folder."
     case .keep: here("Its audio is kept on this iPhone until you delete it.")
     default: here("Its audio stays on this iPhone and is deleted \(retention.label) after the recording ends.")
     }
@@ -107,10 +107,10 @@ private func setFiledFolder(_ id: String, _ folderID: String?, in writer: VaultW
 private func moveProblem(_ error: Error) -> String? {
     switch error as? VaultWriteError {
     case .changedDuringMove?: nil
-    case .newerFormat?: here("The library was made by a newer version of Quire, so recordings stay on this iPhone. Update the app to move them.")
-    case .notAVault?: here("The Quire folder cannot be reached right now, so recordings stay on this iPhone and move later.")
-    case .nameTaken?: here("A recording could not move to the Quire folder because a different file there has its name. It stays on this iPhone.")
-    default: here("A recording could not move to the Quire folder yet. It stays on this iPhone and is tried again.")
+    case .newerFormat?: here("The library was made by a newer version of Chatterleaf, so recordings stay on this iPhone. Update the app to move them.")
+    case .notAVault?: here("The Chatterleaf folder cannot be reached right now, so recordings stay on this iPhone and move later.")
+    case .nameTaken?: here("A recording could not move to the Chatterleaf folder because a different file there has its name. It stays on this iPhone.")
+    default: here("A recording could not move to the Chatterleaf folder yet. It stays on this iPhone and is tried again.")
     }
 }
 
@@ -175,7 +175,7 @@ func housekeep(
                 // (Only a folder that has not joined yet still has its phone ID here)
                 // Its folder is not in the vault yet: the meeting waits rather than lose its folder
                 guard let inVault = adopted[id] else {
-                    result.problem = result.problem ?? here("A recording could not move to the Quire folder yet. It stays on this iPhone and is tried again.")
+                    result.problem = result.problem ?? here("A recording could not move to the Chatterleaf folder yet. It stays on this iPhone and is tried again.")
                     continue
                 }
                 folderID = inVault
@@ -238,14 +238,14 @@ func removeMeeting(_ id: String, local: URL, vaultRoot: URL?, vaultChosen: Bool,
         } catch VaultWriteError.missing where bases.records[id] == nil {
             // Never in the folder: only this device has it
         } catch VaultWriteError.missing {
-            return "This meeting's file in your Quire folder could not be found, so nothing was deleted. Try again in a moment."
+            return "This meeting's file in your Chatterleaf folder could not be found, so nothing was deleted. Try again in a moment."
         } catch VaultWriteError.changedElsewhere {
             return "This meeting was changed on another device, so it was not deleted here."
         } catch {
-            return "The Quire folder cannot be reached right now, so nothing was deleted. Try again in a moment."
+            return "The Chatterleaf folder cannot be reached right now, so nothing was deleted. Try again in a moment."
         }
     } else if vaultChosen {
-        return "The Quire folder cannot be reached right now, so nothing was deleted. Try again in a moment."
+        return "The Chatterleaf folder cannot be reached right now, so nothing was deleted. Try again in a moment."
     }
     let done = removeLocalFiles(of: id, in: local)
     try? bases.remove(id)
@@ -327,7 +327,7 @@ final class Housekeeper {
         heldBack = result.report.heldBack
         phoneIDs = result.phoneIDs
         if result.report.clockWentBack {
-            notice = here("Audio deletion is paused: this iPhone's clock reads earlier than the last time Quire ran. Check the date and time.")
+            notice = here("Audio deletion is paused: this iPhone's clock reads earlier than the last time Chatterleaf ran. Check the date and time.")
         } else {
             notice = result.problem
         }

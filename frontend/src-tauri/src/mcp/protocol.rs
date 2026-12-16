@@ -161,7 +161,7 @@ mod tests {
         for name in ["list_folders", "recent_meetings", "get_meeting", "search_meetings"] {
             let (is_error, text) = call(None, name, json!({ "id": "x", "query": "x" })).await;
             assert!(is_error, "{name}");
-            assert!(text.contains("No Quire library"), "{name}: {text}");
+            assert!(text.contains("No Chatterleaf library"), "{name}: {text}");
         }
     }
 

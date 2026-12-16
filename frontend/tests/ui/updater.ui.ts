@@ -9,7 +9,7 @@ async function open(page: Page, update?: { version: string; body: string }) {
   await page.goto('/');
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(800);
-  await page.getByRole('button', { name: 'About Quire' }).first().click();
+  await page.getByRole('button', { name: 'About Chatterleaf' }).first().click();
 }
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __mockCalls: string[] }).__mockCalls);
@@ -44,7 +44,7 @@ test('the automatic switch is remembered', async ({ page }) => {
   await box.check();
   await page.reload();
   await page.waitForLoadState('networkidle');
-  await page.getByRole('button', { name: 'About Quire' }).first().click();
+  await page.getByRole('button', { name: 'About Chatterleaf' }).first().click();
   await expect(page.getByRole('checkbox', { name: /Check for updates automatically/ })).toBeChecked();
 });
 
@@ -58,7 +58,7 @@ test('during a recording the update cannot be installed', async ({ page }) => {
   const gotIt = page.getByRole('button', { name: 'Got it' });
   if (await gotIt.isVisible().catch(() => false)) await gotIt.click();
   await expect(page.getByRole('button', { name: /Stop recording/ })).toBeVisible();
-  await page.getByRole('button', { name: 'About Quire' }).first().click();
+  await page.getByRole('button', { name: 'About Chatterleaf' }).first().click();
   await page.getByRole('button', { name: 'Check for updates' }).click();
   await expect(page.getByText('Finish the recording first.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Install and restart' })).toBeDisabled();

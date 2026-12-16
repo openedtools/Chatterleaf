@@ -516,7 +516,7 @@ struct NotesEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !short || problem { HStack {
-                Label(problem ? "Not saved yet. Quire tries again as you type." : "Saved as you type. The summary builds on them.", systemImage: problem ? "exclamationmark.triangle" : "square.and.pencil")
+                Label(problem ? "Not saved yet. Chatterleaf tries again as you type." : "Saved as you type. The summary builds on them.", systemImage: problem ? "exclamationmark.triangle" : "square.and.pencil")
                     .font(.footnote).foregroundStyle(problem ? Theme.warning : Theme.inkMuted)
                 Spacer()
                 CopyButton(text: text, what: "notes")

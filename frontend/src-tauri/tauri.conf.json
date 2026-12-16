@@ -1,6 +1,6 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-    "productName": "Quire",
+    "productName": "Chatterleaf",
     "mainBinaryName": "quire",
     "version": "0.9.0",
     "identifier": "com.openedtools.notes",
@@ -13,7 +13,7 @@
     "app": {
         "windows": [
             {
-                "title": "Quire",
+                "title": "Chatterleaf",
                 "width": 1100,
                 "height": 700,
                 "resizable": true,

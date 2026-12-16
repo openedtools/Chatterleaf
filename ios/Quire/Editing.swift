@@ -62,7 +62,7 @@ func applyEdit(
                 return (nil, "This meeting was changed on another device, so it was not changed here.")
             } catch {
                 shown = nil
-                return (nil, "The Quire folder could not be written. Try again in a moment.")
+                return (nil, "The Chatterleaf folder could not be written. Try again in a moment.")
             }
         }
     }
@@ -71,7 +71,7 @@ func applyEdit(
         edit(&note)
         return note == before ? (note, nil) : writeLocal(note)
     }
-    return (nil, vaultRoot == nil ? "The Quire folder cannot be reached right now. Try again in a moment." : "This meeting was recorded on another device. Edit it there.")
+    return (nil, vaultRoot == nil ? "The Chatterleaf folder cannot be reached right now. Try again in a moment." : "This meeting was recorded on another device. Edit it there.")
 }
 
 /// Notes that could not be written into their meeting (changed on another device, the vault out of

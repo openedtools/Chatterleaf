@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="brand/source/mark.webp" width="96" alt="" />
+<img src="brand/source/mark.svg" width="96" alt="" />
 
-# Quire
+# Chatterleaf
 
 Meeting notes that stay on your computer.
 
-**[Download for Mac (Apple silicon)](https://github.com/openedtools/Quire/releases/latest/download/Quire-mac-arm64.dmg)** · **[Download for Windows (64-bit)](https://github.com/openedtools/Quire/releases/latest/download/Quire-windows-x64-setup.exe)** · [All releases](https://github.com/openedtools/Quire/releases)
+**[Download for Mac (Apple silicon)](https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-mac-arm64.dmg)** · **[Download for Windows (64-bit)](https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-windows-x64-setup.exe)** · [All releases](https://github.com/openedtools/Quire/releases)
 
 </div>
 
-Quire is a private, local-first meeting recorder for the desktop, with an iPhone companion app. It records your microphone and your computer's audio, transcribes on your own computer, and keeps your notes, summaries and transcripts in a database on that computer. Nothing leaves it unless you switch on a cloud service or choose a synced folder. The cloud switch is off on a fresh install.
+Chatterleaf is a private, local-first meeting recorder for the desktop, with an iPhone companion app. It records your microphone and your computer's audio, transcribes on your own computer, and keeps your notes, summaries and transcripts in a database on that computer. Nothing leaves it unless you switch on a cloud service or choose a synced folder. The cloud switch is off on a fresh install.
 
 ## What it does
 
@@ -47,14 +47,14 @@ Quire is a private, local-first meeting recorder for the desktop, with an iPhone
 
 The installers are not code-signed yet.
 
-* **Mac**: open the `.dmg` and drag Quire to Applications. The first time, right-click Quire, choose Open, then Open again.
+* **Mac**: open the `.dmg` and drag Chatterleaf to Applications. The first time, right-click Chatterleaf, choose Open, then Open again.
 * **Windows**: run the setup file. If SmartScreen warns, choose More info, then Run anyway.
 
 Each release lists its changes and SHA-256 checksums.
 
 ## Use responsibly
 
-Quire is for personal use. Do not record anything you are not allowed to record or keep on a personal computer. Recording and transcription rules differ by place, and some apply even when no audio is kept: tell people when you record them, get a clear yes, and follow your organisation's policy. This is not legal advice.
+Chatterleaf is for personal use. Do not record anything you are not allowed to record or keep on a personal computer. Recording and transcription rules differ by place, and some apply even when no audio is kept: tell people when you record them, get a clear yes, and follow your organisation's policy. This is not legal advice.
 
 ## Status
 
@@ -78,7 +78,7 @@ Built in phases, each with its own spec, plan, tests and independent review (`in
 
 ## Building from source
 
-See [CLAUDE.md](CLAUDE.md) for the commands and the Windows, Linux and macOS setup. `frontend/scripts/release.sh` builds both installers on a Mac and publishes a release; each release has its own version number (see CLAUDE.md), shown in Quire's sidebar and About page and in the installer's file name.
+See [CLAUDE.md](CLAUDE.md) for the commands and the Windows, Linux and macOS setup. `frontend/scripts/release.sh` builds both installers on a Mac and publishes a release; each release has its own version number (see CLAUDE.md), shown in Chatterleaf's sidebar and About page and in the installer's file name.
 
 ## Licence
 

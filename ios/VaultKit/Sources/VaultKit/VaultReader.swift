@@ -127,7 +127,7 @@ public struct VaultReader {
             throw VaultReadError.notReady
         } else if let data = read(markerURL, limit: maxFolderBytes) {
             guard let marker = try? parseMarker(data) else {
-                // A Quire marker that does not parse yet is half written: try again later
+                // A Chatterleaf marker that does not parse yet is half written: try again later
                 let text = decodeUTF8(data) ?? ""
                 throw text.contains("\"quire-vault\"") || text.isEmpty ? VaultReadError.notReady : VaultReadError.notAVault
             }

@@ -455,7 +455,7 @@ private struct MarkerFile: Decodable {
 
 public func parseMarker(_ data: Data) throws -> Marker {
     let m = try decodeStrict(MarkerFile.self, data)
-    guard m.format == "quire-vault" else { throw FormatError("not a Quire vault") }
+    guard m.format == "quire-vault" else { throw FormatError("not a Chatterleaf vault") }
     return Marker(format: m.format, version: m.version, minReader: m.min_reader, vaultID: m.vault_id, created: m.created, createdBy: m.created_by)
 }
 

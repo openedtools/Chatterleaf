@@ -255,7 +255,7 @@ private func speech(at start: Double) -> AudioPiece {
     #expect(store.folders.get(a.id) == choir.id)
 }
 
-/// Share → Quire: iOS offers the app in the Share sheet for audio because it says it opens it
+/// Share → Chatterleaf: iOS offers the app in the Share sheet for audio because it says it opens it
 @Test func theAppOpensSharedAudio() throws {
     let types = try #require(Bundle.main.infoDictionary?["CFBundleDocumentTypes"] as? [[String: Any]])
     let audio = try #require(types.first { ($0["LSItemContentTypes"] as? [String])?.contains("public.audio") == true })

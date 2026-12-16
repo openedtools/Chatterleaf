@@ -54,7 +54,7 @@ export function UpdateSection() {
         </button>
         <p role="status" className="text-sm text-ink-muted">
           {status.kind === 'current' && 'You have the latest version.'}
-          {status.kind === 'installing' && 'Downloading and installing. Quire will restart.'}
+          {status.kind === 'installing' && 'Downloading and installing. Chatterleaf will restart.'}
           {status.kind === 'error' && `Could not check for updates: ${status.message}`}
         </p>
       </div>
@@ -65,7 +65,7 @@ export function UpdateSection() {
           {status.update.body && (
             <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink-muted">{status.update.body}</pre>
           )}
-          {isRecording && <p className="text-sm text-ink-muted">Finish the recording first. Installing restarts Quire.</p>}
+          {isRecording && <p className="text-sm text-ink-muted">Finish the recording first. Installing restarts Chatterleaf.</p>}
           <div className="flex gap-2">
             <button
               type="button"
@@ -95,7 +95,7 @@ export function UpdateSection() {
         />
         <span>
           Check for updates automatically
-          <span className="block text-xs text-ink-muted">Off by default. Once a day at start-up, Quire asks this project&apos;s GitHub page for the newest version number. Nothing downloads until you choose.</span>
+          <span className="block text-xs text-ink-muted">Off by default. Once a day at start-up, Chatterleaf asks this project&apos;s GitHub page for the newest version number. Nothing downloads until you choose.</span>
         </span>
       </label>
     </section>

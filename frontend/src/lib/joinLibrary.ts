@@ -11,7 +11,7 @@ export async function joinLibrary(folder: string): Promise<VaultStatus | null> {
   try {
     const preview = await invoke<VaultPreview>('api_vault_preview', { folder });
     const yes = await askConfirm({
-      title: preview?.found ? 'Join this Quire library?' : 'Turn on sync?',
+      title: preview?.found ? 'Join this Chatterleaf library?' : 'Turn on sync?',
       body: [folder, preview ? describePreview(preview) : '', VAULT_DISCLOSURE].filter(Boolean).join('\n\n'),
       confirmLabel: preview?.found ? 'Join' : 'Turn on sync',
     });

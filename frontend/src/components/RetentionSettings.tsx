@@ -185,12 +185,12 @@ export function RetentionSettings() {
       {status && status.scheduled != null && (
         <p className="text-sm text-ink-muted" role="status">
           {status.scheduled.wanted && status.scheduled.exists
-            ? 'Daily audio check: on. Windows runs it once a day, so audio is deleted on time even while Quire is closed.'
+            ? 'Daily audio check: on. Windows runs it once a day, so audio is deleted on time even while Chatterleaf is closed.'
             : status.scheduled.wanted
-              ? 'Daily audio check: Windows did not accept it, so audio is deleted only while Quire is running.'
+              ? 'Daily audio check: Windows did not accept it, so audio is deleted only while Chatterleaf is running.'
               : status.scheduled.exists
                 ? 'Daily audio check: being removed, because no audio is waiting to be deleted.'
-                : 'Daily audio check: off, because no audio is waiting to be deleted. Audio is checked each time Quire runs.'}
+                : 'Daily audio check: off, because no audio is waiting to be deleted. Audio is checked each time Chatterleaf runs.'}
         </p>
       )}
 

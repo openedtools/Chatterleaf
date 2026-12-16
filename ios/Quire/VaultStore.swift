@@ -44,7 +44,7 @@ final class VaultStore {
             if let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) {
                 open(url, remember: stale)
             } else {
-                state = .failed("The Quire folder is no longer available. Choose it again in Settings.")
+                state = .failed("The Chatterleaf folder is no longer available. Choose it again in Settings.")
             }
         }
     }
@@ -119,7 +119,7 @@ final class VaultStore {
 
     private static func message(_ error: Error) -> String {
         switch error as? VaultReadError {
-        case .notAVault?: return "This folder has other files in it and no Quire library. Choose the folder Quire uses on your other device, or an empty one to start with."
+        case .notAVault?: return "This folder has other files in it and no Chatterleaf library. Choose the folder Chatterleaf uses on your other device, or an empty one to start with."
         case .notReady?: return "Your library is still arriving. Try again in a moment."
         default: return "Your library could not be read."
         }
@@ -144,7 +144,7 @@ final class VaultStore {
         return names.allSatisfy { $0 == ".DS_Store" }
     }
 
-    /// Makes an empty folder a Quire library, so a person with no computer can sync too.
+    /// Makes an empty folder a Chatterleaf library, so a person with no computer can sync too.
     static func startLibrary(in url: URL) -> Bool {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -276,7 +276,7 @@ extension VaultStore {
     }
 }
 
-/// "iCloud Drive › Quire", "On My iPhone › Notes › Quire": a folder's path in plain words
+/// "iCloud Drive › Chatterleaf", "On My iPhone › Notes › Chatterleaf": a folder's path in plain words
 func placeName(_ path: String, device: String) -> String {
     func joined(_ first: String, _ rest: Substring) -> String { ([first] + rest.split(separator: "/").map(String.init)).joined(separator: " › ") }
     if let r = path.range(of: "/Mobile Documents/com~apple~CloudDocs") { return joined("iCloud Drive", path[r.upperBound...]) }
@@ -298,7 +298,7 @@ func editThere(_ device: String) -> String {
 
 /// The disclosure shown before a vault folder is used (the desktop's F-SYNC-2 wording).
 let vaultDisclosure = here("""
-Quire reads your meetings, notes, people and folders from this folder. It also writes the meetings you record on this iPhone there. \
+Chatterleaf reads your meetings, notes, people and folders from this folder. It also writes the meetings you record on this iPhone there. \
 If the folder is in iCloud Drive, Apple's iCloud uploads the files, not this app. Without Advanced Data Protection turned on in your Apple account, \
 Apple holds the keys to those files. Audio, voiceprints, API keys and settings are never written there.
 """)

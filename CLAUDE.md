@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Private, local-first meeting recorder. Tauri 2 desktop app: Rust core in `frontend/src-tauri`, Next.js 14 static-export UI in `frontend/src`. Working name Quire. Personal use only.
+Private, local-first meeting recorder. Tauri 2 desktop app: Rust core in `frontend/src-tauri`, Next.js 14 static-export UI in `frontend/src`. The app is Chatterleaf; it was called Quire until 2026-12-16. Names people never see keep "quire", because installed copies and saved files depend on them: the vault format (`quire-format.json`, the `quire:` key), `slug` in `brand/brand.json` (settings keys, the program file), the Claude connector's entry, the Windows task, the iOS project and folder, `QUIRE_*` variables and the GitHub repository. Personal use only.
 
 Read `intent/private-meeting-recorder/` before changing behaviour: `intent.md` (why), `spec.md` (what, with acceptance criteria), `sync-format.md` (shared vault), `plan.md` (how, per phase). No product code without an accepted plan.
 
@@ -10,7 +10,7 @@ Frontend, from `frontend/`:
 - `pnpm install`, `pnpm dev` (port 3118), `pnpm tauri:dev`, `pnpm tauri:build`
 - `pnpm typecheck` (tsc), `pnpm lint` (custom repo checks), `pnpm test`, `pnpm verify` (all three)
 - Windows installer: `frontend\build_installer_windows.bat`
-- Release (Mac): every release has its own version number, three numbers (0.5.0, then 0.5.1 for a small fix, 0.6.0 for new features). Before releasing, raise it with `node frontend/scripts/lint/versions.mjs set 0.5.1` (it changes the app, the npm package, the Rust crate and Cargo.lock together; a lint check keeps them equal), commit and push. Then `frontend/scripts/release.sh [--windows-tested]` builds both installers from the pushed commit and publishes the latest GitHub release: tag `v0.5.1`, title "Quire 0.5.1", installers named with the version (`Quire-0.5.1-mac-arm64.dmg`, `Quire-0.5.1-windows-x64-setup.exe`) and fixed-name copies (`Quire-mac-arm64.dmg`, `Quire-windows-x64-setup.exe`) for the "latest" links, plus FFmpeg's GPL licence, source and notes. The script refuses a version that is already released. The version shows in Quire (sidebar foot, About), in Windows' installed apps list and in the log file's first line. Publish after each verified phase or when the owner asks.
+- Release (Mac): every release has its own version number, three numbers (0.5.0, then 0.5.1 for a small fix, 0.6.0 for new features). Before releasing, raise it with `node frontend/scripts/lint/versions.mjs set 0.5.1` (it changes the app, the npm package, the Rust crate and Cargo.lock together; a lint check keeps them equal), commit and push. Then `frontend/scripts/release.sh [--windows-tested]` builds both installers from the pushed commit and publishes the latest GitHub release: tag `v0.5.1`, title "Chatterleaf 0.5.1", installers named with the version (`Chatterleaf-0.5.1-mac-arm64.dmg`, `Chatterleaf-0.5.1-windows-x64-setup.exe`) and fixed-name copies (`Chatterleaf-mac-arm64.dmg`, `Chatterleaf-windows-x64-setup.exe`) for the "latest" links, plus FFmpeg's GPL licence, source and notes. The script refuses a version that is already released. The version shows in Chatterleaf (sidebar foot, About), in Windows' installed apps list and in the log file's first line. Publish after each verified phase or when the owner asks.
 
 Rust, from `frontend/src-tauri/`:
 - `cargo check --lib`, `cargo test --lib`
@@ -20,7 +20,7 @@ Rust, from `frontend/src-tauri/`:
   - `npm install -g pnpm@10 bun@1` (the Homebrew bun tap refuses to install while the Command Line Tools are older than Xcode). Then `pnpm install` and, once, `pnpm exec playwright install chromium`.
   - `export CARGO_TARGET_DIR=~/Developer/cargo-target/quire`. No ONNX Runtime variables: `ort` downloads and links its own runtime.
   - Sidecars: from the repo root, `cargo build --release -p llama-helper --features metal`, then copy `$CARGO_TARGET_DIR/release/llama-helper` to `frontend/src-tauri/binaries/llama-helper-aarch64-apple-darwin`. `build.rs` downloads `binaries/ffmpeg-aarch64-apple-darwin` itself (not hash-pinned; a GPL build).
-  - `pnpm tauri:build` writes `$CARGO_TARGET_DIR/release/bundle/macos/Quire.app` and a `.dmg`, ad-hoc signed.
+  - `pnpm tauri:build` writes `$CARGO_TARGET_DIR/release/bundle/macos/Chatterleaf.app` and a `.dmg`, ad-hoc signed.
 - Windows installer cross-built on the Mac (2026-11-02; the PC's `build_installer_windows.bat` stays the reference):
   - Once: `rustup target add x86_64-pc-windows-msvc`, `brew install llvm lld ninja nsis shaderc vulkan-headers` (the last two build the Vulkan summary engine, see `frontend/scripts/vulkan-sdk-for-xwin.sh`), `cargo install cargo-xwin --locked` (it downloads Microsoft's CRT and Windows SDK, under Microsoft's licence).
   - Build in a separate worktree whose `migrations/*.sql` are converted to CRLF and never committed. The PC checks them out as CRLF and sqlx checksums the bytes, so an LF build refuses an existing Windows database.

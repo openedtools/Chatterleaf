@@ -1,11 +1,12 @@
-//! "Connect to Claude" (spec F-MCP-2): adds or removes Quire's entry in Claude Desktop's own
+//! "Connect to Claude" (spec F-MCP-2): adds or removes Chatterleaf's entry in Claude Desktop's own
 //! settings file, keeping everything else in it. The file is never overwritten when it cannot be
 //! read as a JSON object.
 
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-/// The name Quire's entry has under `mcpServers`.
+/// The name Chatterleaf's entry has under `mcpServers`. It stays "quire", the app's earlier name, so a
+/// connection made before the rename is updated and not doubled.
 pub const ENTRY: &str = "quire";
 
 #[derive(Debug, PartialEq)]
@@ -20,7 +21,7 @@ impl std::fmt::Display for ConfigError {
     }
 }
 
-/// The entry Claude Desktop needs to start this copy of Quire as a connector.
+/// The entry Claude Desktop needs to start this copy of Chatterleaf as a connector.
 pub fn entry(command: &str) -> Value {
     json!({ "command": command, "args": [super::FLAG] })
 }
@@ -45,7 +46,7 @@ fn write(map: Map<String, Value>) -> String {
     text
 }
 
-/// The file's new text with Quire's entry added or brought up to date.
+/// The file's new text with Chatterleaf's entry added or brought up to date.
 pub fn with_entry(existing: Option<&str>, command: &str) -> Result<String, ConfigError> {
     let mut map = parse(existing)?;
     let servers = map.entry("mcpServers").or_insert_with(|| json!({}));
@@ -55,7 +56,7 @@ pub fn with_entry(existing: Option<&str>, command: &str) -> Result<String, Confi
     Ok(write(map))
 }
 
-/// The file's new text with only Quire's entry taken out. None when there was nothing to remove.
+/// The file's new text with only Chatterleaf's entry taken out. None when there was nothing to remove.
 pub fn without_entry(existing: Option<&str>) -> Result<Option<String>, ConfigError> {
     let mut map = parse(existing)?;
     let removed = match map.get_mut("mcpServers") {
@@ -65,7 +66,7 @@ pub fn without_entry(existing: Option<&str>) -> Result<Option<String>, ConfigErr
     Ok(removed.then(|| write(map)))
 }
 
-/// Whether the file holds Quire's entry, and whether it starts this copy of Quire.
+/// Whether the file holds Chatterleaf's entry, and whether it starts this copy of Chatterleaf.
 pub fn state(existing: Option<&str>, command: &str) -> Result<EntryState, ConfigError> {
     let map = parse(existing)?;
     Ok(match map.get("mcpServers").and_then(|s| s.get(ENTRY)) {
@@ -79,9 +80,9 @@ pub fn state(existing: Option<&str>, command: &str) -> Result<EntryState, Config
 #[serde(rename_all = "snake_case")]
 pub enum EntryState {
     Absent,
-    /// Present and starts this copy of Quire.
+    /// Present and starts this copy of Chatterleaf.
     Current,
-    /// Present but starts another copy (Quire moved or was reinstalled elsewhere).
+    /// Present but starts another copy (Chatterleaf moved or was reinstalled elsewhere).
     Stale,
 }
 
@@ -118,7 +119,7 @@ pub fn save(path: &Path, text: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    const CMD: &str = "/Applications/Quire.app/Contents/MacOS/quire";
+    const CMD: &str = "/Applications/Chatterleaf.app/Contents/MacOS/quire";
 
     fn servers(text: &str) -> Map<String, Value> {
         serde_json::from_str::<Value>(text).unwrap()["mcpServers"].as_object().unwrap().clone()

@@ -74,9 +74,9 @@ private func phoneWithAMeeting() throws -> (Phone, String) {
 }
 
 @Test func theFoldersPlaceIsSaidInPlainWords() {
-    #expect(placeName("/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Quire", device: "iPhone") == "iCloud Drive › Quire")
-    #expect(placeName("/private/var/mobile/Library/Mobile Documents/iCloud~md~obsidian/Documents/Notes/Quire", device: "iPhone") == "iCloud Drive › Obsidian › Notes › Quire")
-    #expect(placeName("/private/var/mobile/Containers/Data/Application/0A1B/Documents/Notes/Quire", device: "iPhone") == "On My iPhone › Notes › Quire")
+    #expect(placeName("/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Chatterleaf", device: "iPhone") == "iCloud Drive › Chatterleaf")
+    #expect(placeName("/private/var/mobile/Library/Mobile Documents/iCloud~md~obsidian/Documents/Notes/Chatterleaf", device: "iPhone") == "iCloud Drive › Obsidian › Notes › Chatterleaf")
+    #expect(placeName("/private/var/mobile/Containers/Data/Application/0A1B/Documents/Notes/Chatterleaf", device: "iPhone") == "On My iPhone › Notes › Chatterleaf")
     #expect(editThere("Mac") == "Recorded on your Mac. Edit it there.")
     #expect(editThere("another device") == "Recorded on another device. Edit it there.")
 }

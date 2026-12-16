@@ -178,7 +178,9 @@ struct RecordingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            if recorder.preparingModel { ProgressView() }
+                            if recorder.preparingModel { ProgressView() } else if recorder.phase == .recording || recorder.phase == .paused {
+                                ListeningMark(moving: recorder.phase == .recording).frame(width: 44, height: 44)
+                            }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
                         MicrophoneButton(phase: recorder.phase)
@@ -204,7 +206,7 @@ struct RecordingView: View {
     }
 }
 
-/// After a recording could not start because the microphone is off for Quire: the way to turn it on.
+/// After a recording could not start because the microphone is off for Chatterleaf: the way to turn it on.
 struct MicrophoneButton: View {
     let phase: Recorder.Phase
     @Environment(\.openURL) private var openURL
@@ -291,7 +293,7 @@ struct RecordStartView: View {
                         Text("Where")
                     } footer: {
                         Text(vault.rootURL != nil
-                            ? "The meeting moves into your Quire folder when it ends. " + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings.")
+                            ? "The meeting moves into your Chatterleaf folder when it ends. " + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings.")
                             : here("Your meetings stay on this iPhone. ") + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings."))
                     }
                     if models.state == .ready { Section("Transcription") { ModelRow(askCellular: $askCellular) } }
@@ -345,7 +347,7 @@ struct ModelRow: View {
             case .ready:
                 Label("Downloaded and checked", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.sage)
             case let .downloading(done):
-                ProgressView(value: done) { Text("Downloading \(Int(done * 100))% of \(models.sizeText). Keep Quire open.").font(.footnote) }
+                ProgressView(value: done) { Text("Downloading \(Int(done * 100))% of \(models.sizeText). Keep Chatterleaf open.").font(.footnote) }
                 Button("Cancel download") { models.cancelDownload() }.font(.footnote)
             case let .failed(message):
                 Text(message).font(.footnote).foregroundStyle(Theme.warning)

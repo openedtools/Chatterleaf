@@ -117,7 +117,7 @@ pub async fn api_markdown_export_all(state: tauri::State<'_, AppState>) -> Resul
     super::run(pool, &ids, false).await?.ok_or_else(|| "Markdown export is off".to_string())
 }
 
-/// Puts Quire's version back over a file changed in another app, at the person's request.
+/// Puts Chatterleaf's version back over a file changed in another app, at the person's request.
 #[tauri::command]
 pub async fn api_markdown_export_replace(state: tauri::State<'_, AppState>, meeting_id: String) -> Result<ExportStatus, String> {
     let pool = state.db_manager.pool();

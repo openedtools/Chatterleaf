@@ -89,7 +89,7 @@
   // Connect to Claude (F-MCP-2). A test sets window.__mockClaude before load: 'absent' (default), 'current', 'stale', 'unreadable', or 'no-desktop'
   const claude = {
     state: window.__mockClaude === 'no-desktop' ? 'absent' : (window.__mockClaude ?? 'absent'),
-    command: '/Applications/Quire.app/Contents/MacOS/quire',
+    command: '/Applications/Chatterleaf.app/Contents/MacOS/quire',
     claude_desktop_found: window.__mockClaude !== 'no-desktop',
   };
 
@@ -268,7 +268,7 @@
     builtin_ai_get_recommended_model: () => 'qwen3.5:4b',
     get_ollama_models: () => [],
     'plugin:app|version': () => '0.4.1',
-    'plugin:app|name': () => 'Quire',
+    'plugin:app|name': () => 'Chatterleaf',
     'plugin:event|listen': ({ event, handler }) => { listeners.push({ event, handler }); return handler; },
     start_recording_with_devices_and_meeting: () => { setTimeout(() => window.__emit('recording-started', {}), 50); return null; },
     api_save_transcript: ({ intoMeetingId }) => ({ meeting_id: intoMeetingId ?? 'meeting-saved' }),

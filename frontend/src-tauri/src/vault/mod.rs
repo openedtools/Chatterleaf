@@ -194,7 +194,7 @@ fn db_error(e: sqlx::Error) -> String {
     "Could not read or update the vault settings".to_string()
 }
 
-/// `iCloudDrive\Quire` on Windows, the iCloud Drive folder on a Mac (plan PE5).
+/// `iCloudDrive\Chatterleaf` on Windows, the iCloud Drive folder on a Mac (plan PE5).
 pub fn icloud_suggestion() -> Option<String> {
     let home = dirs::home_dir()?;
     let drive = if cfg!(windows) { home.join("iCloudDrive") } else { home.join("Library/Mobile Documents/com~apple~CloudDocs") };
@@ -226,7 +226,7 @@ pub async fn api_vault_status(state: tauri::State<'_, AppState>) -> Result<Vault
 
 #[tauri::command]
 pub async fn api_vault_pick_folder<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
-    let picked = tokio::task::spawn_blocking(move || app.dialog().file().set_title("Choose a folder for the Quire vault").blocking_pick_folder())
+    let picked = tokio::task::spawn_blocking(move || app.dialog().file().set_title("Choose a folder for the Chatterleaf vault").blocking_pick_folder())
         .await
         .map_err(|e| format!("Folder dialog failed: {}", e))?;
     Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().to_string()))
@@ -257,7 +257,7 @@ pub async fn enable(pool: &SqlitePool, folder: &str) -> Result<(), String> {
     if marker(&root).is_some() && store::settings(pool).await.map_err(db_error)?.folder.as_deref() != Some(folder.as_str()) {
         crate::database::backup::backup_before_sync(pool).await.map_err(|e| {
             warn!("Vault: no copy before the first sync: {}", e);
-            "Quire could not make a safety copy of your meetings first, so sync was not turned on. Check that the disk has free space.".to_string()
+            "Chatterleaf could not make a safety copy of your meetings first, so sync was not turned on. Check that the disk has free space.".to_string()
         })?;
     }
     store::enable(pool, &folder).await.map_err(db_error)

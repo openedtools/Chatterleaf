@@ -1,6 +1,6 @@
 /** What sync does with the files (spec F-SYNC-2): shown before anything is written. */
 export const VAULT_DISCLOSURE =
-  'Quire keeps your meetings, notes, people and folders in this folder as plain files, so your other devices can show them. ' +
+  'Chatterleaf keeps your meetings, notes, people and folders in this folder as plain files, so your other devices can show them. ' +
   'If the folder is in iCloud Drive, Apple\'s iCloud software uploads the files, not this app. ' +
   'Without Advanced Data Protection turned on in your Apple account, Apple holds the keys to those files. ' +
   'Audio, voiceprints, API keys and settings are never written there.';
@@ -63,7 +63,7 @@ export function describePreview(p: VaultPreview): string {
 export function syncLine(status: VaultStatus): string {
   const read = status.last_read;
   if (status.last_error) return `Not syncing: ${status.last_error}`;
-  if (status.last_report && !status.last_report.verified) return 'Some files could not be saved yet. Quire tries again by itself.';
+  if (status.last_report && !status.last_report.verified) return 'Some files could not be saved yet. Chatterleaf tries again by itself.';
   if (read?.waiting) return `Waiting for ${count(read.waiting, 'meeting')} to arrive.`;
   if (!status.last_export_at) return 'Syncing for the first time.';
   return 'Up to date.';

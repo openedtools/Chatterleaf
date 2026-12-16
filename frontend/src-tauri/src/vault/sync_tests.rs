@@ -278,9 +278,9 @@ async fn the_preview_counts_what_joining_would_do_and_writes_nothing() {
     assert_eq!(p, import::Preview { found: true, to_add: 1, to_share: 1, to_combine: 1, leaves_current: false });
     assert_eq!(files(&root), before);
     let (_e, empty) = vault();
-    let p = super::preview(&third, &empty.join("Quire").to_string_lossy()).await.unwrap();
+    let p = super::preview(&third, &empty.join("Chatterleaf").to_string_lossy()).await.unwrap();
     assert_eq!((p.found, p.to_add, p.to_share), (false, 0, 1));
-    assert!(!empty.join("Quire").exists());
+    assert!(!empty.join("Chatterleaf").exists());
 }
 
 #[tokio::test]

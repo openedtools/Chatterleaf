@@ -12,7 +12,7 @@ export function ModelNotice() {
       const names = event.payload.join(', ');
       toast.warning('A model needs downloading again', {
         id: 'models-set-aside',
-        description: `${names} did not match the version Quire checks against, so it will not be used. Download it again in Settings, Models. The old file was kept next to it with ".unverified" at the end of its name.`,
+        description: `${names} did not match the version Chatterleaf checks against, so it will not be used. Download it again in Settings, Models. The old file was kept next to it with ".unverified" at the end of its name.`,
         duration: Infinity,
       });
     })

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Parts of the Mac and Windows app are used under the MIT licence; that copyright and permission notice is in `LICENSE.md`. Quire also uses the components and models below. Models are downloaded only when you ask for them, and each stays under its own licence.
+Parts of the Mac and Windows app are used under the MIT licence; that copyright and permission notice is in `LICENSE.md`. Chatterleaf also uses the components and models below. Models are downloaded only when you ask for them, and each stays under its own licence.
 
 ## Speech and speaker models
 

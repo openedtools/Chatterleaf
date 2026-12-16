@@ -15,7 +15,7 @@ let appleEngine = "apple"
 func cloudModelKey(_ provider: CloudProvider) -> String { "cloudModel.\(provider.rawValue)" }
 
 /// The desktop's confirmation, for this iPhone (desktop `CLOUD_CONFIRMATION`).
-let cloudConfirmation = here("This lets you choose Google, OpenAI or Anthropic for summaries and Ask, and Soniox for transcription, with your own keys. Quire asks again before anything goes to one you pick. Until you pick one, everything stays on this iPhone. You can turn this off at any time.")
+let cloudConfirmation = here("This lets you choose Google, OpenAI or Anthropic for summaries and Ask, and Soniox for transcription, with your own keys. Chatterleaf asks again before anything goes to one you pick. Until you pick one, everything stays on this iPhone. You can turn this off at any time.")
 
 // ===== Agreeing to each provider (App Review 5.1.2(i)) =====
 
@@ -28,7 +28,7 @@ func setAgreed(_ yes: Bool, to provider: CloudProvider) { UserDefaults.standard.
 
 /// What goes to a provider, and when, said before the first time.
 func providerConfirmation(_ provider: CloudProvider) -> String {
-    "To write summaries, answers and meeting names, Quire will send the meeting's transcript, your notes and your questions to \(provider.company), with your key. "
+    "To write summaries, answers and meeting names, Chatterleaf will send the meeting's transcript, your notes and your questions to \(provider.company), with your key. "
         + "This includes summaries made when a recording ends. \(provider.company)'s own terms and privacy policy apply to what it receives. Audio is not sent to \(provider.company)."
 }
 

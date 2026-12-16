@@ -3,7 +3,7 @@ import path from 'node:path';
 
 // The Sync screen (spec F-SYNC-1, F-SYNC-2, F-SYNC-9; AC-SYNC-8), mocked Tauri core.
 const MOCK = path.join(__dirname, 'mock-tauri.js');
-const FOLDER = '/Users/example/Library/Mobile Documents/com~apple~CloudDocs/Quire';
+const FOLDER = '/Users/example/Library/Mobile Documents/com~apple~CloudDocs/Chatterleaf';
 
 type Call = [string, Record<string, unknown>];
 
@@ -57,7 +57,7 @@ const named = async (page: Page, cmd: string) =>
 
 test('a library already in iCloud Drive is found, and says what joining does', async ({ page }, info) => {
   await open(page, false);
-  const card = page.getByRole('status').filter({ hasText: 'Found your Quire library' });
+  const card = page.getByRole('status').filter({ hasText: 'Found your Chatterleaf library' });
   await expect(card).toContainText('20 meetings will be added to this computer.');
   await expect(card).toContainText('4 meetings from this computer will be shared.');
   await expect(card).toContainText('1 folder with the same name will be combined.');
@@ -103,7 +103,7 @@ test('the status says how sync is doing and what was left alone; turning off kee
 test("removing this computer's files is a separate, confirmed action", async ({ page }) => {
   await open(page, true);
   await page.getByRole('button', { name: "Remove this computer's files" }).click();
-  await expect(page.getByRole('dialog').getByText(/so do your meetings in Quire/)).toBeVisible();
+  await expect(page.getByRole('dialog').getByText(/so do your meetings in Chatterleaf/)).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   expect(await named(page, 'api_vault_remove_files')).toHaveLength(0);
   await page.getByRole('button', { name: "Remove this computer's files" }).click();
@@ -114,7 +114,7 @@ test("removing this computer's files is a separate, confirmed action", async ({ 
 test('the home page offers the library it found, and Not now is remembered', async ({ page }, info) => {
   await page.setViewportSize({ width: 1100, height: 700 }); // the window's size when it first opens
   await open(page, false, true);
-  const offer = page.getByRole('region', { name: 'Found your Quire library in iCloud Drive' });
+  const offer = page.getByRole('region', { name: 'Found your Chatterleaf library in iCloud Drive' });
   await expect(offer).toContainText('20 meetings will be added to this computer.');
   await page.screenshot({ path: path.join(__dirname, 'screenshots', `library-offer-${info.project.name}.png`) });
   // It never covers the recording controls below it

@@ -1,4 +1,4 @@
-// Quire for iPhone (spec-ios.md): the vault reader, recording, and from I3 retention and the
+// Chatterleaf for iPhone (spec-ios.md): the vault reader, recording, and from I3 retention and the
 // vault writer, run at launch, on return to the foreground and in a background task.
 
 import BackgroundTasks
@@ -22,7 +22,7 @@ struct QuireApp: App {
         }
         #endif
         clearOldSharedCopies()
-        // A recording iOS ended before Quire could stop it is said so in the report, and iOS's own account of how the app was ended is collected (Phase W, W8)
+        // A recording iOS ended before Chatterleaf could stop it is said so in the report, and iOS's own account of how the app was ended is collected (Phase W, W8)
         RecordingDiary.closeStale()
         ExitReports.shared.start()
         let vault = VaultStore()

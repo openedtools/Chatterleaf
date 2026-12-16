@@ -1,5 +1,5 @@
 @echo off
-rem Builds a shareable Windows installer (.exe) of Quire. CPU build, not code-signed.
+rem Builds a shareable Windows installer (.exe) of Chatterleaf. CPU build, not code-signed.
 rem Unlike clean_build_windows.bat this keeps node_modules, so repeat builds are much faster.
 cd /d "%~dp0"
 

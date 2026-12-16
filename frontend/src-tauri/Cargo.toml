@@ -1,7 +1,7 @@
 [package]
 name = "quire"
 version = "0.9.0"
-description = "Quire, a private local meeting recorder"
+description = "Chatterleaf, a private local meeting recorder"
 authors = ["openedtools"]
 license = "MIT"
 repository = "https://github.com/openedtools/Quire"
