@@ -121,8 +121,8 @@ Priority: M = must for this spec, S = should (deferrable at the gate), C = could
 2. **F-SYNC-2 (M)** First enabling shows a plain disclosure: files in the vault are uploaded to iCloud by Apple's software, not by this app, and without Apple's Advanced Data Protection Apple holds the encryption keys. The user can cancel.
 3. **F-SYNC-3 (M)** Once on, transcripts, notes, people and folders sync by default. Audio sync is a separate switch, off by default, with the limits in `sync-format.md` section 10 stated beside it. Audio is never uploaded for recordings with retention Off or in transcript-only mode, even when audio sync is on.
 4. **F-SYNC-4 (M)** Phase E: one-way export (database to vault) with the verification step in `sync-format.md` section 16. The database is not modified except for the new `sync_id` columns.
-5. **F-SYNC-5 (M)** Phase F: two-way sync with the conflict, deletion and versioning rules in `sync-format.md` sections 11 to 13. Phase F does not start until the unverified items in `sync-format.md` section 15 are tested on the real PC and iPhone.
-6. **F-SYNC-6 (M)** A Conflicts count and viewer. A conflict never discards data (the losing copy lands in `_conflicts`).
+5. **F-SYNC-5 (M)** Phase F: every desktop shows every device's meetings, folders and people from the vault. A meeting's contents are changed only on the device that recorded it; its title and folder can be changed on any device, and the latest change wins (`sync-format.md` section 9a). The release waits for a run on the real PC, Mac and iPhone.
+6. **F-SYNC-6 (M)** Every meeting shows which device recorded it. An action that is not available here says which device to use, and copying always works.
 7. **F-SYNC-7 (M)** Files from the vault are untrusted input. The rules in `sync-format.md` section 14 are implemented and tested. Vault content reaches the interface only through Tauri commands that return validated data, and every markdown renderer in the app (the summary editor and the viewer) is tested with hostile bodies.
 8. **F-SYNC-8 (M)** Retention is enforced on synced audio (F-RET-5) and by deadline on every device (`sync-format.md` section 10).
 9. **F-SYNC-9 (M)** Turning sync off stops watching and writing and leaves the files in place. A separate, confirmed action removes the app's files from the vault.
@@ -395,11 +395,11 @@ All checks are run in Stage 4 and their output is pasted into the pull request. 
 | AC-MOD-3 | Endpoints | Test | A non-local Ollama or CustomOpenAI host requires confirmation |
 | AC-SYNC-1 | Round trip | Export a corpus of at least 50 generated meetings, import into an empty database | Titles, summaries, segments, speakers, people, folders and timestamps equal; second export writes zero files |
 | AC-SYNC-2 | Shared fixtures | Run the fixtures in `sync-format.md` section 18 | All pass; unknown keys survive; byte-stable rewrite |
-| AC-SYNC-3 | Conflicts | Fixture tests | Winner deterministic; loser in `_conflicts`; iCloud-style duplicate handled; nothing lost |
+| AC-SYNC-3 | One writer | Two simulated devices sharing one vault | Neither writes the other's notes; the latest rename or move wins on both; they settle and then write nothing; the database refuses an edit to another device's meeting; missing files delete nothing |
 | AC-SYNC-4 | Deletion | Fixture tests | Delete propagates; edit-after-delete restores; audio delete beats extend; audio file removed from the vault |
 | AC-SYNC-5 | Hostile input | Fixture tests and a fuzz run of 10,000 mutated files | No panic; no file deleted or overwritten that could not be parsed; no path outside the vault touched; markdown from the vault cannot run script in any renderer (summary editor and viewer) |
 | AC-SYNC-6 | Windows rules | Tests | Reserved names, leading and trailing dots, long and Unicode folder names, emoji names over 80 UTF-16 units, `Work` and `work`, and two folders with the same cleaned name all handled; longest path 132 characters relative, root warning above 100 and refusal above 120 |
-| AC-SYNC-7 | Real devices | Manual checklist on your PC and iPhone | The four unverified items in `sync-format.md` section 15 are answered and recorded before Phase F starts |
+| AC-SYNC-7 | Real devices | Manual checklist on your PC, Mac and iPhone | Before release: a meeting recorded on each device appears on the others, a move and a rename made elsewhere reach the recorder, and a deletion reaches every device |
 | AC-HK-1 | Telemetry gone | `rg -i posthog` in source and `Cargo.lock` | Zero matches |
 | AC-HK-2 | Em dashes | `pnpm lint:dashes` | Zero U+2014 in tracked files outside the allowlist |
 | AC-HK-3 | Offline inventory | Network inventory test | Every outbound call site has a tag; test fails on an untagged one |
