@@ -114,7 +114,7 @@ final class CloudUITests: XCTestCase {
         toggle.switches.firstMatch.tap()
         let alert = app.alerts["Allow cloud services?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 3))
-        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Google, OpenAI or Anthropic'")).firstMatch.exists)
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Google, OpenAI, Anthropic, Groq or OpenRouter'")).firstMatch.exists)
         alert.buttons["Allow"].tap()
         // Then again by name, with what is sent, before anything can go to that provider
         let named = app.alerts["Send meetings to Google?"]

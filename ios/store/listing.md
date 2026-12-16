@@ -51,7 +51,7 @@ YOURS
 GOOD TO KNOW
 • Chatterleaf downloads a speech model of about 480 MB once, before your first recording. After that, recording and transcription work offline.
 • Transcription covers 25 European languages, including English. Summaries are written in English.
-• Summaries and Ask need a device with Apple Intelligence turned on. Or, if you prefer, add your own API key for Google, OpenAI or Anthropic.
+• Summaries and Ask need a device with Apple Intelligence turned on. Or, if you prefer, add your own API key for Google, OpenAI, Anthropic, Groq or OpenRouter.
 • Live transcription with Soniox is there too, with your own key. It sends the sound of your recordings to Soniox.
 • Cloud services are off until you turn them on, Chatterleaf asks before it sends anything to one, and the provider may charge you.
 
@@ -70,7 +70,7 @@ Chatterleaf needs no account. Before the first recording it downloads a speech m
 
 To try it: tap the record button, allow the microphone, speak for half a minute with a pause or two, and tap Stop. The transcript appears on the recording screen after each pause. The summary is made after Stop, on a device with Apple Intelligence on.
 
-Everything else is optional. Choosing a folder in Settings only matters for seeing meetings on another device. Cloud services are off; they use the person's own API key with Google, OpenAI or Anthropic for summaries, or Soniox for live transcription, and Chatterleaf names the provider and what is sent, and asks, before anything goes to each. Chatterleaf sells nothing.
+Everything else is optional. Choosing a folder in Settings only matters for seeing meetings on another device. Cloud services are off; they use the person's own API key with Google, OpenAI, Anthropic, Groq or OpenRouter for summaries, or Soniox for live transcription, and Chatterleaf names the provider and what is sent, and asks, before anything goes to each. Chatterleaf sells nothing.
 
 Background audio is used only to keep recording when the screen locks or another app is in front. Background refresh deletes audio whose keeping time is over.
 

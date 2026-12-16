@@ -12,7 +12,7 @@ private func body(_ request: URLRequest) throws -> [String: Any] {
 }
 
 @Test func openAIAndGeminiGetTheChatShapeWithABearerKey() throws {
-    for provider in [CloudProvider.openai, .gemini] {
+    for provider in [CloudProvider.openai, .gemini, .groq, .openrouter] {
         let request = try cloudRequest(provider, model: "m-1", key: "test-key", instructions: "Be brief.", prompt: "Hello")
         #expect(request.httpMethod == "POST")
         #expect(request.url == provider.endpoint)
@@ -25,6 +25,16 @@ private func body(_ request: URLRequest) throws -> [String: Any] {
     }
     #expect(CloudProvider.gemini.endpoint.host == "generativelanguage.googleapis.com")
     #expect(CloudProvider.openai.endpoint.host == "api.openai.com")
+}
+
+@Test func openRouterMayOnlyUseCompaniesThatKeepNothing() throws {
+    let sent = try body(cloudRequest(.openrouter, model: "openai/gpt-6-luna", key: "k", instructions: "I", prompt: "P"))
+    let rules = try #require(sent["provider"] as? [String: Any])
+    #expect(rules["data_collection"] as? String == "deny")
+    #expect(rules["zdr"] as? Bool == true)
+    #expect(try body(cloudRequest(.groq, model: "m", key: "k", instructions: "I", prompt: "P"))["provider"] == nil)
+    #expect(CloudProvider.groq.endpoint.host == "api.groq.com")
+    #expect(CloudProvider.openrouter.endpoint.host == "openrouter.ai")
 }
 
 @Test func claudeGetsTheMessagesShapeWithItsOwnHeaders() throws {
@@ -81,6 +91,10 @@ private func body(_ request: URLRequest) throws -> [String: Any] {
     #expect(problem(.gemini, 400, #"[{"error":{"message":"The input token count exceeds the maximum number of tokens allowed"}}]"#) == .tooLong)
     #expect(problem(.openai, 400, #"{"error":{"message":"This model's maximum context length is 400000 tokens."}}"#) == .tooLong)
     #expect(problem(.claude, 400, #"{"error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens"}}"#) == .tooLong)
+    #expect(problem(.groq, 413, #"{"error":{"message":"Request too large for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Requested 13000"}}"#)?
+        .isUnavailable(containing: "too long for your Groq plan") == true)
+    #expect(problem(.openrouter, 404, #"{"error":{"code":404,"message":"No endpoints found matching your data policy"}}"#)?.isUnavailable(containing: "without keeping what you send") == true)
+    #expect(problem(.openrouter, 200, #"{"error":{"code":402,"message":"Insufficient credits"}}"#)?.isUnavailable(containing: "no credit left") == true)
     #expect(problem(.openai, 404, #"{"error":{"message":"The model does not exist"}}"#)
         == .unavailable("OpenAI returned an error (404): The model does not exist."))
 }

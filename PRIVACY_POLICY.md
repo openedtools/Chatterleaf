@@ -1,6 +1,6 @@
 # Chatterleaf Privacy Policy
 
-Last updated: 15 December 2026. This policy covers Chatterleaf for iPhone, iPad, Mac and Windows.
+Last updated: 16 December 2026. This policy covers Chatterleaf for iPhone, iPad, Mac and Windows.
 
 **In short:** Chatterleaf has no account, no ads, no tracking and no usage statistics. The people who make Chatterleaf never receive your recordings, transcripts, notes or anything else you put in it. What you record stays on your device unless you choose a synced folder or turn on a cloud service.
 
@@ -21,7 +21,7 @@ Recordings are turned into text on your device. If you choose live transcription
 
 Chatterleaf contacts another computer only in these cases, and only after you choose it:
 
-* **Summaries, answers and names from a cloud provider.** This is off until you turn on cloud services and choose a provider. On iPhone and iPad the choices are Google (Gemini), OpenAI and Anthropic (Claude), and Chatterleaf asks you by name before it first sends anything to each one. Computers also offer Groq, OpenRouter or an address you enter. Chatterleaf sends the meeting's transcript, your notes and your questions, with your own API key, straight from your device to that provider. Audio is not sent. Summaries made automatically when a recording ends are included while this is on.
+* **Summaries, answers and names from a cloud provider.** This is off until you turn on cloud services and choose a provider. On iPhone and iPad the choices are Google (Gemini), OpenAI, Anthropic (Claude), Groq and OpenRouter, and Chatterleaf asks you by name before it first sends anything to each one. OpenRouter passes what it receives on to the company that runs the model you choose; on iPhone and iPad Chatterleaf asks it to use only companies that do not keep it or train on it. Computers also offer an address you enter. Chatterleaf sends the meeting's transcript, your notes and your questions, with your own API key, straight from your device to that provider. Audio is not sent. Summaries made automatically when a recording ends are included while this is on.
 * **Live transcription with Soniox.** This is off until you turn on cloud services, choose Soniox and add your own key. On iPhone and iPad Chatterleaf also asks you before any sound is sent. The sound of your recordings then goes straight from your device to Soniox while you record. Soniox says it does not store live audio or the text made from it, and does not train its models on them. If the connection stops, your device transcribes the rest.
 * **Downloading a speech or summary model**, when you ask for one. Files come from Hugging Face (huggingface.co). Like any website, it sees your internet address. Nothing about your meetings is sent.
 * **Claude or another assistant** (computers only), if you connect it to Chatterleaf in Settings. It can then search and read your meetings, and what it reads goes to the company behind it.

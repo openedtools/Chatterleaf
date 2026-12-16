@@ -15,7 +15,7 @@ let appleEngine = "apple"
 func cloudModelKey(_ provider: CloudProvider) -> String { "cloudModel.\(provider.rawValue)" }
 
 /// The desktop's confirmation, for this iPhone (desktop `CLOUD_CONFIRMATION`).
-let cloudConfirmation = here("This lets you choose Google, OpenAI or Anthropic for summaries and Ask, and Soniox for transcription, with your own keys. Chatterleaf asks again before anything goes to one you pick. Until you pick one, everything stays on this iPhone. You can turn this off at any time.")
+let cloudConfirmation = here("This lets you choose Google, OpenAI, Anthropic, Groq or OpenRouter for summaries and Ask, and Soniox for transcription, with your own keys. Chatterleaf asks again before anything goes to one you pick. Until you pick one, everything stays on this iPhone. You can turn this off at any time.")
 
 // ===== Agreeing to each provider (App Review 5.1.2(i)) =====
 
@@ -28,8 +28,10 @@ func setAgreed(_ yes: Bool, to provider: CloudProvider) { UserDefaults.standard.
 
 /// What goes to a provider, and when, said before the first time.
 func providerConfirmation(_ provider: CloudProvider) -> String {
-    "To write summaries, answers and meeting names, Chatterleaf will send the meeting's transcript, your notes and your questions to \(provider.company), with your key. "
-        + "This includes summaries made when a recording ends. \(provider.company)'s own terms and privacy policy apply to what it receives. Audio is not sent to \(provider.company)."
+    let passedOn = provider == .openrouter
+        ? " OpenRouter passes it on to the company that runs the model you choose; Chatterleaf asks it to use only companies that do not keep it or train on it." : ""
+    return "To write summaries, answers and meeting names, Chatterleaf will send the meeting's transcript, your notes and your questions to \(provider.company), with your key. "
+        + "This includes summaries made when a recording ends. \(provider.company)'s own terms and privacy policy apply to what it receives. Audio is not sent to \(provider.company)." + passedOn
 }
 
 func cloudAllowed() -> Bool { UserDefaults.standard.bool(forKey: cloudAllowedKey) }
@@ -229,6 +231,7 @@ struct SummaryModelSection: View {
     @State private var hasKey = false
     @State private var keyProblem: String?
     @State private var modelChoice = ""
+    @State private var otherModel = ""
     @State private var asking: CloudProvider?
     @State private var hasAgreed = false
     @Environment(\.openURL) private var openURL
@@ -305,8 +308,25 @@ struct SummaryModelSection: View {
             ForEach(models, id: \.id) { m in
                 Text(m.id == cheapest ? "\(m.id), cheapest" : m.id).tag(m.id)
             }
+            if !modelChoice.isEmpty, !models.contains(where: { $0.id == modelChoice }) { Text(modelChoice).tag(modelChoice) }
         }
         .pickerStyle(.navigationLink)
+        // Hundreds of models: any other by the name OpenRouter shows for it
+        if provider == .openrouter {
+            HStack {
+                TextField("Another model, such as maker/model", text: $otherModel)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never).focused($typing)
+                    .accessibilityLabel("Another OpenRouter model")
+                Button("Use") {
+                    typing = false
+                    modelChoice = otherModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                    UserDefaults.standard.set(modelChoice, forKey: cloudModelKey(provider))
+                    otherModel = ""
+                }
+                .buttonStyle(.borderless)
+                .disabled(otherModel.range(of: #"^\s*[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+\s*$"#, options: .regularExpression) == nil)
+            }
+        }
         if let prices = cloudPrices, let line = prices.costLine(provider, model: modelChoice) {
             Text(line).font(.footnote).foregroundStyle(Theme.ink)
                 .accessibilityIdentifier("cloud-cost-line")

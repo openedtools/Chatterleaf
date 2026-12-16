@@ -6,7 +6,7 @@
 import Foundation
 
 public enum CloudProvider: String, CaseIterable, Sendable, Identifiable {
-    case gemini, openai, claude
+    case gemini, openai, claude, groq, openrouter
 
     public var id: String { rawValue }
 
@@ -16,6 +16,8 @@ public enum CloudProvider: String, CaseIterable, Sendable, Identifiable {
         case .gemini: "Google"
         case .openai: "OpenAI"
         case .claude: "Anthropic"
+        case .groq: "Groq"
+        case .openrouter: "OpenRouter"
         }
     }
 
@@ -25,6 +27,8 @@ public enum CloudProvider: String, CaseIterable, Sendable, Identifiable {
         case .gemini: "Gemini (Google)"
         case .openai: "OpenAI"
         case .claude: "Claude (Anthropic)"
+        case .groq: "Groq"
+        case .openrouter: "OpenRouter"
         }
     }
 
@@ -34,6 +38,8 @@ public enum CloudProvider: String, CaseIterable, Sendable, Identifiable {
         case .gemini: URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")!
         case .openai: URL(string: "https://api.openai.com/v1/chat/completions")!
         case .claude: URL(string: "https://api.anthropic.com/v1/messages")!
+        case .groq: URL(string: "https://api.groq.com/openai/v1/chat/completions")!
+        case .openrouter: URL(string: "https://openrouter.ai/api/v1/chat/completions")!
         }
     }
 
@@ -43,6 +49,8 @@ public enum CloudProvider: String, CaseIterable, Sendable, Identifiable {
         case .gemini: URL(string: "https://aistudio.google.com/apikey")!
         case .openai: URL(string: "https://platform.openai.com/api-keys")!
         case .claude: URL(string: "https://platform.claude.com/settings/keys")!
+        case .groq: URL(string: "https://console.groq.com/keys")!
+        case .openrouter: URL(string: "https://openrouter.ai/settings/keys")!
         }
     }
 }
@@ -59,14 +67,17 @@ public func cloudRequest(_ provider: CloudProvider, model: String, key: String, 
     var request = URLRequest(url: provider.endpoint, timeoutInterval: 180)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    let body: [String: Any]
+    var body: [String: Any]
     switch provider {
-    case .gemini, .openai:
+    case .gemini, .openai, .groq, .openrouter:
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         body = ["model": model, "messages": [
             ["role": "system", "content": instructions],
             ["role": "user", "content": prompt],
         ]]
+        // OpenRouter passes the meeting on to a company that runs the model: only to one that
+        // neither keeps nor trains on it
+        if provider == .openrouter { body["provider"] = ["data_collection": "deny", "zdr": true] }
     case .claude:
         request.setValue(key, forHTTPHeaderField: "x-api-key")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
@@ -85,7 +96,11 @@ public func cloudAnswer(_ provider: CloudProvider, status: Int, data: Data) thro
     guard (200..<300).contains(status) else { throw cloudError(provider, status: status, json: json) }
     let text: String
     switch provider {
-    case .gemini, .openai:
+    case .gemini, .openai, .groq, .openrouter:
+        // OpenRouter can report the running company's error inside a reply that says it worked
+        if json?["choices"] == nil, let error = json?["error"] as? [String: Any] {
+            throw cloudError(provider, status: error["code"] as? Int ?? 500, json: json)
+        }
         guard let choice = (json?["choices"] as? [[String: Any]])?.first else { throw TextModelError.emptyAnswer }
         let message = choice["message"] as? [String: Any]
         if choice["finish_reason"] as? String == "content_filter" || (message?["refusal"] as? String).map({ !$0.isEmpty }) == true {
@@ -112,6 +127,12 @@ private func cloudError(_ provider: CloudProvider, status: Int, json: [String: A
         return .tooLong
     }
     let company = provider.company
+    if provider == .groq, lower.contains("tokens per minute") || lower.contains("(tpm)"), status == 413 || lower.contains("too large") {
+        return .unavailable("This meeting is too long for your Groq plan's limit per minute. Choose another model or provider, or check your plan with Groq.")
+    }
+    if provider == .openrouter, status == 404 || status == 503, lower.contains("data policy") || lower.contains("privacy") || lower.contains("routing requirements") || lower.contains("zdr") {
+        return .unavailable("No company offers this model without keeping what you send. Choose another OpenRouter model.")
+    }
     switch status {
     case 401, 403, 400 where lower.contains("api key"):
         return .unavailable("\(company) did not accept the key. Check it in Settings, Summaries and Ask.")

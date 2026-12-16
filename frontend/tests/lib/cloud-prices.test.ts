@@ -35,7 +35,8 @@ describe('cloud prices', () => {
   test('the cheapest model is the recommended one', () => {
     expect(cheapestModel('openai')?.id).toBe('gpt-5-nano');
     expect(cheapestModel('gemini')?.id).toBe('gemini-2.5-flash-lite');
-    expect(cheapestModel('openrouter')).toBeNull();
+    expect(cheapestModel('openrouter')?.id).toBe('openai/gpt-6-luna');
+    expect(cheapestModel('ollama')).toBeNull();
   });
 
   test('the cost line names the cost, the cheapest choice and the date', () => {
@@ -48,6 +49,6 @@ describe('cloud prices', () => {
     expect(costLine('openai', 'gpt-5')).toBe(
       'No price on file for this model. Cheapest here: gpt-5-nano, about $0.001. Prices checked 30 November 2026.',
     );
-    expect(costLine('groq', 'x')).toBeNull();
+    expect(costLine('ollama', 'x')).toBeNull();
   });
 });
