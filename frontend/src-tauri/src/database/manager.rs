@@ -294,4 +294,73 @@ mod tests {
         manager.pool().close().await;
         assert!(!super::super::backup::backups_dir(&db).exists());
     }
+
+    /// The update from Quire 0.9.0 to Chatterleaf 0.10.0: everything in the library is as it was,
+    /// still editable here, and the copy taken first opens in 0.9.0.
+    #[tokio::test]
+    async fn a_library_from_0_9_0_comes_through_the_update_whole() {
+        const LAST_IN_0_9_0: i64 = 20261130000000;
+        const EVERYTHING: [&str; 7] = [
+            "SELECT group_concat(quote(id) || quote(title) || quote(folder_id) || quote(folder_path), ';') FROM meetings",
+            "SELECT group_concat(quote(id) || quote(transcript) || quote(original_text) || quote(speaker) || quote(audio_start_time), ';') FROM transcripts",
+            "SELECT group_concat(quote(meeting_id) || quote(status) || quote(result), ';') FROM summary_processes",
+            "SELECT group_concat(quote(meeting_id) || quote(body_markdown), ';') FROM meeting_user_notes",
+            "SELECT group_concat(quote(id) || quote(name) || quote(notes) || quote(is_me), ';') FROM people",
+            "SELECT group_concat(quote(speaker_key) || quote(person_id) || quote(voiceprint), ';') FROM meeting_speakers",
+            "SELECT group_concat(quote(id) || quote(name), ';') FROM folders",
+        ];
+        async fn contents(pool: &SqlitePool) -> Vec<Option<String>> {
+            let mut all = Vec::new();
+            for sql in EVERYTHING {
+                all.push(sqlx::query_scalar(sql).fetch_one(pool).await.unwrap());
+            }
+            all
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("meeting_minutes.sqlite");
+        let mut old = sqlx::migrate!("./migrations");
+        old.migrations = old.migrations.iter().filter(|m| m.version <= LAST_IN_0_9_0).cloned().collect::<Vec<_>>().into();
+        assert!(old.migrations.len() < sqlx::migrate!("./migrations").migrations.len());
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&db).create_if_missing(true);
+        let pool = SqlitePoolOptions::new().connect_with(options).await.unwrap();
+        old.run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO folders (id, name, created_at, updated_at) VALUES ('f1', 'Garden club', 'x', 'x');
+             INSERT INTO meetings (id, title, created_at, updated_at, folder_id, folder_path, audio_state) VALUES
+               ('m1', 'Pond plan', 'x', 'x', 'f1', '/made/up/pond', 'present'), ('m2', 'No summary yet', 'x', 'x', NULL, NULL, 'none');
+             INSERT INTO transcripts (id, meeting_id, transcript, timestamp, speaker, original_text, audio_start_time, audio_end_time) VALUES
+               ('t1', 'm1', 'Two benches by the pond.', '00:01', 'speaker_0', 'To benches by the pond.', 1.0, 3.5), ('t2', 'm2', 'Hello.', '00:01', NULL, NULL, 0.5, 1.0);
+             INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('m1', 'completed', 'x', 'x', '{\"markdown\":\"# Pond plan\"}');
+             INSERT INTO meeting_user_notes (meeting_id, body_blocks, body_markdown, updated_at) VALUES ('m1', '[]', '- buy oak', 'x');
+             INSERT INTO people (id, name, created_at, updated_at, notes, is_me) VALUES ('p1', 'Robin Example', 'x', 'x', 'Likes ponds', 1);
+             INSERT INTO meeting_speakers (id, meeting_id, speaker_key, person_id, created_at, voiceprint, voiceprint_lines) VALUES ('s1', 'm1', 'speaker_0', 'p1', 'x', x'0102', 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = contents(&pool).await;
+        assert!(before.iter().all(Option::is_some));
+        pool.close().await;
+
+        let manager = DatabaseManager::new(db.to_str().unwrap(), "none.db").await.unwrap();
+        let pool = manager.pool();
+        assert_eq!(contents(pool).await, before);
+        let elsewhere: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM meetings WHERE origin_device IS NOT NULL) + (SELECT COUNT(*) FROM people WHERE origin_device IS NOT NULL)").fetch_one(pool).await.unwrap();
+        assert_eq!(elsewhere, 0, "everything was made on this computer");
+        for sql in ["UPDATE transcripts SET transcript = 'Edited' WHERE id = 't1'", "UPDATE summary_processes SET result = '{}'", "UPDATE meeting_user_notes SET body_markdown = 'more'", "DELETE FROM meetings WHERE id = 'm2'"] {
+            sqlx::query(sql).execute(pool).await.unwrap();
+        }
+        assert_eq!(sqlx::query_scalar::<_, String>("PRAGMA integrity_check").fetch_one(pool).await.unwrap(), "ok");
+        assert!(sqlx::query("PRAGMA foreign_key_check").fetch_all(pool).await.unwrap().is_empty());
+        pool.close().await;
+
+        // Going back: the copy taken before the update holds it all, and 0.9.0's own check accepts it
+        let copies: Vec<_> = std::fs::read_dir(super::super::backup::backups_dir(&db)).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(copies.len(), 1);
+        let copy = SqlitePoolOptions::new().connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&copies[0])).await.unwrap();
+        old.run(&copy).await.unwrap();
+        assert_eq!(contents(&copy).await, before);
+        copy.close().await;
+    }
 }
