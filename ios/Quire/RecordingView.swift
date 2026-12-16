@@ -266,43 +266,53 @@ struct RecordStartView: View {
     var body: some View {
         NavigationStack {
             Form {
-                // The first time, the one thing that has to happen comes first
-                if models.state != .ready {
-                    Section { ModelRow(askCellular: $askCellular) } header: { Text("Before your first recording") }
-                }
-                Section {
-                    Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)
-                } footer: {
-                    Text("Transcript only saves no audio file. Whether you need people's consent depends on where you and they are, and it does not change with this setting.")
-                }
-                Section {
-                    if vault.rootURL != nil || !vault.folders.isEmpty {
-                        Picker("Save in", selection: $folderID) {
-                            Text("Not in a folder").tag(String?.none)
-                            ForEach(vault.folders, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                Group {
+                    // The first time, the one thing that has to happen comes first
+                    if models.state != .ready {
+                        Section { ModelRow(askCellular: $askCellular) } header: { Text("Before your first recording") }
+                    }
+                    Section {
+                        Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)
+                    } footer: {
+                        Text("Transcript only saves no audio file. Whether you need people's consent depends on where you and they are, and it does not change with this setting.")
+                    }
+                    Section {
+                        if vault.rootURL != nil || !vault.folders.isEmpty {
+                            Picker("Save in", selection: $folderID) {
+                                Text("Not in a folder").tag(String?.none)
+                                ForEach(vault.folders, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                            }
+                        } else {
+                            Text(here("On this iPhone")).foregroundStyle(Theme.ink)
                         }
-                    } else {
-                        Text(here("On this iPhone")).foregroundStyle(Theme.ink)
+                    } header: {
+                        Text("Where")
+                    } footer: {
+                        Text(vault.rootURL != nil
+                            ? "The meeting moves into your Quire folder when it ends. " + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings.")
+                            : here("Your meetings stay on this iPhone. ") + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings."))
                     }
-                } header: {
-                    Text("Where")
-                } footer: {
-                    Text(vault.rootURL != nil
-                        ? "The meeting moves into your Quire folder when it ends. " + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings.")
-                        : here("Your meetings stay on this iPhone. ") + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings."))
-                }
-                if models.state == .ready { Section("Transcription") { ModelRow(askCellular: $askCellular) } }
-                Section {
-                    Button("Start recording") {
-                        onStart(transcriptOnly, folderID)
-                        dismiss()
+                    if models.state == .ready { Section("Transcription") { ModelRow(askCellular: $askCellular) } }
+                    Section {
+                        Button {
+                            onStart(transcriptOnly, folderID)
+                            dismiss()
+                        } label: {
+                            Text("Start recording").fontWeight(.semibold).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, minHeight: 34)
+                        }
+                        .buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                        .disabled(models.state != .ready)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                     }
-                    .disabled(models.state != .ready)
-                    Button("Import a recording") { importing = true }.disabled(models.state != .ready)
-                } footer: {
-                    Text(here("Recording and transcription happen on this iPhone. Tell everyone you're recording and get a clear yes first."))
+                    Section {
+                        Button("Import a recording") { importing = true }.disabled(models.state != .ready)
+                    } footer: {
+                        Text(here("Recording and transcription happen on this iPhone. Tell everyone you're recording and get a clear yes first."))
+                    }
                 }
+                .listRowBackground(Theme.surface)
             }
+            .scrollContentBackground(.hidden).background(Theme.paper)
             .navigationTitle("Record")
             .onAppear {
                 // A folder that has gone since is not offered

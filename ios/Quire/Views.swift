@@ -1239,78 +1239,82 @@ struct SettingsForm: View {
 
     var body: some View {
         Form {
-            if shows(.sync) {
-                Section {
-                    if vault.folderName != nil {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Folder")
-                            Text(vault.place ?? "").font(.footnote).foregroundStyle(Theme.inkMuted).textSelection(.enabled)
+            Group {
+                if shows(.sync) {
+                    Section {
+                        if vault.folderName != nil {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Folder")
+                                Text(vault.place ?? "").font(.footnote).foregroundStyle(Theme.inkMuted).textSelection(.enabled)
+                            }
+                            .accessibilityElement(children: .combine)
+                            if let url = vault.filesURL {
+                                Button("Show in Files") { openURL(url) { if !$0 { cannotShow = true } } }
+                            }
+                            Text(syncLine).font(.footnote).foregroundStyle(Theme.inkMuted).accessibilityIdentifier("sync-line")
+                            Button("Sync now") { Task { await housekeeper.run(vault: vault); vault.reload() } }
+                            Button("Stop using this folder", role: .destructive) { vault.forget() }
+                        } else {
+                            Button("Choose the folder") { showDisclosure = true }
                         }
-                        .accessibilityElement(children: .combine)
-                        if let url = vault.filesURL {
-                            Button("Show in Files") { openURL(url) { if !$0 { cannotShow = true } } }
+                        MoreAbout("Every device shows every meeting. Move and rename a meeting anywhere. Its transcript, notes and summary are changed on the device that recorded it, so two devices never disagree. Audio stays where it was recorded.")
+                    } header: {
+                        Text("Sync your devices")
+                    } footer: {
+                        Text("Optional. Pick the folder Quire already uses on your other device, or an empty one to start with.")
+                    }
+                }
+                if shows(.recordings) {
+                    Section {
+                        Picker("Keep audio", selection: $retention) {
+                            ForEach(Retention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                         }
-                        Text(syncLine).font(.footnote).foregroundStyle(Theme.inkMuted).accessibilityIdentifier("sync-line")
-                        Button("Sync now") { Task { await housekeeper.run(vault: vault); vault.reload() } }
-                        Button("Stop using this folder", role: .destructive) { vault.forget() }
-                    } else {
-                        Button("Choose the folder") { showDisclosure = true }
+                        MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and is never put in the Quire folder. Deleting removes it from this iPhone and from that folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
+                    } header: {
+                        Text("Audio retention")
+                    } footer: {
+                        // What deletion cannot reach stays in view (Phase N review)
+                        Text((Retention(rawValue: retention) ?? .standard).explanation
+                            + " iCloud's Recently Deleted, backups and low-level storage recovery are outside Quire's control.")
                     }
-                    MoreAbout("Every device shows every meeting. Move and rename a meeting anywhere. Its transcript, notes and summary are changed on the device that recorded it, so two devices never disagree. Audio stays where it was recorded.")
-                } header: {
-                    Text("Sync your devices")
-                } footer: {
-                    Text("Optional. Pick the folder Quire already uses on your other device, or an empty one to start with.")
                 }
-            }
-            if shows(.recordings) {
-                Section {
-                    Picker("Keep audio", selection: $retention) {
-                        ForEach(Retention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                if shows(.models) {
+                    Section("Transcription") { ModelRow(askCellular: $askCellular) }
+                }
+                if shows(.recordings) {
+                    Section("Recording") {
+                        NavigationLink("Telling people you're recording") { ConsentGuideView() }
+                        NavigationLink("Recording report") { RecordingReportView() }
                     }
-                    MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and is never put in the Quire folder. Deleting removes it from this iPhone and from that folder, checked file by file. Deletion runs when Quire opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
-                } header: {
-                    Text("Audio retention")
-                } footer: {
-                    // What deletion cannot reach stays in view (Phase N review)
-                    Text((Retention(rawValue: retention) ?? .standard).explanation
-                        + " iCloud's Recently Deleted, backups and low-level storage recovery are outside Quire's control.")
                 }
-            }
-            if shows(.models) {
-                Section("Transcription") { ModelRow(askCellular: $askCellular) }
-            }
-            if shows(.recordings) {
-                Section("Recording") {
-                    NavigationLink("Telling people you're recording") { ConsentGuideView() }
-                    NavigationLink("Recording report") { RecordingReportView() }
+                if shows(.privacy) {
+                    CloudSwitchSection()
                 }
-            }
-            if shows(.privacy) {
-                CloudSwitchSection()
-            }
-            if shows(.models) {
-                SummaryModelSection()
-            }
-            if shows(.general) {
-                Section {
-                    Toggle("Name meetings automatically", isOn: $autoName).tint(Theme.accentStrong)
-                    TextField("Name format", text: $nameFormat)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .accessibilityLabel("Name format")
-                    Text("Example: " + formatTitle(nameFormat, TitleFields(
-                        start: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date()),
-                        topic: "Budget review", folder: "Garden Club")))
-                        .font(.footnote).foregroundStyle(Theme.ink)
-                    MoreAbout("In the format, {date} is the day (2026-11-03), {time} the start time (14.05), {topic} what the meeting was about and {folder} its folder. A name you typed is never replaced.")
-                } header: {
-                    Text("Meeting names")
-                } footer: {
-                    Text("The model chosen under Summaries and Ask names a recording when it ends.")
+                if shows(.models) {
+                    SummaryModelSection()
                 }
+                if shows(.general) {
+                    Section {
+                        Toggle("Name meetings automatically", isOn: $autoName).tint(Theme.accentStrong)
+                        TextField("Name format", text: $nameFormat)
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                            .accessibilityLabel("Name format")
+                        Text("Example: " + formatTitle(nameFormat, TitleFields(
+                            start: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date()),
+                            topic: "Budget review", folder: "Garden Club")))
+                            .font(.footnote).foregroundStyle(Theme.ink)
+                        MoreAbout("In the format, {date} is the day (2026-11-03), {time} the start time (14.05), {topic} what the meeting was about and {folder} its folder. A name you typed is never replaced.")
+                    } header: {
+                        Text("Meeting names")
+                    } footer: {
+                        Text("The model chosen under Summaries and Ask names a recording when it ends.")
+                    }
+                }
+                if shows(.privacy) { AboutSection() }
             }
-            if shows(.privacy) { AboutSection() }
+            .listRowBackground(Theme.surface)
         }
+        .scrollContentBackground(.hidden).background(Theme.paper)
         .alert("Use a Quire folder?", isPresented: $showDisclosure) {
             Button("Cancel", role: .cancel) {}
             Button("Choose the folder") { picking = true }
