@@ -300,6 +300,10 @@
     // The updater (plan Phase U): a test sets window.__mockUpdate before the page loads to announce a newer version
     'plugin:updater|check': () => (window.__mockUpdate ? { rid: 9001, currentVersion: '0.7.2', ...window.__mockUpdate } : null),
     'plugin:updater|download_and_install': () => null,
+    // A test sets window.__recordDuringDownload to start a recording while the update downloads
+    'plugin:updater|download': () => { if (window.__recordDuringDownload) window.__mockRecording = true; return null; },
+    'plugin:updater|install': () => null,
+    update_install_blocked: () => Boolean(window.__mockRecording),
     'plugin:process|restart': () => null,
     'plugin:notification|is_permission_granted': () => true,
     'plugin:window|set_theme': () => null,

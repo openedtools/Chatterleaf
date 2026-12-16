@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { recordingService } from '@/services/recordingService';
 import { toast } from 'sonner';
+import { recordingBusyStatus, setRecordingBusy } from '@/lib/recordingBusy';
 
 /**
  * Recording state synchronized with backend
@@ -357,6 +358,11 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     isSaving: state.status === RecordingStatus.SAVING,
     isStartingRecording: state.status === RecordingStatus.STARTING,
   }), [state, setStatus]);
+
+  // Tell the updater while a recording is busy, until its meeting is saved (an install restarts Quire)
+  useEffect(() => {
+    setRecordingBusy(state.isRecording || recordingBusyStatus(state.status));
+  }, [state.isRecording, state.status]);
 
   return (
     <RecordingStateContext.Provider value={contextValue}>

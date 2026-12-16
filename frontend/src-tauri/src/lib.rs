@@ -280,6 +280,12 @@ async fn is_recording() -> bool {
     audio::recording_commands::is_recording().await
 }
 
+/// Whether installing an update must wait: a recording runs or is still being saved.
+#[tauri::command]
+fn update_install_blocked() -> bool {
+    audio::recording_commands::recording_or_stopping()
+}
+
 #[tauri::command]
 fn get_transcription_status() -> TranscriptionStatus {
     TranscriptionStatus {
@@ -661,6 +667,7 @@ pub fn run() {
             start_recording,
             stop_recording,
             is_recording,
+            update_install_blocked,
             get_transcription_status,
             read_audio_file,
             save_transcript,

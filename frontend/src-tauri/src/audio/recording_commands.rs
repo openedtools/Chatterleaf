@@ -45,6 +45,12 @@ static IS_RECORDING: AtomicBool = AtomicBool::new(false);
 /// and surfaces a spurious "Microphone fallback failed" toast.
 static IS_RECORDING_STOPPING: AtomicBool = AtomicBool::new(false);
 
+/// A recording is running or still being stopped and saved. Installing an update, which
+/// restarts the app, waits for neither (plan Phase U, UP4).
+pub fn recording_or_stopping() -> bool {
+    IS_RECORDING.load(Ordering::SeqCst) || IS_RECORDING_STOPPING.load(Ordering::SeqCst)
+}
+
 /// Recording is live and not being torn down - the only state in which the
 /// mic-disconnect fallback should run or report.
 fn recording_live() -> bool {
