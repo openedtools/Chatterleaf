@@ -66,6 +66,21 @@ pub fn without_entry(existing: Option<&str>) -> Result<Option<String>, ConfigErr
     Ok(removed.then(|| write(map)))
 }
 
+/// The file's new text when Chatterleaf's entry starts a copy that is no longer there, as after the
+/// Windows installer moved the app to a folder with its new name. None when there is nothing to
+/// repair: no entry, an entry for this copy, or one for another copy that still exists.
+pub fn repaired_entry(existing: Option<&str>, command: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    if state(existing, command).ok()? != EntryState::Stale {
+        return None;
+    }
+    let map = parse(existing).ok()?;
+    let old = map.get("mcpServers")?.get(ENTRY)?.get("command")?.as_str()?;
+    if old == command || exists(old) {
+        return None;
+    }
+    with_entry(existing, command).ok()
+}
+
 /// Whether the file holds Chatterleaf's entry, and whether it starts this copy of Chatterleaf.
 pub fn state(existing: Option<&str>, command: &str) -> Result<EntryState, ConfigError> {
     let map = parse(existing)?;
@@ -151,6 +166,19 @@ mod tests {
         assert_eq!(state(Some(existing), CMD).unwrap(), EntryState::Stale);
         let text = with_entry(Some(existing), CMD).unwrap();
         assert_eq!(state(Some(&text), CMD).unwrap(), EntryState::Current);
+    }
+
+    #[test]
+    fn a_connection_to_a_copy_that_is_gone_is_repaired_and_nothing_else_is() {
+        let moved = r#"{"mcpServers":{"other":{"command":"x"},"quire":{"command":"C:\\Quire\\quire.exe","args":["--mcp"]}}}"#;
+        let fixed = repaired_entry(Some(moved), CMD, |_| false).expect("repaired");
+        assert_eq!(state(Some(&fixed), CMD).unwrap(), EntryState::Current);
+        assert!(servers(&fixed).contains_key("other"));
+        assert_eq!(repaired_entry(Some(moved), CMD, |_| true), None, "another copy that still exists is left alone");
+        assert_eq!(repaired_entry(Some(&fixed), CMD, |_| false), None);
+        assert_eq!(repaired_entry(Some(r#"{"mcpServers":{}}"#), CMD, |_| false), None, "never added unasked");
+        assert_eq!(repaired_entry(None, CMD, |_| false), None);
+        assert_eq!(repaired_entry(Some("not json"), CMD, |_| false), None);
     }
 
     #[test]

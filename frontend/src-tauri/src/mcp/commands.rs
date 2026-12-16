@@ -37,6 +37,18 @@ fn status_for(command: String) -> Result<ConnectorStatus, String> {
     Ok(ConnectorStatus { state: state.into(), command, claude_desktop_found })
 }
 
+/// At start-up: keeps a connection the person made working after the app moved (spec F-MCP-2).
+pub fn repair_connection() {
+    let (Ok(command), Some(path)) = (this_program(), claude_desktop::config_path()) else { return };
+    let Ok(existing) = claude_desktop::read(&path) else { return };
+    if let Some(text) = claude_desktop::repaired_entry(existing.as_deref(), &command, |old| std::path::Path::new(old).exists()) {
+        match claude_desktop::save(&path, &text) {
+            Ok(()) => log::info!("Claude connector: the entry now starts this copy; the one it named is gone"),
+            Err(_) => log::warn!("Claude connector: the entry names a copy that is gone, and could not be saved"),
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn api_claude_connector_status() -> Result<ConnectorStatus, String> {
     status_for(this_program()?)

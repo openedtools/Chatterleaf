@@ -82,6 +82,8 @@ export interface SummaryDataResponse {
   summary_json?: BlockNoteBlock[];
   reasoning_stripped?: boolean;
   normalization_fallback?: boolean;
+  /** The person's own text, so making a new summary asks before replacing it (plan PW5) */
+  pasted?: boolean;
   // Legacy format fields
   MeetingName?: string;
   _section_order?: string[];

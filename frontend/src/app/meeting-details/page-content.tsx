@@ -309,6 +309,11 @@ export default function PageContent({
                   onStopGeneration={summaryGeneration.handleStopGeneration}
                   customPrompt={customPrompt}
                   onSaveSummary={meetingData.handleSaveSummary}
+                  onPasteSummary={async (text) => {
+                    await meetingData.handlePasteSummary(text);
+                    summaryGeneration.clearSummaryStatus();
+                  }}
+                  pasteCount={meetingData.pasteCount}
                   onSummaryChange={meetingData.handleSummaryChange}
                   onDirtyChange={meetingData.setIsSummaryDirty}
                   summaryError={summaryGeneration.summaryError}

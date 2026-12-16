@@ -72,6 +72,7 @@
   const empty = new Set();
   const notes = new Map();
   const isEmpty = (id) => empty.has(id);
+  const ownSummaries = new Map();
   // One person's talk cut into short lines at every pause, then a pause, then the other person
   // (paragraphs, 2026-12-01). Reached with the id "meeting-split"; not in the meeting list.
   const splitLines = [
@@ -138,7 +139,10 @@
     api_get_meeting_transcripts: ({ meetingId }) => (isEmpty(meetingId)
       ? { transcripts: [], total_count: 0, has_more: false }
       : { transcripts: transcriptsFor(meetingId), total_count: transcriptsFor(meetingId).length, has_more: false }),
-    api_get_summary: ({ meetingId }) => (isEmpty(meetingId)
+    api_paste_meeting_summary: ({ meetingId, markdown }) => { ownSummaries.set(meetingId, markdown); },
+    api_get_summary: ({ meetingId }) => (ownSummaries.has(meetingId)
+      ? { meeting_id: meetingId, status: 'completed', start: 'a2', end: now, data: { markdown: ownSummaries.get(meetingId), pasted: true }, error: null, meetingName: 'Weekly planning' }
+      : isEmpty(meetingId) || params.has('nosummary')
       ? { meeting_id: meetingId, status: 'idle', start: null, end: null, data: null, error: null, meetingName: null }
       : { meeting_id: meetingId, status: 'completed', start: 'a1', end: now, data: { markdown: summaryMarkdown }, error: null, meetingName: 'Weekly planning' }),
     api_move_meeting_to_folder: ({ meetingId, folderId }) => {
@@ -159,6 +163,14 @@
       return true;
     },
     api_get_meeting_speakers: () => speakers,
+    api_split_meeting_speaker: ({ speakerKey }) => {
+      if (window.__mockOneVoice) throw 'Only one voice could be heard in these lines.';
+      const moved = transcripts.filter((t) => t.speaker === speakerKey).slice(1);
+      for (const t of moved) t.speaker = 'S5';
+      speakers.find((s) => s.speaker_key === speakerKey).segment_count -= moved.length;
+      speakers.push({ speaker_key: 'S5', person_id: null, person_name: null, segment_count: moved.length });
+      return { speakers: [...speakers], new_key: 'S5', moved: moved.map((t) => t.id) };
+    },
     api_get_speaker_suggestions: () => [{ speaker_key: 'S3', person_id: 'p3', person_name: 'Jordan Patel', similarity: 0.82, strength: 'likely', meetings: 2, is_best: true }],
     speaker_model_status: () => ({ downloaded: true, size_bytes: 28000000 }),
     // Notes images (spec F-NOTE-4): the mock keeps no file, and returns the path the app would show from

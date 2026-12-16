@@ -561,7 +561,14 @@ export function useSummaryGeneration({
     }
   }, [finishGeneration, meeting.id, stopSummaryPolling]);
 
+  // Public API: a summary arrived another way, so an earlier failure no longer matters
+  const clearSummaryStatus = useCallback(() => {
+    setSummaryStatus('idle');
+    setSummaryError(null);
+  }, []);
+
   return {
+    clearSummaryStatus,
     summaryStatus,
     summaryError,
     handleGenerateSummary,

@@ -492,6 +492,7 @@ pub fn run() {
             if let Ok(dir) = _app.path().app_data_dir() {
                 retention::scheduled::hold_app_lock(dir);
             }
+            std::thread::spawn(mcp::commands::repair_connection);
             // Models downloaded before the manifest are checked once, in the background (plan PC4)
             if let Ok(models_root) = _app.path().app_data_dir().map(|d| d.join("models")) {
                 let handle = _app.handle().clone();
@@ -815,6 +816,7 @@ pub fn run() {
             diarization::commands::speaker_model_status,
             diarization::commands::speaker_model_download,
             diarization::commands::api_detect_speakers,
+            diarization::commands::api_split_meeting_speaker,
             // People directory and speaker labels
             people::commands::api_list_people,
             continuation::api_continue_prepare,
@@ -856,6 +858,7 @@ pub fn run() {
             summary::commands::api_process_transcript,
             summary::commands::api_get_summary,
             summary::commands::api_save_meeting_summary,
+            summary::commands::api_paste_meeting_summary,
             summary::commands::api_get_meeting_summary_language,
             summary::commands::api_save_meeting_summary_language,
             summary::commands::api_get_meeting_detected_summary_language,

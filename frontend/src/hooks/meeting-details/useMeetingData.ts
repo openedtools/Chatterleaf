@@ -4,7 +4,7 @@ import { BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummary
 import { CurrentMeeting, useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { hasVisibleSummaryContent, isOwnSummary, pastedMarkdown } from '@/lib/summary-content';
 
 interface UseMeetingDataProps {
   meeting: any;
@@ -20,6 +20,12 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
   const [aiSummary, setAiSummary] = useState<MeetingSummary | null>(summaryData);
   const [isSaving, setIsSaving] = useState(false);
   const [isSummaryDirty, setIsSummaryDirty] = useState(false);
+
+  /** Counts pasted summaries: the editor starts afresh for each, so no unsaved edit of the old one remains */
+  const [pasteCount, setPasteCount] = useState(0);
+  // Your own text stays marked as yours through edits, until a new summary is made
+  const isOwnRef = useRef(false);
+  isOwnRef.current = isOwnSummary(aiSummary);
 
   // Ref for BlockNoteSummaryView
   const blockNoteSummaryRef = useRef<BlockNoteSummaryViewRef>(null);
@@ -40,7 +46,7 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
   }, [summaryData]); // Only trigger when parent prop changes, not when aiSummary changes
 
   const handleSummaryChange = useCallback((newSummary: Summary) => {
-    setAiSummary(newSummary);
+    setAiSummary(isOwnRef.current ? { ...newSummary, pasted: true } as MeetingSummary : newSummary);
   }, []);
 
 
@@ -55,9 +61,18 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
       : { MeetingName: meetingTitle, ...summary };
     await invokeTauri('api_save_meeting_summary', {
       meetingId: meeting.id,
-      summary: formattedSummary,
+      summary: isOwnRef.current ? { ...formattedSummary, pasted: true } : formattedSummary,
     });
   }, [meeting.id, meetingTitle]);
+
+  /** Keep a summary from somewhere else, such as another AI (plan PW5). Throws when it is not saved. */
+  const handlePasteSummary = useCallback(async (text: string) => {
+    const markdown = pastedMarkdown(text);
+    await invokeTauri('api_paste_meeting_summary', { meetingId: meeting.id, markdown });
+    setAiSummary({ markdown, pasted: true } as MeetingSummary);
+    setIsSummaryDirty(false);
+    setPasteCount((n) => n + 1);
+  }, [meeting.id]);
 
   const saveAllChanges = useCallback(async () => {
     setIsSaving(true);
@@ -107,6 +122,8 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
     // Handlers
     handleSummaryChange,
     handleSaveSummary,
+    handlePasteSummary,
+    pasteCount,
     saveAllChanges,
     updateMeetingTitle,
   };

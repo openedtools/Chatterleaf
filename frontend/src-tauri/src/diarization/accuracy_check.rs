@@ -115,6 +115,52 @@ fn speaker_accuracy_on_real_recordings() {
     assert!(mean >= min_accuracy, "mean accuracy {mean:.3} below {min_accuracy}");
 }
 
+/// "This is really two people": every pair of people in each recording is taken for one speaker, and
+/// the split has to tell them apart. Printed beside always answering with the one who spoke more.
+#[test]
+#[ignore = "needs SPEAKER_TEST_MODEL and SPEAKER_TEST_DIR (see module docs)"]
+fn split_accuracy_on_real_recordings() {
+    let model = std::env::var("SPEAKER_TEST_MODEL").expect("set SPEAKER_TEST_MODEL");
+    let dir = PathBuf::from(std::env::var("SPEAKER_TEST_DIR").expect("set SPEAKER_TEST_DIR"));
+    let mut embedder = SpeakerEmbedder::load(Path::new(&model)).expect("load model");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".json").map(str::to_string))
+        .collect();
+    names.sort();
+    let (mut split_sum, mut majority_sum, mut pairs) = (0.0, 0.0, 0);
+    for name in names {
+        let Some(audio) = audio_for(&dir, &name) else { continue };
+        let turns: Vec<Turn> = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap()).unwrap();
+        let samples = decode_audio_file(&audio).expect("decode").to_whisper_format();
+        let lines: Vec<LineInput> = turns
+            .iter()
+            .map(|t| {
+                let from = ((t.start * SAMPLE_RATE as f64) as usize).min(samples.len());
+                let to = ((t.end * SAMPLE_RATE as f64) as usize).min(samples.len());
+                LineInput { duration: t.end - t.start, embedding: embedder.embed(&samples[from..to]).unwrap() }
+            })
+            .collect();
+        let ids: Vec<&str> = turns.iter().map(|t| t.speaker.as_str()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        for a in 0..ids.len() {
+            for b in a + 1..ids.len() {
+                let of: Vec<usize> = (0..turns.len()).filter(|&i| turns[i].speaker == ids[a] || turns[i].speaker == ids[b]).collect();
+                let truth: Vec<usize> = of.iter().map(|&i| usize::from(turns[i].speaker == ids[b])).collect();
+                let merged: Vec<LineInput> = of.iter().map(|&i| lines[i].clone()).collect();
+                let split = accuracy(&truth, &assign_speakers(&merged, &Options { num_speakers: Some(2), ..Options::default() }).labels);
+                let majority = accuracy(&truth, &vec![0; truth.len()]);
+                println!("{name:<12} pair {a}{b} {:>4} lines | split {split:.2} | one person {majority:.2}", of.len());
+                split_sum += split;
+                majority_sum += majority;
+                pairs += 1;
+            }
+        }
+    }
+    let n = pairs.max(1) as f64;
+    println!("mean over {pairs} pairs: split {:.3}, one person {:.3}", split_sum / n, majority_sum / n);
+    assert!(split_sum > majority_sum, "splitting should beat leaving them as one");
+}
+
 /// The voice-memory path end to end: name the speakers of one recording, then check that the same
 /// people are suggested in a *different* recording (other room, other codec) of the same voices.
 ///

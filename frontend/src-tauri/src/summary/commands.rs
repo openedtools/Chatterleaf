@@ -131,6 +131,33 @@ pub async fn api_save_meeting_summary<R: Runtime>(
     }
 }
 
+/// Saves a summary the person brought themselves, such as another AI's answer to Copy notes +
+/// transcript (plan PW5). Works for a meeting that never had a summary. Nothing is sent anywhere.
+#[tauri::command]
+pub async fn api_paste_meeting_summary(
+    state: tauri::State<'_, AppState>,
+    meeting_id: String,
+    markdown: String,
+) -> Result<(), String> {
+    let summary = serde_json::json!({ "markdown": markdown, "pasted": true });
+    if !summary_is_renderable(&summary) {
+        return Err("There is no summary in this text to save.".into());
+    }
+    let pool = state.db_manager.pool();
+    match SummaryProcessesRepository::save_own_summary(pool, &meeting_id, &summary).await {
+        Ok(true) => {
+            log_info!("Saved a pasted summary for meeting_id: {}", meeting_id);
+            crate::markdown_export::schedule(pool, &meeting_id, crate::markdown_export::CHANGE_DELAY);
+            Ok(())
+        }
+        Ok(false) => Err("Meeting not found".into()),
+        Err(e) => {
+            log_error!("Failed to save a pasted summary for {}: {}", meeting_id, e);
+            Err(e.to_string())
+        }
+    }
+}
+
 /// Gets the per-meeting summary language override from metadata.json.
 #[tauri::command]
 pub async fn api_get_meeting_summary_language<R: Runtime>(

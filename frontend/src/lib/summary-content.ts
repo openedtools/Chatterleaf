@@ -62,6 +62,19 @@ export function hasVisibleSummaryContent(value: unknown): value is MeetingSummar
     .some(([, section]) => hasLegacySectionText(section));
 }
 
+/** A summary the person pasted in themselves (plan PW5). */
+export const isOwnSummary = (value: unknown): boolean => parseSummaryObject(value)?.pasted === true;
+
+/**
+ * What another AI's answer holds as Markdown. Some put the whole answer in one code block, which
+ * would show as code; only a fence around everything is taken off.
+ */
+export function pastedMarkdown(text: string): string {
+  const trimmed = text.replace(/\r\n?/g, '\n').trim();
+  const whole = /^```(?:markdown|md|text)?[ \t]*\n([\s\S]*)\n```$/i.exec(trimmed);
+  return whole && !/^```/m.test(whole[1]) ? whole[1].trim() : trimmed;
+}
+
 const SummaryMetadata = z.object({
   MeetingName: z.string().optional(),
   reasoning_stripped: z.boolean().optional(),
