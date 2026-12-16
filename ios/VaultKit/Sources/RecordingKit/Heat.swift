@@ -31,6 +31,8 @@ public let heatHoldLimitSeconds: Double = 1800
 public struct HeldPiece: Sendable {
     public let start: Double
     public let pcm: [Int16]
+    /// The line's number in a Soniox stream, when its sound was sent there
+    public var ticket: Int?
     public var end: Double { start + Double(pcm.count) / Double(PauseSegmenter.sampleRate) }
 
     public init(_ piece: AudioPiece) {

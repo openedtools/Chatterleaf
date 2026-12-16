@@ -47,6 +47,42 @@ final class CloudUITests: XCTestCase {
         }
     }
 
+    @MainActor func testSonioxIsOffUntilItIsChosenAndAllowedByName() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launch()
+        openSettings(app)
+        let toggle = app.switches["Allow sending data to cloud services"]
+        scrollTo(toggle, in: app)
+        toggle.switches.firstMatch.tap()
+        app.alerts.buttons["Allow"].tap()
+        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Transcribe with'")).firstMatch
+        for _ in 0..<6 where !picker.isHittable { app.swipeUp(velocity: .slow) }
+        for _ in 0..<8 where !picker.isHittable { app.swipeDown(velocity: .slow) }
+        picker.tap()
+        app.buttons["Soniox, sends audio"].tap()
+        let question = app.alerts["Send audio to Soniox?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        XCTAssertTrue(question.staticTexts.containing(NSPredicate(format: "label CONTAINS 'no longer done only on this iPhone'")).firstMatch.exists)
+        keep(app, "soniox-question")
+        question.buttons["Don't allow"].tap()
+        XCTAssertTrue(app.buttons["Transcribe with, This iPhone"].waitForExistence(timeout: 5), "no means no")
+        picker.tap()
+        app.buttons["Soniox, sends audio"].tap()
+        question.buttons["Allow"].tap()
+        XCTAssertTrue(app.buttons["Stop sending audio to Soniox"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.secureTextFields["Soniox API key"].exists)
+        keep(app, "soniox-settings")
+
+        // A summary provider chosen with the switch already on is asked about by name too
+        let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model'")).firstMatch
+        scrollTo(model, in: app)
+        model.tap()
+        app.buttons["Gemini (Google)"].firstMatch.tap()
+        XCTAssertTrue(app.alerts["Send meetings to Google?"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testACloudModelSummarizesAndAnswersOnceTheSwitchIsOn() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -89,6 +89,12 @@ public struct PauseSegmenter: Sendable {
         return out
     }
 
+    /// The line being spoken, from its `from`th sample on: nothing until a word is heard. It only
+    /// grows until the line is cut, so what was read before need not be read again.
+    public func openLine(from: Int) -> [Float] {
+        heardSpeech && from < buffer.count ? Array(buffer[from...]) : []
+    }
+
     private mutating func cut() -> AudioPiece {
         let piece = AudioPiece(start: Double(bufferStart) / Double(Self.sampleRate), samples: buffer)
         bufferStart = consumed

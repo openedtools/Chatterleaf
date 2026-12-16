@@ -10,7 +10,7 @@ Last updated: 15 December 2026. This policy covers Quire for iPhone, iPad, Mac a
 * **What you type and name**: notes, meeting titles, folders and people.
 * **Files you open in Quire**, such as a voice memo you import.
 
-Recordings are turned into text on your device. If you use Quire on a computer and choose live transcription with Soniox, that is the one exception, described below. On a computer, Quire can also keep voice patterns of people you name, to recognise who is speaking. They stay on that computer and are never synced or sent.
+Recordings are turned into text on your device. If you choose live transcription with Soniox, that is the one exception, described below. On a computer, Quire can also keep voice patterns of people you name, to recognise who is speaking. They stay on that computer and are never synced or sent.
 
 ## Where it is kept
 
@@ -22,7 +22,7 @@ Recordings are turned into text on your device. If you use Quire on a computer a
 Quire contacts another computer only in these cases, and only after you choose it:
 
 * **Summaries, answers and names from a cloud provider.** This is off until you turn on cloud services and choose a provider. On iPhone and iPad the choices are Google (Gemini), OpenAI and Anthropic (Claude), and Quire asks you by name before it first sends anything to each one. Computers also offer Groq, OpenRouter or an address you enter. Quire sends the meeting's transcript, your notes and your questions, with your own API key, straight from your device to that provider. Audio is not sent. Summaries made automatically when a recording ends are included while this is on.
-* **Live transcription with Soniox** (computers only), if you choose it and add your own key. The sound of your recordings is sent to Soniox while you record.
+* **Live transcription with Soniox.** This is off until you turn on cloud services, choose Soniox and add your own key. On iPhone and iPad Quire also asks you before any sound is sent. The sound of your recordings then goes straight from your device to Soniox while you record. Soniox says it does not store live audio or the text made from it, and does not train its models on them. If the connection stops, your device transcribes the rest.
 * **Downloading a speech or summary model**, when you ask for one. Files come from Hugging Face (huggingface.co). Like any website, it sees your internet address. Nothing about your meetings is sent.
 * **Claude or another assistant** (computers only), if you connect it to Quire in Settings. It can then search and read your meetings, and what it reads goes to the company behind it.
 * **Checking for updates** (computers only), when you ask, or once a day if you turn that on. This contacts GitHub.

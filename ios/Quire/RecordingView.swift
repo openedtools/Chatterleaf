@@ -106,6 +106,7 @@ struct RecordingView: View {
                     jump = recorder.lines.lastIndex { $0.start <= seconds + 0.5 }
                 }
             }
+            if let note = recorder.cloudNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.inkMuted) }
             if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
             if recorder.phase == .recording || recorder.phase == .paused,
                let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
@@ -175,7 +176,7 @@ struct RecordingView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    if recorder.lines.isEmpty {
+                    if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
                             if recorder.preparingModel { ProgressView() }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
@@ -189,6 +190,7 @@ struct RecordingView: View {
                         }
                         .id(index)
                     }
+                    if !recorder.hearing.isEmpty { Text(recorder.hearing).foregroundStyle(Theme.inkMuted).id("hearing") }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -307,7 +309,7 @@ struct RecordStartView: View {
                     Section {
                         Button("Import a recording") { importing = true }.disabled(models.state != .ready)
                     } footer: {
-                        Text(here("Recording and transcription happen on this iPhone. Tell everyone you're recording and get a clear yes first."))
+                        Text((activeSonioxKey() == nil ? here("Recording and transcription happen on this iPhone.") : "The sound is sent to Soniox to be transcribed.") + " Tell everyone you're recording and get a clear yes first.")
                     }
                 }
                 .listRowBackground(Theme.surface)
@@ -338,7 +340,7 @@ struct ModelRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Speech model").foregroundStyle(Theme.ink)
-            Text(here("Turns speech into text on this iPhone, in English and 24 other European languages. Your recordings are never sent anywhere for this.")).font(.footnote).foregroundStyle(Theme.inkMuted)
+            Text(here("Turns speech into text on this iPhone, in English and 24 other European languages. It sends your recordings nowhere.")).font(.footnote).foregroundStyle(Theme.inkMuted)
             switch models.state {
             case .ready:
                 Label("Downloaded and checked", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.sage)

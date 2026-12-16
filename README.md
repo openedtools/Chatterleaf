@@ -37,7 +37,7 @@ Quire is a private, local-first meeting recorder for the desktop, with an iPhone
 * **Your audio, your rules**: keep recordings, delete them after a number of days, or keep the transcript only. A consent reminder shows before you record.
 * **Sync your devices**: the same meetings and folders on your Mac, PC, iPhone and iPad through a folder you choose, such as iCloud Drive, with no account and no server. Organise anywhere; edit a meeting on the device that recorded it. [How to set it up](docs/guides/sync-your-devices.md).
 * **Ask Claude about your meetings**: let the Claude app search and read them on your computer, never change them. [How to set it up](docs/guides/claude-connector.md).
-* **The iPhone app** records and transcribes on the phone with a speech model that runs there, can summarise and answer questions with your own cloud key, and keeps meetings in a vault folder you choose. It is not on the App Store: you build it from `ios/` or test it through TestFlight.
+* **The iPhone app** records and transcribes on the phone with a speech model that runs there (or live with Soniox and your own key, if you allow it), can summarise and answer questions with your own cloud key, and keeps meetings in a vault folder you choose. It is not on the App Store: you build it from `ios/` or test it through TestFlight.
 * **Updates inside the app**: open About and press Check for updates. Each update is checked against a signing key built into the app.
 * A calm paper look in light and dark.
 

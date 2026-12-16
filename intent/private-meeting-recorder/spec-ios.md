@@ -28,6 +28,7 @@ Out (v1, from intent.md): Android, phone call audio (iOS does not allow it), a s
 1. **F-IOS-AI-1 (M)** A summary after the meeting, made on the device.
 2. **F-IOS-AI-2 (M)** Ask a question during or after a meeting and get an answer from the transcript so far, citing times.
 3. **F-IOS-AI-3 (M)** The model choice follows plan decision PI4.
+5. **F-IOS-REC-6 (S)** Live transcription with Soniox (the owner's request of 2026-12-16, which replaces PW6b). Off by default. The sound is sent only when the cloud switch is on, Soniox is chosen under Transcription, the person has agreed to a question that names Soniox and says audio is sent, and a key is in the Keychain. The recording screen says the audio is being sent, shows words as they are heard, and keeps Soniox's speaker numbers (left out of a continued meeting). If the connection stops, or the switch is turned off, the device's own model transcribes the rest. Imports stay on the device.
 4. **F-IOS-AI-4 (S)** Summaries and Ask can use a cloud model (Gemini, OpenAI or Claude) instead, behind the cloud switch (F-IOS-PRIV-4), with the key in the Keychain (F-IOS-PRIV-5) and a cost for an hour-long meeting shown for each model (plan IQ).
 
 ### 1.4 The vault (F-IOS-VAULT)

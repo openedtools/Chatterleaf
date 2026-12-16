@@ -85,7 +85,7 @@ export function SonioxSettings({
         <p>
           Soniox sends the recording&apos;s speech to Soniox while you talk, so words and speakers appear as people
           speak. Budget about $0.12 for each hour of meeting: silence is not sent, but Soniox may count the whole
-          time the connection is open. Soniox says live audio is not used to train its models.
+          time the connection is open. Soniox says it does not store live audio or its text, or train its models on them.
         </p>
         <p className="text-ink-muted">
           The audio is still recorded on this computer. If Soniox cannot be reached, the meeting is transcribed here

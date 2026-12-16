@@ -1274,7 +1274,7 @@ struct SettingsForm: View {
                     }
                 }
                 if shows(.models) {
-                    Section("Transcription") { ModelRow(askCellular: $askCellular) }
+                    TranscriptionSection(askCellular: $askCellular)
                 }
                 if shows(.recordings) {
                     Section("Recording") {
@@ -1309,6 +1309,7 @@ struct SettingsForm: View {
             }
             .listRowBackground(Theme.surface)
         }
+        .scrollDismissesKeyboard(.immediately)
         .scrollContentBackground(.hidden).background(Theme.paper)
         .alert("Use a Quire folder?", isPresented: $showDisclosure) {
             Button("Cancel", role: .cancel) {}

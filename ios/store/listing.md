@@ -12,7 +12,7 @@ Record, transcribe, remember
 
 ## Promotional text (170)
 
-Record a meeting, see the words appear, and keep the summary. It all happens on your iPhone or iPad. No account, no subscription, no limits.
+Record a meeting, see the words appear, and keep the summary. On your iPhone or iPad, with no cloud service unless you add one. No account, no limits.
 
 ## Keywords (100)
 
@@ -51,7 +51,9 @@ YOURS
 GOOD TO KNOW
 • Quire downloads a speech model of about 480 MB once, before your first recording. After that, recording and transcription work offline.
 • Transcription covers 25 European languages, including English. Summaries are written in English.
-• Summaries and Ask need a device with Apple Intelligence turned on. Or, if you prefer, add your own API key for Google, OpenAI or Anthropic. This is off until you turn it on, Quire asks before it sends anything, and the provider may charge you.
+• Summaries and Ask need a device with Apple Intelligence turned on. Or, if you prefer, add your own API key for Google, OpenAI or Anthropic.
+• Live transcription with Soniox is there too, with your own key. It sends the sound of your recordings to Soniox.
+• Cloud services are off until you turn them on, Quire asks before it sends anything to one, and the provider may charge you.
 
 Tell people when you record them, and get a clear yes. The rules differ from place to place.
 
@@ -68,7 +70,7 @@ Quire needs no account. Before the first recording it downloads a speech model (
 
 To try it: tap the record button, allow the microphone, speak for half a minute with a pause or two, and tap Stop. The transcript appears on the recording screen after each pause. The summary is made after Stop, on a device with Apple Intelligence on.
 
-Everything else is optional. Choosing a folder in Settings only matters for seeing meetings on another device. Cloud services are off; they use the person's own API key with Google, OpenAI or Anthropic, and Quire names the provider and what is sent, and asks, before the first request to each. Quire sells nothing.
+Everything else is optional. Choosing a folder in Settings only matters for seeing meetings on another device. Cloud services are off; they use the person's own API key with Google, OpenAI or Anthropic for summaries, or Soniox for live transcription, and Quire names the provider and what is sent, and asks, before anything goes to each. Quire sells nothing.
 
 Background audio is used only to keep recording when the screen locks or another app is in front. Background refresh deletes audio whose keeping time is over.
 
@@ -79,7 +81,7 @@ Background audio is used only to keep recording when the screen locks or another
 | Category | Productivity |
 | Price | Free |
 | Sign-in needed | No |
-| App Privacy | Other User Content: app functionality, linked to the person, not for tracking. This is the optional cloud provider. Nothing else is collected |
+| App Privacy | Other User Content (the optional cloud provider for summaries) and Audio Data (optional Soniox transcription): app functionality, linked to the person, not for tracking. Nothing else is collected |
 | Encryption | Only what iOS provides (exempt; already set in the app) |
 | Age rating | None or No throughout |
 | Content rights | Contains third-party content (the speech model), with the rights to use it |

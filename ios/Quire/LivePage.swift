@@ -113,6 +113,7 @@ struct LivePage: View {
     }
 
     @ViewBuilder private var messages: some View {
+        if let note = recorder.cloudNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.inkMuted) }
         if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
         if running, let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
             Label(behind, systemImage: "waveform").font(.footnote).foregroundStyle(Theme.inkMuted)
@@ -127,7 +128,7 @@ struct LivePage: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if recorder.lines.isEmpty {
+                    if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
                             if recorder.preparingModel { ProgressView() }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
@@ -141,6 +142,7 @@ struct LivePage: View {
                         }
                         .id(index).accessibilityElement(children: .combine)
                     }
+                    if !recorder.hearing.isEmpty { Text(recorder.hearing).foregroundStyle(Theme.inkMuted).id("hearing") }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
                 .frame(maxWidth: .infinity)
