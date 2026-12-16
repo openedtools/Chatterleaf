@@ -371,3 +371,26 @@ fn words_given_to_the_right_person_on_real_recordings() {
     println!("mean {sums:.3?}");
     assert!(sums[7] > 0.95, "the new way gives {:.3} of the words to the right person", sums[7]);
 }
+
+/// How long one detection takes, with the models loaded in the app's order. Run it alone under
+/// `/usr/bin/time -l` to see its memory. Every 14 seconds counts as a line, so nearly every line is
+/// heard again: more work than a real meeting.
+#[test]
+#[ignore = "needs SPEAKER_TEST_MODEL, COST_TEST_AUDIO, TURNS_TEST_MODEL and PARAKEET_TEST_DIR"]
+fn cost_of_one_detection() {
+    use super::{timeline::Timeline, turns::TurnFinder, who};
+    let var = |name: &str| PathBuf::from(std::env::var(name).unwrap_or_else(|_| panic!("set {name}")));
+    let started = std::time::Instant::now();
+    let samples = decode_audio_file(&var("COST_TEST_AUDIO")).unwrap().to_whisper_format();
+    println!("decoded {:.0} minutes at {:.0?}", samples.len() as f64 / 960_000.0, started.elapsed());
+    let timeline = Timeline::new(&TurnFinder::load(&var("TURNS_TEST_MODEL")).unwrap().listen(&samples, |_| Ok(())).unwrap());
+    println!("listened at {:.0?}", started.elapsed());
+    let mut embedder = SpeakerEmbedder::load(&var("SPEAKER_TEST_MODEL")).unwrap();
+    let mut parakeet = crate::parakeet_engine::ParakeetModel::new(var("PARAKEET_TEST_DIR"), true).unwrap();
+    let mut hearing = who::parakeet_hearing(&mut parakeet);
+    let lines: Vec<who::Line> = (0..samples.len() / 224_000)
+        .map(|i| who::Line { text: "one two".into(), start: i as f64 * 14.0, end: (i + 1) as f64 * 14.0, keep_whole: false })
+        .collect();
+    let out = who::who_said_what(timeline, &lines, None, &samples, &mut embedder, Some(&mut hearing), |_| Ok(())).unwrap();
+    println!("done at {:.0?}, {} people", started.elapsed(), out.voices.len());
+}
