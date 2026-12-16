@@ -58,7 +58,8 @@ Tell people when you record them, and get a clear yes. The rules differ from pla
 ## URLs
 
 * Privacy policy: https://github.com/openedtools/Quire/blob/main/PRIVACY_POLICY.md
-* Support: https://github.com/openedtools/Quire/issues (Apple wants a way to reach a person here: a page with an email address is safer)
+* Support: needs a web page (Apple takes a link here, not an address). The page carries the support address the owner already uses for another app (kept out of this repository) and links to https://github.com/openedtools/Quire/issues
+* EU trader status: not a trader, the same as the owner's other app
 * Marketing: none
 
 ## Notes for the reviewer
