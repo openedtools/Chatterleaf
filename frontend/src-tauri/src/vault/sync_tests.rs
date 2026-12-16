@@ -76,8 +76,9 @@ async fn settle(a: &SqlitePool, b: &SqlitePool, root: &Path) {
     for _ in 0..6 {
         let before = files(root);
         sync(a, root).await;
+        let between = files(root);
         sync(b, root).await;
-        if files(root) == before { return; }
+        if between == before && files(root) == before { return; }
     }
     panic!("the two computers keep rewriting each other's files");
 }
@@ -425,4 +426,236 @@ async fn a_deleted_meeting_leaves_no_title_behind_and_people_are_changed_where_t
     settle(&pc, &mac, &root).await;
     assert!(!files(&root).keys().any(|r| r.starts_with("_filing/")));
     assert_eq!(count(&mac, "SELECT COUNT(*) FROM meetings").await, 0);
+}
+
+const FOLDER: &str = "SELECT f.name FROM meetings m JOIN folders f ON f.id = m.folder_id";
+
+#[tokio::test]
+async fn moving_out_of_a_folder_and_deleting_it_keeps_the_move() {
+    let (pc, mac, _d, root) = pair().await;
+    sync(&pc, &root).await;
+    folder(&mac, "y", "Water").await;
+    exec(&mac, "UPDATE meetings SET folder_id = 'y'").await;
+    sync(&mac, &root).await;
+    exec(&mac, "DELETE FROM folders WHERE name = 'Garden Club'").await;
+    sync(&mac, &root).await;
+    sync(&pc, &root).await;
+    sync(&mac, &root).await;
+    assert_eq!((one(&pc, FOLDER).await.as_deref(), one(&mac, FOLDER).await.as_deref()), (Some("Water"), Some("Water")));
+}
+
+#[tokio::test]
+async fn a_phones_move_out_of_a_deleted_folder_is_kept() {
+    let (pc, mac, _d, root) = pair().await;
+    sync(&pc, &root).await;
+    folder(&pc, "f2", "Water").await;
+    sync(&pc, &root).await; sync(&mac, &root).await;
+    let gid = one(&pc, "SELECT sync_id FROM folders WHERE id = 'f1'").await.unwrap();
+    move_as_a_phone(&root, "Water");
+    fs::create_dir_all(root.join(format!("_trash/{gid}"))).unwrap();
+    fs::write(root.join(format!("_trash/{gid}/_deleted.json")), format!("{{\"id\":\"{gid}\",\"deleted_at\":\"2026-12-15T10:00:00.000Z\",\"deleted_by\":\"dev-0000cccc\",\"folder_at_deletion\":null}}\n")).unwrap();
+    fs::remove_file(root.join("Garden Club/_folder.json")).unwrap();
+    sync(&mac, &root).await;
+    assert_eq!(one(&mac, FOLDER).await.as_deref(), Some("Water"));
+}
+
+#[tokio::test]
+async fn a_move_there_and_a_rename_here_are_both_kept() {
+    let (pc, mac, _d, root) = pair().await;
+    sync(&pc, &root).await;
+    folder(&mac, "y", "Water").await;
+    exec(&mac, "UPDATE meetings SET folder_id = 'y'").await;
+    sync(&mac, &root).await;
+    exec(&pc, "UPDATE meetings SET title = 'Pond liner'").await;
+    settle(&pc, &mac, &root).await;
+    for p in [&pc, &mac] { assert_eq!((one(p, FOLDER).await.as_deref(), one(p, "SELECT title FROM meetings").await.as_deref()), (Some("Water"), Some("Pond liner"))); }
+}
+
+#[tokio::test]
+async fn a_folder_deleted_soon_after_it_was_made_stays_deleted() {
+    let pc = computer().await; let (_d, root) = vault();
+    sync(&pc, &root).await;
+    folder(&pc, "t", "Typo").await;
+    sync(&pc, &root).await;
+    exec(&pc, "DELETE FROM folders").await;
+    sync(&pc, &root).await;
+    assert_eq!(count(&pc, "SELECT COUNT(*) FROM folders").await, 0);
+}
+
+async fn old_pc_new_mac() -> (SqlitePool, SqlitePool, tempfile::TempDir, PathBuf) {
+    let (pc, mac) = (computer().await, computer().await);
+    let (d, root) = vault();
+    folder(&pc, "f1", "Garden Club").await; folder(&pc, "f2", "Water").await;
+    meeting(&pc, "m1", "Pond planning", Some("f1")).await;
+    crate::vault::export::export(&pc, &root.to_string_lossy()).await.unwrap(); // 0.9: writes only
+    sync(&mac, &root).await;
+    exec(&mac, "UPDATE meetings SET title = 'From the Mac'").await;
+    sync(&mac, &root).await;
+    (pc, mac, d, root)
+}
+
+#[tokio::test]
+async fn a_rename_made_before_the_recorder_updated_is_kept() {
+    let (pc, mac, _d, root) = old_pc_new_mac().await;
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // a summary is saved on the 0.9 PC: summary.rs stamps meetings.updated_at
+    sqlx::query("UPDATE meetings SET updated_at = ?").bind(chrono::Utc::now()).execute(&pc).await.unwrap();
+    crate::vault::export::export(&pc, &root.to_string_lossy()).await.unwrap();
+    settle(&pc, &mac, &root).await;
+    assert_eq!(one(&mac, "SELECT title FROM meetings").await.as_deref(), Some("From the Mac"));
+}
+
+#[tokio::test]
+async fn a_later_move_by_a_recorder_not_yet_updated_is_kept() {
+    let (pc, mac, _d, root) = old_pc_new_mac().await;
+    exec(&pc, "UPDATE meetings SET folder_id = 'f2'").await;
+    crate::vault::export::export(&pc, &root.to_string_lossy()).await.unwrap();
+    settle(&pc, &mac, &root).await;
+    assert_eq!((one(&pc, FOLDER).await.as_deref(), one(&mac, FOLDER).await.as_deref()), (Some("Water"), Some("Water")));
+}
+
+#[tokio::test]
+async fn a_person_arriving_after_the_note_is_named() {
+    let (pc, _m, _d, root) = pair().await;
+    let fresh = computer().await;
+    let p = files(&root).into_iter().filter(|(r, _)| r.starts_with("_people/")).collect::<Vec<_>>();
+    for (r, _) in &p { fs::remove_file(root.join(r)).unwrap(); }
+    import::import(&fresh, &root, &store::device_id(&fresh).await.unwrap()).await.unwrap();
+    for (r, b) in &p { fs::write(root.join(r), b).unwrap(); }
+    settle(&pc, &fresh, &root).await;
+    assert_eq!(count(&fresh, "SELECT COUNT(*) FROM people").await, 1);
+    assert_eq!(one(&fresh, "SELECT p.name FROM meeting_speakers s JOIN people p ON p.id = s.person_id").await.as_deref(), Some("Robin Fern"));
+}
+
+#[tokio::test]
+async fn a_person_deleted_where_they_were_added_goes_everywhere() {
+    let (pc, mac, _d, root) = pair().await;
+    use crate::database::repositories::people::PeopleRepository;
+    let id = one(&pc, "SELECT id FROM people").await.unwrap();
+    PeopleRepository::delete_person(&pc, &id).await.unwrap();
+    settle(&pc, &mac, &root).await;
+    let left = one(&mac, "SELECT id FROM people").await;
+    assert_eq!(left, None);
+}
+
+#[tokio::test]
+async fn a_directory_whose_folder_file_is_late_is_not_taken() {
+    let (pc, _m, _d, root) = pair().await;
+    sync(&pc, &root).await;
+    let late = fs::read(root.join("Garden Club/_folder.json")).unwrap();
+    fs::remove_file(root.join("Garden Club/_folder.json")).unwrap();
+    let fresh = computer().await; folder(&fresh, "g", "Garden Club").await;
+    sync(&fresh, &root).await;
+    let now = fs::read(root.join("Garden Club/_folder.json"));
+    settle(&pc, &fresh, &root).await;
+    // Two folders, the same on both, and the meeting stays in its own
+    for pool in [&pc, &fresh] {
+        assert_eq!(one(pool, "SELECT group_concat(name, '|') FROM (SELECT name FROM folders ORDER BY name)").await.as_deref(), Some("Garden Club|Garden Club (2)"));
+        assert!(one(pool, FOLDER).await.is_some());
+    }
+    assert!(now.is_err() || now.unwrap() == late);
+}
+
+#[tokio::test]
+async fn an_older_database_put_back_never_loses_newer_notes() {
+    let (_x, mac, _d, root) = pair().await;
+    let dir = tempfile::tempdir().unwrap();
+    let open = |n: &str| { let u = format!("sqlite://{}?mode=rwc", dir.path().join(n).display()); async move { SqlitePoolOptions::new().max_connections(1).connect(&u).await.unwrap() } };
+    let a = open("a.sqlite").await; sqlx::migrate!("./migrations").run(&a).await.unwrap();
+    // An older library elsewhere, so it has vault IDs and a device ID, then it joins this one
+    let (_e, other) = vault(); meeting(&a, "m9", "Hedge", None).await;
+    super::enable(&a, &other.to_string_lossy()).await.unwrap(); sync(&a, &other).await;
+    let copy = dir.path().join("b.sqlite"); sqlx::query("VACUUM INTO ?").bind(copy.to_string_lossy().to_string()).execute(&a).await.unwrap();
+    super::enable(&a, &root.to_string_lossy()).await.unwrap(); sync(&a, &root).await;
+    exec(&a, "UPDATE meeting_user_notes SET body_markdown = 'A week of new notes' WHERE meeting_id = 'm9'").await; sync(&a, &root).await; sync(&mac, &root).await;
+    let b = open("b.sqlite").await;
+    super::enable(&b, &root.to_string_lossy()).await.unwrap(); sync(&b, &root).await; sync(&mac, &root).await;
+    assert!(files(&root).iter().any(|(_, b)| String::from_utf8_lossy(b).contains("A week of new notes")), "newer text is nowhere in the vault");
+}
+
+#[tokio::test]
+async fn a_folder_mark_arriving_before_the_new_place_undoes_nothing() {
+    let (pc, mac, _d, root) = pair().await;
+    sync(&pc, &root).await;
+    folder(&mac, "y", "Water").await; sync(&mac, &root).await; sync(&pc, &root).await;
+    let y = "UPDATE meetings SET folder_id = 'y'";
+    exec(&mac, y).await; exec(&mac, "DELETE FROM folders WHERE name = 'Garden Club'").await;
+    sync(&mac, &root).await;
+    let f = files(&root).into_iter().find(|(r, _)| r.starts_with("_filing/")).unwrap();
+    fs::remove_file(root.join(&f.0)).unwrap();
+    sync(&pc, &root).await;
+    fs::create_dir_all(root.join("_filing")).unwrap(); fs::write(root.join(&f.0), &f.1).unwrap();
+    settle(&pc, &mac, &root).await;
+    assert_eq!((one(&pc, FOLDER).await.as_deref(), one(&mac, FOLDER).await.as_deref()), (Some("Water"), Some("Water")));
+}
+
+#[tokio::test]
+async fn two_directories_with_one_folder_settle() {
+    let (pc, mac, _d, root) = pair().await;
+    meeting(&mac, "m2", "Seed swap", Some(&one(&mac, "SELECT id FROM folders").await.unwrap())).await;
+    settle(&mac, &pc, &root).await;
+    exec(&mac, "UPDATE folders SET name = 'Allotment', updated_at = '2026-12-10T10:00:00Z'").await;
+    settle(&mac, &pc, &root).await;
+    let away = fs::read(root.join("Garden Club/_folder.json")).unwrap();
+    fs::remove_file(root.join("Garden Club/_folder.json")).unwrap();
+    sync(&pc, &root).await;
+    fs::write(root.join("Garden Club/_folder.json"), &away).unwrap();
+    settle(&pc, &mac, &root).await;
+    exec(&pc, "UPDATE folders SET name = 'Zed', updated_at = '2026-12-14T10:00:00Z'").await;
+    settle(&pc, &mac, &root).await;
+    assert_eq!((one(&pc, "SELECT name FROM folders").await.as_deref(), one(&mac, "SELECT name FROM folders").await.as_deref()), (Some("Zed"), Some("Zed")));
+}
+
+#[tokio::test]
+async fn a_folder_name_given_up_and_used_again_in_one_go() {
+    for swap in [false, true, false, true, false, true, false, true] {
+        let (pc, mac) = (computer().await, computer().await); let (_d, root) = vault();
+        folder(&pc, "a", "Plans").await; folder(&pc, "b", "Drafts").await;
+        sync(&pc, &root).await; sync(&pc, &root).await; sync(&mac, &root).await;
+        let (first, second) = if swap { ("Plans", "Drafts") } else { ("Drafts", "Plans") };
+        exec(&mac, &format!("UPDATE folders SET name = '{first} old', updated_at = '2026-12-14T10:00:00Z' WHERE name = '{first}'")).await;
+        exec(&mac, &format!("UPDATE folders SET name = '{first}', updated_at = '2026-12-14T10:00:01Z' WHERE name = '{second}'")).await;
+        settle(&mac, &pc, &root).await;
+        let q = "SELECT group_concat(name, '|') FROM (SELECT name FROM folders ORDER BY name)";
+        assert_eq!(one(&mac, q).await, Some(format!("{first}|{first} old")));
+    }
+}
+
+#[tokio::test]
+async fn a_folder_deleted_during_a_recording_is_still_marked() {
+    let (pc, mac, _d, root) = pair().await;
+    sync(&pc, &root).await;
+    exec(&pc, "UPDATE meetings SET folder_id = NULL").await; exec(&pc, "DELETE FROM folders").await;
+    crate::vault::export::export(&pc, &root.to_string_lossy()).await.unwrap(); // recording: no import
+    sync(&pc, &root).await;
+    let stones = files(&root).keys().filter(|r| r.starts_with("_trash/")).count();
+    assert_eq!(stones, 1);
+    settle(&pc, &mac, &root).await;
+    assert_eq!(count(&mac, "SELECT COUNT(*) FROM folders").await, 0);
+}
+
+
+#[tokio::test]
+async fn a_rename_wins_over_a_recorder_whose_clock_is_ahead() {
+    let (pc, mac, _d, root) = pair().await;
+    sync(&pc, &root).await;
+    let note = files(&root).into_iter().find(|(r, _)| r.ends_with(".md") && !r.starts_with('_')).unwrap();
+    let ahead = regex::Regex::new("(?m)^updated: .*$").unwrap().replace(std::str::from_utf8(&note.1).unwrap(), "updated: \"2099-01-01T00:00:00.000Z\"").to_string();
+    fs::write(root.join(&note.0), ahead).unwrap();
+    exec(&pc, "UPDATE vault_base SET changed_at = '2099-01-01T00:00:00.000Z' WHERE kind = 'filing'").await;
+    sync(&mac, &root).await;
+    exec(&mac, "UPDATE meetings SET title = 'Second'").await;
+    settle(&mac, &pc, &root).await;
+    for pool in [&pc, &mac] { assert_eq!(one(pool, "SELECT title FROM meetings").await.as_deref(), Some("Second")); }
+}
+
+#[tokio::test]
+async fn a_person_deleted_elsewhere_stays_when_a_meeting_here_names_them() {
+    let (pc, mac, _d, root) = pair().await;
+    meeting(&mac, "m2", "Seed swap", None).await;
+    settle(&mac, &pc, &root).await;
+    let id = one(&pc, "SELECT id FROM people").await.unwrap();
+    crate::database::repositories::people::PeopleRepository::delete_person(&pc, &id).await.unwrap();
+    settle(&pc, &mac, &root).await;
+    assert_eq!(one(&mac, "SELECT p.name FROM meeting_speakers s JOIN people p ON p.id = s.person_id WHERE s.meeting_id = 'm2'").await.as_deref(), Some("Robin Fern"));
 }

@@ -257,6 +257,9 @@ Added in Phase F. A note has one writer: the device in its `updated_by`. Any oth
 * The recording device applies it to its own note. Once the file exists, that device also records its own later renames and moves there.
 * An unreadable file is ignored and never repaired.
 * A writer stamps `updated` later than the file it replaces, even when its own clock is behind, so the change made last wins.
+* The title and the folder are settled separately, each against what the device last agreed on: a move on one device and a rename on another are both kept. A field changed on both sides goes to the one written last.
+* A folder with a deletion mark counts as no folder everywhere, so its going is never written as somebody's move.
+* A recording device that has never compared filings (just updated, or its folder chosen again) uses its own note in the vault as what was last agreed on. If its note came into its directory after the filing was written, its folder counts as the later change.
 * A file is written only for a rename or move made on that device. The recording device moving its own note leaves the note's bytes, and so its `updated`, as they were: readers follow the new place.
 * A directory with no readable `_folder.json` is an unknown folder, not no folder. Nothing is filed or moved because of it.
 * A device that deletes a folder writes `folder: null` for each meeting another device wrote in it.

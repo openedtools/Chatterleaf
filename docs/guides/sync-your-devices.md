@@ -39,3 +39,4 @@ A meeting from another device says so, for example "Recorded on your iPhone. Edi
 * Changing the folder on one device leaves the others on the old one. Change it on all of them.
 * Reinstalling Quire on a wiped device makes it a new device. Its earlier meetings are still there to read, but cannot be edited.
 * Another shared folder (OneDrive, Dropbox, a network drive) can work between computers, but we have not tested it.
+* If you put back an older copy of Quire's database, newer notes it would replace in the folder are kept in its `_conflicts` folder. A copy from before you first turned on sync has no link to the shared meetings, so joining again adds them a second time.

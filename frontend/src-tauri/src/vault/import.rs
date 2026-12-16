@@ -258,31 +258,51 @@ async fn folders(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, rep
 
     let mut found: Vec<&(String, Folder)> = s.folders.iter().filter(|(_, f)| !s.tombstones.contains_key(&f.id)).collect();
     found.sort_by(|a, b| a.1.id.cmp(&b.1.id));
-    for (dir, f) in found {
-        let Some(name) = Some(one_line(&f.name, MAX_NAME_CHARS)).filter(|n| !n.is_empty()) else { continue };
+    // Renames made elsewhere go in together: a name one folder gives up can be another's new name
+    let mut renamed: HashSet<&str> = HashSet::new();
+    let mut tx = pool.begin().await?;
+    let mut winners: Vec<(String, String, &Folder)> = Vec::new();
+    for (_, f) in &found {
+        let name = one_line(&f.name, MAX_NAME_CHARS);
         let local: Option<(String, String, String)> =
-            sqlx::query_as("SELECT id, name, CAST(updated_at AS TEXT) FROM folders WHERE sync_id = ?").bind(&f.id).fetch_optional(pool).await?;
+            sqlx::query_as("SELECT id, name, CAST(updated_at AS TEXT) FROM folders WHERE sync_id = ?").bind(&f.id).fetch_optional(&mut *tx).await?;
+        let Some((local_id, here, changed)) = local.filter(|_| !name.is_empty()) else { continue };
+        let theirs_wins = match known.get(&f.id) {
+            _ if here == name => false,
+            Some(b) if b.name == here => true,
+            Some(b) if b.name == name => false,
+            // Never read before: the file is this computer's own from an older version
+            None if f.updated_by == device => false,
+            _ => later(&f.updated, &changed),
+        };
+        if theirs_wins {
+            sqlx::query("UPDATE folders SET name = ? WHERE id = ?").bind(&f.id).bind(&local_id).execute(&mut *tx).await?;
+            winners.push((local_id, name, f));
+        }
+    }
+    for (local_id, name, f) in winners {
+        let free = free_name(&mut tx, &name, &local_id).await?;
+        // A number added here is written back for everyone, as the later change
+        let at = if free == name { f.updated.clone() } else { after(&f.updated) };
+        sqlx::query("UPDATE folders SET name = ?, updated_at = ? WHERE id = ?").bind(&free).bind(&at).bind(&local_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT OR REPLACE INTO vault_base (kind, sync_id, name, folder_sync_id, changed_at) VALUES ('folder', ?, ?, NULL, ?)").bind(&f.id).bind(&name).bind(&f.updated).execute(&mut *tx).await?;
+        renamed.insert(&f.id);
+        report.folders_changed = true;
+    }
+    tx.commit().await?;
+
+    for (dir, f) in found {
+        if renamed.contains(f.id.as_str()) {
+            continue;
+        }
+        let Some(name) = Some(one_line(&f.name, MAX_NAME_CHARS)).filter(|n| !n.is_empty()) else { continue };
+        let local: Option<String> = sqlx::query_scalar("SELECT name FROM folders WHERE sync_id = ?").bind(&f.id).fetch_optional(pool).await?;
         let base = known.get(&f.id);
         match local {
-            Some((local_id, here, changed)) => {
-                let theirs_wins = match base {
-                    _ if here == name => false,
-                    Some(b) if b.name == here => true,
-                    Some(b) if b.name == name => false,
-                    // Never read before: the file is this computer's own from an older version
-                    None if f.updated_by == device => false,
-                    _ => later(&f.updated, &changed),
-                };
-                if theirs_wins {
-                    let free = free_name(pool, &name, &local_id).await?;
-                    sqlx::query("UPDATE folders SET name = ?, updated_at = ? WHERE id = ?").bind(&free).bind(&f.updated).bind(&local_id).execute(pool).await?;
-                    report.folders_changed = true;
-                    // The file's name, so a number added here is written back for everyone
+            // A name changed here stays: the writer puts it in the file
+            Some(here) => {
+                if here == name || base.is_none() {
                     set_base(pool, "folder", &f.id, &Base { name, folder: None, changed_at: f.updated.clone() }).await?;
-                } else if here == name {
-                    set_base(pool, "folder", &f.id, &Base { name: here, folder: None, changed_at: f.updated.clone() }).await?;
-                } else if base.is_none() {
-                    set_base(pool, "folder", &f.id, &Base { name: name.clone(), folder: None, changed_at: f.updated.clone() }).await?;
                 }
             }
             // Known before and gone here: deleted on this computer, so the others are told
@@ -316,14 +336,14 @@ async fn folders(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, rep
                         // Two folders with one name: the larger ID gets a number, on every device
                         if let Some((id, Some(sync))) = other {
                             if sync > f.id {
-                                let free = free_name(pool, &name, "").await?;
+                                let free = free_name(&mut *pool.acquire().await?, &name, "").await?;
                                 sqlx::query("UPDATE folders SET name = ?, updated_at = ? WHERE id = ?").bind(&free).bind(format::timestamp(Utc::now())).bind(&id).execute(pool).await?;
                             } else {
-                                here = free_name(pool, &name, "").await?;
+                                here = free_name(&mut *pool.acquire().await?, &name, "").await?;
                             }
                         }
                         sqlx::query("INSERT INTO folders (id, name, created_at, updated_at, sync_id) VALUES (?, ?, ?, ?, ?)")
-                            .bind(format!("folder-{}", format::new_ulid(Utc::now().timestamp_millis() as u64))).bind(&here).bind(&f.created).bind(&f.updated).bind(&f.id).execute(pool).await?;
+                            .bind(format!("folder-{}", format::new_ulid(Utc::now().timestamp_millis() as u64))).bind(&here).bind(&f.created).bind(if here == name { f.updated.clone() } else { after(&f.updated) }).bind(&f.id).execute(pool).await?;
                     }
                 }
                 report.folders_changed = true;
@@ -335,12 +355,18 @@ async fn folders(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, rep
     Ok(())
 }
 
+/// Now, or just after `time` when this clock is behind it
+fn after(time: &str) -> String {
+    let next = store::stored_time(time).map(|t| t + chrono::Duration::milliseconds(1));
+    format::timestamp(next.into_iter().chain([Utc::now()]).max().unwrap_or_else(Utc::now))
+}
+
 /// `name`, or `name (2)` and so on when another folder here has it.
-async fn free_name(pool: &SqlitePool, name: &str, except: &str) -> Result<String, sqlx::Error> {
+async fn free_name(db: &mut sqlx::SqliteConnection, name: &str, except: &str) -> Result<String, sqlx::Error> {
     let mut n = 1;
     loop {
         let candidate = if n == 1 { name.to_string() } else { format!("{name} ({n})") };
-        let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM folders WHERE name = ? COLLATE NOCASE AND id <> ?").bind(&candidate).bind(except).fetch_one(pool).await?;
+        let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM folders WHERE name = ? COLLATE NOCASE AND id <> ?").bind(&candidate).bind(except).fetch_one(&mut *db).await?;
         if taken == 0 {
             return Ok(candidate);
         }
@@ -360,6 +386,22 @@ async fn remember<'e>(db: impl sqlx::SqliteExecutor<'e>, kind: &str, id: &str, s
 
 /// People from other devices. One with a name already used here stands for the same person.
 async fn people(pool: &SqlitePool, device: &str, s: &Snapshot) -> Result<(), sqlx::Error> {
+    // Deleted by the device that added them. One this computer's own meetings name stays, as its own.
+    for (id, by) in &s.tombstones {
+        let gone: Option<String> = sqlx::query_scalar("SELECT id FROM people WHERE sync_id = ? AND origin_device = ?").bind(id).bind(by).fetch_optional(pool).await?;
+        let Some(person) = gone else { continue };
+        let used: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meeting_speakers ms JOIN meetings m ON m.id = ms.meeting_id WHERE ms.person_id = ? AND m.origin_device IS NULL")
+            .bind(&person).fetch_one(pool).await?;
+        let mut tx = pool.begin().await?;
+        if used > 0 {
+            sqlx::query("UPDATE people SET sync_id = NULL, origin_device = NULL WHERE id = ?").bind(&person).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("UPDATE meeting_speakers SET person_id = NULL WHERE person_id = ?").bind(&person).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM people WHERE id = ?").bind(&person).execute(&mut *tx).await?;
+        }
+        sqlx::query("DELETE FROM vault_imports WHERE kind = 'person' AND sync_id = ?").bind(id).execute(&mut *tx).await?;
+        tx.commit().await?;
+    }
     let seen = read_before(pool, "person").await?;
     for (p, sha) in &s.people {
         if p.updated_by == device || s.tombstones.contains_key(&p.id) {
@@ -510,20 +552,54 @@ async fn notes(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, repor
     Ok(())
 }
 
+/// Speakers stored before the file of the person they are had arrived.
+async fn name_speakers(pool: &SqlitePool, s: &Snapshot, report: &mut ImportReport) -> Result<(), sqlx::Error> {
+    let unnamed: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT ms.id, ms.speaker_key, m.sync_id FROM meeting_speakers ms JOIN meetings m ON m.id = ms.meeting_id
+         WHERE ms.person_id IS NULL AND m.origin_device IS NOT NULL AND m.sync_id IS NOT NULL",
+    ).fetch_all(pool).await?;
+    for (row, key, note) in unnamed {
+        let Some(sp) = s.notes.get(&note).and_then(|f| f.note.speakers.iter().find(|sp| format!("S{}", sp.slot) == key)) else { continue };
+        let Some(wanted) = sp.person.as_ref().filter(|p| !s.tombstones.contains_key(*p)) else { continue };
+        let person: Option<String> = sqlx::query_scalar(
+            "SELECT p.id FROM people p WHERE p.sync_id = ?1 OR p.id = (SELECT local_id FROM vault_imports WHERE kind = 'person' AND sync_id = ?1) LIMIT 1",
+        ).bind(wanted).fetch_optional(pool).await?;
+        if let Some(person) = person {
+            sqlx::query("UPDATE meeting_speakers SET person_id = ? WHERE id = ?").bind(person).bind(row).execute(pool).await?;
+            let id: String = sqlx::query_scalar("SELECT id FROM meetings WHERE sync_id = ?").bind(&note).fetch_one(pool).await?;
+            report.changed_ids.push(id);
+        }
+    }
+    Ok(())
+}
+
 /// Titles and folders: the latest change wins, whoever made it (section 9a).
 async fn filing(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, report: &mut ImportReport) -> Result<(), sqlx::Error> {
     let known = bases(pool, "filing").await?;
     let folder_ids: HashMap<String, String> =
         sqlx::query_as::<_, (String, String)>("SELECT sync_id, id FROM folders WHERE sync_id IS NOT NULL").fetch_all(pool).await?.into_iter().collect();
-    let rows: Vec<(String, String, String, Option<String>, Option<String>, String)> = sqlx::query_as(
-        "SELECT m.id, m.sync_id, m.title, f.sync_id, m.origin_device, CAST(m.updated_at AS TEXT)
+    // Since when each of this computer's notes has been in its directory: its transcript stays
+    // the same file while the note changes
+    let mut placed: HashMap<(String, String), String> = HashMap::new();
+    for (sync_id, rel, at) in sqlx::query_as::<_, (String, String, String)>("SELECT sync_id, rel_path, exported_at FROM sync_state WHERE kind IN ('note', 'sidecar')").fetch_all(pool).await? {
+        let dir = rel.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string());
+        let first = placed.entry((sync_id, dir)).or_insert_with(|| at.clone());
+        if later(first, &at) {
+            *first = at;
+        }
+    }
+    let rows: Vec<(String, String, String, Option<String>, Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT m.id, m.sync_id, m.title, f.sync_id, m.origin_device, CAST(m.updated_at AS TEXT), m.folder_id
          FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id WHERE m.sync_id IS NOT NULL AND m.delete_requested_at IS NULL ORDER BY m.sync_id",
     ).fetch_all(pool).await?;
-    for (id, sync_id, title, folder, origin, updated) in rows {
+    for (id, sync_id, title, folder, origin, updated, folder_row) in rows {
         let clean = |t: &str| Some(one_line(t, MAX_TITLE_CHARS)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled".into());
         let here = Base { name: clean(&title), folder, changed_at: String::new() };
         let same = |b: &Base| b.name == here.name && b.folder == here.folder;
-        let base = known.get(&sync_id);
+        // A folder deleted anywhere is no folder, so its going is not a change made here
+        let gone = |f: &String| s.tombstones.contains_key(f);
+        let base = known.get(&sync_id).cloned().map(|b| Base { folder: b.folder.filter(|f| !gone(f)), ..b });
+        let base = base.as_ref();
         // A base time is kept only for a filing or a change made here. What a note says has none:
         // a move does not change the note, so its time says nothing about the folder.
         let filed = s.filing.get(&sync_id);
@@ -552,7 +628,7 @@ async fn filing(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, repo
             if !moved_here {
                 continue;
             }
-            file_here(pool, root, device, &sync_id, &here, None, base, report).await?;
+            file_here(pool, root, device, &sync_id, &here, &[base.map(|b| b.changed_at.as_str()), note.map(|n| n.note.updated.as_str())], report).await?;
             continue;
         };
         if same(&theirs) {
@@ -561,38 +637,58 @@ async fn filing(pool: &SqlitePool, root: &Path, device: &str, s: &Snapshot, repo
             }
             continue;
         }
-        let take = match base {
-            // Unchanged here: theirs, unless it is an old copy of the file arriving late
-            Some(b) if same(b) => !later(&b.changed_at, &theirs.changed_at),
-            Some(_) => false,
-            None => origin.is_some() || later(&theirs.changed_at, &updated),
-        };
-        if !take {
-            file_here(pool, root, device, &sync_id, &here, filed, base, report).await?;
-            continue;
-        }
-        // Its folder has not arrived yet: try again on a later run
-        let local_folder = match &theirs.folder {
-            Some(f) => match folder_ids.get(f) {
-                Some(local) => Some(local.clone()),
-                None => continue,
+        // Never compared before (this computer just updated, or its folder was chosen again): its own
+        // note says what it last gave the others. A folder it was put in after their change counts
+        // as changed here.
+        let own = s.notes.get(&sync_id).filter(|n| origin.is_none() && n.note.updated_by == device).map(|n| {
+            let moved_after = placed.get(&(sync_id.clone(), n.dir.clone())).map_or(false, |at| later(at, &theirs.changed_at));
+            let folder = if moved_after { theirs.folder.clone() } else if n.folder_unknown { here.folder.clone() } else { n.folder.clone().filter(|f| !gone(f)) };
+            Base { name: clean(&n.note.title), folder, changed_at: String::new() }
+        });
+        let base = base.or(own.as_ref());
+        // The title and the folder each go to whoever changed them; changed on both sides, the one
+        // made here is being written now and is the latest. An old copy arriving late changes nothing.
+        let merged = match base {
+            Some(b) if later(&b.changed_at, &theirs.changed_at) => here.clone(),
+            Some(b) => Base {
+                name: if here.name != b.name { here.name.clone() } else { theirs.name.clone() },
+                folder: if here.folder != b.folder { here.folder.clone() } else { theirs.folder.clone() },
+                changed_at: String::new(),
             },
-            None => None,
+            None if origin.is_some() || later(&theirs.changed_at, &updated) => theirs.clone(),
+            None => here.clone(),
         };
-        sqlx::query("UPDATE meetings SET title = ?, folder_id = ? WHERE id = ?").bind(&theirs.name).bind(local_folder).bind(&id).execute(pool).await?;
-        set_base(pool, "filing", &sync_id, &theirs).await?;
-        report.changed_ids.push(id);
-        report.updated += 1;
+        if !same(&merged) {
+            // Its folder has not arrived yet: try again on a later run
+            let local_folder = match &merged.folder {
+                Some(f) => match folder_ids.get(f) {
+                    Some(local) => Some(local.clone()),
+                    None => continue,
+                },
+                None => None,
+            };
+            // Changed here while this ran: the next run sees it
+            let stored = sqlx::query("UPDATE meetings SET title = ?, folder_id = ? WHERE id = ? AND title = ? AND folder_id IS ?")
+                .bind(&merged.name).bind(local_folder).bind(&id).bind(&title).bind(&folder_row).execute(pool).await?.rows_affected();
+            if stored == 0 {
+                continue;
+            }
+            report.changed_ids.push(id);
+            report.updated += 1;
+        }
+        if merged.name == theirs.name && merged.folder == theirs.folder {
+            set_base(pool, "filing", &sync_id, &theirs).await?;
+        } else {
+            file_here(pool, root, device, &sync_id, &merged, &[Some(&theirs.changed_at), base.map(|b| b.changed_at.as_str()), note.map(|n| n.note.updated.as_str())], report).await?;
+        }
     }
     Ok(())
 }
 
 /// Writes the title and folder set here for the other devices, stamped after what it replaces
 /// even when this computer's clock is behind, so the change made last wins.
-async fn file_here(pool: &SqlitePool, root: &Path, device: &str, sync_id: &str, here: &Base, over: Option<&Filing>, base: Option<&Base>, report: &mut ImportReport) -> Result<(), sqlx::Error> {
-    let after = |t: Option<&str>| t.and_then(store::stored_time).map(|t| t + chrono::Duration::milliseconds(1));
-    let at = [Some(Utc::now()), after(over.map(|f| f.updated.as_str())), after(base.map(|b| b.changed_at.as_str()))].into_iter().flatten().max().unwrap_or_else(Utc::now);
-    let at = format::timestamp(at);
+async fn file_here(pool: &SqlitePool, root: &Path, device: &str, sync_id: &str, here: &Base, known: &[Option<&str>], report: &mut ImportReport) -> Result<(), sqlx::Error> {
+    let at = known.iter().flatten().map(|t| after(t)).max().unwrap_or_else(|| after(""));
     let file = Filing { quire: format::FORMAT_LEVEL, id: sync_id.into(), title: here.name.clone(), folder: here.folder.clone(), updated: at.clone(), updated_by: device.into() };
     let body = format!("{}\n", serde_json::to_string(&file).unwrap_or_default());
     if write_atomic(root, &format!("_filing/{sync_id}.json"), body.as_bytes()).is_ok() {
@@ -671,6 +767,7 @@ pub async fn import(pool: &SqlitePool, root: &Path, device: &str) -> Result<Impo
     folders(pool, root, device, &s, &mut report).await?;
     people(pool, device, &s).await?;
     notes(pool, root, device, &s, &mut report).await?;
+    name_speakers(pool, &s, &mut report).await?;
     filing(pool, root, device, &s, &mut report).await?;
     report.changed_ids.sort();
     report.changed_ids.dedup();

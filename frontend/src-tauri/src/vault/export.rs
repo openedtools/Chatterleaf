@@ -208,6 +208,7 @@ async fn unrecorded(pool: &SqlitePool, root: &Path, device: &str, known: &HashSe
                 continue;
             }
             let (Some((rev, updated, key)), Some(bytes)) = (self_described(root, &rel, "note", id, device), read_owned(root, &rel)) else { continue };
+            keep_newer(pool, root, id, device, &updated, &key, &bytes).await?;
             if let Some(t) = std::str::from_utf8(&bytes).ok().and_then(|t| format::parse_note(t).ok()).and_then(|n| n.transcript) {
                 let side = format!("{dir}{}", format::sidecar_name(id, &t.sha256));
                 if let Some(b) = read_owned(root, &side).filter(|_| !known.contains(&format::fold(&side))) {
@@ -219,6 +220,26 @@ async fn unrecorded(pool: &SqlitePool, root: &Path, device: &str, known: &HashSe
     }
     out.sort_by(|a, b| b.rev.cmp(&a.rev));
     Ok(out)
+}
+
+/// A note in the vault that this device wrote later than anything in its database, with other
+/// content: the database is an older copy put back. The note is kept in `_conflicts` before the
+/// writer replaces it, so nothing written since is lost.
+async fn keep_newer(pool: &SqlitePool, root: &Path, id: &str, device: &str, updated: &str, key: &str, bytes: &[u8]) -> Result<(), sqlx::Error> {
+    let Some(meeting) = sqlx::query_scalar::<_, String>("SELECT id FROM meetings WHERE sync_id = ?").bind(id).fetch_optional(pool).await? else { return Ok(()) };
+    let Some(source) = store::note_source(pool, &meeting).await? else { return Ok(()) };
+    let (mut here, _) = build_note(&source, device);
+    here.extra.push(("legacy_id".into(), format::Value::str(&meeting)));
+    if format::note_content_key(&here) == key || store::stored_time(updated) <= store::stored_time(&source.updated) {
+        return Ok(());
+    }
+    let stamp: String = updated.chars().filter(char::is_ascii_alphanumeric).collect();
+    let rel = format!("_conflicts/{id}.{device}.{stamp}.md");
+    if !exists(root, &rel) {
+        write_atomic(root, &rel, bytes).map_err(sqlx::Error::Io)?;
+        warn!("Vault export: a newer copy of a note was kept in _conflicts");
+    }
+    Ok(())
 }
 
 /// `rev` and `updated` stay while the canonical content stays (section 11); a change bumps
@@ -233,7 +254,7 @@ fn bookkeeping(previous: Option<(i64, String, String)>, key: &str, first_updated
 
 /// Top-level directories holding another device's folder (its `_folder.json` has an ID this app
 /// does not know), so this app's folders never write into them.
-fn foreign_dirs(root: &Path, ours: &HashSet<&str>) -> Vec<String> {
+fn foreign_dirs(root: &Path, ours: &HashSet<&str>, device: &str, records: &Records) -> Vec<String> {
     let Ok(entries) = fs::read_dir(root) else { return vec![] };
     entries
         .filter_map(Result::ok)
@@ -243,9 +264,21 @@ fn foreign_dirs(root: &Path, ours: &HashSet<&str>) -> Vec<String> {
             if name.starts_with('_') || name.starts_with('.') {
                 return None;
             }
-            let text = fs::read_to_string(e.path().join("_folder.json")).ok()?;
-            let folder = format::parse_folder(&text).ok()?;
-            (!ours.contains(folder.id.as_str())).then_some(name)
+            let folder = read_owned(root, &format!("{name}/_folder.json")).and_then(|b| String::from_utf8(b).ok()).and_then(|t| format::parse_folder(&t).ok());
+            let theirs = match folder {
+                Some(folder) => !ours.contains(folder.id.as_str()),
+                // Its file is still on its way: another device's notes say whose it is, unless
+                // this app knows the directory as one of its own folders
+                None => {
+                    records.at(&format!("{name}/_folder.json")).is_empty()
+                        && fs::read_dir(e.path()).map_or(false, |files| {
+                            files.flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|f| f.ends_with(".md")).any(|f| {
+                                read_owned(root, &format!("{name}/{f}")).and_then(|b| String::from_utf8(b).ok()).and_then(|t| format::parse_note(&t).ok()).map_or(false, |n| n.updated_by != device)
+                            })
+                        })
+                }
+            };
+            theirs.then_some(name)
         })
         .collect()
 }
@@ -284,7 +317,7 @@ async fn plan(pool: &SqlitePool, root: &Path, device: &str, records: &Records) -
     let ours: HashSet<&str> = folders.iter().map(|f| f.sync_id.as_str()).collect();
     // A directory holding another device's files keeps its name, so those files are never moved
     let kept = disk_folders(root, &ours, records);
-    let mut reserved = foreign_dirs(root, &ours);
+    let mut reserved = foreign_dirs(root, &ours, device, records);
     reserved.extend(kept.values().filter(|(_, _, shared)| *shared).map(|(dir, _, _)| dir.clone()));
     let mut dirs: HashMap<String, String> = format::folder_dirs_avoiding(
         &folders.iter().filter(|f| !kept.get(&f.sync_id).map_or(false, |(_, _, shared)| *shared)).map(|f| (f.sync_id.clone(), f.name.clone())).collect::<Vec<_>>(),
@@ -747,6 +780,8 @@ pub async fn export(pool: &SqlitePool, folder: &str) -> Result<ExportReport, Str
                     }
                 }
             }
+            // Deleted here, and the others are not told yet: the next import writes the mark first
+            "folder" if !planned_ids.contains(&("folder", old.sync_id.as_str())) && shared_folders.contains_key(&old.sync_id) => kept = present,
             "folder" => {
                 if ours && remove_owned(&root, &old.rel_path).is_ok() {
                     if let Some((dir, _)) = old.rel_path.rsplit_once('/') {
@@ -772,6 +807,13 @@ pub async fn export(pool: &SqlitePool, folder: &str) -> Result<ExportReport, Str
         }
         if kept {
             next_state.push(old.clone());
+        }
+    }
+    // Remembers each folder written, so deleting it here later is known for a deletion
+    for p in planned.iter().filter(|p| p.kind == "folder" && in_place.contains(&("folder".to_string(), p.sync_id.clone()))) {
+        if let Ok(f) = format::parse_folder(&p.bytes) {
+            sqlx::query("INSERT OR IGNORE INTO vault_base (kind, sync_id, name, folder_sync_id, changed_at) VALUES ('folder', ?, ?, NULL, ?)")
+                .bind(&p.sync_id).bind(&f.name).bind(&f.updated).execute(pool).await.map_err(db)?;
         }
     }
     // A directory goes only when nothing is left in it (section 9)
