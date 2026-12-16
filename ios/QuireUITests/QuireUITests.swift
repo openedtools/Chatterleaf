@@ -11,6 +11,10 @@ final class QuireUITests: XCTestCase {
             .appendingPathComponent("docs/vault-fixtures/canonical")
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("vault-\(UUID().uuidString)")
         try? FileManager.default.copyItem(at: source, to: copy)
+        // The device that wrote the fixture's meetings says what it is (sync-format.md section 9b)
+        let devices = copy.appendingPathComponent("_devices")
+        try? FileManager.default.createDirectory(at: devices, withIntermediateDirectories: true)
+        try? Data("{\"quire\":1,\"id\":\"dev-0a1b2c3d\",\"name\":\"Windows PC\",\"platform\":\"windows\"}\n".utf8).write(to: devices.appendingPathComponent("dev-0a1b2c3d.json"))
         return copy.path
     }
 
@@ -22,10 +26,53 @@ final class QuireUITests: XCTestCase {
         return app
     }
 
-    @MainActor func testWithoutAVaultTheHomeScreenOffersToChooseOne() {
+    @MainActor func testWithoutAVaultSettingsOfferToChooseOne() {
         let app = launch(vault: nil)
         XCTAssertTrue(app.staticTexts["Record & Transcribe"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Choose the vault folder"].exists)
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Choose the folder"].firstMatch.exists)
+    }
+
+    @MainActor func testSettingsIsReachableFromEveryPlace() {
+        let app = launch(vault: fixtureVault)
+        XCTAssertTrue(app.staticTexts["Garden Club"].waitForExistence(timeout: 5))
+        app.buttons["Meetings"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.isHittable, "on Meetings")
+        app.staticTexts["Garden Club"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.isHittable, "inside a folder")
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testAMeetingFromAnotherDeviceIsRenamedHereAndSyncSaysHowItIs() {
+        let app = launch(vault: fixtureVault)
+        XCTAssertTrue(app.staticTexts["Garden Club"].waitForExistence(timeout: 5))
+        app.buttons.containing(.staticText, identifier: "Garden Club").firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label ENDSWITH 'Windows PC'")).firstMatch.waitForExistence(timeout: 5), "each row says where it was recorded")
+        app.staticTexts["Garden club budget"].tap()
+        app.buttons["More"].tap()
+        XCTAssertFalse(app.buttons["Continue recording"].exists)
+        app.buttons["Rename"].tap()
+        let field = app.textFields["Name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(" agreed")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Garden club budget agreed"].waitForExistence(timeout: 5))
+        let meeting = XCTAttachment(screenshot: app.screenshot())
+        meeting.name = "from-another-device"
+        meeting.lifetime = .keepAlways
+        add(meeting)
+
+        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Show in Files"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["sync-line"].exists)
+        let settings = XCTAttachment(screenshot: app.screenshot())
+        settings.name = "sync-settings"
+        settings.lifetime = .keepAlways
+        add(settings)
     }
 
     @MainActor func testDesktopMeetingsFoldersAndPeopleAppearReadOnly() {
@@ -37,9 +84,9 @@ final class QuireUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Alex Rivera"].exists, "the speaker is linked to a person")
         app.buttons["Summary"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Buy one bench'")).firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["From the desktop. Read-only on this iPhone for now."].exists)
+        XCTAssertTrue(app.staticTexts["Recorded on your Windows PC. Edit it there."].exists)
 
-        XCTAssertTrue(app.staticTexts["From the desktop. Read-only on this iPhone for now."].exists)
+        XCTAssertTrue(app.staticTexts["Recorded on your Windows PC. Edit it there."].exists)
         XCTAssertFalse(app.buttons["Delete audio now"].exists, "desktop meetings are read-only (F-IOS-VAULT-4)")
 
         app.tabBars.buttons["People"].tap()
@@ -57,7 +104,7 @@ final class QuireUITests: XCTestCase {
         XCTAssertEqual(picker.label, "Keep audio, 7 days", "the desktop's default")
         // The limits are under the retention section's "More about this" (plan PN5): vault first, retention second
         app.buttons.matching(identifier: "More about this").element(boundBy: 1).tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'outside Quire\\'s control'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'outside Chatterleaf\\'s control'")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'cannot delete anything'")).firstMatch.exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "settings-retention"
@@ -71,11 +118,11 @@ final class QuireUITests: XCTestCase {
         app.buttons["Record"].tap()
         let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save in'")).firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        XCTAssertEqual(picker.label, "Save in, Unfiled", "unfiled unless a folder is chosen (PI14)")
+        XCTAssertEqual(picker.label, "Save in, Not in a folder", "unfiled unless a folder is chosen (PI14)")
         picker.tap()
         app.buttons["Garden Club"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Save in, Garden Club"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'The recording moves into the vault when it ends.'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'The meeting moves into your Chatterleaf folder when it ends.'")).firstMatch.exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "record-into-folder"
         shot.lifetime = .keepAlways

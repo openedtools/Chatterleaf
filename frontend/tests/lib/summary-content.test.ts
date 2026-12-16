@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { hasVisibleSummaryContent, parseSummaryContent } from '../../src/lib/summary-content';
+import { hasVisibleSummaryContent, isOwnSummary, parseSummaryContent, pastedMarkdown } from '../../src/lib/summary-content';
 
 describe('summary content validation', () => {
   test('accepts visible markdown and rejects whitespace or reasoning markers', () => {
@@ -28,5 +28,19 @@ describe('summary content validation', () => {
   test('parses one historical double-encoded payload', () => {
     expect(parseSummaryContent('{"markdown":"Visible"}')).toEqual({ markdown: 'Visible' });
     expect(parseSummaryContent('{not json')).toBeNull();
+  });
+});
+
+describe('a summary pasted from another AI', () => {
+  test('loses a code fence around the whole answer, and only that', () => {
+    expect(pastedMarkdown('\n```markdown\r\n# Notes\r\n- One\r\n```\n')).toBe('# Notes\n- One');
+    expect(pastedMarkdown('# Notes\n\n```\ncode\n```')).toBe('# Notes\n\n```\ncode\n```');
+    expect(pastedMarkdown('```\na\n```\ntext\n```\nb\n```')).toBe('```\na\n```\ntext\n```\nb\n```');
+    expect(pastedMarkdown('  plain words ')).toBe('plain words');
+  });
+  test('is known to be the person\'s own', () => {
+    expect(isOwnSummary({ markdown: 'x', pasted: true })).toBe(true);
+    expect(isOwnSummary({ markdown: 'x' })).toBe(false);
+    expect(isOwnSummary(null)).toBe(false);
   });
 });

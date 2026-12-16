@@ -719,7 +719,7 @@ pub fn render_marker(marker: &Marker) -> String {
 pub fn parse_marker(text: &str) -> Result<Marker, FormatError> {
     let marker: Marker = serde_json::from_str(text).map_err(|e| FormatError(format!("marker: {e}")))?;
     if marker.format != "quire-vault" {
-        return bad("not a Quire vault");
+        return bad("not a Chatterleaf vault");
     }
     Ok(marker)
 }

@@ -52,6 +52,7 @@ private struct MeetingWorkspace: View {
     @AppStorage(copySpeakersKey) private var copySpeakers = true
     @AppStorage(copyParagraphsKey) private var copyParagraphs = true
     @AppStorage("transcriptHidden") private var transcriptHidden = false
+    @State private var correcting = false
     @Environment(\.pageIsShort) private var short
     let current: VaultMeeting
     let workspace: Workspace
@@ -60,6 +61,7 @@ private struct MeetingWorkspace: View {
     @State private var draft: NotesDraft?
     @State private var jump: Int?
     @State private var starting = false
+    @State private var deleting: VaultMeeting?
     @State private var newName: String?
     @State private var suggesting = false
 
@@ -93,6 +95,8 @@ private struct MeetingWorkspace: View {
         .onChange(of: current.note.rev) { _, rev in draft?.take(notes, rev: rev) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { saveBeforeSleep() } }
         .onDisappear(perform: leave)
+        // Here, not on the transcript: that goes when the window gets narrow
+        .sheet(isPresented: $correcting) { TranscriptEditor(meeting: current) }
         .alert("Meeting name", isPresented: Binding(get: { newName != nil }, set: { if !$0 { newName = nil } })) {
             TextField("Name", text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
             Button("Cancel", role: .cancel) {}
@@ -106,23 +110,12 @@ private struct MeetingWorkspace: View {
     private var opening: Bool { starting || request.opening }
 
     private func makeDraft() -> NotesDraft {
-        let (id, vault, housekeeper, workspace) = (current.id, vault, housekeeper, workspace)
+        let (id, vault, workspace) = (current.id, vault, workspace)
         // Held here: another new meeting may take the workspace's place for one before this is saved
         let unwritten = workspace.draft.flatMap { $0.id == id ? $0 : nil }
-        let unsaved = UnsavedNotes()
-        let draft = NotesDraft(text: notes, rev: current.note.rev, keep: { left in
-            if let left { unsaved.keep(id, text: left.text, over: left.over) } else { unsaved.drop(id) }
-        }) { text in
-            let new = vault.meeting(id) == nil ? unwritten : nil
-            let note = await housekeeper.edit(id, draft: new?.note, folderID: new?.folderID, vault: vault) {
-                setNotes(&$0, text: text, now: Date(), deviceID: phoneDeviceID())
-            }
+        return notesDraft(of: current, unwritten: unwritten, vault: vault, housekeeper: housekeeper) {
             if vault.meeting(id) != nil, workspace.draft?.id == id { workspace.draft = nil }
-            return note?.rev
         }
-        // Typed before and refused: shown again, and tried again
-        if let kept = unsaved.text(id, now: notes) { draft.text = kept }
-        return draft
     }
 
     /// Saves as the app leaves the screen, asking iOS for the moment that takes
@@ -146,6 +139,11 @@ private struct MeetingWorkspace: View {
 
     private func rename(_ name: String) {
         let (id, new) = (current.id, workspace.draft.flatMap { $0.id == current.id ? $0 : nil })
+        guard mine else {
+            let (meeting, name) = (current, name.trimmingCharacters(in: .whitespacesAndNewlines))
+            if !name.isEmpty { Task { await housekeeper.rename(meeting, to: name, vault: vault) } }
+            return
+        }
         Task {
             await draft?.flush()
             let still = vault.meeting(id) == nil ? new : nil
@@ -195,6 +193,7 @@ private struct MeetingWorkspace: View {
                 }
                 Spacer(minLength: 0)
                 if !(current.segments ?? []).isEmpty {
+                    if mine { EditTranscriptButton { correcting = true }.disabled(recording) }
                     CopyChoices()
                     ViewThatFits(in: .horizontal) {
                         CopyButton(text: transcriptCopy, what: "transcript")
@@ -254,7 +253,8 @@ private struct MeetingWorkspace: View {
                             }
                             HStack(spacing: 8) {
                                 Text("[\(clock(first.start))]").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                                SpeakerChip(name: vault.speakerName(first.speaker, in: current.note), slot: first.speaker)
+                                // With nobody told apart, "Speaker" over every paragraph says nothing
+                                if hasSpeakers(current) { SpeakerChip(name: vault.speakerName(first.speaker, in: current.note), slot: first.speaker) }
                             }
                             Text(group.count == 1 ? first.text : joinedText(group.map { segments[$0] }))
                                 .foregroundStyle(Theme.ink).lineSpacing(4).textSelection(.enabled)
@@ -295,7 +295,7 @@ private struct MeetingWorkspace: View {
                     CopyAll(text: notesAndTranscript, short: false)
                     CopyAll(text: notesAndTranscript, short: true)
                 }
-                if mine { more }
+                if mine || vault.meeting(current.id) != nil { more }
             }
             .padding(.horizontal, 16).padding(.top, 8)
             if pane == .transcript, !split {
@@ -355,11 +355,15 @@ private struct MeetingWorkspace: View {
             Button("Suggest a name", systemImage: "character.cursor.ibeam", action: suggestName)
                 .disabled(suggesting || opening || assistUnavailableReason() != nil || (current.segments ?? []).isEmpty)
             if vault.meeting(current.id) != nil { MoveMenu(meeting: current) }
-            if !typedOnly { Button("Continue recording", systemImage: "mic", action: record).disabled(recording || starting) }
+            if mine, !typedOnly { Button("Continue recording", systemImage: "mic", action: record).disabled(recording || starting) }
+            if mine, vault.meeting(current.id) != nil {
+                Button("Delete meeting", systemImage: "trash", role: .destructive) { deleting = current }.disabled(opening)
+            }
         } label: {
             Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
         }
         .tint(Theme.ink).accessibilityLabel("More")
+        .deleteMeeting($deleting) { _ in workspace.page = .home }
     }
 
     private var heading: some View {
@@ -367,7 +371,7 @@ private struct MeetingWorkspace: View {
             Text(current.note.title).font(.serifTitle(28)).foregroundStyle(Theme.ink).lineLimit(2).accessibilityAddTraits(.isHeader)
             Text([subtitle(current.note), folderName].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.inkMuted)
             if !mine {
-                Label(here("Recorded on another device. Read-only on this iPhone for now."), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
+                Label(editThere(vault.recordedOn(current.note) ?? "another device"), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
             }
         }
         .frame(maxWidth: 760, alignment: .leading)
@@ -516,7 +520,7 @@ struct NotesEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !short || problem { HStack {
-                Label(problem ? "Not saved yet. Quire tries again as you type." : "Saved as you type. The summary builds on them.", systemImage: problem ? "exclamationmark.triangle" : "square.and.pencil")
+                Label(problem ? "Not saved yet. Chatterleaf tries again as you type." : "Saved as you type. The summary builds on them.", systemImage: problem ? "exclamationmark.triangle" : "square.and.pencil")
                     .font(.footnote).foregroundStyle(problem ? Theme.warning : Theme.inkMuted)
                 Spacer()
                 CopyButton(text: text, what: "notes")

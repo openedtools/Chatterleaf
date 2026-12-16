@@ -54,7 +54,7 @@ struct LivePage: View {
     private var destination: String {
         let folder = vault.folders.first { $0.id == live.folderID }?.name
         guard vault.rootURL != nil else { return folder.map { here("On this iPhone") + " › \($0)" } ?? here("On this iPhone") }
-        return "Vault › " + (folder ?? "Unfiled")
+        return folder ?? "Not in a folder"
     }
 
     private var notes: some View {
@@ -113,6 +113,7 @@ struct LivePage: View {
     }
 
     @ViewBuilder private var messages: some View {
+        if let note = recorder.cloudNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.inkMuted) }
         if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
         if running, let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
             Label(behind, systemImage: "waveform").font(.footnote).foregroundStyle(Theme.inkMuted)
@@ -127,11 +128,14 @@ struct LivePage: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if recorder.lines.isEmpty {
+                    if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            if recorder.preparingModel { ProgressView() }
+                            if recorder.preparingModel { ProgressView() } else if recorder.phase == .recording || recorder.phase == .paused {
+                                ListeningMark(moving: recorder.phase == .recording).frame(width: 44, height: 44)
+                            }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
+                        MicrophoneButton(phase: recorder.phase)
                     }
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         VStack(alignment: .leading, spacing: 3) {
@@ -140,6 +144,7 @@ struct LivePage: View {
                         }
                         .id(index).accessibilityElement(children: .combine)
                     }
+                    if !recorder.hearing.isEmpty { Text(recorder.hearing).foregroundStyle(Theme.inkMuted).id("hearing") }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -155,7 +160,7 @@ struct LivePage: View {
 
     @ViewBuilder private var controls: some View {
         if case .failed = recorder.phase {
-            Button("Close", action: onClose).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+            Button("Close", action: onClose).foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
         } else {
             HStack(spacing: 12) {
                 Button { recorder.phase == .paused ? recorder.resume() : recorder.pause() } label: {

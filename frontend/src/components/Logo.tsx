@@ -3,6 +3,8 @@ import React from "react";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { VisuallyHidden } from "./ui/visually-hidden";
 import { About } from "./About";
+import { Mark } from "./Mark";
+import { useRecordingState } from "@/contexts/RecordingStateContext";
 
 interface LogoProps {
   isCollapsed: boolean;
@@ -11,6 +13,7 @@ interface LogoProps {
 /** The mark when the sidebar is collapsed, the serif wordmark when it is open. Opens About. */
 const Logo = React.forwardRef<HTMLButtonElement, LogoProps>(
   ({ isCollapsed }, ref) => {
+    const { isRecording, isPaused } = useRecordingState();
     return (
       <Dialog aria-describedby={undefined}>
         <DialogTrigger asChild>
@@ -21,8 +24,7 @@ const Logo = React.forwardRef<HTMLButtonElement, LogoProps>(
               className="flex items-center justify-center rounded-control p-1 hover:bg-surface-hover transition-colors"
               aria-label={`About ${BRAND.name}`}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/mark.png" alt="" width={36} height={36} />
+              <Mark size={36} moving={isRecording && !isPaused} />
             </button>
           ) : (
             <button
@@ -31,8 +33,7 @@ const Logo = React.forwardRef<HTMLButtonElement, LogoProps>(
               className="flex items-center gap-1.5 rounded-control px-1 py-0.5 -ml-1 hover:bg-surface-hover transition-colors"
               aria-label={`About ${BRAND.name}`}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/mark.png" alt="" width={30} height={30} />
+              <Mark size={30} moving={isRecording && !isPaused} />
               <span className="font-serif text-xl text-ink">{BRAND.name}</span>
             </button>
           )}

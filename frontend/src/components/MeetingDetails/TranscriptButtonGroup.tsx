@@ -14,6 +14,7 @@ import { CopyOptionsMenu } from './CopyOptionsMenu';
 import { useConfig } from '@/contexts/ConfigContext';
 import { SpeakersMenu } from '@/components/Speakers/SpeakersMenu';
 import { useNoAudioReason } from '@/hooks/useNoAudioReason';
+import { useRecordedOn } from '@/lib/recordedOn';
 
 
 interface TranscriptButtonGroupProps {
@@ -39,6 +40,8 @@ export function TranscriptButtonGroup({
 }: TranscriptButtonGroupProps) {
   const { betaFeatures } = useConfig();
   const router = useRouter();
+  // From another device: copying stays, everything that changes it or needs its audio goes (F-SYNC-5)
+  const elsewhere = useRecordedOn() !== null;
   const recording = useRecordingState();
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
   const [showCheck, setShowCheck] = useState(false);
@@ -71,7 +74,7 @@ export function TranscriptButtonGroup({
 
         <CopyOptionsMenu />
 
-        <Button
+        {!elsewhere && <Button
           size="sm"
           variant="outline"
           className="px-2 @[30rem]:px-4"
@@ -82,10 +85,10 @@ export function TranscriptButtonGroup({
         >
           <FolderOpen className="@[30rem]:mr-2" size={18} />
           <span className="hidden @[30rem]:inline">Recording</span>
-        </Button>
+        </Button>}
 
         {/* Continue recording onto this meeting (2026-12-01): only one recorded here */}
-        {meetingId && meetingFolderPath && (
+        {meetingId && meetingFolderPath && !elsewhere && (
           <Button
             size="sm"
             variant="outline"
@@ -104,7 +107,7 @@ export function TranscriptButtonGroup({
           </Button>
         )}
 
-        {meetingId && (
+        {meetingId && !elsewhere && (
           <Button
             size="sm"
             variant="outline"
@@ -118,7 +121,7 @@ export function TranscriptButtonGroup({
           </Button>
         )}
 
-        {meetingId && (
+        {meetingId && !elsewhere && (
           <SpeakersMenu
             meetingId={meetingId}
             meetingFolderPath={meetingFolderPath}
@@ -126,7 +129,7 @@ export function TranscriptButtonGroup({
           />
         )}
 
-        {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && !continued && (
+        {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && !continued && !elsewhere && (
           <Button
             size="sm"
             variant="outline"

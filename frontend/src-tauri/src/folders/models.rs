@@ -26,4 +26,6 @@ pub struct MeetingListItem {
     pub folder_id: Option<String>,
     /// Being deleted, waiting for a recording file that is in use
     pub deleting: bool,
+    /// Where it was recorded ("iPhone"), or nothing when that was here
+    pub recorded_on: Option<String>,
 }

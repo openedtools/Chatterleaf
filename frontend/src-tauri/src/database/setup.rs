@@ -41,6 +41,7 @@ pub async fn initialize_database_on_startup(app: &AppHandle) -> Result<(), Strin
         crate::cloud::initialize(state.db_manager.pool()).await;
         // Catch up the vault with anything that changed while the app was closed
         crate::vault::schedule(state.db_manager.pool(), crate::vault::DELAY);
+        crate::vault::start_runner(app.clone());
     }
     }
 

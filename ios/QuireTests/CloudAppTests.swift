@@ -27,4 +27,20 @@ import Testing
     // Even a request built by hand is refused before it leaves, stand-in or not
     let request = try cloudRequest(.gemini, model: "gemini-2.5-flash-lite", key: "k", instructions: "I", prompt: "P")
     await #expect(throws: TextModelError.unavailable("Cloud services are off.")) { _ = try await cloudSend(request) }
+    // Nor with the switch on, until the person has agreed to this provider by name
+    let agreedBefore = agreed(to: .gemini)
+    defer { setAgreed(agreedBefore, to: .gemini) }
+    defaults.set(true, forKey: cloudAllowedKey)
+    setAgreed(false, to: .gemini)
+    #expect(activeProvider() == nil && currentModel() is AppleModel)
+    await #expect(throws: TextModelError.unavailable("Cloud services are off.")) { _ = try await cloudSend(request) }
+    setAgreed(true, to: .gemini)
+    #expect(activeProvider() == .gemini)
+}
+
+@Test func everyLicenceNamedInTheAppIsInTheApp() {
+    for file in ["Apache-2.0", "fastcluster", "NemoTextProcessing", "OFL-Source-Sans-3", "OFL-Source-Serif-4"] {
+        #expect((licenceText(file) ?? "").count > 400, "\(file)")
+    }
+    #expect(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy") != nil)
 }

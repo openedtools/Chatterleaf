@@ -85,7 +85,7 @@ struct PeoplePage: View {
                 if !others.isEmpty {
                     group("Meets most with", empty: "", rows: others.prefix(8).map { o in (o.person.id, o.person.name, "\(o.times) meeting\(o.times == 1 ? "" : "s") together", Page.people(o.person.id)) })
                 }
-                Label(here("People are named on the desktop. Read-only on this iPhone for now."), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
+                Label(here("People are named on your computer."), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
             }
             .padding(28).frame(maxWidth: 760).frame(maxWidth: .infinity)
         }
@@ -149,16 +149,25 @@ struct SettingsPage: View {
 }
 
 struct AboutPage: View {
-    var body: some View {
+    var body: some View { NavigationStack { page } }
+
+    private var page: some View {
         ScrollView {
             VStack(spacing: 14) {
                 Image("Mark").resizable().frame(width: 96, height: 96).accessibilityHidden(true)
-                Text("Quire").font(.serifTitle()).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                Text("Chatterleaf").font(.serifTitle()).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Text("Version \(appVersion)").foregroundStyle(Theme.inkMuted)
-                Text(here("Meeting notes that stay yours. Recording and transcription happen on this iPhone, and your meetings are plain files in a folder you choose."))
+                Text(here("Meeting notes that stay yours. Recording and transcription happen on this iPhone unless you choose a cloud service, and your meetings are plain files in a folder you choose."))
                     .foregroundStyle(Theme.ink).multilineTextAlignment(.center).frame(maxWidth: 460)
+                VStack(spacing: 12) {
+                    NavigationLink("Your privacy") { PrivacyView() }
+                    Link("Help and feedback", destination: supportURL)
+                    NavigationLink("Licences") { LicencesView() }
+                }
+                .tint(Theme.accentStrong).padding(.top, 12)
             }
             .padding(.top, 120).padding(24).frame(maxWidth: .infinity)
         }
+        .background(Theme.paper)
     }
 }

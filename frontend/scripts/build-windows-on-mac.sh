@@ -65,8 +65,8 @@ pnpm tauri build --runner cargo-xwin --target "$TARGET" --bundles nsis -c '{"bun
 
 # The installer of this version only: an older one can be left in the same folder
 version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-installer="$(ls "$CARGO_TARGET_DIR/$TARGET/release/bundle/nsis/"Quire_"$version"_*-setup.exe 2>/dev/null | head -1)"
-[ -n "$installer" ] || { echo "No Quire $version installer was built in $CARGO_TARGET_DIR/$TARGET/release/bundle/nsis/." >&2; exit 1; }
+installer="$(ls "$CARGO_TARGET_DIR/$TARGET/release/bundle/nsis/"Chatterleaf_"$version"_*-setup.exe 2>/dev/null | head -1)"
+[ -n "$installer" ] || { echo "No Chatterleaf $version installer was built in $CARGO_TARGET_DIR/$TARGET/release/bundle/nsis/." >&2; exit 1; }
 out="$HOME/Desktop/$(basename "${installer%.exe}")-$commit.exe"
 cp "$installer" "$out"
 echo

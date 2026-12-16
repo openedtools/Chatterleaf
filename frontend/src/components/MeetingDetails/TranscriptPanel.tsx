@@ -10,6 +10,7 @@ import { AudioStatus } from './AudioStatus';
 import { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { MeetingPart } from '@/lib/continueRecording';
+import { useRecordedOn } from '@/lib/recordedOn';
 
 interface TranscriptPanelProps {
   transcripts: Transcript[];
@@ -54,6 +55,7 @@ export function TranscriptPanel({
   meetingFolderPath,
   onRefetchTranscripts,
 }: TranscriptPanelProps) {
+  const elsewhere = useRecordedOn() !== null;
   // Continued parts, for the dividers (2026-12-01); refreshed with the transcript
   const [parts, setParts] = useState<MeetingPart[]>([]);
   const lineCount = transcripts.length + (segments?.length ?? 0);
@@ -102,12 +104,12 @@ export function TranscriptPanel({
         />
         </div>
         </div>
-        {meetingId && meetingFolderPath && <AudioStatus meetingId={meetingId} />}
+        {meetingId && meetingFolderPath && !elsewhere && <AudioStatus meetingId={meetingId} />}
       </div>
 
       {/* Transcript content - use virtualized view for better performance */}
       <div className="flex-1 overflow-hidden pb-4">
-        <MaybeEditable meetingId={isRecording ? undefined : meetingId} onChanged={onRefetchTranscripts}>
+        <MaybeEditable meetingId={isRecording || elsewhere ? undefined : meetingId} onChanged={onRefetchTranscripts}>
         <VirtualizedTranscriptView
           segments={convertedSegments}
           parts={parts}
@@ -128,7 +130,7 @@ export function TranscriptPanel({
       </div>
 
       {/* Custom prompt input at bottom of transcript section */}
-      {!isRecording && convertedSegments.length > 0 && (
+      {!isRecording && !elsewhere && convertedSegments.length > 0 && (
         <div className="p-1 border-t border-line">
           <textarea
             placeholder="Add context for AI summary. For example people involved, meeting overview, objective etc..."

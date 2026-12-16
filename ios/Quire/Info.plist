@@ -9,7 +9,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Quire</string>
+	<string>Chatterleaf</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -39,7 +39,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>Chatterleaf</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -51,7 +51,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Quire records meetings and transcribes them on this device.</string>
+	<string>Chatterleaf records your meetings and turns them into text.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>QuireSans-Regular.ttf</string>

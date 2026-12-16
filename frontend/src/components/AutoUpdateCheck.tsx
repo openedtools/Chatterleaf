@@ -2,8 +2,7 @@
 
 import { useEffect } from 'react';
 import { toast } from 'sonner';
-import { invoke } from '@tauri-apps/api/core';
-import { checkForUpdate, dueForAutoCheck, installUpdate, lastChecked, readAutoCheck } from '@/lib/updater';
+import { checkForUpdate, dueForAutoCheck, installUpdate, lastChecked, readAutoCheck, RECORDING_BLOCKS_INSTALL } from '@/lib/updater';
 
 /** The once-a-day check at start-up, only when the person turned it on (plan Phase U, UP1). */
 export function AutoUpdateCheck({ ready }: { ready: boolean }) {
@@ -12,18 +11,17 @@ export function AutoUpdateCheck({ ready }: { ready: boolean }) {
     checkForUpdate()
       .then((update) => {
         if (!update) return;
-        toast.info(`Quire ${update.version} is available`, {
+        toast.info(`Chatterleaf ${update.version} is available`, {
           id: 'update-available',
           duration: Infinity,
           action: {
             label: 'Install and restart',
             onClick: async () => {
-              // read when pressed: this component sits outside the recording state
-              if (await invoke<boolean>('is_recording').catch(() => false)) {
-                toast.warning('Finish the recording first', { description: 'Installing restarts Quire.' });
-                return;
-              }
-              installUpdate(update).catch((error) => toast.error('Could not install the update', { description: String(error) }));
+              // installUpdate checks for a recording before and after the download
+              installUpdate(update).catch((error) =>
+                error instanceof Error && error.message === RECORDING_BLOCKS_INSTALL
+                  ? toast.warning('Finish the recording first', { description: 'Installing restarts Chatterleaf. Install it from About when the recording is saved.' })
+                  : toast.error('Could not install the update', { description: String(error) }));
             },
           },
         });

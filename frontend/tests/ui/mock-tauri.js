@@ -72,6 +72,7 @@
   const empty = new Set();
   const notes = new Map();
   const isEmpty = (id) => empty.has(id);
+  const ownSummaries = new Map();
   // One person's talk cut into short lines at every pause, then a pause, then the other person
   // (paragraphs, 2026-12-01). Reached with the id "meeting-split"; not in the meeting list.
   const splitLines = [
@@ -86,10 +87,11 @@
   // Markdown export (Phase M). Off until a folder is picked and confirmed
   const exportState = { enabled: false, folder: null, cloud_provider: null, last_export_at: null, exported: 0, changed: [] };
   const exportStatus = () => ({ ...exportState, changed: [...exportState.changed] });
-  // Connect to Claude (F-MCP-2). A test sets window.__mockClaude before load: 'absent' (default), 'current', 'stale', 'unreadable', or 'no-desktop'
+  // Connect to Claude (F-MCP-2). A test sets window.__mockClaude before load: 'absent' (default), 'current', 'stale', 'partial', 'unreadable', or 'no-desktop'
   const claude = {
     state: window.__mockClaude === 'no-desktop' ? 'absent' : (window.__mockClaude ?? 'absent'),
-    command: '/Applications/Quire.app/Contents/MacOS/quire',
+    command: '/Applications/Chatterleaf.app/Contents/MacOS/quire',
+    unreadable_file: window.__mockClaude === 'unreadable' ? '/Users/me/Library/Application Support/Claude/claude_desktop_config.json' : null,
     claude_desktop_found: window.__mockClaude !== 'no-desktop',
   };
 
@@ -138,7 +140,13 @@
     api_get_meeting_transcripts: ({ meetingId }) => (isEmpty(meetingId)
       ? { transcripts: [], total_count: 0, has_more: false }
       : { transcripts: transcriptsFor(meetingId), total_count: transcriptsFor(meetingId).length, has_more: false }),
-    api_get_summary: ({ meetingId }) => (isEmpty(meetingId)
+    // A summary that is still being made until it is cancelled
+    api_process_transcript: () => ({ message: 'started', process_id: 'a1' }),
+    api_cancel_summary: () => ({ cancelled: true }),
+    api_paste_meeting_summary: ({ meetingId, markdown }) => { ownSummaries.set(meetingId, markdown); },
+    api_get_summary: ({ meetingId }) => (ownSummaries.has(meetingId)
+      ? { meeting_id: meetingId, status: 'completed', start: 'a2', end: now, data: { markdown: ownSummaries.get(meetingId), pasted: true }, error: null, meetingName: 'Weekly planning' }
+      : isEmpty(meetingId) || params.has('nosummary')
       ? { meeting_id: meetingId, status: 'idle', start: null, end: null, data: null, error: null, meetingName: null }
       : { meeting_id: meetingId, status: 'completed', start: 'a1', end: now, data: { markdown: summaryMarkdown }, error: null, meetingName: 'Weekly planning' }),
     api_move_meeting_to_folder: ({ meetingId, folderId }) => {
@@ -159,6 +167,14 @@
       return true;
     },
     api_get_meeting_speakers: () => speakers,
+    api_split_meeting_speaker: ({ speakerKey }) => {
+      if (window.__mockOneVoice) throw 'Only one voice could be heard in these lines.';
+      const moved = transcripts.filter((t) => t.speaker === speakerKey).slice(1);
+      for (const t of moved) t.speaker = 'S5';
+      speakers.find((s) => s.speaker_key === speakerKey).segment_count -= moved.length;
+      speakers.push({ speaker_key: 'S5', person_id: null, person_name: null, segment_count: moved.length });
+      return { speakers: [...speakers], new_key: 'S5', moved: moved.map((t) => t.id) };
+    },
     api_get_speaker_suggestions: () => [{ speaker_key: 'S3', person_id: 'p3', person_name: 'Jordan Patel', similarity: 0.82, strength: 'likely', meetings: 2, is_best: true }],
     speaker_model_status: () => ({ downloaded: true, size_bytes: 28000000 }),
     // Notes images (spec F-NOTE-4): the mock keeps no file, and returns the path the app would show from
@@ -268,7 +284,7 @@
     builtin_ai_get_recommended_model: () => 'qwen3.5:4b',
     get_ollama_models: () => [],
     'plugin:app|version': () => '0.4.1',
-    'plugin:app|name': () => 'Quire',
+    'plugin:app|name': () => 'Chatterleaf',
     'plugin:event|listen': ({ event, handler }) => { listeners.push({ event, handler }); return handler; },
     start_recording_with_devices_and_meeting: () => { setTimeout(() => window.__emit('recording-started', {}), 50); return null; },
     api_save_transcript: ({ intoMeetingId }) => ({ meeting_id: intoMeetingId ?? 'meeting-saved' }),
@@ -285,6 +301,10 @@
     // The updater (plan Phase U): a test sets window.__mockUpdate before the page loads to announce a newer version
     'plugin:updater|check': () => (window.__mockUpdate ? { rid: 9001, currentVersion: '0.7.2', ...window.__mockUpdate } : null),
     'plugin:updater|download_and_install': () => null,
+    // A test sets window.__recordDuringDownload to start a recording while the update downloads
+    'plugin:updater|download': () => { if (window.__recordDuringDownload) window.__mockRecording = true; return null; },
+    'plugin:updater|install': () => null,
+    update_install_blocked: () => Boolean(window.__mockRecording),
     'plugin:process|restart': () => null,
     'plugin:notification|is_permission_granted': () => true,
     'plugin:window|set_theme': () => null,

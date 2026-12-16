@@ -15,7 +15,24 @@ let appleEngine = "apple"
 func cloudModelKey(_ provider: CloudProvider) -> String { "cloudModel.\(provider.rawValue)" }
 
 /// The desktop's confirmation, for this iPhone (desktop `CLOUD_CONFIRMATION`).
-let cloudConfirmation = here("Turning this on lets Quire send a meeting's transcript, your notes and your questions to the cloud provider you choose for summaries and Ask, using your own key. They are sent only when a summary, answer or name is made, and only to that provider, whose own terms then apply. Recording and transcription stay on this iPhone. You can turn this off at any time.")
+let cloudConfirmation = here("This lets you choose Google, OpenAI, Anthropic, Groq or OpenRouter for summaries and Ask, and Soniox for transcription, with your own keys. Chatterleaf asks again before anything goes to one you pick. Until you pick one, everything stays on this iPhone. You can turn this off at any time.")
+
+// ===== Agreeing to each provider (App Review 5.1.2(i)) =====
+
+private func agreedKey(_ provider: CloudProvider) -> String { "agreedToSend.\(provider.rawValue)" }
+
+/// Whether the person has agreed to send meetings to this provider, named.
+func agreed(to provider: CloudProvider) -> Bool { UserDefaults.standard.bool(forKey: agreedKey(provider)) }
+
+func setAgreed(_ yes: Bool, to provider: CloudProvider) { UserDefaults.standard.set(yes, forKey: agreedKey(provider)) }
+
+/// What goes to a provider, and when, said before the first time.
+func providerConfirmation(_ provider: CloudProvider) -> String {
+    let passedOn = provider == .openrouter
+        ? " OpenRouter passes it on to the company that runs the model you choose; Chatterleaf asks it to use only companies that do not keep it or train on it." : ""
+    return "To write summaries, answers and meeting names, Chatterleaf will send the meeting's transcript, your notes and your questions to \(provider.company), with your key. "
+        + "This includes summaries made when a recording ends. \(provider.company)'s own terms and privacy policy apply to what it receives. Audio is not sent to \(provider.company)." + passedOn
+}
 
 func cloudAllowed() -> Bool { UserDefaults.standard.bool(forKey: cloudAllowedKey) }
 
@@ -24,8 +41,9 @@ func chosenProvider() -> CloudProvider? {
     UserDefaults.standard.string(forKey: summaryEngineKey).flatMap(CloudProvider.init(rawValue:))
 }
 
-/// The provider actually used now: the chosen one, only while the cloud switch is on.
-func activeProvider() -> CloudProvider? { cloudAllowed() ? chosenProvider() : nil }
+/// The provider actually used now: the chosen one, only while the cloud switch is on and the
+/// person has agreed to that provider.
+func activeProvider() -> CloudProvider? { cloudAllowed() ? chosenProvider().flatMap { agreed(to: $0) ? $0 : nil } : nil }
 
 /// The desktop's price file, built into the app (one file for both apps).
 let cloudPrices: CloudPrices? = Bundle.main.url(forResource: "cloud-prices", withExtension: "json")
@@ -88,7 +106,7 @@ private let cloudSession = URLSession(configuration: .ephemeral)
 /// that answers without any network (QUIRE_CLOUD_STUB).
 let cloudSend: CloudSend = { request in
     // Sent only when the cloud switch is on, and only to a provider's own address
-    guard cloudAllowed(), let host = request.url?.host, CloudProvider.allCases.contains(where: { $0.endpoint.host == host }) else {
+    guard cloudAllowed(), let host = request.url?.host, CloudProvider.allCases.contains(where: { $0.endpoint.host == host && agreed(to: $0) }) else {
         throw TextModelError.unavailable("Cloud services are off.")
     }
     #if DEBUG
@@ -112,7 +130,9 @@ let cloudSend: CloudSend = { request in
 /// A made-up answer in the provider's own shape, for the UI tests.
 private func stubAnswer(_ request: URLRequest) -> (Data, Int) {
     let sent = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-    let text = sent.contains("meeting_content")
+    let text = sent.contains("You proofread meeting transcripts")
+        ? "1 | pond | Pond | a name\\n2 | tap | trap | misheard word\\n3 | benches | beeches | misheard word\\n4 | benches | beeches | misheard word"
+        : sent.contains("meeting_content")
         ? "The water tap costs forty pounds to fix [00:20]."
         : "# Pond benches\\n\\n## Summary\\nThe committee agreed to buy two benches.\\n\\n## Action Items\\n- Sam orders the benches by Friday."
     let body = request.url?.host == CloudProvider.claude.endpoint.host
@@ -129,26 +149,26 @@ private func stubAnswer(_ request: URLRequest) -> (Data, Int) {
 enum Keychain {
     private static let service = "com.openedtools.notes.cloud-keys"
 
-    private static func query(_ provider: CloudProvider) -> [String: Any] {
+    private static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
-         kSecAttrAccount as String: provider.rawValue,
+         kSecAttrAccount as String: account,
          kSecAttrSynchronizable as String: false]
     }
 
-    static func save(_ key: String, for provider: CloudProvider) throws {
+    static func save(_ key: String, account: String) throws {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        SecItemDelete(query(provider) as CFDictionary)
-        var add = query(provider)
+        SecItemDelete(query(account) as CFDictionary)
+        var add = query(account)
         add[kSecValueData as String] = Data(trimmed.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(add as CFDictionary, nil)
         guard status == errSecSuccess else { throw KeychainError(status: status) }
     }
 
-    static func read(_ provider: CloudProvider) -> String? {
-        var find = query(provider)
+    static func read(account: String) -> String? {
+        var find = query(account)
         find[kSecReturnData as String] = true
         find[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -157,9 +177,13 @@ enum Keychain {
         return key
     }
 
-    static func remove(_ provider: CloudProvider) {
-        SecItemDelete(query(provider) as CFDictionary)
+    static func remove(account: String) {
+        SecItemDelete(query(account) as CFDictionary)
     }
+
+    static func save(_ key: String, for provider: CloudProvider) throws { try save(key, account: provider.rawValue) }
+    static func read(_ provider: CloudProvider) -> String? { read(account: provider.rawValue) }
+    static func remove(_ provider: CloudProvider) { remove(account: provider.rawValue) }
 }
 
 struct KeychainError: LocalizedError {
@@ -185,7 +209,7 @@ struct CloudSwitchSection: View {
             Text("Cloud services")
         } footer: {
             Text(allowed
-                 ? here("On. Summaries and Ask use the provider chosen below; recording and transcription stay on this iPhone.")
+                 ? here("On. Only the services you choose below are used, each after you allow it.")
                  : here("Off. Nothing is sent anywhere; summaries and Ask use Apple's model on this iPhone."))
         }
         .alert("Allow cloud services?", isPresented: $confirming) {
@@ -207,9 +231,19 @@ struct SummaryModelSection: View {
     @State private var hasKey = false
     @State private var keyProblem: String?
     @State private var modelChoice = ""
+    @State private var otherModel = ""
+    @State private var asking: CloudProvider?
+    @State private var hasAgreed = false
     @Environment(\.openURL) private var openURL
 
     private var provider: CloudProvider? { CloudProvider(rawValue: engine) }
+
+    /// The question that names the provider, before anything can go to it
+    private func askIfNeeded() {
+        if allowed, let provider, !agreed(to: provider) { asking = provider }
+    }
+
+    @FocusState private var typing: Bool
 
     var body: some View {
         Section {
@@ -217,10 +251,20 @@ struct SummaryModelSection: View {
                 Text(here("Apple, on this iPhone")).tag(appleEngine)
                 ForEach(CloudProvider.allCases) { Text($0.label).tag($0.rawValue) }
             }
+            // On this row, which is always here: on the section, choosing a provider changes its rows and the question is lost
+            .alert("Send meetings to \(asking?.company ?? "")?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { provider in
+                Button("Don't allow", role: .cancel) { engine = appleEngine }
+                Button("Allow") { setAgreed(true, to: provider); refresh() }
+            } message: { Text(providerConfirmation($0)) }
             if let provider {
                 if !allowed {
                     Text(here("Turn on cloud services above to use \(provider.company). Until then Apple's model on this iPhone is used."))
                         .font(.footnote).foregroundStyle(Theme.warning)
+                } else if !hasAgreed {
+                    Button("Allow sending to \(provider.company)") { asking = provider }
+                    Text(here("Until you allow it, Apple's model on this iPhone is used.")).font(.footnote).foregroundStyle(Theme.warning)
+                } else {
+                    Button("Stop sending to \(provider.company)", role: .destructive) { setAgreed(false, to: provider); engine = appleEngine }
                 }
                 modelPicker(provider)
                 keyRow(provider)
@@ -233,7 +277,8 @@ struct SummaryModelSection: View {
             Text(footer)
         }
         .onAppear(perform: refresh)
-        .onChange(of: engine) { refresh() }
+        .onChange(of: engine) { refresh(); askIfNeeded() }
+        .onChange(of: allowed) { askIfNeeded() }
     }
 
     private var footer: String {
@@ -249,6 +294,7 @@ struct SummaryModelSection: View {
         keyText = ""
         guard let provider else { return }
         hasKey = SavedKeys.shared.has(provider)
+        hasAgreed = agreed(to: provider)
         modelChoice = chosenModel(provider)
     }
 
@@ -262,16 +308,30 @@ struct SummaryModelSection: View {
             ForEach(models, id: \.id) { m in
                 Text(m.id == cheapest ? "\(m.id), cheapest" : m.id).tag(m.id)
             }
+            if !modelChoice.isEmpty, !models.contains(where: { $0.id == modelChoice }) { Text(modelChoice).tag(modelChoice) }
         }
         .pickerStyle(.navigationLink)
+        // Hundreds of models: any other by the name OpenRouter shows for it
+        if provider == .openrouter {
+            HStack {
+                TextField("Another model, such as maker/model", text: $otherModel)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never).focused($typing)
+                    .accessibilityLabel("Another OpenRouter model")
+                Button("Use") {
+                    typing = false
+                    modelChoice = otherModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                    UserDefaults.standard.set(modelChoice, forKey: cloudModelKey(provider))
+                    otherModel = ""
+                }
+                .buttonStyle(.borderless)
+                .disabled(otherModel.range(of: #"^\s*[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+\s*$"#, options: .regularExpression) == nil)
+            }
+        }
         if let prices = cloudPrices, let line = prices.costLine(provider, model: modelChoice) {
             Text(line).font(.footnote).foregroundStyle(Theme.ink)
                 .accessibilityIdentifier("cloud-cost-line")
             if let note = prices.prices(provider)?.freeTierNote {
                 Text(note).font(.footnote).foregroundStyle(Theme.inkMuted)
-            }
-            if let url = prices.prices(provider).flatMap({ URL(string: $0.pricesUrl) }) {
-                Button("\(provider.company)'s prices") { openURL(url) }.font(.footnote)
             }
         }
     }
@@ -281,10 +341,12 @@ struct SummaryModelSection: View {
             // Not a password: no AutoFill offer to save it in iCloud Keychain (PIQ3)
             .textContentType(nil)
             .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .focused($typing)
             .accessibilityLabel("\(provider.company) API key")
             .disabled(!allowed)
         HStack {
             Button("Save key") {
+                typing = false
                 do {
                     try SavedKeys.shared.save(keyText, for: provider)
                     keyText = ""
@@ -308,7 +370,7 @@ struct SummaryModelSection: View {
             }
         }
         if let keyProblem { Text(keyProblem).font(.footnote).foregroundStyle(Theme.warning) }
-        Text(here("This key is for summaries and Ask only. Recording and transcription always happen on this iPhone. Kept in this iPhone's Keychain only, never shown again. Billing is with \(provider.company), separate from any chat subscription."))
+        Text(here("This key is for summaries and Ask only. Kept in this iPhone's Keychain only, never shown again. Billing is with \(provider.company), separate from any chat subscription."))
             .font(.footnote).foregroundStyle(Theme.inkMuted)
     }
 }

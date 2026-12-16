@@ -32,6 +32,9 @@ public struct RecordingSession: Sendable {
     public private(set) var partOffset: Double = 0
     private var parts: [String] = []
     private var baseBookmarks = 0
+    /// Speaker numbers belong to one recording: a continued meeting already has lines with its own,
+    /// so the new part's are left out rather than mixed up with them
+    private var keepsSpeakers = true
     /// What the person typed while recording (spec-ipad.md F-PAD-10); nil until they type
     public private(set) var typedNotes: String?
 
@@ -62,6 +65,7 @@ public struct RecordingSession: Sendable {
         retention = Retention(rawValue: note.audio.retention) ?? .standard
         kind = note.extra.first { $0.0 == "kind" }.flatMap { if case let .str(k) = $0.1 { k } else { nil } }
         self.segments = segments
+        keepsSpeakers = segments.isEmpty
         let end = max(Double(note.durationS ?? 0), segments.map(\.end).max() ?? 0, audioSeconds ?? 0)
         duration = end
         partOffset = (end * 100).rounded() / 100
@@ -108,12 +112,12 @@ public struct RecordingSession: Sendable {
     /// The audio file, in the app's own storage; never in the vault (PI9)
     public var audioURL: URL? { mode == "audio" ? folder.appendingPathComponent("\(id).\(RecordingAudio.fileExtension)") : nil }
 
-    public mutating func add(text: String, start: Double, end: Double) throws {
+    public mutating func add(text: String, start: Double, end: Double, speaker: Int64? = nil) throws {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         // A continued part's times run on from where the meeting ended
         let (start, end) = (start + partOffset, end + partOffset)
-        segments.append(Segment(id: "seg-\(segments.count + 1)", start: start, end: end, speaker: nil, text: clean))
+        segments.append(Segment(id: "seg-\(segments.count + 1)", start: start, end: end, speaker: keepsSpeakers ? speaker : nil, text: clean))
         duration = max(duration, end)
         try save()
     }
@@ -150,9 +154,15 @@ public struct RecordingSession: Sendable {
         return bodyWithNotes("", [typedNotes.trimmingCharacters(in: .whitespacesAndNewlines), marks].filter { !$0.isEmpty }.joined(separator: "\n\n"))
     }
 
+    /// The people told apart in this recording, named by number until somebody names them
+    private var heardSpeakers: [Speaker] {
+        Set(segments.compactMap(\.speaker)).sorted().map { Speaker(slot: $0, name: "Speaker \($0)", person: nil) }
+    }
+
     public func note(sidecar: TranscriptRef?, rev: Int64? = nil) -> Note {
         let rev = rev ?? self.rev
         if var note = base {
+            if keepsSpeakers, note.speakers.isEmpty { note.speakers = heardSpeakers }
             // Continuing: only what the recording changes
             let end = ended.map(timestampString) ?? timestampString(Date())
             note.updated = end
@@ -187,7 +197,7 @@ public struct RecordingSession: Sendable {
             id: id, title: title, created: started, updated: end, updatedBy: deviceID, rev: max(rev, 1),
             started: recorded ? started : nil, ended: recorded ? end : nil, durationS: recorded ? Int64(duration.rounded()) : nil,
             language: nil, source: source, mode: mode,
-            speakers: [], transcript: sidecar, summary: nil,
+            speakers: heardSpeakers, transcript: sidecar, summary: nil,
             // The deadline counts from the end, so it is written only once the recording has ended
             audio: AudioMeta(
                 retention: retention.rawValue, expires: mode == "audio" ? ended.flatMap(retention.expires).map(timestampString) : nil,

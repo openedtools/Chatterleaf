@@ -140,7 +140,7 @@ struct AudioSection: View {
                 Task { await housekeeper.change(note.id, vault: vault) { deleteAudioNow(&$0, now: Date(), deviceID: phoneDeviceID()) } }
             }
         } message: {
-            Text("The transcript and notes stay. iCloud's Recently Deleted and backups are outside Quire's control.")
+            Text("The transcript and notes stay. iCloud's Recently Deleted and backups are outside Chatterleaf's control.")
         }
     }
 

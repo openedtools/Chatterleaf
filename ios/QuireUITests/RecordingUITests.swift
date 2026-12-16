@@ -39,7 +39,7 @@ final class RecordingUITests: XCTestCase {
         let download = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Download ('")).firstMatch
         XCTAssertTrue(download.exists)
         download.tap()
-        XCTAssertTrue(app.alerts["Download the transcription model?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts["Download the speech model?"].waitForExistence(timeout: 5))
         keep(app, "model-download")
         app.alerts.buttons["Cancel"].tap()
         XCTAssertTrue(download.exists, "cancel downloads nothing")

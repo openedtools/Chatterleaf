@@ -19,6 +19,7 @@ const LOCK_FILE: &str = "app.lock";
 #[cfg_attr(not(windows), allow(dead_code))]
 fn task_name() -> String {
     let user: String = std::env::var("USERNAME").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    // The name from before the app was renamed: a new one would leave the old task running too
     format!("Quire daily audio check ({})", if user.is_empty() { "this account" } else { &user })
 }
 
@@ -32,7 +33,7 @@ pub fn task_xml(exe: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Deletes recording audio whose retention period has ended, while Quire is closed.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Deletes recording audio whose retention period has ended, while Chatterleaf is closed.</Description></RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
       <StartBoundary>2026-01-01T12:00:00</StartBoundary>
@@ -57,6 +58,17 @@ pub fn task_xml(exe: &str) -> String {
         xml_escape(exe),
         FLAG
     )
+}
+
+/// Whether a task's definition, as Task Scheduler gives it back, starts this program. The app's
+/// folder changed with its name in 0.10.0, and a task for the old folder would fail every day.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn starts_this_program(task: &str, exe: &str) -> bool {
+    let wanted = format!("<Command>{}</Command>", xml_escape(exe)).to_lowercase();
+    // Task Scheduler writes quotes and apostrophes back as they are
+    let plain = wanted.replace("&quot;", "\"").replace("&apos;", "'");
+    let task = task.to_lowercase();
+    task.contains(&wanted) || task.contains(&plain)
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, PartialEq)]
@@ -184,11 +196,19 @@ pub async fn wanted(pool: &SqlitePool) -> bool {
 
 #[cfg(windows)]
 fn schtasks(args: String) -> bool {
+    schtasks_output(args).is_some()
+}
+
+/// What `schtasks` printed, or None when it failed. Letters outside ASCII may come back changed,
+/// which at worst sets the task up once more.
+#[cfg(windows)]
+fn schtasks_output(args: String) -> Option<String> {
     use std::os::windows::process::CommandExt;
     let mut cmd = std::process::Command::new("schtasks");
     cmd.creation_flags(0x0800_0000); // no console window
     cmd.raw_arg(args);
-    cmd.output().map_or(false, |o| o.status.success())
+    let out = cmd.output().ok().filter(|o| o.status.success())?.stdout;
+    Some(String::from_utf8_lossy(&out).replace('\0', ""))
 }
 
 /// Whether the daily check exists, without changing anything (for Settings).
@@ -200,16 +220,17 @@ pub async fn status(pool: &SqlitePool) -> Option<Scheduled> {
     Some(Scheduled { wanted: want, exists })
 }
 
-/// Adds or removes the daily check to match `wanted`, only when it differs (at start-up and when
-/// the retention setting changes). None where there is no scheduled check (the Mac, for now).
+/// Adds or removes the daily check to match `wanted`, only when it differs or starts a program in
+/// another place (at start-up and when the retention setting changes). None where there is no scheduled check (the Mac, for now).
 #[cfg(windows)]
 pub async fn sync(pool: &SqlitePool) -> Option<Scheduled> {
     let want = wanted(pool).await;
     let exe = std::env::current_exe().ok()?.to_string_lossy().to_string();
     let name = task_name();
     let exists = tokio::task::spawn_blocking(move || {
-        let exists = schtasks(format!("/Query /TN \"{name}\""));
-        if want && !exists {
+        let task = schtasks_output(format!("/Query /XML /TN \"{name}\""));
+        let exists = task.is_some();
+        if want && !task.is_some_and(|t| starts_this_program(&t, &exe)) {
             // The definition goes through a UTF-16 XML file, the form Task Scheduler reads
             let path = std::env::temp_dir().join(format!("quire-task-{}.xml", std::process::id()));
             let mut bytes = vec![0xFF, 0xFE];
@@ -308,6 +329,17 @@ mod tests {
             .await
             .unwrap();
         assert!(wanted(&pool).await);
+    }
+
+    #[test]
+    fn a_task_for_the_folder_with_the_old_name_is_not_this_programs() {
+        let now = r"D:\Apps\O'Neil & Co\Chatterleaf\quire.exe";
+        let before = r"D:\Apps\O'Neil & Co\Quire\quire.exe";
+        assert!(starts_this_program(&task_xml(now), now));
+        assert!(starts_this_program(&task_xml(now).replace("&apos;", "'"), now), "as Task Scheduler writes it back");
+        assert!(starts_this_program(&task_xml(&now.to_uppercase()), now), "Windows paths ignore case");
+        assert!(!starts_this_program(&task_xml(before), now));
+        assert!(!starts_this_program("", now));
     }
 
     #[test]

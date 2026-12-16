@@ -1,4 +1,4 @@
-//! The model manifest (`models.json`): every model file Quire downloads, pinned to a source
+//! The model manifest (`models.json`): every model file Chatterleaf downloads, pinned to a source
 //! revision and by SHA-256 (spec F-MOD-8, plan PC4). A downloaded file that does not match is
 //! deleted and never loaded; files downloaded before the manifest are checked once.
 

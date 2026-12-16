@@ -19,7 +19,10 @@ import {
   saveMeetingSummaryLanguage,
   SummaryLanguageStorage,
 } from '@/lib/summary-language-preferences';
-import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { hasVisibleSummaryContent, isOwnSummary } from '@/lib/summary-content';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { PasteSummaryDialog } from './PasteSummaryDialog';
+import { editThere, useRecordedOn } from '@/lib/recordedOn';
 
 interface SummaryPanelProps {
   meeting: {
@@ -43,6 +46,8 @@ interface SummaryPanelProps {
   onStopGeneration: () => void;
   customPrompt: string;
   onSaveSummary: (summary: MeetingSummary) => Promise<void>;
+  onPasteSummary: (text: string) => Promise<void>;
+  pasteCount: number;
   onSummaryChange: (summary: Summary) => void;
   onDirtyChange: (isDirty: boolean) => void;
   summaryError: string | null;
@@ -73,6 +78,8 @@ export function SummaryPanel({
   onStopGeneration,
   customPrompt,
   onSaveSummary,
+  onPasteSummary,
+  pasteCount,
   onSummaryChange,
   onDirtyChange,
   summaryError,
@@ -84,6 +91,7 @@ export function SummaryPanel({
   isModelConfigLoading = false,
   onOpenModelSettings,
 }: SummaryPanelProps) {
+  const recordedOn = useRecordedOn();
   const [summaryLang, setSummaryLang] = useState<string | null>(null);
   const [summaryLangStorage, setSummaryLangStorage] = useState<SummaryLanguageStorage>('metadata');
   const [langPickerOpen, setLangPickerOpen] = useState(false);
@@ -211,6 +219,13 @@ export function SummaryPanel({
 
   const isSummaryLoading = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
   const hasSummary = hasVisibleSummaryContent(aiSummary);
+  const [showPaste, setShowPaste] = useState(false);
+  // Your own text cannot be made again, so a new summary asks before replacing it (plan PW5)
+  const [askBefore, setAskBefore] = useState<(() => void) | null>(null);
+  const unlessOwn = (make: () => void) => {
+    if (hasSummary && isOwnSummary(aiSummary)) setAskBefore(() => make);
+    else make();
+  };
 
   const languageSlot = (
     <Popover open={langPickerOpen} onOpenChange={setLangPickerOpen}>
@@ -245,13 +260,13 @@ export function SummaryPanel({
       {/* Top-level actions - always visible, same pattern as TranscriptPanel */}
       <div className="p-4 border-b border-line">
         <div className="flex items-center justify-center w-full min-w-0 gap-2 flex-wrap">
-          <div className="flex-shrink-0 min-w-0">
+          {recordedOn === null && <div className="flex-shrink-0 min-w-0">
             <SummaryGeneratorButtonGroup
               meetingId={meeting.id}
               modelConfig={modelConfig}
               setModelConfig={setModelConfig}
               onSaveModelConfig={onSaveModelConfig}
-              onGenerateSummary={onGenerateSummary}
+              onGenerateSummary={async (prompt) => unlessOwn(() => void onGenerateSummary(prompt))}
               onStopGeneration={onStopGeneration}
               customPrompt={customPrompt}
               summaryStatus={summaryStatus}
@@ -264,7 +279,7 @@ export function SummaryPanel({
               onOpenModelSettings={onOpenModelSettings}
               languageSlot={transcripts.length > 0 || hasSummary ? languageSlot : undefined}
             />
-          </div>
+          </div>}
 
           {hasSummary && !isSummaryLoading && (
             <div className="flex-shrink-0">
@@ -273,6 +288,7 @@ export function SummaryPanel({
                 isDirty={isSummaryDirty}
                 onSave={onSaveAll}
                 onCopy={onCopySummary}
+                onPaste={() => setShowPaste(true)}
               />
             </div>
           )}
@@ -286,9 +302,12 @@ export function SummaryPanel({
             <p className="text-ink-muted">Generating AI Summary...</p>
           </div>
         </div>
+      ) : !hasSummary && recordedOn !== null ? (
+        <p className="p-6 text-sm text-ink-muted">No summary yet. {editThere(recordedOn, 'Make one')}</p>
       ) : !hasSummary ? (
         <EmptyStateSummary
           onGenerate={() => onGenerateSummary(customPrompt)}
+          onPaste={() => setShowPaste(true)}
           hasModel={modelConfig.provider !== null && modelConfig.model !== null}
           isGenerating={isSummaryLoading}
           error={summaryError}
@@ -297,6 +316,7 @@ export function SummaryPanel({
         <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0">
           <div className="p-6 w-full">
             <BlockNoteSummaryView
+              key={`${meeting.id}-${pasteCount}`}
               ref={summaryRef}
               summaryData={aiSummary}
               onSave={onSaveSummary}
@@ -305,7 +325,7 @@ export function SummaryPanel({
               status={summaryStatus}
               error={summaryError}
               onRegenerateSummary={() => {
-                onRegenerateSummary();
+                unlessOwn(() => void onRegenerateSummary());
               }}
               meeting={{
                 id: meeting.id,
@@ -323,6 +343,20 @@ export function SummaryPanel({
             </div>
           )}
         </div>
+      )}
+
+      {showPaste && (
+        <PasteSummaryDialog replaces={hasSummary} onSave={onPasteSummary} onClose={() => setShowPaste(false)} />
+      )}
+      {askBefore && (
+        <ConfirmDialog
+          title="Replace your summary?"
+          body="You pasted this summary yourself. A new one takes its place, and yours cannot be brought back."
+          confirmLabel="Replace it"
+          destructive
+          onConfirm={() => { const make = askBefore; setAskBefore(null); make(); }}
+          onClose={() => setAskBefore(null)}
+        />
       )}
     </div>
   );

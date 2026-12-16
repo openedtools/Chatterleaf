@@ -9,11 +9,13 @@ describe('empty summary state', () => {
         error="Summary request failed"
         hasModel
         onGenerate={() => {}}
+        onPaste={() => {}}
       />,
     );
 
     expect(html).toContain('role="alert"');
     expect(html).toContain('Summary request failed');
     expect(html).toContain('Retry summary');
+    expect(html).toContain('Paste my own summary');
   });
 });

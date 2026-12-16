@@ -236,12 +236,38 @@ Directory naming. Apply these steps in order to the display name:
 `_folder.json` keeps the real, uncleaned `name`. The directory name is only for humans.
 
 Rename, move, delete
-* Rename: rename the directory and update `_folder.json` (`name`, `updated`, `updated_by`). Note files do not change.
-* Delete: allowed when the directory contains only `_folder.json`. Otherwise the notes inside are moved to the vault root first.
+* Rename: rename the directory and update `_folder.json` (`name`, `updated`, `updated_by`). Note files do not change. A directory that holds another device's files keeps its name (Phase F); only `_folder.json` changes.
+* Delete: allowed when the directory contains only `_folder.json`. Otherwise the notes inside are moved to the vault root first. Since Phase F the device that deletes a folder writes `_trash/<folder id>/_deleted.json`, and leaves other devices' notes where they are; a note in a directory with no `_folder.json` counts as being in no folder.
 * A directory with no `_folder.json` is treated as an unidentified folder named after the directory for 10 minutes (the grace period G in section 11). After that a device writes `_folder.json` with a deterministic ID: time part 0, random part the first 80 bits of the SHA-256 of the case-folded NFC directory name. Two devices therefore write the same bytes.
 * Moves and renames reach other devices as delete plus add. Section 11 explains how readers avoid treating that as a deletion.
 
 Nesting: the format allows up to 3 levels. Version 1 writers create depth 1 only. Version 1 readers list nested folders and never flatten or move them.
+
+## 9a. Filing: the title and folder, from any device
+
+Added in Phase F. A note has one writer: the device in its `updated_by`. Any other device that renames or moves the meeting writes `_filing/<note id>.json` instead:
+
+```json
+{ "quire": 1, "id": "01JC90A2T8N4Y6B3D7F1GHKQ5S", "title": "Pond planning", "folder": "01JC5K3N7P9R2T4V6X8Z0BDFGH",
+  "updated": "2026-12-15T18:00:00.000Z", "updated_by": "dev-7f3a91c2" }
+```
+
+* `folder` is a folder ID, or null for no folder. A folder ID a reader does not know yet changes nothing until the folder arrives.
+* When the file exists it decides the title and folder, whatever the note says. The larger `updated` wins; equal times compare `updated_by`.
+* The recording device applies it to its own note. Once the file exists, that device also records its own later renames and moves there.
+* An unreadable file is ignored and never repaired.
+* A writer stamps `updated` later than the file it replaces, even when its own clock is behind, so the change made last wins.
+* The title and the folder are settled separately, each against what the device last agreed on: a move on one device and a rename on another are both kept. A field changed on both sides goes to the one written last.
+* A folder with a deletion mark counts as no folder everywhere, so its going is never written as somebody's move.
+* A recording device that has never compared filings (just updated, or its folder chosen again) uses its own note in the vault as what was last agreed on. If its note came into its directory after the filing was written, its folder counts as the later change.
+* A file is written only for a rename or move made on that device. The recording device moving its own note leaves the note's bytes, and so its `updated`, as they were: readers follow the new place.
+* A directory with no readable `_folder.json` is an unknown folder, not no folder. Nothing is filed or moved because of it.
+* A device that deletes a folder writes `folder: null` for each meeting another device wrote in it.
+* A device that deletes one of its notes removes the note's filing file too, so the title does not stay behind.
+
+## 9b. Devices
+
+`_devices/<device id>.json` holds `{ "quire": 1, "id", "name", "platform" }`. Each device writes only its own. `name` is general ("Mac", "Windows PC", "iPhone", "iPad"), never the name a person gave the device. A device with no file is shown as "another device".
 
 ## 10. Audio and retention
 
@@ -288,6 +314,8 @@ What deletion does and does not promise
 
 ## 11. Conflicts, duplicates and moves
 
+Phase F gives every note one writer (section 9a), so the merge function below is not used by the apps. It is kept for a later version that allows edits from any device.
+
 Definitions
 * A note's canonical content is its front matter without `updated`, `updated_by` and `rev`, its body bytes, and the SHA-256 of the sidecar it references.
 * A device keeps, for each synced note, the SHA-256 of the file bytes and the `rev` it last saw (the base). A conflict exists when the local copy and the vault copy both differ from the base.
@@ -316,7 +344,7 @@ Moves, renames and absence. A move or a folder rename arrives as delete plus add
 ## 12. Deleting notes, folders and people
 
 Notes
-* Delete: move `<id>.md` into `_trash/<id>/` and write `_trash/<id>/_deleted.json` with `{ "id", "deleted_at", "deleted_by", "folder_at_deletion" }`, where `folder_at_deletion` is the folder's ID, or null for the vault root (the directory name is only for humans). Sidecars follow the normal garbage collection once nothing references them. The vault audio file is removed at delete time.
+* Delete: move `<id>.md` into `_trash/<id>/` and write `_trash/<id>/_deleted.json` with `{ "id", "deleted_at", "deleted_by", "folder_at_deletion" }`, where `folder_at_deletion` is the folder's ID, or null for the vault root (the directory name is only for humans). Sidecars follow the normal garbage collection once nothing references them. The iPhone and iPad app writes the same mark but does not keep the text: it asks first, says it cannot be undone, and removes the note, its transcript and its filing. The vault audio file is removed at delete time.
 * A device that finds a tombstone for a note it holds does not erase it at once. It hides the note and keeps its local row for 30 days. If its local copy differs from the base (unsynced edits), it first writes that copy to `_conflicts` so nothing is lost.
 * Edit after delete: if a device's copy has an `updated` later than the tombstone's `deleted_at`, the note is restored from `_trash`, `audio.state` is forced to `deleted` (the audio was removed at delete time), and a conflict record is written. Notes prefer keeping data, audio prefers deletion.
 * Absence: a device whose sync record has a note that is missing everywhere, with no tombstone (for example, the tombstone expired while the device was offline for a long time), MUST NOT re-export it. It treats the note as deleted elsewhere. If it has unsynced edits it writes them to `_conflicts` instead.

@@ -56,6 +56,15 @@ pub struct DetectSpeakersResult {
     pub suggestions: Vec<SpeakerSuggestion>,
 }
 
+#[derive(Serialize)]
+pub struct SplitSpeakerResult {
+    pub speakers: Vec<MeetingSpeaker>,
+    /// The speaker the second person was given
+    pub new_key: String,
+    /// The lines that are theirs now
+    pub moved: Vec<String>,
+}
+
 #[derive(Clone, Serialize)]
 struct DetectionProgress<'a> {
     meeting_id: &'a str,
@@ -134,24 +143,29 @@ pub(crate) fn is_detecting() -> bool {
     DETECTING.load(Ordering::SeqCst)
 }
 
-/// Speaker detection for one meeting, also run by the finalizer when detect-on-save is on.
-pub(crate) async fn detect_speakers<R: Runtime>(
+/// A meeting's lines with the voice heard in each.
+struct MeasuredLines {
+    /// Line id, start and end, for the lines that have timing
+    timed: Vec<(String, f64, f64)>,
+    inputs: Vec<LineInput>,
+    lines_total: usize,
+}
+
+/// Listen to a saved meeting's recording and measure the voice in each line, or only in the lines
+/// of one speaker. The caller holds the `DETECTING` flag.
+async fn measure_lines<R: Runtime>(
     app: &AppHandle<R>,
     pool: &sqlx::SqlitePool,
-    meeting_id: String,
-    num_speakers: Option<u32>,
-    remember_voices: Option<bool>,
-) -> Result<DetectSpeakersResult, String> {
-    let Some(_busy) = Busy::acquire(&DETECTING) else {
-        return Err("Speaker detection is already running".to_string());
-    };
+    meeting_id: &str,
+    only_speaker: Option<&str>,
+) -> Result<MeasuredLines, String> {
     if is_retranscription_in_progress() {
         return Err("Wait for retranscription to finish before detecting speakers".to_string());
     }
     // A continued meeting whose file lacks some voices (silence, or a part kept apart)
-    crate::continuation::refuse_detection(pool, &meeting_id).await?;
+    crate::continuation::refuse_detection(pool, meeting_id).await?;
 
-    let meeting = MeetingsRepository::get_meeting_metadata(pool, &meeting_id)
+    let meeting = MeetingsRepository::get_meeting_metadata(pool, meeting_id)
         .await
         .map_err(|e| format!("Could not load the meeting: {e}"))?
         .ok_or_else(|| "Meeting not found".to_string())?;
@@ -170,9 +184,12 @@ pub(crate) async fn detect_speakers<R: Runtime>(
 
     // Lines we can place in the recording
     let rows: Vec<(String, Option<f64>, Option<f64>)> = sqlx::query_as(
-        "SELECT id, audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time ASC",
+        "SELECT id, audio_start_time, audio_end_time FROM transcripts
+         WHERE meeting_id = ? AND (? IS NULL OR speaker = ?) ORDER BY audio_start_time ASC",
     )
-    .bind(&meeting_id)
+    .bind(meeting_id)
+    .bind(only_speaker)
+    .bind(only_speaker)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("Could not load the transcript: {e}"))?;
@@ -188,14 +205,12 @@ pub(crate) async fn detect_speakers<R: Runtime>(
         return Err("This transcript has no timing information, so voices cannot be matched to lines".to_string());
     }
 
-    log_info!("Detecting speakers for {} ({} lines, requested speakers: {:?})", meeting_id, timed.len(), num_speakers);
     let progress_app = app.clone();
-    let progress_meeting = meeting_id.clone();
+    let progress_meeting = meeting_id.to_string();
     let lines_for_blocking = timed.clone();
-    let options = Options { num_speakers: num_speakers.map(|n| n as usize), ..Options::default() };
 
     // Decoding and the model are CPU-heavy; keep them off the async runtime
-    let labeling = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+    let inputs = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let emit = |phase: &'static str, done: usize, total: usize| {
             let _ = progress_app.emit(
                 "speaker-detection-progress",
@@ -218,7 +233,7 @@ pub(crate) async fn detect_speakers<R: Runtime>(
             }
         }
         emit("clustering", total, total);
-        Ok(assign_speakers(&inputs, &options))
+        Ok(inputs)
     })
     .await
     .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?
@@ -226,6 +241,26 @@ pub(crate) async fn detect_speakers<R: Runtime>(
         log_error!("Speaker detection failed: {e:#}");
         format!("Speaker detection failed: {e}")
     })?;
+    Ok(MeasuredLines { timed, inputs, lines_total })
+}
+
+/// Speaker detection for one meeting, also run by the finalizer when detect-on-save is on.
+pub(crate) async fn detect_speakers<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &sqlx::SqlitePool,
+    meeting_id: String,
+    num_speakers: Option<u32>,
+    remember_voices: Option<bool>,
+) -> Result<DetectSpeakersResult, String> {
+    let Some(_busy) = Busy::acquire(&DETECTING) else {
+        return Err("Speaker detection is already running".to_string());
+    };
+    log_info!("Detecting speakers for {} (requested speakers: {:?})", meeting_id, num_speakers);
+    let MeasuredLines { timed, inputs, lines_total } = measure_lines(app, pool, &meeting_id, None).await?;
+    let options = Options { num_speakers: num_speakers.map(|n| n as usize), ..Options::default() };
+    let labeling = tokio::task::spawn_blocking(move || assign_speakers(&inputs, &options))
+        .await
+        .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?;
 
     let assignments: Vec<(String, Option<usize>)> = timed
         .iter()
@@ -245,4 +280,44 @@ pub(crate) async fn detect_speakers<R: Runtime>(
 
     log_info!("Detected {} speakers in {}", labeling.num_speakers, meeting_id);
     Ok(DetectSpeakersResult { speakers, lines_labeled: timed.len(), lines_total, suggestions })
+}
+
+/// One speaker is really two people: tell their voices apart in the recording and give the second
+/// one a speaker of their own. Every other speaker, and every name, stays as it is. "Same person
+/// as" puts the two back together.
+#[tauri::command]
+pub async fn api_split_meeting_speaker<R: Runtime>(
+    app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    meeting_id: String,
+    speaker_key: String,
+) -> Result<SplitSpeakerResult, String> {
+    let pool = state.db_manager.pool();
+    let Some(_busy) = Busy::acquire(&DETECTING) else {
+        return Err("Speaker detection is already running".to_string());
+    };
+    let MeasuredLines { timed, inputs, .. } = measure_lines(&app, pool, &meeting_id, Some(&speaker_key)).await?;
+    // Ordinary detection, told there are two people. A grouping written for this job alone did worse
+    // on real recordings (70 against 72 percent of lines; see the Phase W deviations log).
+    let seconds: Vec<f64> = inputs.iter().map(|line| line.duration).collect();
+    let labeling = tokio::task::spawn_blocking(move || assign_speakers(&inputs, &Options { num_speakers: Some(2), ..Options::default() }))
+        .await
+        .map_err(|e| format!("Splitting stopped unexpectedly: {e}"))?;
+    if labeling.num_speakers != 2 {
+        return Err("Only one voice could be heard in these lines. Move lines one at a time instead: click the name on a line, then This line only.".to_string());
+    }
+    let spoke = |who: usize| -> f64 { seconds.iter().zip(&labeling.labels).filter(|(_, &l)| l == who).map(|(s, _)| s).sum() };
+    let more = usize::from(spoke(1) > spoke(0));
+
+    let lines_of = |who: usize| -> Vec<String> {
+        timed.iter().zip(&labeling.labels).filter(|(_, &l)| l == who).map(|((id, _, _), _)| id.clone()).collect()
+    };
+    let voices = [labeling.voices[more].as_ref(), labeling.voices[1 - more].as_ref()];
+    let (speakers, new_key, moved) =
+        PeopleRepository::split_speaker(pool, &meeting_id, &speaker_key, [&lines_of(more), &lines_of(1 - more)], voices)
+            .await
+            .map_err(|e| e.to_string())?;
+    crate::markdown_export::schedule(pool, &meeting_id, crate::markdown_export::CHANGE_DELAY);
+    log_info!("Split a speaker in {}: {} lines moved", meeting_id, moved.len());
+    Ok(SplitSpeakerResult { speakers, new_key, moved })
 }

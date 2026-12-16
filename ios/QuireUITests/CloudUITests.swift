@@ -45,6 +45,47 @@ final class CloudUITests: XCTestCase {
             app.swipeUp()
             tries += 1
         }
+        // Settings stays where it was left, so what is looked for can be above
+        while !element.isHittable && tries < 16 {
+            app.swipeDown()
+            tries += 1
+        }
+    }
+
+    @MainActor func testSonioxIsOffUntilItIsChosenAndAllowedByName() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launch()
+        openSettings(app)
+        let toggle = app.switches["Allow sending data to cloud services"]
+        scrollTo(toggle, in: app)
+        toggle.switches.firstMatch.tap()
+        app.alerts.buttons["Allow"].tap()
+        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Transcribe with'")).firstMatch
+        for _ in 0..<6 where !picker.isHittable { app.swipeUp(velocity: .slow) }
+        for _ in 0..<8 where !picker.isHittable { app.swipeDown(velocity: .slow) }
+        picker.tap()
+        app.buttons["Soniox, sends audio"].tap()
+        let question = app.alerts["Send audio to Soniox?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        XCTAssertTrue(question.staticTexts.containing(NSPredicate(format: "label CONTAINS 'no longer done only on this iPhone'")).firstMatch.exists)
+        keep(app, "soniox-question")
+        question.buttons["Don't allow"].tap()
+        XCTAssertTrue(app.buttons["Transcribe with, This iPhone"].waitForExistence(timeout: 5), "no means no")
+        picker.tap()
+        app.buttons["Soniox, sends audio"].tap()
+        question.buttons["Allow"].tap()
+        XCTAssertTrue(app.buttons["Stop sending audio to Soniox"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.secureTextFields["Soniox API key"].exists)
+        keep(app, "soniox-settings")
+
+        // A summary provider chosen with the switch already on is asked about by name too
+        let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model'")).firstMatch
+        scrollTo(model, in: app)
+        model.tap()
+        app.buttons["Gemini (Google)"].firstMatch.tap()
+        XCTAssertTrue(app.alerts["Send meetings to Google?"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testACloudModelSummarizesAndAnswersOnceTheSwitchIsOn() throws {
@@ -55,7 +96,7 @@ final class CloudUITests: XCTestCase {
         app.launchEnvironment["QUIRE_DEVICE_ID"] = device
         app.launchEnvironment["QUIRE_CLOUD_STUB"] = "1"
         app.launch()
-        XCTAssertTrue(app.staticTexts["Unfiled"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Not in a folder"].waitForExistence(timeout: 10))
 
         openSettings(app)
         let toggle = app.switches["Allow sending data to cloud services"]
@@ -73,8 +114,13 @@ final class CloudUITests: XCTestCase {
         toggle.switches.firstMatch.tap()
         let alert = app.alerts["Allow cloud services?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 3))
-        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'only to that provider'")).firstMatch.exists)
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Google, OpenAI, Anthropic, Groq or OpenRouter'")).firstMatch.exists)
         alert.buttons["Allow"].tap()
+        // Then again by name, with what is sent, before anything can go to that provider
+        let named = app.alerts["Send meetings to Google?"]
+        XCTAssertTrue(named.waitForExistence(timeout: 3))
+        XCTAssertTrue(named.staticTexts.containing(NSPredicate(format: "label CONTAINS 'transcript, your notes and your questions to Google'")).firstMatch.exists)
+        named.buttons["Allow"].tap()
         XCTAssertEqual(toggle.value as? String, "1")
 
         // Each model's cost, and the cheapest named
@@ -91,6 +137,8 @@ final class CloudUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Get a key"].waitForExistence(timeout: 3))
         app.swipeUp()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Add your Google key'")).firstMatch.exists)
+        // The swipe can carry the field off the top
+        for _ in 0..<4 where !(key.exists && key.isHittable) { app.swipeDown(velocity: .slow) }
         key.tap()
         key.typeText("test-key-not-real")
         app.buttons["Save key"].tap()
@@ -98,10 +146,10 @@ final class CloudUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'test-key-not-real'")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'sends the transcript and your notes to Google'")).firstMatch.exists)
         keep(app, "cloud-settings")
-        app.buttons["Done"].tap()
+        app.buttons["Home"].tap()
 
         // Ask: the answer comes from the stand-in provider, with a time to tap
-        app.buttons.containing(.staticText, identifier: "Unfiled").firstMatch.tap()
+        app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
         app.staticTexts["Pond benches"].tap()
         app.buttons["Ask about this meeting"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Answers are made by Google'")).firstMatch.waitForExistence(timeout: 3))
@@ -121,6 +169,25 @@ final class CloudUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["AI generated by gemini-2.5-flash-lite."].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'agreed to buy two benches'")).firstMatch.exists)
         keep(app, "cloud-summary")
+
+        // Check transcript: says who it goes to, changes nothing by itself, and the same change in
+        // two lines can be taken at once
+        app.buttons["Transcript"].tap()
+        app.buttons["Edit the transcript"].tap()
+        XCTAssertTrue(app.staticTexts["Sends this transcript to Google. Nothing changes until you accept it."].waitForExistence(timeout: 5))
+        app.buttons["Check for misheard words"].tap()
+        let correction = app.textFields["Correction for pond"]
+        XCTAssertTrue(correction.waitForExistence(timeout: 10))
+        keep(app, "check-transcript")
+        app.buttons["Skip"].firstMatch.tap()
+        app.buttons["Skip"].firstMatch.tap()
+        XCTAssertFalse(correction.exists)
+        app.buttons["Accept all 2"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Nothing left to check."].waitForExistence(timeout: 5))
+        keep(app, "check-accepted")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'order the beeches by Friday'")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'The water tap by the gate'")).firstMatch.exists, "a skipped suggestion changes nothing")
 
         // Turning the switch off goes back to Apple's model, and the key can be removed
         var back = 0

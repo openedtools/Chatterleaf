@@ -1,4 +1,4 @@
-// Writes latest.json, the one small file an installed Quire fetches to learn whether a newer
+// Writes latest.json, the one small file an installed Chatterleaf fetches to learn whether a newer
 // version exists (plan Phase U, UP3). The release attaches it, and the updater reads it from
 // https://github.com/openedtools/Quire/releases/latest/download/latest.json.
 // Usage: node scripts/make-latest-json.mjs <version> <notes-file> <mac-file> <mac-sig-file> <win-file> <win-sig-file> > latest.json

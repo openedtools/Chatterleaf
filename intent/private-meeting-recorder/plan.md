@@ -45,12 +45,12 @@ P3 therefore needed no test deletions. The two tests in `tests/lib/analytics.tes
 2. **AC-HK-6 hook:** the hook locks existing tests when `LOCK_TESTS=1` is set (for bug-fix tasks), not when `ALLOW_TEST_EDITS` is unset. The spec's wording would block writing new tests during feature work.
 3. **F-UI-4 fonts:** bundled through pinned `@fontsource-variable/source-serif-4` and `@fontsource-variable/source-sans-3` packages (both OFL). The files ship in the build and no network is needed at build or run time after install. BlockNote's own Inter font import is overridden.
 4. **Token name:** the spec token `muted` is `ink-muted` in CSS and Tailwind, because shadcn already uses `muted` for a background.
-5. **F-ID-4 adoption** is more than a data-folder copy. A new identifier looks like a first launch, so onboarding would run and the models (several GB) would be re-downloaded. Adoption therefore also copies the stores (`onboarding-status.json`, `recording_preferences.json`), copies model files (hard links would let one app truncate a file the other uses), reads the old database through `VACUUM INTO` (consistent even if the old app is open), and runs **before** any app state exists. Three data locations are hard-coded and do not follow the identifier: `Meetily/templates`, `meetily/notifications.json`, and `meetily-recordings`. All move into the app data folder (existing recordings keep their saved absolute path).
+5. **F-ID-4 adoption** is more than a data-folder copy. A new identifier looks like a first launch, so onboarding would run and the models (several GB) would be re-downloaded. Adoption therefore also copies the stores (`onboarding-status.json`, `recording_preferences.json`), copies model files (hard links would let one app truncate a file the other uses), reads the old database through `VACUUM INTO` (consistent even if the old app is open), and runs **before** any app state exists. Three data locations are hard-coded and do not follow the identifier: `<earlier name>/templates`, `<earlier name>/notifications.json`, and `<earlier recordings folder>`. All move into the app data folder (existing recordings keep their saved absolute path).
 6. **F-HK-1:** also remove `test_backend_connection`, `debug_backend_connection`, `get_server_address`, the `localhost:5167` CSP entry and the sidebar's `serverAddress`, which only served the archived backend.
 7. **F-HK-3:** the dead list is longer: `audio/stt.rs`, `audio/system_audio_stream.rs`, `audio/system_audio_types.ts`, `whisper_engine/_stderr_suppressor.rs`, `audio_v2/`, `CLEANUP_PLAN.md`, `build_backup.bat`, `app/metadata.ts` and `.tsx`, the empty `AudioPlayer.tsx`. Each is deleted only after `cargo check` and `tsc` confirm nothing references it. The new migration drops both `licensing` and `meeting_notes`. Old migrations are never edited (sqlx checks their checksums).
 8. **About screen:** the upstream marketing block ("Chat with the team") and the analytics switch are removed, not restyled.
 9. **Acceptance criteria by phase:** AC-HK-3 (network inventory) moves to Phase C and AC-HK-4 (logs) to Phase B. AC-NF-1 is split by phase. The mapping is at the end of this plan.
-10. **Parakeet v3 download host:** the model comes from an upstream-hosted address (`meetily.towardsgeneralintelligence.com`). If that host disappears, onboarding breaks. This is recorded for Phase C (F-MOD-8), not acted on here.
+10. **Parakeet v3 download host:** the model comes from an upstream-hosted address (`the upstream project's model host`). If that host disappears, onboarding breaks. This is recorded for Phase C (F-MOD-8), not acted on here.
 
 ## Order of work
 
@@ -73,10 +73,10 @@ The order is chosen so that **no new build touches the data of the upstream app 
 * Tests: none for a fresh database; none when up to date; created when behind; WAL included; second call no-op; rotation keeps 3.
 
 **WP3. Brand config, identifier, data adoption** (F-ID-1 to F-ID-4, F-ID-9)
-* `brand/brand.json`: `name`, `slug`, `bundleId` (P1), `windowTitle`, `tagline`, `vaultDirName`, `upstreamCredit`, and a `legacy` block (old identifier `com.meetily.ai`, old template and notification directories, old recordings folder name, old temp prefix).
+* `brand/brand.json`: `name`, `slug`, `bundleId` (P1), `windowTitle`, `tagline`, `vaultDirName`, `upstreamCredit`, and a `legacy` block (old identifier `<earlier identifier>`, old template and notification directories, old recordings folder name, old temp prefix).
 * `frontend/scripts/brand-apply.mjs` writes `productName`, `mainBinaryName`, `identifier` and the window title into `tauri.conf.json` by targeted key edits (no reformatting), `frontend/src/lib/brand.generated.ts`, and `src-tauri/src/brand_generated.rs`. `brand:check` fails on drift. Tests with `bun:test`.
-* Replace every user-visible upstream name (about 39 strings: `Logo.tsx`, `Info.tsx`, `LegacyDatabaseImport.tsx`, `notifications/types.rs`, `notifications/commands.rs`, `tray.rs`, two network `User-Agent` strings and the test that asserts one) with brand constants. The macOS `log stream --process meetily` commands use the brand slug.
-* Legacy constants move into `legacy.rs` and `legacy.ts`. The `.meetily_decode_` prefix is created with a new prefix, and the deletion allowlist in `api/recording_files.rs` matches both. The IndexedDB name and the two storage keys are renamed (the new identifier has a fresh WebView profile, so the old ones are unreachable anyway).
+* Replace every user-visible upstream name (about 39 strings: `Logo.tsx`, `Info.tsx`, `LegacyDatabaseImport.tsx`, `notifications/types.rs`, `notifications/commands.rs`, `tray.rs`, two network `User-Agent` strings and the test that asserts one) with brand constants. The macOS `log stream --process <earlier name>` commands use the brand slug.
+* Legacy constants move into `legacy.rs` and `legacy.ts`. The `.<earlier name>_decode_` prefix is created with a new prefix, and the deletion allowlist in `api/recording_files.rs` matches both. The IndexedDB name and the two storage keys are renamed (the new identifier has a fresh WebView profile, so the old ones are unreachable anyway).
 * Path module: templates (`summary/templates/loader.rs`), notification settings (`notifications/settings.rs`) and the engine fallback paths move under `app_data_dir`.
 * **Adoption** (`src-tauri/src/adopt.rs`), called at the top of `run()` before the Tauri builder, using `rfd` (already a transitive dependency of the dialog plugin) for one Copy or Start fresh prompt:
   1. Conditions: the old folder has `meeting_minutes.sqlite`, the new folder has none, and no marker file exists.
@@ -174,7 +174,7 @@ The order is chosen so that **no new build touches the data of the upstream app 
 
 ## Options rejected
 
-* Keep `com.meetily.ai` internally (D2's alternative): simpler, but leaves the upstream name in the data path and tray process. Kept only as the tripwire fallback.
+* Keep `<earlier identifier>` internally (D2's alternative): simpler, but leaves the upstream name in the data path and tray process. Kept only as the tripwire fallback.
 * Edit or delete the old licensing and notes migrations: breaks sqlx checksum checks for every existing database.
 * A TypeScript-AST codemod (ts-morph): heavy for class strings; a regex mapping with a report and screenshots is enough.
 * Hand-placing font files with `next/font/local`: more steps than the pinned fontsource packages for the same result.
@@ -341,7 +341,7 @@ Status: approved by the owner on 2026-11-02 at the plan gate, with PB1 to PB7 as
 
 * The meeting row is saved by the window, not by Rust: Stop writes the files, then the window calls `api_save_transcript` and attaches notes. Rust never learns that the save succeeded, and Rust save errors are swallowed. A finalizer therefore has to be a Rust command the window calls after the save, and again after a crash recovery.
 * Recording folders are named `<title>_<YYYY-MM-DD_HH-MM>` with `create_dir_all`, so two recordings with the same title in the same minute share one folder. Deleting one meeting's audio could remove the other's.
-* Recordings live under several roots: the current setting, the app data fallback, the earlier `Music/meetily-recordings` for adopted installs, and older meetings keep the folder they were made in.
+* Recordings live under several roots: the current setting, the app data fallback, the earlier `Music/<earlier recordings folder>` for adopted installs, and older meetings keep the folder they were made in.
 * `delete_recording_files` removes transcripts and metadata too, stops at the first error and does not check a root. Meeting delete removes the database row first, so a failed file delete orphans the folder with no retry, and the sidebar still says everything was removed.
 * The deletion allowlist misses `audio.aac` and upper-case extensions (`audio.MP3` from import), while speaker detection finds any audio extension, so deletion could miss a file that detection uses.
 * `auto_save = false` still creates a folder with `metadata.json` and `transcripts.json`, never finalizes it, and sends no saved event (spec section 1 still holds).
@@ -413,14 +413,14 @@ Status: approved by the owner on 2026-11-02 at the plan gate, with PR1 to PR7 as
 
 ### What the inventory found (2026-11-02)
 * Upstream leftovers with no use in Quire: the archived Python `backend/` (with a git submodule pointing at the upstream whisper.cpp fork), 9 upstream CI workflows built around upstream signing secrets (none runs tests), upstream build scripts in `frontend/` (`build.bat`, `build.ps1`, `build-gpu.*`, `dev-gpu.*`), upstream docs and images (`docs/`, 33 MB, including the old README and demo GIFs), `CONTRIBUTING.md`, `frontend/README.md` and `frontend/API.md`.
-* Functional ties: the Parakeet model downloads from a server the upstream project runs; data adoption from `com.meetily.ai` and the legacy database import screens; installs that adopted the old data and never chose a folder still default to the old `meetily-recordings` folder; the Rust crate and the npm package are still named `meetily`.
+* Functional ties: the Parakeet model downloads from a server the upstream project runs; data adoption from `<earlier identifier>` and the legacy database import screens; installs that adopted the old data and never chose a folder still default to the old `<earlier recordings folder>` folder; the Rust crate and the npm package are still named `<earlier name>`.
 * Text: the About credit, the README credit, the `upstreamCredit` brand value, `PRIVACY_POLICY.md`, `THIRD_PARTY_NOTICES.md`, CLAUDE.md and the planning docs.
 * Unchangeable: one comment in an applied migration (sqlx checksums every byte), and the upstream commits in the git history.
 
 ### Decisions for you at this gate
 * **PR1. Credit.** Recommended: remove the About credit, the README credit and the brand credit value; keep the upstream notice in `LICENSE.md` (required) and one line in `THIRD_PARTY_NOTICES.md` pointing at it, which is where licences belong. Alternative: `LICENSE.md` only.
 * **PR2. Data adoption and legacy import.** Recommended: remove them (`adopt.rs`, the database import screens, the Homebrew detector, the legacy names in `brand.json`). Your installs already adopted their data in Phase A, and new installs start fresh. After this, an old upstream install on another computer is no longer offered a copy.
-* **PR3. The old recordings folder.** Recommended: on the first launch of this build, an install with no saved recordings folder gets its current folder written into its settings, so nothing moves and recordings keep landing where they are; then the legacy default goes. Folders already on disk keep their names (renaming them would break the paths stored with each meeting). Leftover `.meetily_decode_` temp files stop being cleaned.
+* **PR3. The old recordings folder.** Recommended: on the first launch of this build, an install with no saved recordings folder gets its current folder written into its settings, so nothing moves and recordings keep landing where they are; then the legacy default goes. Folders already on disk keep their names (renaming them would break the paths stored with each meeting). Leftover `.<earlier name>_decode_` temp files stop being cleaned.
 * **PR4. Parakeet download source.** Recommended: download from the public Hugging Face repository the model comes from, checked live during the build, with each file pinned by SHA-256 (part of F-MOD-8 pulled forward from Phase C). Existing downloaded models are kept and not downloaded again. Alternative: leave it until Phase C.
 * **PR5. Internal names.** Recommended: rename the Rust crate and the npm package to `quire` (log filters and build scripts updated with them). The app identifier and data folder do not change.
 * **PR6. Upstream leftovers.** Recommended: delete them (list above). Useful content is already in CLAUDE.md and the release scripts. The Mac and Windows release scripts and `build_installer_windows.bat` stay.
@@ -877,9 +877,9 @@ Done as U1 to U4 on one branch, UP1 to UP4 as recommended, with two changes to t
 | WP1 | A `lint` runner | Custom checks: dashes (ratchet allowlist), brand drift, brand mentions. `pnpm lint` no longer means `next lint`, which never worked (ESLint is not installed) | Plan baseline finding |
 | WP3 | `legacy.rs` and `legacy.ts` modules | Legacy names live in the `legacy` block of `brand/brand.json` and surface as `LEGACY_*` constants in the generated Rust file; TypeScript needs none | One place for the names instead of two hand-written modules |
 | WP3 | Move the default recordings folder name to the brand | The default folder name stays the earlier name (`LEGACY_RECORDINGS_DIR_NAME`) until WP8 | The recorder ignores the saved folder preference today, so changing the default early would silently move where adopted installs record. WP8 fixes both together |
-| WP3 | `.meetily_decode_` prefix kept as a legacy constant | New prefix `.quire_decode_` (derived from the slug), and the deletion allowlist matches both | Leftovers from the earlier build are still cleaned |
+| WP3 | `.<earlier name>_decode_` prefix kept as a legacy constant | New prefix `.quire_decode_` (derived from the slug), and the deletion allowlist matches both | Leftovers from the earlier build are still cleaned |
 | WP3 | Lint scope not stated | `lint:brand` scans product source, build scripts and configuration. README, docs, CI workflows and the archived backend are not scanned. `brand/allowed-mentions.txt` entries need a reason and a stale entry fails | Upstream documents legitimately describe the upstream product |
-| WP3 | n/a | Removed a broken placeholder link (`your-org/meetily`, to a notice file that does not exist) from the Bluetooth playback warning; the macOS aggregate device name is now the neutral `system-audio-tap` | No product name where it was only decoration |
+| WP3 | n/a | Removed a broken placeholder link (`your-org/<earlier name>`, to a notice file that does not exist) from the Bluetooth playback warning; the macOS aggregate device name is now the neutral `system-audio-tap` | No product name where it was only decoration |
 | WP3 | Models by hard link | Models are copied | Review finding: a hard link lets a failed re-download in one app truncate the file the other uses, which breaks "the old folder is never changed". Costs disk space and a minute of copying |
 | WP3 | A Yes or No offer, a dismissal counts as No | Three answers: Esc or the window button is not a decision and the person is asked again; only the No button is remembered | Review finding: rfd returns Cancel on dismissal, which would have stored a permanent No |
 | WP3 | Not in the plan | Adoption lock file (stale after one hour), refusal of a database from a newer version, retry of the final rename, a failure dialog that offers to open empty or close, folder size and a plain warning in the offer | Review findings on double launch, antivirus holding files on Windows, startup failing on every launch, and an offer that promised more than it did |
@@ -1091,6 +1091,7 @@ Status: DRAFT, drafted 2026-12-09, not yet approved at a plan gate. Asked for by
 * **PW3. New meeting and a folder.** Recommended: the New meeting button becomes a split button; a click makes an unfiled meeting as today, and the arrow beside it lists your folders ("New meeting in ..."), the last one used first. Alternatives: ask for a folder on every click (slows the one-click start), or a Folder field in the meeting's own header (also useful after the meeting exists; can come later).
 * **PW4. Sub-folders.** Recommended: yes, as the last checkpoint, two levels in the interface (a folder and its sub-folders) even though the format allows three, because a third level is cramped in a 16 rem sidebar. Meetings can be filed at either level. A sub-folder is made from its folder's menu ("New sub-folder"). Names are unique within one folder, not across all. A folder that has sub-folders cannot be deleted until they are moved or deleted (said in the dialog); its meetings still fall back to unfiled as today. Dragging a folder into another folder is not in this phase. Alternative: not now.
 * **PW5. Paste a summary.** Recommended: in the empty summary state and in the summary's menu, "Paste a summary": a box for Markdown as another AI returns it, and "Save as summary" stores it through the existing save, shown in the same editor and exported like any summary. Nothing is sent anywhere. Regenerate replaces the summary, so it asks first when a summary exists that was not generated here; the first step checks how a summary is stored and whether a small "pasted" marker is cheap, and if not, Regenerate asks whenever a summary exists. iPhone: later.
+* **PW9. One speaker who is really two people.** Asked for 2026-12-16. Joining two speakers was one click, and pulling apart two people heard as one took a click per line. Speakers, a speaker, "This is really two people" measures only that speaker's lines again and gives the second voice a speaker of their own; everyone else, and every name, stays. The name stays with the side that sounds like that person in other meetings, else with the one who spoke more. The blended voice is replaced by one voice each, so it stops misleading later meetings. "Same person as" undoes it. It needs the recording.
 * **PW6. iPhone start.** Recommended: (1) a visible "Getting ready to transcribe" state while the model loads, and a warm-up (one second of silence put through the model) in that same state, so the slow first preparation happens before the microphone starts, not in the middle of a meeting; (2) load and warm up early, when the app opens or the record screen appears, not at the tap; (3) a quiet line on the recording screen whenever speech is waiting, for example "Catching up: 25 s of speech waiting", so a slow start never looks like nothing is happening; (4) the real reason in any failure message and in the log (error kind and timings only, never meeting content), so the next time can be diagnosed; (5) one automatic retry of the load before failing.
 * **PW6b. Soniox on the iPhone.** Settled by your answer: you were using the phone's own Parakeet, and the key field on the phone is for summaries and Ask. Recommended: the cloud screen says in plain words that transcription always happens on this iPhone and the key is for summaries and Ask only. Soniox on the phone is not planned; if you ever want it, it is its own phase.
 * **PW7. Hover-only buttons.** Recommended: the folder "+" and a transcript line's Edit pencil stay quiet but always visible (low contrast), full strength on hover or focus, so they can be found. Checked with the contrast lint and screenshots. Alternative: leave them hidden until hover.
@@ -1105,6 +1106,14 @@ Status: DRAFT, drafted 2026-12-09, not yet approved at a plan gate. Asked for by
 * **W6** sub-folders (PW4), three checkpoints each with its own tests and review: **W6a** a new migration (never edit an applied one) adding `parent_id` and replacing the global name index with one per parent, the sidebar tree, drag onto sub-folders, delete rules; **W6b** the desktop vault writer and the Markdown export write nested directories, and `sync-format.md` section 9 gets a note that desktop writers now create depth 2; **W6c** the iPhone shows and files into sub-folders (the format says readers already list nested ones; the first step reads the phone's folder code to confirm), with a TestFlight build.
 * **W8** iPhone recording report and watchdog (PW8), branch `enhance/quire-ios-recording-report`, built on the W5 branch. Tests first with a stand-in clock and stand-in microphone: report lines hold no text; an unfinished report is closed with the next launch's note; the watchdog decision (quiet, restart, give up) by seconds of silence and restarts used; a failed audio write is counted once; recovered length comes from the audio. Then the report screen. Installed on the phone through TestFlight; the first long meeting after it gives the answer, and any further fix waits for that report.
 * **W7** close-out: `pnpm verify`, `cargo check --lib` and `cargo test --lib`, independent review against this plan, Playwright screenshots, a desktop release (0.8.2 for W1, then 0.9.0 for the features) and the TestFlight build when you ask.
+
+### Built for 0.10.0 (2026-12-16)
+PW5 and PW9 only, on `release/chatterleaf-0.10.0`, at the owner's request; the rest of Phase W is as it was. Pull requests #37 (recording checked again before an update installs) and #46 (Claude Desktop installed as a Windows package) are in this release too, approved by the owner the same day.
+* **PW5** has its own save (`api_paste_meeting_summary`): the existing one only updates a meeting that already had a generated summary. Reading a summary no longer needs a stored transcript copy either, which had also hidden the summaries of meetings synced from other devices. A `pasted` marker was cheap, so only your own summary asks before it is replaced.
+* **PW9 measured** on the six AMI clips (four people round a table, CC BY 4.0, outside the repository), taking every pair of people for one speaker, 36 pairs: ordinary detection told "two" puts 72 percent of lines with the right person, a grouping written for this job (start from the direction the lines differ most in) 70 percent, and leaving them as one 66 percent. The simpler one was kept. It is a head start and not an answer: where one of the two says little, it can be worse than moving those lines by hand.
+* **The rename on Windows.** The installer tells apps apart by name, so `windows/hooks.nsh` removes the app installed as Quire once Chatterleaf is in place, keeps all data, and makes the shortcuts an in-app update does not. The Claude Desktop entry is repaired at start-up when the copy it names is gone. Compiled here; it can only be tried on the PC.
+* **Independent review, four findings, all fixed with tests where they can be tested here:** the daily audio check is set up again when it starts a program in another place (it named the old folder and would have failed every day); a pasted summary is read back word for word (the tidying meant for model output dropped a first line such as "Great progress today."); pasting stops a summary that is running or getting ready; and an old program that could not be deleted is retried, then tried again by the next update.
+* **The update from 0.9.0** is a test of its own (`database/manager.rs`): a made-up 0.9.0 library comes through unchanged and editable, and the copy taken before the update opens in 0.9.0.
 
 ### Your checklist after Phase W
 * Drag a meeting slowly down a list of five folders and drop it in the third: only the third is open. Press Escape mid-drag: all are as they were.
@@ -1148,7 +1157,7 @@ The owner records on a Mac, an iPhone and a Windows PC, and wants every device t
 
 ### Order of work
 * **X1 Claude connector** (F-MCP-1 to F-MCP-3). Failing protocol tests over a made-up database first, then `src/mcp/` (protocol, tools, read-only store) and the `--mcp` switch in `main.rs` before any window or logger starts. Then the Claude Desktop settings-file change with tests (missing file, other entries kept, unreadable file refused, remove only ours), the Settings section with its UI test, a user guide in `docs/guides/claude-connector.md`, and an independent review. No new dependency: the protocol is small enough to write directly over `serde_json`, which keeps the supply chain as it is.
-* **X2 Two-way sync** (F-SYNC-5, F-SYNC-6). This is the existing Phase F. It starts only after the device checks in `sync-format.md` section 15 (AC-SYNC-7) are done on the real PC and iPhone. It gets its own plan with its own decisions. Folders match by name when a device first joins (no "Thoughts (2)").
+* **X2 Two-way sync** (F-SYNC-5, F-SYNC-6). This is the existing Phase F. Planned and approved as Phase F below, where each meeting has one writer. Folders match by name when a device first joins (no "Thoughts (2)").
 * **X3 "Recorded on" and one export writer.** An optional `recorded_by` key, set once when a note is made, and `_devices/<device id>.json` with a friendly name; additive, so no format version change (`sync-format.md` section 13). It is shown as a label and a filter, and put in the Markdown export. A setting says which desktop writes the export.
 * **X4 Readable file names in the vault.** Optional, and decided at its own gate: it changes the format (version 2), so it is planned only if X2 to X3 leave the vault hard to read.
 
@@ -1156,14 +1165,72 @@ The owner records on a Mac, an iPhone and a Windows PC, and wants every device t
 * In Quire, Settings, Connect to Claude: click "Add Quire to Claude Desktop", restart Claude Desktop, and ask "What meetings did I have this week?" and "What did we agree in the last meeting?".
 * Ask about a word you know is in one transcript: the search should find that meeting.
 * Remove the connector in Settings and check Claude Desktop no longer lists Quire.
-* On the PC: the same three checks, which also prove `--mcp` over pipes on Windows. If Claude Desktop came from the Microsoft Store, check whether it reads `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude` instead; if so, Settings needs to find that file (follow-up).
+* On the PC: the same three checks, which also prove `--mcp` over pipes on Windows.
 
 ### Follow-ups from the X1 review (minor, not blocking)
 * Warn in Settings when the app runs from a temporary place (macOS App Translocation, a Linux AppImage mount, a development build), since the saved command would break later.
 * Add and Remove re-sort the keys of Claude Desktop's settings file (serde_json without `preserve_order`); nothing is lost, but the file churns. "Update" replaces any extra `env` or arguments a person added to Quire's entry.
 * A `limit` given as text or a decimal is ignored and 10 is used, without saying so.
 
+### X1 fix: Claude Desktop installed as a Windows package (approved in chat 2026-12-15)
+The first PC check found that Quire said "Connected" while Claude Desktop did not list its tools. `--mcp` over pipes worked on Windows. Claude Desktop was installed as a package (MSIX) and read `%LOCALAPPDATA%\Claude-Data\claude_<id>`, not `%APPDATA%\Claude`, where Quire had written.
+* Quire now looks for `%APPDATA%\Claude`, `%LOCALAPPDATA%\Claude-Data\claude_*` and `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`, and adds to, updates or removes from each one that exists. With none, it uses the first, as before.
+* "Connected" needs the entry in all of them. With the entry in only some, Settings says so and offers both Add and Remove, since Claude may still read meetings. If any file cannot be read, none is changed and Settings names the file. If one cannot be saved, the others still are, and Settings says the change did not finish.
+* Not done: reading the running Claude's `--user-data-dir` to pick one folder. It needs Claude to be open, and an entry in an unused file does no harm.
+* Known limit: Claude Desktop also saves this file while it runs, so it could drop a new entry. This has not been seen. The guide says what to do.
+* PC check for the release with this fix: remove and add Quire in Settings, quit and reopen Claude Desktop, and ask for recent meetings.
+
 ### Risks
 * Whatever Claude reads goes wherever that assistant sends it (for Claude Desktop, to Anthropic). The connector itself sends nothing; the Settings text says so plainly, and nothing is connected until the person clicks.
 * A transcript can hold text that looks like instructions to an assistant. Tool results are data, and the guide says so; the connector only reads, so it cannot be told to change or delete anything.
 * On Windows a program built as a windowed app still gets the pipes its parent gives it, so `--mcp` should work there too, but this is not tested on the Mac: it is on the owner's PC checklist.
+
+## Phase F. Sync your devices: every meeting everywhere, edited where it was recorded (X2)
+
+Status: APPROVED by the owner in chat on 2026-12-15 ("organize anywhere, edit where it was recorded"). It replaces the same day's earlier version, which merged edits made on two devices. Branch `enhance/quire-phase-f`. Same rules as every phase: tests first, one commit per work package, independent review, made-up fixtures only.
+
+### The goal
+Someone who has never heard the word "vault" installs Quire on a second device, accepts one offer, and sees the same folders and meetings on both. No server, no Quire account, no file paths to type, and no conflicts to sort out.
+
+### The rule
+| On any device | Only on the device that recorded it |
+|---|---|
+| Read, search, copy the transcript, summary and notes, ask about it | Edit the transcript, the notes and who is speaking |
+| Move it to a folder, rename it | Make or redo the summary |
+| Make, rename and delete folders | Play the audio, delete the meeting |
+
+Every meeting shows where it was recorded. A control that does not work here says why ("Recorded on your iPhone. Edit it there.").
+
+### How it works
+* **A note and its transcript have one writer:** the device that recorded the meeting, named by `updated_by`. No other device ever writes, moves or deletes those files, so they cannot conflict.
+* **Filing is separate.** Moving or renaming a meeting from another device writes a small file, `_filing/<id>.json`, with the title, the folder and the time. The latest one wins on every device. The recording device then updates its own note to match. The worst a clash can do is leave a wrong name or folder.
+* **Folders are shared.** The latest name wins. A folder's directory is not renamed while it holds another device's files; the name people see is in `_folder.json`. Deleting a folder leaves a tombstone, so no other device brings it back.
+* **Deletion needs a tombstone.** A meeting from another device goes only when its recorder says it was deleted. Files that are merely missing change nothing, so signing out of iCloud cannot look like deleting everything.
+* **The desktop's database refuses edits** to another device's meeting (triggers), whatever the interface does.
+* **Device names** are general ("Mac", "Windows PC", "iPhone", "iPad"), in `_devices/<device id>.json`. The computer's own name is never written, because it often holds a person's name.
+* **No format version change.** The two new directories are additive and older apps ignore them.
+
+### Decisions
+* **PF1.** The iPhone keeps its one-time folder choice.
+* **PF2.** One release.
+* **PF3.** Folders with the same name (ignoring letter case) are combined when a device joins. If two different folders with one name are already in the library, the one with the larger ID gets " (2)".
+* **PF4.** iCloud Drive is the promised route. Any other shared folder works between computers, labelled "not tested by us".
+* **PF5.** No separate device-check session. The checks mattered for two devices editing one file, which no longer happens to a note. Late files, missing files and duplicates are covered by tests, and the release waits for a run on a real PC, Mac and iPhone (F7).
+
+### Order of work
+* **F1** specification, format sections 9a and 9b, one migration.
+* **F2** desktop reader and import: folders, people, meetings, filing, deletion, with a database copy before the first import.
+* **F3** desktop writer: only its own meetings, shared folders, device names. Two simulated computers settle and then write nothing.
+* **F4** when it runs: launch, window focus, every 5 minutes and after a change; never during a recording.
+* **F5** desktop interface: the label, the read-only state with its reason, "Sync your devices" with finding and joining a library, the preview and the status line.
+* **F6** iPhone and iPad: the same filing and labels, where the library folder really is, "Show in Files", and which meetings are still only on this phone.
+* **F7** one-page guide, independent review, test builds, a run on the owner's three devices, then a release on the owner's word.
+
+### Known limits
+* Installing Quire afresh makes a new device, so meetings recorded before that are read-only there. "Take over this meeting" is the likely next step.
+* A summary cannot be redone on another computer. Copy works. This is the first thing to add if it is missed.
+* A rename on an older version of the app does not beat a newer rename made elsewhere. Update every device.
+
+### Options rejected
+* Merging edits from two devices: conflicts for people to sort out, for a case that may never come up.
+* A Quire server or account: the same reading work, plus holding other people's meetings.

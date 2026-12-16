@@ -8,7 +8,9 @@ final class ConsentUITests: XCTestCase {
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
         app.launch()
         app.buttons["Settings"].tap()
-        app.buttons["Telling people you're recording"].tap()
+        let guide = app.buttons["Telling people you're recording"]
+        for _ in 0..<6 where !guide.isHittable { app.swipeUp(velocity: .slow) }
+        guide.tap()
         XCTAssertTrue(app.staticTexts["Why it matters"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["This page is general guidance, not legal advice."].exists || { app.swipeUp(); return app.staticTexts["This page is general guidance, not legal advice."].exists }())
         let copy = app.buttons["Copy the spoken line"]

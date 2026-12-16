@@ -26,6 +26,8 @@ export interface CurrentMeeting {
   title: string;
   /** Folder the meeting is filed in; absent or null when unfiled */
   folder_id?: string | null;
+  /** The device it was recorded on, or null when that was this computer (F-SYNC-6) */
+  recorded_on?: string | null;
 }
 
 // Search result type for transcript search
@@ -113,12 +115,13 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   // Extract fetchMeetings as a reusable function
   const fetchMeetings = React.useCallback(async () => {
     try {
-      const meetings = await invoke('api_get_meetings') as Array<{ id: string, title: string, folder_id?: string | null, deleting?: boolean }>;
+      const meetings = await invoke('api_get_meetings') as Array<{ id: string, title: string, folder_id?: string | null, deleting?: boolean, recorded_on?: string | null }>;
       const transformedMeetings = meetings.map((meeting) => ({
         id: meeting.id,
         // A meeting waiting for a recording file that is in use (spec F-RET-12)
         title: meeting.deleting ? `${meeting.title} (deleting)` : meeting.title,
-        folder_id: meeting.folder_id ?? null
+        folder_id: meeting.folder_id ?? null,
+        recorded_on: meeting.recorded_on ?? null
       }));
       setMeetings(transformedMeetings);
       // Folders are optional: a failure here must not hide the meetings themselves
@@ -136,6 +139,17 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     fetchMeetings();
+  }, [fetchMeetings]);
+
+  // Meetings, titles or folders arrived from another device (spec F-SYNC-5)
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    listen('vault-synced', () => { void fetchMeetings(); }).then(unlisten => {
+      if (gone) unlisten();
+      else stop = unlisten;
+    }).catch(() => {});
+    return () => { gone = true; stop?.(); };
   }, [fetchMeetings]);
 
   // A meeting named automatically when its recording was finalized (plan PL1)

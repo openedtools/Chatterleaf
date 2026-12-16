@@ -1,10 +1,10 @@
 # Third-party notices
 
-Quire includes code used under the MIT licence; that copyright and permission notice is kept in `LICENSE.md`. Quire also uses the components and models below. Models are downloaded only when you ask for them, and each stays under its own licence.
+Parts of the Mac and Windows app are used under the MIT licence; that copyright and permission notice is in `LICENSE.md`. Chatterleaf also uses the components and models below. Models are downloaded only when you ask for them, and each stays under its own licence.
 
 ## Speech and speaker models
 
-* **Parakeet TDT 0.6B v3** (NVIDIA), speech recognition. Licence: Creative Commons Attribution 4.0 (CC BY 4.0). Converted to ONNX for this app; downloaded from the original project's model host.
+* **Parakeet TDT 0.6B v3** (NVIDIA), speech recognition. Licence: Creative Commons Attribution 4.0 (CC BY 4.0). The computer apps use an ONNX conversion and the iPhone and iPad app a Core ML conversion by FluidInference; both are downloaded from Hugging Face.
 * **Whisper** (OpenAI), speech recognition, through the whisper.cpp model files (`ggerganov/whisper.cpp` on Hugging Face). Licence: MIT.
 * **WeSpeaker ResNet34 (VoxCeleb)**, speaker detection, as the ONNX export published by the sherpa-onnx project (k2-fsa). WeSpeaker is licensed under the Apache License 2.0. Confirm the terms of the pretrained model on its model card before redistributing it.
 * **Silero VAD**, voice activity detection, through the silero-rs crate. Licence: MIT.
@@ -18,6 +18,7 @@ Quire includes code used under the MIT licence; that copyright and permission no
 
 * **ONNX Runtime** 1.22 (Microsoft), bundled with the app. Licence: MIT.
 * **whisper.cpp** and **llama.cpp** (ggml), through the whisper-rs and llama-cpp-2 crates. Licence: MIT.
+* **FluidAudio** 0.18.2 (FluidInference), runs the speech model on iPhone and iPad. Licence: Apache 2.0. It includes fastcluster (Daniel Müllner and Google Inc., BSD licence) and NeMo text processing (Apache 2.0). The full texts are in the app, under Settings, About, Licences.
 * **d3-force** with d3-dispatch, d3-quadtree and d3-timer (Mike Bostock), the layout of the people map. Licence: ISC.
 * **FFmpeg** 8.0.1, bundled as a separate program for audio conversion (the "essentials" build). That build is licensed under the GNU General Public License version 3. FFmpeg is a trademark of Fabrice Bellard.
 * **Tauri**, **Next.js**, **React**, **BlockNote** and the other open-source packages listed in `frontend/package.json` and `frontend/src-tauri/Cargo.toml`, each under its own licence (mostly MIT or Apache 2.0).

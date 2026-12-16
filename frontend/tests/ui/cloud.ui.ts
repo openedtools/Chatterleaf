@@ -170,7 +170,7 @@ test('with cloud services on, a Soniox key is saved, Soniox is chosen, and the p
 
   await panel.getByText('Compare speech-to-text services').click();
   const table = panel.getByRole('table');
-  await expect(table.getByRole('row', { name: /Soniox \(in Quire\) \$0\.12 \$0\.10 Included Never/ })).toBeVisible();
+  await expect(table.getByRole('row', { name: /Soniox \(in Chatterleaf\) \$0\.12 \$0\.10 Included Never/ })).toBeVisible();
   await expect(table.getByRole('row', { name: /Groq Whisper Not offered \$0\.04/ })).toBeVisible();
   await expect(panel).toContainText('Prices checked 30 November 2026'.replace('Prices checked', 'prices checked'));
   await page.screenshot({ path: path.join(__dirname, 'screenshots', `51-soniox-${test.info().project.name}.png`), fullPage: true });

@@ -18,7 +18,7 @@ const WINDOWS_ARCHIVE_SHA256: &str = "e2aaeaa0fdbc397d4794828086424d4aaa2102cef1
 const WINDOWS_ARCHIVE_SIZE: u64 = 106_259_850;
 const WINDOWS_BINARY_SHA256: &str = "5af82a0d4fe2b9eae211b967332ea97edfc51c6b328ca35b827e73eac560dc0d";
 
-/// The other archives, hosted with the Windows one on Quire's `ffmpeg-8.0.1` release and pinned
+/// The other archives, hosted with the Windows one on Chatterleaf's `ffmpeg-8.0.1` release and pinned
 /// from the files as downloaded (plan PC5). The Mac binary is the one releases already ship.
 const MAC_ARM_ARCHIVE: (&str, u64) = ("0d4efcaf6a098430a708e0af694a84792938921fa126162787ae98c6151d7a95", 22_400_365);
 const MAC_INTEL_ARCHIVE: (&str, u64) = ("470e482f6e290eac92984ac12b2d67bad425b1e5269fd75fb6a3536c16e824e4", 25_809_598);

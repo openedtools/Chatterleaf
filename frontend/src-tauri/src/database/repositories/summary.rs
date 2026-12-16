@@ -73,12 +73,46 @@ impl SummaryProcessesRepository {
         Ok(true)
     }
 
+    /// Store a summary the person brought themselves (plan PW5), whether or not one was ever
+    /// generated here. A generation still running loses: its result is accepted only for the start
+    /// time it began with, and that changes here. Returns false when there is no such meeting.
+    pub async fn save_own_summary(pool: &SqlitePool, meeting_id: &str, summary: &Value) -> Result<bool, sqlx::Error> {
+        let now = Utc::now();
+        let mut tx = pool.begin().await?;
+        let meeting = sqlx::query("UPDATE meetings SET updated_at = ? WHERE id = ?").bind(now).bind(meeting_id).execute(&mut *tx).await?;
+        if meeting.rows_affected() == 0 {
+            return Ok(false);
+        }
+        sqlx::query(
+            r#"
+            INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, start_time, end_time, result, error)
+            VALUES (?1, 'completed', ?2, ?2, ?2, ?2, ?3, NULL)
+            ON CONFLICT(meeting_id) DO UPDATE SET
+                status = 'completed',
+                updated_at = excluded.updated_at,
+                start_time = excluded.start_time,
+                end_time = excluded.end_time,
+                result = excluded.result,
+                result_backup = NULL,
+                result_backup_timestamp = NULL,
+                error = NULL
+            "#,
+        )
+        .bind(meeting_id)
+        .bind(now)
+        .bind(summary.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     pub async fn get_summary_data_for_meeting(
         pool: &SqlitePool,
         meeting_id: &str,
     ) -> Result<Option<SummaryProcess>, sqlx::Error> {
         sqlx::query_as::<_, SummaryProcess>(
-            "SELECT p.* FROM summary_processes p JOIN transcript_chunks t ON p.meeting_id = t.meeting_id WHERE p.meeting_id = ?",
+            "SELECT * FROM summary_processes WHERE meeting_id = ?",
         )
         .bind(meeting_id)
         .fetch_optional(pool)
@@ -265,6 +299,46 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    async fn library_with_one_meeting() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('m1', 'Garden club', '2026-10-01T10:00:00Z', '2026-10-01T10:00:00Z')")
+            .execute(&pool).await.unwrap();
+        pool
+    }
+
+    async fn stored(pool: &SqlitePool) -> (String, Option<String>, Option<String>) {
+        let p = SummaryProcessesRepository::get_summary_data_for_meeting(pool, "m1").await.unwrap().expect("a summary");
+        (p.status, p.result, p.error)
+    }
+
+    #[tokio::test]
+    async fn your_own_summary_is_kept_for_a_meeting_that_never_had_one() {
+        let pool = library_with_one_meeting().await;
+        let own = json!({"markdown": "# Mine", "pasted": true});
+        assert!(SummaryProcessesRepository::save_own_summary(&pool, "m1", &own).await.unwrap());
+        assert_eq!(stored(&pool).await, ("completed".into(), Some(own.to_string()), None));
+        assert!(!SummaryProcessesRepository::save_own_summary(&pool, "gone", &own).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn your_own_summary_replaces_a_failure_and_outlasts_a_late_result() {
+        let pool = library_with_one_meeting().await;
+        let started = Utc::now();
+        SummaryProcessesRepository::create_or_reset_process(&pool, "m1", started).await.unwrap();
+        SummaryProcessesRepository::update_process_failed(&pool, "m1", started, "no model").await.unwrap();
+        let own = json!({"markdown": "# Mine"});
+        SummaryProcessesRepository::save_own_summary(&pool, "m1", &own).await.unwrap();
+        assert_eq!(stored(&pool).await, ("completed".into(), Some(own.to_string()), None));
+
+        // A generation that was still running when the summary was pasted
+        let started = Utc::now();
+        SummaryProcessesRepository::create_or_reset_process(&pool, "m1", started).await.unwrap();
+        SummaryProcessesRepository::save_own_summary(&pool, "m1", &own).await.unwrap();
+        assert!(!SummaryProcessesRepository::update_process_completed(&pool, "m1", started, json!({"markdown": "late"}), 1, 1.0).await.unwrap());
+        assert_eq!(stored(&pool).await.1, Some(own.to_string()));
     }
 
     #[tokio::test]

@@ -16,6 +16,7 @@ import {
 import { useMeetingSpeakersContext } from '@/contexts/MeetingSpeakersContext';
 import { speakerColorClasses, speakerDisplayName } from '@/lib/speakers';
 import { similarPeople } from '@/lib/names';
+import { useRecordedOn } from '@/lib/recordedOn';
 
 type Mode = 'name' | 'line';
 
@@ -39,6 +40,7 @@ interface SpeakerChipProps {
  */
 export const SpeakerChip = memo(function SpeakerChip({ transcriptId, alsoIds, speakerKey, showName }: SpeakerChipProps) {
   const ctx = useMeetingSpeakersContext();
+  const elsewhere = useRecordedOn() !== null;
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>(speakerKey ? 'name' : 'line');
 
@@ -46,6 +48,14 @@ export const SpeakerChip = memo(function SpeakerChip({ transcriptId, alsoIds, sp
 
   const speaker = speakerKey ? ctx.speakers.find((s) => s.speaker_key === speakerKey) : undefined;
   const label = speakerKey ? speakerDisplayName(speakerKey, speaker) : 'Assign speaker';
+  // From another device: who is speaking is set there (F-SYNC-5)
+  if (elsewhere) {
+    return speakerKey && showName ? (
+      <span className={cn('mb-1 inline-flex min-h-6 max-w-full items-center rounded-control border px-2.5 py-0.5 text-xs font-semibold', speakerColorClasses(speakerKey))}>
+        <span className="truncate">{label}</span>
+      </span>
+    ) : null;
+  }
   // An unnamed speaker whose voice matches someone named in an earlier meeting
   const familiar = speakerKey && !speaker?.person_id
     ? ctx.suggestions.find((s) => s.speaker_key === speakerKey && s.is_best)

@@ -10,10 +10,14 @@ public struct VaultMeeting: Identifiable, Equatable, Sendable {
     public var note: Note
     /// The folder's ID, or nil at the vault root
     public var folderID: String?
+    /// Its folder is not known yet: the folder's file is still on its way. `folderID` says nothing
+    /// then, so nothing is filed or moved from it.
+    public var folderUnknown = false
     /// nil while the transcript is still syncing (missing, or its hash does not match yet)
     public var segments: [Segment]?
 
-    public init(note: Note, folderID: String?, segments: [Segment]?) {
+    public init(note: Note, folderID: String?, segments: [Segment]?, folderUnknown: Bool = false) {
+        self.folderUnknown = folderUnknown
         self.note = note
         self.folderID = folderID
         self.segments = segments
@@ -32,6 +36,10 @@ public struct VaultContents: Equatable, Sendable {
     /// The vault was made by a newer app (its `min_reader` is above this app's level): shown,
     /// never written (section 13)
     public var newerFormat = false
+    /// Titles and folders set from any device (section 9a); already applied to `meetings`
+    public var filing: [String: Filing] = [:]
+    /// Device ID to its general name, "Mac" (section 9b)
+    public var devices: [String: String] = [:]
 
     public func person(_ id: String?) -> Person? { id.flatMap { pid in people.first { $0.id == pid } } }
 
@@ -119,7 +127,7 @@ public struct VaultReader {
             throw VaultReadError.notReady
         } else if let data = read(markerURL, limit: maxFolderBytes) {
             guard let marker = try? parseMarker(data) else {
-                // A Quire marker that does not parse yet is half written: try again later
+                // A Chatterleaf marker that does not parse yet is half written: try again later
                 let text = decodeUTF8(data) ?? ""
                 throw text.contains("\"quire-vault\"") || text.isEmpty ? VaultReadError.notReady : VaultReadError.notAVault
             }
@@ -133,8 +141,41 @@ public struct VaultReader {
 
         func skip(_ kind: String) { out.skipped[kind, default: 0] += 1 }
 
+        // Small files of one kind, each named by what it is about
+        func small(_ dirName: String, _ kind: String, named ok: (String) -> Bool, _ take: (String, Data) -> Bool) {
+            let dir = root.appendingPathComponent(dirName)
+            guard isPlainDir(dir) else { return }
+            for name in logicalNames(in: dir) where name.hasSuffix(".json") && ok(String(name.dropLast(5))) {
+                let url = dir.appendingPathComponent(name)
+                if needsDownload(url) || requestDownload(dir, name) {
+                    out.waitingForICloud += 1
+                } else if let data = read(url, limit: maxFolderBytes), take(String(name.dropLast(5)), data) {
+                    continue
+                } else {
+                    skip(kind)
+                }
+            }
+        }
+        small("_filing", "filing", named: isULID) { id, data in
+            guard let f = try? parseFiling(data), f.id == id else { return false }
+            out.filing[id] = f
+            return true
+        }
+        small("_devices", "device", named: isDeviceID) { id, data in
+            guard let name = parseDeviceName(data, id: id) else { return false }
+            out.devices[id] = name
+            return true
+        }
+        // Only a mark says something was deleted, never a missing file (section 12)
+        let trash = root.appendingPathComponent("_trash")
+        var deleted = Set<String>()
+        for id in names(in: trash) where isULID(id) && isPlainDir(trash.appendingPathComponent(id)) {
+            let dir = trash.appendingPathComponent(id)
+            if read(dir.appendingPathComponent("_deleted.json"), limit: maxFolderBytes).map({ tombstoneID($0) == id }) ?? false || requestDownload(dir, "_deleted.json") { deleted.insert(id) }
+        }
+
         // Notes at the root and in each folder directory (depth 1 in version 1)
-        var noteDirs: [(URL, String?)] = [(root, nil)]
+        var noteDirs: [(URL, String?, Bool)] = [(root, nil, false)]
         for name in names(in: root) where !name.hasPrefix(".") && !name.hasPrefix("_") {
             let dir = root.appendingPathComponent(name)
             guard isPlainDir(dir) else { continue }
@@ -142,21 +183,24 @@ public struct VaultReader {
             if needsDownload(folderURL) {
                 out.waitingForICloud += 1
             } else if let data = read(folderURL, limit: maxFolderBytes) {
-                if let folder = try? parseFolder(data), !out.folders.contains(where: { $0.id == folder.id }) {
-                    out.folders.append(folder)
-                    noteDirs.append((dir, folder.id))
+                if let folder = try? parseFolder(data) {
+                    if !deleted.contains(folder.id), !out.folders.contains(where: { $0.id == folder.id }) { out.folders.append(folder) }
+                    noteDirs.append((dir, deleted.contains(folder.id) ? nil : folder.id, false))
                 } else {
                     skip("folder")
+                    noteDirs.append((dir, nil, true))
                 }
-            } else if requestDownload(dir, "_folder.json") {
-                out.waitingForICloud += 1
+            } else {
+                if requestDownload(dir, "_folder.json") { out.waitingForICloud += 1 }
+                // The folder was deleted, or its file is not here yet: the notes show in no folder
+                noteDirs.append((dir, nil, true))
             }
         }
 
-        for (dir, folderID) in noteDirs {
+        for (dir, folderID, folderUnknown) in noteDirs {
             for name in logicalNames(in: dir) where name.hasSuffix(".md") {
                 let stem = String(name.dropLast(3))
-                guard isULID(stem) else { continue }
+                guard isULID(stem), !deleted.contains(stem) else { continue }
                 let url = dir.appendingPathComponent(name)
                 if needsDownload(url) {
                     out.waitingForICloud += 1
@@ -170,8 +214,12 @@ public struct VaultReader {
                     skip("note")
                     continue
                 }
-                // One note per ID: a second copy (an iCloud duplicate, or a move in progress) waits for Phase F
-                if out.meetings.contains(where: { $0.id == note.id }) { continue }
+                // One note per ID: of two copies (a move in progress) the newer counts
+                if let known = out.meetings.firstIndex(where: { $0.id == note.id }) {
+                    let other = out.meetings[known].note
+                    guard (note.rev, note.updated) > (other.rev, other.updated) else { continue }
+                    out.meetings.remove(at: known)
+                }
                 if let d = note.durationS, d < 0 || Double(d) > maxSeconds { note.durationS = nil }
                 var segments: [Segment]?
                 if let t = note.transcript {
@@ -192,7 +240,7 @@ public struct VaultReader {
                 } else {
                     segments = []
                 }
-                out.meetings.append(VaultMeeting(note: note, folderID: folderID, segments: segments))
+                out.meetings.append(VaultMeeting(note: note, folderID: folderID, segments: segments, folderUnknown: folderUnknown))
             }
         }
 
@@ -213,6 +261,20 @@ public struct VaultReader {
                 } else {
                     skip("person")
                 }
+            }
+        }
+
+        // A filing decides the title and folder, whatever the note says. A folder not known yet
+        // changes nothing until it arrives; a deleted one is no folder.
+        let known = Set(out.folders.map(\.id))
+        for i in out.meetings.indices {
+            guard let f = out.filing[out.meetings[i].id] else { continue }
+            out.meetings[i].note.title = f.title
+            if f.folder.map({ known.contains($0) || deleted.contains($0) }) ?? true {
+                out.meetings[i].folderID = f.folder.flatMap { deleted.contains($0) ? nil : $0 }
+                out.meetings[i].folderUnknown = false
+            } else {
+                out.meetings[i].folderUnknown = true
             }
         }
 

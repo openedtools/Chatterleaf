@@ -24,6 +24,11 @@ public struct PauseSegmenter: Sendable {
     public var minimumSeconds = 1.0
     /// A piece never grows past this, so a long monologue still shows lines
     public var maximumSeconds = 14.0
+    /// The first piece comes sooner, so the person soon sees that it works: once there are
+    /// `firstSeconds` since the first word a breath ends it, and it never waits past `firstMaximumSeconds`
+    public var firstSeconds = 2.5
+    public var firstPauseSeconds = 0.2
+    public var firstMaximumSeconds = 8.0
 
     private var buffer: [Float] = []
     private var bufferStart = 0
@@ -31,6 +36,9 @@ public struct PauseSegmenter: Sendable {
     private var noiseFloor: Float = 0.002
     private var silentFrames = 0
     private var heardSpeech = false
+    private var firstDone = false
+    /// Frames since the first word of the first piece: quiet before it does not count
+    private var firstFrames = 0
     private var pending: [Float] = []
 
     public init() {}
@@ -65,8 +73,12 @@ public struct PauseSegmenter: Sendable {
             buffer += chunk
             consumed += frame
             let seconds = Double(buffer.count) / Double(Self.sampleRate)
-            let paused = Double(silentFrames * frame) / Double(Self.sampleRate) >= pauseSeconds
-            if heardSpeech && ((paused && seconds >= minimumSeconds) || seconds >= maximumSeconds) {
+            let silence = Double(silentFrames * frame) / Double(Self.sampleRate)
+            let paused = silence >= pauseSeconds
+            if heardSpeech && !firstDone { firstFrames += 1 }
+            let sinceFirstWord = Double(firstFrames * frame) / Double(Self.sampleRate)
+            let first = !firstDone && ((silence >= firstPauseSeconds && sinceFirstWord >= firstSeconds) || sinceFirstWord >= firstMaximumSeconds)
+            if heardSpeech && (first || (paused && seconds >= minimumSeconds) || seconds >= maximumSeconds) {
                 out.append(cut())
             } else if !heardSpeech && seconds >= maximumSeconds {
                 // Nothing but quiet: drop it, it holds no words
@@ -77,11 +89,18 @@ public struct PauseSegmenter: Sendable {
         return out
     }
 
+    /// The line being spoken, from its `from`th sample on: nothing until a word is heard. It only
+    /// grows until the line is cut, so what was read before need not be read again.
+    public func openLine(from: Int) -> [Float] {
+        heardSpeech && from < buffer.count ? Array(buffer[from...]) : []
+    }
+
     private mutating func cut() -> AudioPiece {
         let piece = AudioPiece(start: Double(bufferStart) / Double(Self.sampleRate), samples: buffer)
         bufferStart = consumed
         buffer = []
         heardSpeech = false
+        firstDone = true
         silentFrames = 0
         return piece
     }

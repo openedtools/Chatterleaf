@@ -1,8 +1,8 @@
 {
-  "name": "Quire",
+  "name": "Chatterleaf",
   "slug": "quire",
   "bundleId": "com.openedtools.notes",
-  "windowTitle": "Quire",
+  "windowTitle": "Chatterleaf",
   "tagline": "Meeting notes that stay on your computer.",
-  "vaultDirName": "Quire"
+  "vaultDirName": "Chatterleaf"
 }

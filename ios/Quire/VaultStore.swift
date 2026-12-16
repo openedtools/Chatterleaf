@@ -3,6 +3,7 @@
 
 import Foundation
 import Observation
+import RecordingKit
 import VaultKit
 
 @MainActor
@@ -43,7 +44,7 @@ final class VaultStore {
             if let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) {
                 open(url, remember: stale)
             } else {
-                state = .failed("The vault folder is no longer available. Choose it again in Settings.")
+                state = .failed("The Chatterleaf folder is no longer available. Choose it again in Settings.")
             }
         }
     }
@@ -118,20 +119,51 @@ final class VaultStore {
 
     private static func message(_ error: Error) -> String {
         switch error as? VaultReadError {
-        case .notAVault?: return "This folder is not a Quire vault. Choose the Quire folder the desktop app writes in iCloud Drive."
-        case .notReady?: return "The vault is still arriving from iCloud. Try again in a moment."
-        default: return "The vault could not be read."
+        case .notAVault?: return "This folder has other files in it and no Chatterleaf library. Choose the folder Chatterleaf uses on your other device, or an empty one to start with."
+        case .notReady?: return "Your library is still arriving. Try again in a moment."
+        default: return "Your library could not be read."
         }
     }
 
     /// Shows a meeting as it was just written, without reading everything again. A read that began
     /// before the write would bring the old copy back, so it is dropped and started again.
-    func show(_ note: Note, isNew: Bool) {
+    func show(_ note: Note, isNew: Bool, segments: [Segment]? = nil) {
         if isNew, !local.meetings.contains(where: { $0.id == note.id }) { local.meetings.append(VaultMeeting(note: note, folderID: nil, segments: [])) }
-        if let i = local.meetings.firstIndex(where: { $0.id == note.id }) { local.meetings[i].note = note }
-        if let i = contents.meetings.firstIndex(where: { $0.id == note.id }) { contents.meetings[i].note = note }
+        if let i = local.meetings.firstIndex(where: { $0.id == note.id }) {
+            local.meetings[i].note = note
+            if let segments { local.meetings[i].segments = segments }
+        }
+        if let i = contents.meetings.firstIndex(where: { $0.id == note.id }) {
+            contents.meetings[i].note = note
+            if let segments { contents.meetings[i].segments = segments }
+        }
         if reading { reload() }
         if readingLocal { reloadLocal() }
+    }
+
+    /// Nothing in the folder but what the system keeps there. A file iCloud has yet to download
+    /// (".name.icloud") counts as something.
+    static func isEmptyFolder(_ url: URL) -> Bool {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return false }
+        return names.allSatisfy { $0 == ".DS_Store" }
+    }
+
+    /// Makes an empty folder a Chatterleaf library, so a person with no computer can sync too.
+    static func startLibrary(in url: URL) -> Bool {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard isEmptyFolder(url) else { return false }
+        let now = Date()
+        let marker = Marker(format: "quire-vault", version: 1, minReader: 1, vaultID: newULID(at: now), created: timestampString(now), createdBy: phoneDeviceID())
+        var problem: NSError?
+        var written = false
+        NSFileCoordinator().coordinate(writingItemAt: url.appendingPathComponent("quire-format.json"), options: [], error: &problem) { target in
+            // Never over a marker that has just arrived from another device
+            written = (try? Data(renderMarker(marker).utf8).write(to: target, options: .withoutOverwriting)) != nil
+        }
+        return written && problem == nil
     }
 
     /// Shows a recording just saved in the app's own folder, over any older copy
@@ -152,6 +184,12 @@ final class VaultStore {
         contents.meetings = withNewer(contents.meetings, from: local.meetings)
         reloadLocal()
         reload()
+    }
+
+    /// A meeting just deleted leaves the screen at once, before the folders are read again.
+    func forget(meeting id: String) {
+        local.meetings.removeAll { $0.id == id }
+        contents.meetings.removeAll { $0.id == id }
     }
 
     func reloadLocal() {
@@ -214,15 +252,59 @@ extension VaultStore {
         return local.meetings.contains { $0.id == meeting.id } ? PendingFolders().get(meeting.id) : nil
     }
 
+    /// Where a meeting was recorded ("Mac"), or nil when that was this device
+    func recordedOn(_ note: Note) -> String? {
+        note.updatedBy == phoneDeviceID() ? nil : contents.devices[note.updatedBy] ?? "another device"
+    }
+
+    /// Meetings not in the chosen folder yet: only this device has them
+    var onlyHere: [VaultMeeting] {
+        let inVault = Set(contents.meetings.map(\.id))
+        return local.meetings.filter { !inVault.contains($0.id) }
+    }
+
+    /// Where the chosen folder is, the way the Files app shows it
+    var place: String? { rootURL.map { placeName($0.path, device: deviceName) } }
+
+    /// Opens the chosen folder in the Files app
+    var filesURL: URL? {
+        guard let rootURL else { return nil }
+        var parts = URLComponents()
+        parts.scheme = "shareddocuments"
+        parts.host = ""
+        parts.path = rootURL.standardizedFileURL.path
+        return parts.url
+    }
+
     func speakerName(_ slot: Int64?, in note: Note) -> String {
         guard let speaker = note.speakers.first(where: { $0.slot == slot }) else { return "Speaker" }
         return contents.person(speaker.person)?.name ?? speaker.name
     }
 }
 
+/// "iCloud Drive › Chatterleaf", "On My iPhone › Notes › Chatterleaf": a folder's path in plain words
+func placeName(_ path: String, device: String) -> String {
+    func joined(_ first: String, _ rest: Substring) -> String { ([first] + rest.split(separator: "/").map(String.init)).joined(separator: " › ") }
+    if let r = path.range(of: "/Mobile Documents/com~apple~CloudDocs") { return joined("iCloud Drive", path[r.upperBound...]) }
+    if let r = path.range(of: "/Mobile Documents/") {
+        // Another app's own iCloud folder: "iCloud~md~obsidian/Documents/Notes"
+        let parts = path[r.upperBound...].split(separator: "/")
+        let app = parts.first?.split(separator: "~").last.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""
+        return (["iCloud Drive", app] + parts.dropFirst().drop { $0 == "Documents" }.map(String.init)).filter { !$0.isEmpty }.joined(separator: " › ")
+    }
+    if let r = path.range(of: "/File Provider Storage") { return joined("On My \(device)", path[r.upperBound...]) }
+    if let r = path.range(of: "/Documents/") { return joined("On My \(device)", path[r.upperBound...]) }
+    return (path as NSString).lastPathComponent
+}
+
+/// "Recorded on your Mac. Edit it there."
+func editThere(_ device: String) -> String {
+    (device == "another device" ? "Recorded on another device" : "Recorded on your \(device)") + ". Edit it there."
+}
+
 /// The disclosure shown before a vault folder is used (the desktop's F-SYNC-2 wording).
 let vaultDisclosure = here("""
-Quire reads your meetings, notes, people and folders from this folder. It also writes the meetings you record on this iPhone there. \
+Chatterleaf reads your meetings, notes, people and folders from this folder. It also writes the meetings you record on this iPhone there. \
 If the folder is in iCloud Drive, Apple's iCloud uploads the files, not this app. Without Advanced Data Protection turned on in your Apple account, \
 Apple holds the keys to those files. Audio, voiceprints, API keys and settings are never written there.
 """)

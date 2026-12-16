@@ -59,7 +59,7 @@ export function ModelGuide() {
       ? 'an NVIDIA graphics card'
       : machine.windows
         ? 'no NVIDIA graphics card found (another graphics card is used if it can be)'
-        : 'no graphics card Quire can use';
+        : 'no graphics card Chatterleaf can use';
   return (
     <section aria-labelledby="model-guide" className="mt-4 space-y-3 rounded-card border border-line bg-surface p-4">
       <h3 id="model-guide" className="font-medium text-ink">Which model suits this computer</h3>

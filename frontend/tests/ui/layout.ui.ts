@@ -150,11 +150,15 @@ async function waitForListener(page: Page, event: string) {
 
 test('recording: words show as they are spoken, then the final line replaces them (PP6)', async ({ page }) => {
   await open(page, '/');
+  // The mark in the sidebar is still until a recording runs
+  const mark = page.getByTestId('mark').first();
+  await expect(mark).toHaveAttribute('data-moving', 'false');
   await page.getByRole('main').getByRole('button', { name: 'Start recording' }).click();
   const gotIt = page.getByRole('button', { name: 'Got it' });
   if (await gotIt.isVisible().catch(() => false)) await gotIt.click();
   const emit = (event: string, payload: unknown) => page.evaluate(([e, p]) => (window as unknown as { __emit: (e: string, p: unknown) => void }).__emit(e as string, p), [event, payload] as const);
   const live = page.getByRole('region', { name: 'Live transcript' });
+  await expect(mark).toHaveAttribute('data-moving', 'true');
   await waitForListener(page, 'transcript-preview');
   await emit('transcript-preview', { text: 'The benches by the', audio_start_time: 2, generation: 7 });
   await expect(live.getByTestId('live-preview')).toHaveText(/The benches by the/);
@@ -189,9 +193,12 @@ test('recording: a growing transcript never overlaps itself and rests above the 
   const live = page.getByRole('region', { name: 'Live transcript' });
   await waitForListener(page, 'transcript-update');
   const expectNoOverlap = async () => {
-    const boxes = await live.locator('[id^="segment-"]').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
-    const ordered = [...boxes].sort((a, b) => a.top - b.top);
-    for (let i = 1; i < ordered.length; i++) expect(ordered[i].top).toBeGreaterThanOrEqual(ordered[i - 1].bottom - 1);
+    // A line is measured just after it is drawn; an overlap that stays for a second fails
+    await expect(async () => {
+      const boxes = await live.locator('[id^="segment-"]').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
+      const ordered = [...boxes].sort((a, b) => a.top - b.top);
+      for (let i = 1; i < ordered.length; i++) expect(ordered[i].top).toBeGreaterThanOrEqual(ordered[i - 1].bottom - 1);
+    }).toPass({ timeout: 1000, intervals: [50, 100] });
   };
   // Lines come in a few seconds apart (some close enough to join a paragraph), enough to scroll
   for (let i = 0; i < 60; i++) {

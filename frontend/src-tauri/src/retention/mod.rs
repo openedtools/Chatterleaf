@@ -28,11 +28,15 @@ pub struct MeetingDeletion {
 /// meeting listed as deleting until `retry_pending_deletes` succeeds. A folder another meeting
 /// still uses is left in place.
 pub async fn delete_meeting(pool: &SqlitePool, meeting_id: &str) -> Result<MeetingDeletion, sqlx::Error> {
-    let folder: Option<(Option<String>,)> = sqlx::query_as("SELECT folder_path FROM meetings WHERE id = ?")
+    let folder: Option<(Option<String>, Option<String>)> = sqlx::query_as("SELECT folder_path, origin_device FROM meetings WHERE id = ?")
         .bind(meeting_id)
         .fetch_optional(pool)
         .await?;
-    let Some((folder,)) = folder else {
+    // Deleted only where it was recorded (F-SYNC-5); refused before anything is marked
+    if matches!(&folder, Some((_, Some(_)))) {
+        return Err(sqlx::Error::Protocol("This meeting was recorded on another device. Delete it there.".into()));
+    }
+    let Some((folder, _)) = folder else {
         return Ok(MeetingDeletion { removed: false, files_pending: 0, files_removed: 0 });
     };
     sqlx::query("UPDATE meetings SET delete_requested_at = COALESCE(delete_requested_at, ?) WHERE id = ?")

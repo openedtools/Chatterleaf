@@ -144,6 +144,14 @@ final class Assistant {
         await housekeeper.change(id, vault: vault) { setTitle(&$0, title: name, onlyIfDefault: true, now: Date(), deviceID: phoneDeviceID()) }
     }
 
+    /// The meeting is being deleted: nothing more of it is read or sent
+    func forget(_ id: String) {
+        cancel(id)
+        asking.removeValue(forKey: id)?.cancel()
+        turns[id] = nil
+        work[id] = nil
+    }
+
     func cancel(_ id: String) {
         tasks[id]?.cancel()
         if waiting.removeValue(forKey: id) != nil { work[id] = nil }

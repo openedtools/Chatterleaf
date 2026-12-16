@@ -6,6 +6,7 @@ import CryptoKit
 import Foundation
 import Network
 import Observation
+import UIKit
 
 struct ModelFile: Decodable, Sendable {
     let path: String
@@ -80,22 +81,51 @@ final class ModelStore {
         }
     }
 
+    /// Bytes free for something the person asked for
+    nonisolated static func freeSpace() -> Int64? {
+        (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+    }
+
+    func cancelDownload() { task?.cancel() }
+
     func download() {
         guard task == nil else { return }
-        state = .downloading(0)
-        let manifest = manifest
+        // The files still missing, and some room to work in
         let directory = directory
+        let needed = manifest.files.reduce(Int64(200_000_000)) { total, file in
+            let size = (try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(file.path).path)[.size] as? Int64) ?? 0
+            return size == file.bytes ? total : total + file.bytes
+        }
+        if let free = Self.freeSpace(), free < needed {
+            let more = ByteCountFormatter.string(fromByteCount: needed - free, countStyle: .file)
+            state = .failed(here("There is not enough space on this iPhone. Free up \(more) more and try again."))
+            return
+        }
+        state = .downloading(0)
+        // A locked phone would stop the download
+        UIApplication.shared.isIdleTimerDisabled = true
+        let manifest = manifest
         task = Task {
             do {
                 try await Self.fetch(manifest: manifest, into: directory) { done in
-                    Task { @MainActor in self.state = .downloading(done) }
+                    Task { @MainActor in if case let .downloading(shown) = self.state, done > shown { self.state = .downloading(done) } }
                 }
                 try Data().write(to: directory.appendingPathComponent(".verified"))
                 state = .ready
             } catch {
-                state = .failed("The model could not be downloaded or did not match its fingerprint. Try again on Wi-Fi.")
+                state = Task.isCancelled ? .missing : .failed(Self.problem(error))
             }
+            UIApplication.shared.isIdleTimerDisabled = false
             task = nil
+        }
+    }
+
+    nonisolated static func problem(_ error: Error) -> String {
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet?, .networkConnectionLost?, .timedOut?, .cannotFindHost?, .cannotConnectToHost?, .dataNotAllowed?:
+            "The download stopped because the connection was lost. Try again and it carries on with the files still missing."
+        case .cannotDecodeContentData?: "The download arrived damaged, so it was not used. Try again."
+        default: "The download could not finish. Try again in a moment."
         }
     }
 
@@ -110,7 +140,14 @@ final class ModelStore {
             if size != file.bytes || (try? sha256(of: target)) != file.sha256 {
                 try? fm.removeItem(at: target)
                 let url = URL(string: "https://huggingface.co/\(manifest.repo)/resolve/\(manifest.revision)/\(file.path)")!
-                let (temp, response) = try await URLSession.shared.download(from: url)
+                try Task.checkCancellation()
+                let before = done
+                let watcher = DownloadWatcher { fraction in
+                    progress((Double(before) + fraction * Double(file.bytes)) / Double(manifest.totalBytes))
+                }
+                defer { watcher.stop() }
+                // net: the speech model, only when the person taps Download
+                let (temp, response) = try await URLSession.shared.download(from: url, delegate: watcher)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                 try fm.moveItem(at: temp, to: target)
                 let bytes = (try fm.attributesOfItem(atPath: target.path)[.size] as? Int64) ?? -1
@@ -123,4 +160,22 @@ final class ModelStore {
             progress(Double(done) / Double(manifest.totalBytes))
         }
     }
+}
+
+/// How far one file has come: most of the model is a single file, so progress counted by the file
+/// would stand still for minutes.
+private final class DownloadWatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (Double) -> Void
+    private let lock = NSLock()
+    private var watching: NSKeyValueObservation?
+
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        let report = report
+        let observation = task.progress.observe(\.fractionCompleted) { progress, _ in report(progress.fractionCompleted) }
+        lock.withLock { watching = observation }
+    }
+
+    func stop() { lock.withLock { watching?.invalidate(); watching = nil } }
 }

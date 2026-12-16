@@ -1,6 +1,7 @@
 // The recording screen from the concept (plan I2): title and folder, a level waveform, the
 // timer, pause, stop and bookmark, the live transcript, and the consent reminder at the start.
 
+import AVFAudio
 import RecordingKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -46,7 +47,7 @@ struct ConsentReminder: View {
                     if never { UserDefaults.standard.set(false, forKey: reminderKey) }
                     shown = false
                 }
-                .buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                .foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
             }
         }
         .padding(16)
@@ -105,6 +106,7 @@ struct RecordingView: View {
                     jump = recorder.lines.lastIndex { $0.start <= seconds + 0.5 }
                 }
             }
+            if let note = recorder.cloudNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.inkMuted) }
             if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
             if recorder.phase == .recording || recorder.phase == .paused,
                let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
@@ -142,7 +144,7 @@ struct RecordingView: View {
     private var destination: String {
         let folder = vault.folders.first { $0.id == folderID }?.name
         guard vault.rootURL != nil else { return folder.map { here("On this iPhone") + " › \($0)" } ?? here("On this iPhone") }
-        return "Vault › " + (folder ?? "Unfiled")
+        return folder ?? "Not in a folder"
     }
 
     private var controls: some View {
@@ -174,11 +176,14 @@ struct RecordingView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    if recorder.lines.isEmpty {
+                    if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            if recorder.preparingModel { ProgressView() }
+                            if recorder.preparingModel { ProgressView() } else if recorder.phase == .recording || recorder.phase == .paused {
+                                ListeningMark(moving: recorder.phase == .recording).frame(width: 44, height: 44)
+                            }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
+                        MicrophoneButton(phase: recorder.phase)
                     }
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         HStack(alignment: .top, spacing: 8) {
@@ -187,6 +192,7 @@ struct RecordingView: View {
                         }
                         .id(index)
                     }
+                    if !recorder.hearing.isEmpty { Text(recorder.hearing).foregroundStyle(Theme.inkMuted).id("hearing") }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -196,6 +202,18 @@ struct RecordingView: View {
                 withAnimation { proxy.scrollTo(index, anchor: .center) }
                 jump = nil
             }
+        }
+    }
+}
+
+/// After a recording could not start because the microphone is off for Chatterleaf: the way to turn it on.
+struct MicrophoneButton: View {
+    let phase: Recorder.Phase
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if case .failed = phase, AVAudioApplication.shared.recordPermission == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+            Button("Open Settings") { openURL(url) }.foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
         }
     }
 }
@@ -210,7 +228,7 @@ extension Recorder {
             if preparingModel {
                 return "Getting ready to transcribe. The first time after an update this can take a minute. Recording starts as soon as it is ready."
             }
-            return "The transcript appears here after each pause."
+            return Recorder.waitingForFirstLine(wordsWaiting: backlogSeconds > 0)
         }
     }
 }
@@ -252,39 +270,53 @@ struct RecordStartView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)
-                } footer: {
-                    Text("Transcript only saves no audio file. Whether you need people's consent depends on where you and they are, and it does not change with this setting.")
-                }
-                Section {
-                    if vault.rootURL != nil || !vault.folders.isEmpty {
-                        Picker("Save in", selection: $folderID) {
-                            Text("Unfiled").tag(String?.none)
-                            ForEach(vault.folders, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                Group {
+                    // The first time, the one thing that has to happen comes first
+                    if models.state != .ready {
+                        Section { ModelRow(askCellular: $askCellular) } header: { Text("Before your first recording") }
+                    }
+                    Section {
+                        Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)
+                    } footer: {
+                        Text("Transcript only saves no audio file. Whether you need people's consent depends on where you and they are, and it does not change with this setting.")
+                    }
+                    Section {
+                        if vault.rootURL != nil || !vault.folders.isEmpty {
+                            Picker("Save in", selection: $folderID) {
+                                Text("Not in a folder").tag(String?.none)
+                                ForEach(vault.folders, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                            }
+                        } else {
+                            Text(here("On this iPhone")).foregroundStyle(Theme.ink)
                         }
-                    } else {
-                        Text(here("On this iPhone")).foregroundStyle(Theme.ink)
+                    } header: {
+                        Text("Where")
+                    } footer: {
+                        Text(vault.rootURL != nil
+                            ? "The meeting moves into your Chatterleaf folder when it ends. " + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings.")
+                            : here("Your meetings stay on this iPhone. ") + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings."))
                     }
-                } header: {
-                    Text("Where")
-                } footer: {
-                    Text(vault.rootURL != nil
-                        ? "The recording moves into the vault when it ends. \(retentionSentence(currentRetention())) Change this in Settings."
-                        : "Recordings move into the vault once you choose its folder in Settings.")
-                }
-                Section("Transcription") { ModelRow(askCellular: $askCellular) }
-                Section {
-                    Button("Start recording") {
-                        onStart(transcriptOnly, folderID)
-                        dismiss()
+                    if models.state == .ready { Section("Transcription") { ModelRow(askCellular: $askCellular) } }
+                    Section {
+                        Button {
+                            onStart(transcriptOnly, folderID)
+                            dismiss()
+                        } label: {
+                            Text("Start recording").fontWeight(.semibold).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, minHeight: 34)
+                        }
+                        .buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                        .disabled(models.state != .ready)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                     }
-                    .disabled(models.state != .ready)
-                    Button("Import a recording") { importing = true }.disabled(models.state != .ready)
-                } footer: {
-                    Text(here("Recording and transcription happen on this iPhone."))
+                    Section {
+                        Button("Import a recording") { importing = true }.disabled(models.state != .ready)
+                    } footer: {
+                        Text((activeSonioxKey() == nil ? here("Recording and transcription happen on this iPhone.") : "The sound is sent to Soniox to be transcribed.") + " Tell everyone you're recording and get a clear yes first.")
+                    }
                 }
+                .listRowBackground(Theme.surface)
             }
+            .scrollContentBackground(.hidden).background(Theme.paper)
             .navigationTitle("Record")
             .onAppear {
                 // A folder that has gone since is not offered
@@ -309,13 +341,14 @@ struct ModelRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Parakeet v3").foregroundStyle(Theme.ink)
-            Text(here("25 European languages and Japanese. Runs on this iPhone.")).font(.footnote).foregroundStyle(Theme.inkMuted)
+            Text("Speech model").foregroundStyle(Theme.ink)
+            Text(here("Turns speech into text on this iPhone, in English and 24 other European languages. It sends your recordings nowhere.")).font(.footnote).foregroundStyle(Theme.inkMuted)
             switch models.state {
             case .ready:
                 Label("Downloaded and checked", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.sage)
             case let .downloading(done):
-                ProgressView(value: done) { Text("Downloading \(Int(done * 100))%").font(.footnote) }
+                ProgressView(value: done) { Text("Downloading \(Int(done * 100))% of \(models.sizeText). Keep Chatterleaf open.").font(.footnote) }
+                Button("Cancel download") { models.cancelDownload() }.font(.footnote)
             case let .failed(message):
                 Text(message).font(.footnote).foregroundStyle(Theme.warning)
                 Button("Try again") { askDownload = true }
@@ -323,7 +356,7 @@ struct ModelRow: View {
                 Button("Download (\(models.sizeText))") { askDownload = true }
             }
         }
-        .alert("Download the transcription model?", isPresented: $askDownload) {
+        .alert("Download the speech model?", isPresented: $askDownload) {
             Button("Cancel", role: .cancel) {}
             Button("Download") {
                 Task {

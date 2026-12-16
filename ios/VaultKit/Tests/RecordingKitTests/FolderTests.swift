@@ -43,7 +43,7 @@ private func folders(_ root: URL) throws -> [Folder] {
     #expect(try folders(root).count == 2 && made.name == "garden club")
 }
 
-@Test func onlyThePhonesOwnFoldersAreRenamed() throws {
+@Test func aFolderIsRenamedFromAnyDevice() throws {
     let (root, desktop) = try vault()
     let writer = VaultWriter(root: root)
     let made = try writer.createFolder(named: "Choir", deviceID: phone, now: now)
@@ -52,7 +52,11 @@ private func folders(_ root: URL) throws -> [Folder] {
     #expect(renamed.name == "Choir practice" && renamed.created == made.created && renamed.updated != made.updated)
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Choir practice/_folder.json").path))
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Choir").path))
-    #expect(throws: VaultWriteError.notThisPhonesFolder) { try writer.renameFolder(desktop, to: "Mine now", deviceID: phone, now: now) }
+    // Another device's note is in it: the name changes, the directory does not
+    try Data("x".utf8).write(to: root.appendingPathComponent("Garden Club/\(newULID(at: now)).md"))
+    let (theirs, was, stays) = try writer.renameFolder(desktop, to: "Allotment", deviceID: phone, now: now)
+    #expect(theirs.name == "Allotment" && was == "Garden Club" && stays == "Garden Club")
+    #expect(try folders(root).contains { $0.id == desktop && $0.name == "Allotment" && $0.updatedBy == phone && $0.updated > timestampString(now) })
 }
 
 @Test func aMeetingMovesWithItsTranscriptAndOnlyIfUnchanged() throws {

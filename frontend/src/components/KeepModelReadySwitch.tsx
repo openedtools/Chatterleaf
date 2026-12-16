@@ -39,7 +39,7 @@ export function KeepModelReadySwitch() {
         <label htmlFor="keep-model-ready" className="font-medium text-ink">Keep the speech model ready</label>
         <p className="text-sm text-ink-muted">A recording starts transcribing at once.</p>
         <MoreAbout>
-          <p>Parakeet stays loaded while Quire is open. It uses about 1 GB of memory; turn this off on a computer with 8 GB or less.</p>
+          <p>Parakeet stays loaded while Chatterleaf is open. It uses about 1 GB of memory; turn this off on a computer with 8 GB or less.</p>
         </MoreAbout>
       </div>
       <Switch id="keep-model-ready" checked={on} onCheckedChange={toggle} />

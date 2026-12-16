@@ -84,6 +84,52 @@
           "outPerM": 2.5
         }
       ]
+    },
+    "groq": {
+      "company": "Groq",
+      "pricesUrl": "https://console.groq.com/docs/models",
+      "freeTierNote": "Groq's free plan allows only a little text each minute, so it can refuse a long meeting.",
+      "models": [
+        {
+          "id": "openai/gpt-oss-20b",
+          "inPerM": 0.17,
+          "outPerM": 0.36
+        },
+        {
+          "id": "openai/gpt-oss-120b",
+          "inPerM": 0.33,
+          "outPerM": 0.71,
+          "recommended": true
+        }
+      ]
+    },
+    "openrouter": {
+      "company": "OpenRouter",
+      "pricesUrl": "https://openrouter.ai/models",
+      "models": [
+        {
+          "id": "openai/gpt-6-luna",
+          "inPerM": 0.1,
+          "outPerM": 0.5,
+          "recommended": true
+        },
+        {
+          "id": "anthropic/claude-haiku-5.5",
+          "inPerM": 0.1,
+          "outPerM": 0.5,
+          "tokenFactor": 1.3
+        },
+        {
+          "id": "mistralai/mistral-small-2603",
+          "inPerM": 0.15,
+          "outPerM": 0.6
+        },
+        {
+          "id": "google/gemini-3.1-flash-lite",
+          "inPerM": 0.25,
+          "outPerM": 1.5
+        }
+      ]
     }
   },
   "transcription": {

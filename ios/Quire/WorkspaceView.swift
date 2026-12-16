@@ -69,7 +69,7 @@ struct WorkspaceView: View {
                 }
                 Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea()
                 VStack(spacing: 0) {
-                    if let notice = housekeeper.notice { banner(notice) }
+                    if let notice = housekeeper.shownNotice { banner(notice) }
                     page(layout).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(height: geo.size.height)
@@ -144,27 +144,33 @@ struct WorkspaceView: View {
     // ===== Rail =====
 
     private func rail(_ toggle: @escaping () -> Void) -> some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                Image("Mark").resizable().frame(width: 34, height: 34).accessibilityHidden(true)
-                RailButton(name: "Open the sidebar", symbol: "sidebar.left", action: toggle)
-                RailButton(name: "Home", symbol: "house", selected: workspace.page == .home) { workspace.page = .home }
-                RailButton(name: "People", symbol: "person.2", selected: isPeople) { workspace.page = .people(nil) }
-                RailButton(name: "New meeting", symbol: "square.and.pencil", fill: Theme.accentStrong) { workspace.newMeeting() }
-                if let live {
-                    RailButton(name: "Go to the recording", symbol: live.recorder.phase == .paused ? "pause.fill" : "waveform", fill: Theme.danger) { workspace.page = .live }
-                } else {
-                    RailButton(name: "Record now", symbol: "mic", action: onRecord)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 12) {
+                    Image("Mark").resizable().frame(width: 34, height: 34).accessibilityHidden(true)
+                    RailButton(name: "Open the sidebar", symbol: "sidebar.left", action: toggle)
+                    RailButton(name: "Home", symbol: "house", selected: workspace.page == .home) { workspace.page = .home }
+                    RailButton(name: "People", symbol: "person.2", selected: isPeople) { workspace.page = .people(nil) }
+                    RailButton(name: "New meeting", symbol: "square.and.pencil", fill: Theme.accentStrong) { workspace.newMeeting() }
+                    if let live {
+                        RailButton(name: "Go to the recording", symbol: live.recorder.phase == .paused ? "pause.fill" : "waveform", fill: Theme.danger) { workspace.page = .live }
+                    } else {
+                        RailButton(name: "Record now", symbol: "mic", action: onRecord)
+                    }
+                    RailButton(name: "Import audio", symbol: "square.and.arrow.down", action: onImport)
                 }
-                RailButton(name: "Import audio", symbol: "square.and.arrow.down", action: onImport)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            // At the foot, where they are when the sidebar is open
+            VStack(spacing: 12) {
                 RailButton(name: "Settings", symbol: "gearshape", selected: workspace.page == .settings) { workspace.page = .settings }
                 RailButton(name: "About", symbol: "info.circle", selected: workspace.page == .about) { workspace.page = .about }
             }
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
         }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
         .frame(width: WorkspaceLayout.railWidth)
         .background(Theme.surface.ignoresSafeArea())
     }
@@ -177,7 +183,7 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image("Mark").resizable().frame(width: 28, height: 28).accessibilityHidden(true)
-                Text("Quire").font(.serif(.title2)).foregroundStyle(Theme.ink)
+                Text("Chatterleaf").font(.serif(.title2)).foregroundStyle(Theme.ink)
                 Spacer()
                 Button(action: toggle) { Image(systemName: "sidebar.left").frame(width: 44, height: 44) }
                     .tint(Theme.inkMuted).accessibilityLabel("Close the sidebar").hoverEffect()
@@ -242,7 +248,7 @@ struct WorkspaceView: View {
                 SideRow(name: "Import audio", symbol: "square.and.arrow.down", action: onImport)
                 SideRow(name: "Settings", symbol: "gearshape", selected: workspace.page == .settings) { workspace.page = .settings }
                 SideRow(name: "About", symbol: "info.circle", selected: workspace.page == .about) { workspace.page = .about }
-                Text("Quire \(appVersion)").font(.caption).foregroundStyle(Theme.inkMuted).padding(.horizontal, 8).padding(.top, 4)
+                Text("Chatterleaf \(appVersion)").font(.caption).foregroundStyle(Theme.inkMuted).padding(.horizontal, 8).padding(.top, 4)
             }
             .padding(.horizontal, 8).padding(.vertical, 8)
         }
@@ -361,6 +367,7 @@ private struct MeetingTreeView: View {
     let liveID: String?
     /// Asks for a folder's name: "" and no name for a new folder
     let onName: (String, String) -> Void
+    @State private var deleting: Folder?
     @State private var hits: [MeetingHit] = []
     @State private var searched = ""
 
@@ -394,6 +401,7 @@ private struct MeetingTreeView: View {
             // Dropped beside the folders: out of its folder
             .dropDestination(for: String.self) { ids, _ in drop(ids, into: nil) }
         }
+        .folderDeleting($deleting)
         .task(id: SearchKey(query: query, meetings: query.isEmpty ? [] : meetings.map { "\($0.id) \($0.note.rev)" })) { await search(meetings) }
     }
 
@@ -456,9 +464,8 @@ private struct MeetingTreeView: View {
             .accessibilityValue(open ? "Open" : "Closed")
             .contextMenu {
                 Button("New meeting here", systemImage: "square.and.pencil") { workspace.newMeeting(in: group.id) }
-                if group.folder.updatedBy == phoneDeviceID() {
-                    Button("Rename", systemImage: "pencil") { onName(group.id, group.folder.name) }
-                }
+                Button("Rename", systemImage: "pencil") { onName(group.id, group.folder.name) }
+                Button("Delete folder", systemImage: "trash", role: .destructive) { deleting = group.folder }
             }
             .dropDestination(for: String.self) { ids, _ in drop(ids, into: group.id) }
             if open {
@@ -470,7 +477,7 @@ private struct MeetingTreeView: View {
         }
         ForEach(tree.unfiled) { row($0) }
         if meetings.isEmpty {
-            Text(vault.state == .loading ? "Reading the vault" : "No meetings yet").font(.footnote).foregroundStyle(Theme.inkMuted).padding(8)
+            Text(vault.state == .loading ? "Reading your library" : "No meetings yet").font(.footnote).foregroundStyle(Theme.inkMuted).padding(8)
         }
     }
 
@@ -482,6 +489,10 @@ private struct MeetingTreeView: View {
                     .foregroundStyle(meeting.id == liveID ? Theme.danger : Theme.inkMuted).accessibilityHidden(true)
                 Text(meeting.note.title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1)
                 Spacer(minLength: 0)
+                if let device = vault.recordedOn(meeting.note) {
+                    Text(device == "another device" ? "Other" : device.replacingOccurrences(of: "Windows ", with: "")).font(.caption2).foregroundStyle(Theme.inkMuted)
+                        .accessibilityLabel("Recorded on \(device)")
+                }
             }
             .padding(.horizontal, 8).frame(minHeight: 40)
             .background(selected ? Theme.surfaceHover : .clear, in: .rect(cornerRadius: 6))
@@ -489,8 +500,8 @@ private struct MeetingTreeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        // Only meetings this device may change can be moved, by dragging or from the menu
-        if housekeeper.isPhoneMeeting(meeting.note), meeting.id != liveID {
+        // Any meeting can be moved, by dragging or from the menu
+        if meeting.id != liveID {
             button
                 .contextMenu { MoveMenu(meeting: meeting) }
                 .draggable(meeting.id)
@@ -501,13 +512,13 @@ private struct MeetingTreeView: View {
 
     private func drop(_ ids: [String], into folderID: String?) -> Bool {
         // Text dragged in from elsewhere is not one of our meetings
-        guard let id = ids.first, id != liveID, let meeting = vault.meeting(id), housekeeper.isPhoneMeeting(meeting.note), vault.home(of: meeting) != folderID else { return false }
+        guard let id = ids.first, id != liveID, let meeting = vault.meeting(id), vault.home(of: meeting) != folderID else { return false }
         Task { await housekeeper.move(id, toFolder: folderID, vault: vault) }
         return true
     }
 }
 
-/// "Move to folder", for a meeting of this device
+/// "Move to folder", for any meeting
 struct MoveMenu: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
@@ -548,7 +559,7 @@ struct HomePage: View {
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(spacing: 12) {
-                        Text("Welcome to Quire").font(.serifTitle(34)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                        Text("Welcome to Chatterleaf").font(.serifTitle(34)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                         Text("Start a meeting to take notes, or record to see live transcription.").foregroundStyle(Theme.inkMuted)
                         Button(action: onNew) {
                             Label("New meeting", systemImage: "square.and.pencil").font(.body.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 46)
@@ -604,11 +615,11 @@ struct HomePage: View {
         switch vault.state {
         case .none:
             VStack(spacing: 8) {
-                Text("To see your desktop meetings, choose the Quire vault folder in iCloud Drive.").foregroundStyle(Theme.inkMuted)
-                Button("Choose the vault folder", action: onVault).foregroundStyle(Theme.accentStrong).frame(minHeight: 32)
+                Text("To see the same meetings as your computer, choose the folder it syncs with.").foregroundStyle(Theme.inkMuted)
+                Button("Choose the folder", action: onVault).foregroundStyle(Theme.accentStrong).frame(minHeight: 32)
             }
             .font(.subheadline)
-        case .loading: ProgressView("Reading the vault")
+        case .loading: ProgressView("Reading your library")
         case let .failed(message):
             VStack(spacing: 8) {
                 Text(message).foregroundStyle(Theme.warning)
@@ -617,7 +628,7 @@ struct HomePage: View {
             .font(.subheadline)
         case .ready:
             if vault.contents.newerFormat {
-                Text("This vault was made by a newer version of Quire. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
+                Text("This library was made by a newer version of Chatterleaf. Update the app to edit it.").font(.footnote).foregroundStyle(Theme.warning)
             }
             if vault.contents.waitingForICloud > 0 {
                 Text("Waiting for iCloud to download \(vault.contents.waitingForICloud) file(s)").font(.footnote).foregroundStyle(Theme.inkMuted)

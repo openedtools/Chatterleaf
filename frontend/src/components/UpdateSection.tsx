@@ -3,19 +3,22 @@
 import { useState } from 'react';
 import type { Update } from '@tauri-apps/plugin-updater';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
-import { checkForUpdate, installUpdate, readAutoCheck, writeAutoCheck } from '@/lib/updater';
+import { recordingBusyStatus } from '@/lib/recordingBusy';
+import { checkForUpdate, installUpdate, readAutoCheck, RECORDING_BLOCKS_INSTALL, writeAutoCheck } from '@/lib/updater';
 
 type Status =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'current' }
-  | { kind: 'found'; update: Update }
+  | { kind: 'found'; update: Update; blocked?: boolean }
   | { kind: 'installing' }
   | { kind: 'error'; message: string };
 
 /** Check for updates, in About (plan Phase U, UP1 and UP4). */
 export function UpdateSection() {
-  const { isRecording } = useRecordingState();
+  const { isRecording, status: recordingStatus } = useRecordingState();
+  // From starting a recording until its meeting is saved; installing restarts Chatterleaf
+  const recordingBusy = isRecording || recordingBusyStatus(recordingStatus);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [auto, setAuto] = useState(readAutoCheck);
 
@@ -25,7 +28,7 @@ export function UpdateSection() {
       const update = await checkForUpdate();
       setStatus(update ? { kind: 'found', update } : { kind: 'current' });
     } catch (error) {
-      setStatus({ kind: 'error', message: String(error) });
+      setStatus({ kind: 'error', message: `Could not check for updates: ${String(error)}` });
     }
   };
 
@@ -34,7 +37,12 @@ export function UpdateSection() {
     try {
       await installUpdate(update);
     } catch (error) {
-      setStatus({ kind: 'error', message: String(error) });
+      // A recording started while it downloaded: keep the offer, so it installs afterwards
+      if (error instanceof Error && error.message === RECORDING_BLOCKS_INSTALL) {
+        setStatus({ kind: 'found', update, blocked: true });
+      } else {
+        setStatus({ kind: 'error', message: `Could not install the update: ${String(error)}` });
+      }
     }
   };
 
@@ -54,8 +62,8 @@ export function UpdateSection() {
         </button>
         <p role="status" className="text-sm text-ink-muted">
           {status.kind === 'current' && 'You have the latest version.'}
-          {status.kind === 'installing' && 'Downloading and installing. Quire will restart.'}
-          {status.kind === 'error' && `Could not check for updates: ${status.message}`}
+          {status.kind === 'installing' && 'Downloading and installing. Chatterleaf will restart.'}
+          {status.kind === 'error' && status.message}
         </p>
       </div>
 
@@ -65,12 +73,12 @@ export function UpdateSection() {
           {status.update.body && (
             <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink-muted">{status.update.body}</pre>
           )}
-          {isRecording && <p className="text-sm text-ink-muted">Finish the recording first. Installing restarts Quire.</p>}
+          {(recordingBusy || status.blocked) && <p className="text-sm text-ink-muted">{RECORDING_BLOCKS_INSTALL}</p>}
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => install(status.update)}
-              disabled={isRecording}
+              disabled={recordingBusy}
               className="inline-flex min-h-8 items-center rounded-full bg-accent-strong px-4 text-sm text-on-accent disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Install and restart
@@ -95,7 +103,7 @@ export function UpdateSection() {
         />
         <span>
           Check for updates automatically
-          <span className="block text-xs text-ink-muted">Off by default. Once a day at start-up, Quire asks this project&apos;s GitHub page for the newest version number. Nothing downloads until you choose.</span>
+          <span className="block text-xs text-ink-muted">Off by default. Once a day at start-up, Chatterleaf asks this project&apos;s GitHub page for the newest version number. Nothing downloads until you choose.</span>
         </span>
       </label>
     </section>

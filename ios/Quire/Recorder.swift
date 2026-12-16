@@ -130,7 +130,7 @@ final class Recorder {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self, self.phase == .recording || self.phase == .paused else { return }
                 do { try self.session?.save() } catch {
-                    self.interruptionNote = here("Quire could not save your latest notes. Check that the iPhone has free space.")
+                    self.interruptionNote = here("Chatterleaf could not save your latest notes. Check that the iPhone has free space.")
                 }
             }
         }
@@ -148,10 +148,16 @@ final class Recorder {
     /// Why the recording stopped on its own, or a problem saving or transcribing, said plainly
     private(set) var interruptionNote: String?
 
+    /// The words being said now, as Soniox hears them, before their line is finished
+    private(set) var hearing = ""
+    /// That the sound is going to Soniox, or that it stopped and this device carries on
+    private(set) var cloudNote: String?
+    private var soniox: SonioxStream?
     private let transcriber: Transcriber?
     private let transcribe: @Sendable ([Float]) async throws -> String
     private var session: RecordingSession?
     private var segmenter = PauseSegmenter()
+    private var prepareFallback: () async -> Void = {}
     private let engine = AVAudioEngine()
     private var file: AVAudioFile?
     /// Continue recording (2026-12-01): the new part's audio is written beside the meeting's and
@@ -227,6 +233,14 @@ final class Recorder {
         phase = .recording
     }
 
+    /// Tests: a recording whose sound goes to a stand-in for Soniox
+    func testUse(_ stream: SonioxStream) { use(stream) }
+    func testHear(_ samples: [Float]) {
+        queue += segmenter.push(samples).map(held)
+        if let soniox { soniox.hear(segmenter.openLine(from: soniox.sent)) }
+        afterArrival()
+    }
+
     /// Tests: pieces of speech arriving, as from the microphone
     func testArrive(_ pieces: [AudioPiece]) {
         queue += pieces.map(HeldPiece.init)
@@ -271,7 +285,7 @@ final class Recorder {
         do {
             let allowed = if Recorder.pretends { true } else { await AVAudioApplication.requestRecordPermission() }
             guard allowed else {
-                phase = .failed("Quire needs the microphone to record. Allow it in Settings, Privacy, Microphone.")
+                phase = .failed("Chatterleaf needs the microphone to record. Turn on Microphone for Chatterleaf in Settings, then try again.")
                 return
             }
             guard !cancelled else { return }
@@ -279,7 +293,12 @@ final class Recorder {
             // first lines are not held up by it. Usually it is ready already: the app prepares it
             // when it opens. If not, the screen says so while this waits for the same work.
             step = "speech model"
-            if let transcriber, !Recorder.pretends {
+            // With Soniox, the recording starts at once; the model gets ready meanwhile, in case
+            if let key = activeSonioxKey(), let transcriber, !Recorder.pretends {
+                Task { try? await transcriber.prepare(from: modelDirectory) }
+                prepareFallback = { try? await transcriber.prepare(from: modelDirectory) }
+                use(SonioxStream(key: key, socket: SonioxConnection()))
+            } else if let transcriber, !Recorder.pretends {
                 if !(await transcriber.isReady) { preparingModel = true }
                 defer { preparingModel = false }
                 try await transcriber.prepare(from: modelDirectory)
@@ -379,6 +398,8 @@ final class Recorder {
             if let id = session?.id { CutShort.remove(id) }
             if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
             engine.stop()
+            soniox?.finish()
+            soniox = nil
             removeObservers()
             removeThermalObserver()
             file = nil
@@ -407,7 +428,7 @@ final class Recorder {
     /// Why a start failed, in plain words with the step and a short error label, so a failure can be
     /// told apart from the next one (it used to say only that the recording could not start).
     nonisolated static func startFailureMessage(step: String, error: Error) -> String {
-        "The recording could not start (\(step): \(failureKind(error))). Close Quire and try again."
+        "The recording could not start. Close Chatterleaf and try again. If it keeps happening, report this: \(step), \(failureKind(error))."
     }
 
     /// The line shown while speech waits for the model, or nil when nothing is behind. It stays
@@ -423,8 +444,31 @@ final class Recorder {
 
     nonisolated static let silentMicNote = "The recording stopped because the microphone stopped sending sound and could not be restarted. What was recorded is saved."
 
+    /// What the empty transcript says while recording: that Chatterleaf is listening and why nothing is
+    /// there yet, then that the first words were heard.
+    nonisolated static func waitingForFirstLine(wordsWaiting: Bool) -> String {
+        wordsWaiting ? "Writing down the first words\u{2026}" : "Listening. The first words take a few seconds to appear. After that, a new line comes each time someone pauses."
+    }
+
     nonisolated static func catchingUpNote(backlogSeconds: Double) -> String? {
         backlogSeconds >= 20 ? "Catching up: \(Int(backlogSeconds.rounded())) s of speech waiting to be transcribed." : nil
+    }
+
+    private func use(_ stream: SonioxStream) {
+        soniox = stream
+        cloudNote = "Sending audio to Soniox"
+        stream.onWords = { [weak self] in self?.hearing = $0 }
+        stream.onStop = { [weak self] in
+            self?.cloudNote = "The connection to Soniox stopped. This iPhone transcribes the rest."
+            self?.report("soniox-stopped")
+        }
+    }
+
+    /// A finished piece, its sound sent to Soniox when that is on
+    private func held(_ piece: AudioPiece) -> HeldPiece {
+        var held = HeldPiece(piece)
+        held.ticket = soniox?.close(piece)
+        return held
     }
 
     private func report(_ kind: String, _ detail: String = "") {
@@ -551,6 +595,7 @@ final class Recorder {
         let now = Date()
         let gap = now.timeIntervalSince(lastTickAt)
         lastTickAt = now
+        soniox?.keepAlive()
         guard phase == .recording else { return }
         elapsed = recordedSeconds
         if gap > 3 {
@@ -592,7 +637,7 @@ final class Recorder {
             audioWriteFailures += 1
             if audioWriteFailures == 1 {
                 report("audio-write-failed", "\(failureKind(error)) \(snapshot())")
-                interruptionNote = interruptionNote ?? here("Quire could not save the audio from this point. The transcript continues. Check that the iPhone has free space.")
+                interruptionNote = interruptionNote ?? here("Chatterleaf could not save the audio from this point. The transcript continues. Check that the iPhone has free space.")
             }
         }
         let samples = converted.samples
@@ -600,7 +645,8 @@ final class Recorder {
         var peak: Float = 0
         for s in samples { peak = max(peak, abs(s)) }
         level = level * 0.6 + peak * 0.4
-        queue += segmenter.push(samples).map(HeldPiece.init)
+        queue += segmenter.push(samples).map(held)
+        if let soniox { soniox.hear(segmenter.openLine(from: soniox.sent)) }
         afterArrival()
     }
 
@@ -615,7 +661,7 @@ final class Recorder {
     }
 
     /// Whether pieces may be transcribed now: always when cool; while finishing also at "serious"
-    private var mayTranscribe: Bool { heat == .normal || (heat == .hold && phase == .finishing) }
+    private var mayTranscribe: Bool { (queue.first?.ticket != nil && soniox?.stopped == false) || heat == .normal || (heat == .hold && phase == .finishing) }
 
     private func drain() {
         guard !working, !queue.isEmpty, mayTranscribe else { return }
@@ -624,10 +670,19 @@ final class Recorder {
         workingSeconds = piece.end - piece.start
         let samples = piece.samples
         let transcribe = transcribe
+        let soniox = soniox
         let began = Date()
         Task {
+            var text: String?
+            var speaker: Int64?
+            if let ticket = piece.ticket, let soniox, let line = try? await soniox.line(ticket) {
+                (text, speaker) = (line.text, line.speaker)
+            }
+            if text == nil {
+                await prepareFallback()
+                text = try? await transcribe(samples)
+            }
             // One retry: the Neural Engine can refuse a request while the phone is busy
-            var text = try? await transcribe(samples)
             if text == nil { text = try? await transcribe(samples) }
             if !firstPieceLogged {
                 firstPieceLogged = true
@@ -636,10 +691,10 @@ final class Recorder {
             }
             if let text {
                 do {
-                    try session?.add(text: text, start: piece.start, end: piece.end)
+                    try session?.add(text: text, start: piece.start, end: piece.end, speaker: speaker)
                     if let segs = session?.segments { lines = segs }
                 } catch {
-                    interruptionNote = here("Quire could not save the latest line. Check that the iPhone has free space.")
+                    interruptionNote = here("Chatterleaf could not save the latest line. Check that the iPhone has free space.")
                     report("line-not-saved", "at \(clock(piece.start))")
                 }
             } else {
@@ -661,7 +716,7 @@ final class Recorder {
         engine.pause()
         pausedAt = Date()
         elapsed = recordedSeconds
-        if let rest = segmenter.flush() { queue.append(HeldPiece(rest)) }
+        if let rest = segmenter.flush() { queue.append(held(rest)) }
         drain()
         phase = .paused
     }
@@ -704,7 +759,7 @@ final class Recorder {
                 interruptionNote = "The new part's audio could not be joined to the meeting's, so it is kept beside it. The transcript is complete."
             }
         }
-        if let rest = segmenter.flush() { queue.append(HeldPiece(rest)) }
+        if let rest = segmenter.flush() { queue.append(held(rest)) }
         phase = .finishing
         if let note { interruptionNote = note }
         // At "serious" the last lines are finished now; at "critical" they wait for the phone to cool
@@ -713,10 +768,13 @@ final class Recorder {
     }
 
     private func finishSave() {
+        soniox?.finish()
+        soniox = nil
+        hearing = ""
         do {
             try session?.finish(at: Date(), duration: elapsed)
         } catch {
-            interruptionNote = here("Quire could not save the end of the recording. Check that the iPhone has free space.")
+            interruptionNote = here("Chatterleaf could not save the end of the recording. Check that the iPhone has free space.")
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         if let s = session {

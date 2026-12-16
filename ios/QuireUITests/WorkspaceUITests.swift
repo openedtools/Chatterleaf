@@ -64,7 +64,10 @@ final class WorkspaceUITests: XCTestCase {
         XCTFail(what)
     }
 
-    @MainActor private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+    @MainActor private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        // Another device's meeting also says where it was recorded
+        app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@ OR label BEGINSWITH %@", name, name, "\(name), Recorded on ")).firstMatch
+    }
 
     @MainActor private func checkLabels(_ app: XCUIApplication, _ screen: String) {
         for control in app.buttons.allElementsBoundByIndex + app.switches.allElementsBoundByIndex + app.textViews.allElementsBoundByIndex where control.exists && control.isHittable {
@@ -77,7 +80,7 @@ final class WorkspaceUITests: XCTestCase {
 
     @MainActor func testTheSidebarHasTheDesktopsItemsFoldsAndSearchesInside() throws {
         let app = launch()
-        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
         for name in ["New meeting", "Record now", "Home", "People", "Import audio", "Settings", "About"] { XCTAssertTrue(row(app, name).exists, name) }
         XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 10))
         checkLabels(app, "Home")
@@ -120,7 +123,7 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["My notes"].tap()
         XCTAssertTrue(app.staticTexts["Ask about the water tap."].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textViews.count, 0, "a desktop meeting has no editor")
-        XCTAssertTrue(app.staticTexts["Recorded on another device. Read-only on this iPad for now."].exists)
+        XCTAssertTrue(app.staticTexts["Recorded on another device. Edit it there."].exists)
         keep(app, "desktop-meeting")
 
         row(app, "Pond benches").tap()
@@ -167,7 +170,7 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No recording yet"].exists)
         XCTAssertFalse(app.staticTexts["Tell people you're recording"].exists, "nothing is recorded by opening a meeting")
         row(app, "Home").tap()
-        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(try vaultNotes().count, before, "an empty meeting is not a file")
 
@@ -216,7 +219,7 @@ final class WorkspaceUITests: XCTestCase {
         checkLabels(app, "People")
         keep(app, "people")
         row(app, "Settings").tap()
-        for (tab, shows) in [("General", "Name meetings automatically"), ("Recordings", "Audio retention"), ("Models", "Parakeet v3"), ("Sync", "Vault"), ("Privacy", "Allow sending data to cloud services")] {
+        for (tab, shows) in [("General", "Name meetings automatically"), ("Recordings", "Audio retention"), ("Models", "Speech model"), ("Sync", "Sync your devices"), ("Privacy", "Allow sending data to cloud services")] {
             app.buttons[tab].firstMatch.tap()
             XCTAssertTrue(app.descendants(matching: .any)[shows].firstMatch.waitForExistence(timeout: 5), tab)
             checkLabels(app, "Settings \(tab)")
@@ -230,7 +233,7 @@ final class WorkspaceUITests: XCTestCase {
     @MainActor func testPortraitTurnsWithoutLosingTheRecording() throws {
         let app = launch(.portrait)
         defer { XCUIDevice.shared.orientation = .portrait }
-        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
         keep(app, "portrait-home")
         if app.buttons["Open the sidebar"].exists {
             app.buttons["Open the sidebar"].tap()
@@ -325,7 +328,7 @@ final class WorkspaceUITests: XCTestCase {
         defer { XCUIDevice.shared.appearance = .light }
         let app = launch(largeText: true)
         XCUIDevice.shared.appearance = .dark
-        XCTAssertTrue(app.staticTexts["Welcome to Quire"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
         checkLabels(app, "Home, large text")
         keep(app, "dark-large-home")
         row(app, "Pond benches").tap()

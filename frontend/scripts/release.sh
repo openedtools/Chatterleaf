@@ -2,11 +2,11 @@
 # Builds the Mac and Windows installers from the current commit and publishes them as the latest
 # GitHub release. Each release has its own version number (set with
 # `node frontend/scripts/lint/versions.mjs set 0.5.0` and committed first): the tag is v0.5.0, the
-# release is titled "Quire 0.5.0", and the installers are named with it:
-#   Quire-0.5.0-mac-arm64.dmg and Quire-0.5.0-windows-x64-setup.exe
+# release is titled "Chatterleaf 0.5.0", and the installers are named with it:
+#   Chatterleaf-0.5.0-mac-arm64.dmg and Chatterleaf-0.5.0-windows-x64-setup.exe
 # Copies with fixed names are attached too, so these links always fetch the newest build:
-#   https://github.com/openedtools/Quire/releases/latest/download/Quire-mac-arm64.dmg
-#   https://github.com/openedtools/Quire/releases/latest/download/Quire-windows-x64-setup.exe
+#   https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-mac-arm64.dmg
+#   https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-windows-x64-setup.exe
 # The release also carries FFmpeg's licence, its matching source code and build notes, because
 # both installers bundle a GPL build of FFmpeg.
 # Usage: frontend/scripts/release.sh [--windows-tested]   (set the flag after testing on the PC)
@@ -43,8 +43,8 @@ if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || [ -n "$(git ls-remot
   echo "  node frontend/scripts/lint/versions.mjs set <new version>, then commit and push." >&2
   exit 1
 fi
-mac_name="Quire-$version-mac-arm64.dmg"
-win_name="Quire-$version-windows-x64-setup.exe"
+mac_name="Chatterleaf-$version-mac-arm64.dmg"
+win_name="Chatterleaf-$version-windows-x64-setup.exe"
 for f in ffmpeg-8.0.tar.xz ffmpeg-8.0.1.tar.xz; do
   [ -f "$FFMPEG_SRC/$f" ] || { echo "Missing $FFMPEG_SRC/$f (download it from https://ffmpeg.org/releases/)" >&2; exit 1; }
 done
@@ -85,21 +85,21 @@ out="$HOME/Developer/cargo-target/release/$tag"
 rm -rf "$out"
 mkdir -p "$out"
 # The installers of this version only: older builds can be left in the same folders
-mac_built="$(ls "$MAC_TARGET_DIR"/release/bundle/dmg/Quire_"$version"_*.dmg 2>/dev/null | head -1)"
-win_built="$(ls "$WIN_TARGET_DIR"/x86_64-pc-windows-msvc/release/bundle/nsis/Quire_"$version"_*-setup.exe 2>/dev/null | head -1)"
-[ -n "$mac_built" ] && [ -n "$win_built" ] || { echo "No Quire $version installer found in the build folders (Mac: '$mac_built', Windows: '$win_built')." >&2; exit 1; }
+mac_built="$(ls "$MAC_TARGET_DIR"/release/bundle/dmg/Chatterleaf_"$version"_*.dmg 2>/dev/null | head -1)"
+win_built="$(ls "$WIN_TARGET_DIR"/x86_64-pc-windows-msvc/release/bundle/nsis/Chatterleaf_"$version"_*-setup.exe 2>/dev/null | head -1)"
+[ -n "$mac_built" ] && [ -n "$win_built" ] || { echo "No Chatterleaf $version installer found in the build folders (Mac: '$mac_built', Windows: '$win_built')." >&2; exit 1; }
 cp "$mac_built" "$out/$mac_name"
 cp "$win_built" "$out/$win_name"
 # The update files: the Mac app packed as a tarball and the Windows installer itself, each with its signature
-mac_update_name="Quire-$version-mac-arm64.app.tar.gz"
-mac_update_built="$MAC_TARGET_DIR/release/bundle/macos/Quire.app.tar.gz"
+mac_update_name="Chatterleaf-$version-mac-arm64.app.tar.gz"
+mac_update_built="$MAC_TARGET_DIR/release/bundle/macos/Chatterleaf.app.tar.gz"
 [ -f "$mac_update_built" ] && [ -f "$mac_update_built.sig" ] && [ -f "$win_built.sig" ] || { echo "Missing the signed update files (is createUpdaterArtifacts on and the key set?): $mac_update_built(.sig), $win_built.sig" >&2; exit 1; }
 cp "$mac_update_built" "$out/$mac_update_name"
 cp "$mac_update_built.sig" "$out/$mac_update_name.sig"
 cp "$win_built.sig" "$out/$win_name.sig"
 # The fixed-name copies the "latest" links point at
-cp "$out/$mac_name" "$out/Quire-mac-arm64.dmg"
-cp "$out/$win_name" "$out/Quire-windows-x64-setup.exe"
+cp "$out/$mac_name" "$out/Chatterleaf-mac-arm64.dmg"
+cp "$out/$win_name" "$out/Chatterleaf-windows-x64-setup.exe"
 cp "$FFMPEG_SRC/ffmpeg-8.0.tar.xz" "$out/ffmpeg-8.0-source.tar.xz"
 cp "$FFMPEG_SRC/ffmpeg-8.0.1.tar.xz" "$out/ffmpeg-8.0.1-source.tar.xz"
 tar -xJOf "$FFMPEG_SRC/ffmpeg-8.0.tar.xz" ffmpeg-8.0/COPYING.GPLv2 > "$out/FFMPEG-LICENSE-GPLv2.txt"
@@ -120,9 +120,9 @@ if [ "$mac_leaks" != "0" ] || [ "$win_leaks" != "0" ]; then
 fi
 
 cat > "$out/FFMPEG-NOTICE.txt" <<EOF
-FFmpeg in Quire
+FFmpeg in Chatterleaf
 
-Quire runs FFmpeg as a separate program for audio conversion. Quire's own code is under the MIT
+Chatterleaf runs FFmpeg as a separate program for audio conversion. Chatterleaf's own code is under the MIT
 licence; FFmpeg is not part of it and keeps its own licence. FFmpeg is a trademark of Fabrice Bellard.
 
 Mac installer ($mac_name)
@@ -142,7 +142,7 @@ three years from this release, a copy of the complete corresponding source for e
 available on request: open an issue at https://github.com/openedtools/Quire/issues.
 EOF
 
-(cd "$out" && shasum -a 256 "$mac_name" "$win_name" "$mac_update_name" Quire-mac-arm64.dmg Quire-windows-x64-setup.exe ffmpeg-8.0-source.tar.xz ffmpeg-8.0.1-source.tar.xz > SHA256SUMS.txt)
+(cd "$out" && shasum -a 256 "$mac_name" "$win_name" "$mac_update_name" Chatterleaf-mac-arm64.dmg Chatterleaf-windows-x64-setup.exe ffmpeg-8.0-source.tar.xz ffmpeg-8.0.1-source.tar.xz > SHA256SUMS.txt)
 
 # The release before this one: tags are v0.5.0 and up; older ones were quire-v0.4.1-<commit>
 previous="$(git tag --list 'v[0-9]*' 'quire-v*' --sort=-creatordate | head -1)"
@@ -158,26 +158,26 @@ else
 fi
 
 cat > "$out/NOTES.md" <<EOF
-**Quire $version**, built from commit $short on $(date -u +%Y-%m-%d).
+**Chatterleaf $version**, built from commit $short on $(date -u +%Y-%m-%d).
 
-**Downloads** (the version is in the file name and shows in Quire, in the sidebar's foot and under About)
+**Downloads** (the version is in the file name and shows in Chatterleaf, in the sidebar's foot and under About)
 - Mac (Apple silicon): $mac_name
 - Windows (64-bit): $win_name
 
-The same files without the version in the name (Quire-mac-arm64.dmg, Quire-windows-x64-setup.exe)
+The same files without the version in the name (Chatterleaf-mac-arm64.dmg, Chatterleaf-windows-x64-setup.exe)
 are attached so the "latest" download links stay the same from release to release.
 
-From this version on, Quire can update itself: open About and press Check for updates (the first
-install of this version is still by hand, and an update that Quire downloads itself shows no
+From this version on, Chatterleaf can update itself: open About and press Check for updates (the first
+install of this version is still by hand, and an update that Chatterleaf downloads itself shows no
 security prompt).
 
-Neither installer is code-signed. On a Mac, right-click Quire, choose Open, then Open again. On
+Neither installer is code-signed. On a Mac, right-click Chatterleaf, choose Open, then Open again. On
 Windows, choose More info, then Run anyway. $windows_line
 
 For personal use only. Recording and transcription rules differ by
 place: tell people when you record them and get a clear yes. This is not legal advice.
 
-Quire runs FFmpeg as a separate program
+Chatterleaf runs FFmpeg as a separate program
 under the GNU GPL; the FFmpeg licence, the matching source code and build notes are attached
 (FFMPEG-NOTICE.txt). Checksums: SHA256SUMS.txt.
 
@@ -185,12 +185,12 @@ under the GNU GPL; the FFmpeg licence, the matching source code and build notes 
 $changes
 EOF
 
-# What an installed Quire fetches to learn there is a newer version
+# What an installed Chatterleaf fetches to learn there is a newer version
 node frontend/scripts/make-latest-json.mjs "$version" "$out/NOTES.md" "$out/$mac_update_name" "$out/$mac_update_name.sig" "$out/$win_name" "$out/$win_name.sig" > "$out/latest.json"
 if grep -q "$HOME" "$out/latest.json"; then echo "Not publishing: latest.json names this computer's home folder." >&2; exit 1; fi
 
 if [ -n "${QUIRE_DRY_RUN:-}" ]; then
-  echo "== Dry run: would publish $tag as \"Quire $version\" with:"
+  echo "== Dry run: would publish $tag as \"Chatterleaf $version\" with:"
   ls -l "$out" | awk 'NR>1 {print "   " $5 "  " $9}'
   echo "Notes: $out/NOTES.md"
   exit 0
@@ -198,13 +198,13 @@ fi
 
 echo "== Publishing $tag"
 gh release create "$tag" --repo openedtools/Quire --target "$commit" --latest \
-  --title "Quire $version" --notes-file "$out/NOTES.md" \
-  "$out/$mac_name" "$out/$win_name" "$out/Quire-mac-arm64.dmg" "$out/Quire-windows-x64-setup.exe" "$out/SHA256SUMS.txt" \
+  --title "Chatterleaf $version" --notes-file "$out/NOTES.md" \
+  "$out/$mac_name" "$out/$win_name" "$out/Chatterleaf-mac-arm64.dmg" "$out/Chatterleaf-windows-x64-setup.exe" "$out/SHA256SUMS.txt" \
   "$out/latest.json" "$out/$mac_update_name" "$out/$mac_update_name.sig" "$out/$win_name.sig" \
   "$out/FFMPEG-NOTICE.txt" "$out/FFMPEG-LICENSE-GPLv2.txt" "$out/FFMPEG-LICENSE-GPLv3.txt" \
   "$out/ffmpeg-8.0-source.tar.xz" "$out/ffmpeg-8.0.1-source.tar.xz"
 git fetch -q --tags origin
 echo
 echo "Published: https://github.com/openedtools/Quire/releases/tag/$tag"
-echo "Latest Mac link:     https://github.com/openedtools/Quire/releases/latest/download/Quire-mac-arm64.dmg"
-echo "Latest Windows link: https://github.com/openedtools/Quire/releases/latest/download/Quire-windows-x64-setup.exe"
+echo "Latest Mac link:     https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-mac-arm64.dmg"
+echo "Latest Windows link: https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-windows-x64-setup.exe"

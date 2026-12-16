@@ -8,7 +8,7 @@ import Foundation
 import VaultKit
 
 public enum VaultWriteError: Error, Equatable {
-    /// No Quire marker in the folder
+    /// No Chatterleaf marker in the folder
     case notAVault
     /// Made by a newer app: read, never written (section 13)
     case newerFormat
@@ -16,6 +16,8 @@ public enum VaultWriteError: Error, Equatable {
     case noSuchFolder
     /// A different file already has that name; it is never overwritten
     case nameTaken
+    /// A transcript larger than any device reads
+    case transcriptTooLong
     /// The local transcript is missing or does not match the note
     case sidecarMissing
     /// What was written did not read back the same
@@ -24,8 +26,6 @@ public enum VaultWriteError: Error, Equatable {
     case changedElsewhere
     /// A folder needs a name
     case emptyName
-    /// Only folders this phone made can be renamed here (the desktop owns its own)
-    case notThisPhonesFolder
     /// The note is no longer where the phone wrote it
     case missing
     /// The local copy changed while it was being moved; it stays and moves next time
@@ -39,6 +39,18 @@ public struct BaseRecord: Codable, Equatable, Sendable {
     public let path: String
     public let sha256: String
     public let rev: Int64
+    /// What the phone is about to write there, kept before it does: if the app is ended in between,
+    /// the file is still known as its own
+    public var next: String?
+
+    /// Whether a file with this hash is what the phone last wrote, or was about to
+    func wrote(_ hash: String) -> Bool { hash == sha256 || hash == next }
+
+    func writing(_ hash: String) -> BaseRecord {
+        var copy = self
+        copy.next = hash
+        return copy
+    }
 
     public init(id: String, path: String, sha256: String, rev: Int64) {
         self.id = id
@@ -71,7 +83,9 @@ public struct BaseStore: Sendable {
         let prefix = from + "/"
         var changed = false
         for (id, r) in records where r.path.hasPrefix(prefix) {
-            records[id] = BaseRecord(id: r.id, path: to + "/" + r.path.dropFirst(prefix.count), sha256: r.sha256, rev: r.rev)
+            var moved = BaseRecord(id: r.id, path: to + "/" + r.path.dropFirst(prefix.count), sha256: r.sha256, rev: r.rev)
+            moved.next = r.next
+            records[id] = moved
             changed = true
         }
         if changed { try save() }
@@ -157,16 +171,18 @@ public struct VaultWriter: Sendable {
 
     /// Changes one of the phone's notes in the vault ("Keep this one", "Delete audio now"), only
     /// if the file is still exactly what the phone last wrote. Returns the new base.
-    public func update(_ base: BaseRecord, change: (inout Note) -> Void) throws -> BaseRecord {
+    /// `record` keeps what is about to be written, so being ended in the middle loses nothing.
+    public func update(_ base: BaseRecord, record: (BaseRecord) throws -> Void = { _ in }, change: (inout Note) -> Void) throws -> BaseRecord {
         try checkMarker()
         let url = root.appendingPathComponent(base.path)
         guard let data = try? coordinatedRead(url) else { throw VaultWriteError.missing }
-        guard sha256Hex(data) == base.sha256 else { throw VaultWriteError.changedElsewhere }
+        guard base.wrote(sha256Hex(data)) else { throw VaultWriteError.changedElsewhere }
         var note = try parseNote(data)
         let before = note
         change(&note)
-        guard note != before else { return base }
+        guard note != before else { return BaseRecord(id: base.id, path: base.path, sha256: sha256Hex(data), rev: note.rev) }
         let out = Data(renderNote(note).utf8)
+        try record(base.writing(sha256Hex(out)))
         try coordinatedWrite(out, to: url)
         guard (try? coordinatedRead(url)) == out else { throw VaultWriteError.readBackFailed }
         return BaseRecord(id: note.id, path: base.path, sha256: sha256Hex(out), rev: note.rev)
@@ -214,19 +230,19 @@ public struct VaultWriter: Sendable {
         try coordinatedDelete(dir)
     }
 
-    /// Renames a folder this phone made: its directory and its `_folder.json`. Notes inside keep
-    /// their bytes. Returns the folder and its directory before and after, for `BaseStore.rebase`.
+    /// Renames a folder: its `_folder.json`, and its directory unless another device's files are in
+    /// it (section 9). Notes inside keep their bytes. Returns the folder and its directory before and after, for `BaseStore.rebase`.
     public func renameFolder(_ id: String, to name: String, deviceID: String, now: Date) throws -> (folder: Folder, from: String, to: String) {
         try checkMarker()
         let clean = nfc(name.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !clean.isEmpty else { throw VaultWriteError.emptyName }
         let current = try directory(of: id)
         var folder = try parseFolder(try coordinatedRead(root.appendingPathComponent(current).appendingPathComponent("_folder.json")))
-        guard folder.updatedBy == deviceID else { throw VaultWriteError.notThisPhonesFolder }
         folder.name = clean
-        folder.updated = timestampString(now)
+        folder.updated = later(than: folder.updated, now)
+        folder.updatedBy = deviceID
         var dir = root.appendingPathComponent(current)
-        let wanted = freeDirName(for: clean, except: current)
+        let wanted = holdsOthersFiles(dir, deviceID: deviceID) ? current : freeDirName(for: clean, except: current)
         if wanted != current {
             let target = root.appendingPathComponent(wanted)
             if wanted.lowercased() == current.lowercased() {
@@ -244,17 +260,147 @@ public struct VaultWriter: Sendable {
         return (folder, current, wanted)
     }
 
+    /// Deletes a folder for every device: the mark first, then its `_folder.json`, then the
+    /// directory if nothing is left in it. Meetings stay (the phone's own are moved out before).
+    public func deleteFolder(_ id: String, deviceID: String, now: Date) throws {
+        try checkMarker()
+        let dir = root.appendingPathComponent(try directory(of: id))
+        // Other devices' meetings stay where they are, so each is said to be in no folder now: once
+        // the folder's file is gone, nothing else would say so
+        let inside = try VaultReader(root: root).read().meetings.filter { $0.folderID == id && $0.note.updatedBy != deviceID }
+        for m in inside { try file(m.id, title: m.note.title, folder: nil, deviceID: deviceID, now: now) }
+        _ = try ownDir("_trash")
+        let trash = try ownDir("_trash/\(id)")
+        try coordinatedWrite(Data(renderTombstone(id: id, deviceID: deviceID, at: timestampString(now)).utf8), to: trash.appendingPathComponent("_deleted.json"))
+        try coordinatedDelete(dir.appendingPathComponent("_folder.json"))
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? ["?"]
+        if left.allSatisfy({ $0 == ".DS_Store" }) { try? coordinatedDelete(dir) }
+    }
+
+    /// Deletes one of this device's own meetings for every device: the mark first, so a copy that
+    /// turns up later is known for a deleted one, then its note, transcript and filing. The text
+    /// is not kept in `_trash`: the person was asked, and was told it cannot be undone.
+    public func deleteNote(_ id: String, deviceID: String, now: Date) throws {
+        try checkMarker()
+        guard let first = find(id) else { throw VaultWriteError.missing }
+        guard let note = try? parseNote(coordinatedRead(root.appendingPathComponent(first))), note.updatedBy == deviceID else { throw VaultWriteError.changedElsewhere }
+        _ = try ownDir("_trash")
+        let trash = try ownDir("_trash/\(id)")
+        try coordinatedWrite(Data(renderTombstone(id: id, deviceID: deviceID, at: timestampString(now)).utf8), to: trash.appendingPathComponent("_deleted.json"))
+        // The mark decides: what cannot be removed now goes the next time Chatterleaf tidies up
+        finishDeletion(id, deviceID: deviceID)
+    }
+
+    /// Meetings and folders whose deletion mark this device wrote
+    public func deletedHere(deviceID: String) -> [String] {
+        struct Mark: Decodable { let id: String, deleted_by: String }
+        let trash = root.appendingPathComponent("_trash")
+        return ((try? FileManager.default.contentsOfDirectory(atPath: trash.path)) ?? []).filter { id in
+            guard isULID(id), let data = try? Data(contentsOf: trash.appendingPathComponent("\(id)/_deleted.json")),
+                  let mark = try? JSONDecoder().decode(Mark.self, from: data) else { return false }
+            return mark.id == id && mark.deleted_by == deviceID
+        }
+    }
+
+    /// Removes the files of a meeting whose mark is written, also after a deletion that was cut
+    /// short. The note goes last: while it is there, the rest is still known to be unfinished.
+    public func finishDeletion(_ id: String, deviceID: String) {
+        while let path = find(id) {
+            let url = root.appendingPathComponent(path)
+            guard let data = try? coordinatedRead(url), let note = try? parseNote(data), note.updatedBy == deviceID else { return }
+            let dir = url.deletingLastPathComponent()
+            let filing = root.appendingPathComponent("_filing/\(id).json")
+            do {
+                for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where name.hasPrefix(id) && name.hasSuffix(".transcript.json") {
+                    try coordinatedDelete(dir.appendingPathComponent(name))
+                }
+                if FileManager.default.fileExists(atPath: filing.path) { try coordinatedDelete(filing) }
+                try coordinatedDelete(url)
+            } catch { return }
+        }
+    }
+
+    /// A file in `dir` this device did not write, or cannot read: the directory keeps its name
+    private func holdsOthersFiles(_ dir: URL, deviceID: String) -> Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return true }
+        let own = Set(names.filter { $0.hasSuffix(".md") }.map { String($0.dropLast(3)) }.filter { id in
+            (try? coordinatedRead(dir.appendingPathComponent("\(id).md"))).flatMap { try? parseNote($0) }?.updatedBy == deviceID
+        })
+        return names.contains { name in
+            if name == "_folder.json" || name == ".DS_Store" { return false }
+            let id = String(name.prefix(26))
+            return !(own.contains(id) && (name == "\(id).md" || name.hasSuffix(".transcript.json")))
+        }
+    }
+
+    /// A directory of Chatterleaf's own in the vault, made when missing; a link in its place is refused,
+    /// so nothing is written outside the vault
+    private func ownDir(_ name: String) throws -> URL {
+        let dir = root.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let values = try dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else { throw VaultWriteError.notAVault }
+        return dir
+    }
+
+    /// `now`, or just after `known` when this clock is behind, so the change made last wins
+    private func later(than known: String?, _ now: Date) -> String {
+        guard let known = known.flatMap(parseTimestamp), known >= now else { return timestampString(now) }
+        return timestampString(known.addingTimeInterval(0.001))
+    }
+
+    /// The title and folder set for a meeting from any device, or nil when nothing was (section 9a)
+    public func filing(of id: String) -> Filing? {
+        guard isULID(id), let data = try? coordinatedRead(root.appendingPathComponent("_filing/\(id).json")),
+              let f = try? parseFiling(data), f.id == id else { return nil }
+        return f
+    }
+
+    /// Renames or moves a meeting for every device, without touching its note.
+    public func file(_ id: String, title: String, folder: String?, deviceID: String, now: Date) throws {
+        try checkMarker()
+        let clean = nfc(title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces))
+        guard isULID(id), !clean.isEmpty else { throw VaultWriteError.emptyName }
+        let before = filing(of: id)
+        if let before, before.title == clean, before.folder == folder { return }
+        let f = Filing(id: id, title: String(clean.prefix(500)), folder: folder, updated: later(than: before?.updated, now), updatedBy: deviceID)
+        let dir = try ownDir("_filing")
+        let (url, out) = (dir.appendingPathComponent("\(id).json"), Data(renderFiling(f).utf8))
+        try coordinatedWrite(out, to: url)
+        guard (try? coordinatedRead(url)) == out else { throw VaultWriteError.readBackFailed }
+    }
+
+    /// Says which device this is, for the labels on its meetings (section 9b).
+    public func announce(deviceID: String, name: String) throws {
+        try checkMarker()
+        let dir = root.appendingPathComponent("_devices")
+        let (url, out) = (dir.appendingPathComponent("\(deviceID).json"), Data(renderDevice(id: deviceID, name: name).utf8))
+        if (try? coordinatedRead(url)) == out { return }
+        _ = try ownDir("_devices")
+        try coordinatedWrite(out, to: url)
+    }
+
+    /// Takes away the copy a continued meeting left in the folder it was in before, only if it is
+    /// still exactly what the phone wrote there.
+    public func removeOldCopy(_ old: BaseRecord, now current: BaseRecord) {
+        guard old.id == current.id, old.path != current.path else { return }
+        let url = root.appendingPathComponent(old.path)
+        guard let data = try? coordinatedRead(url), old.wrote(sha256Hex(data)), let note = try? parseNote(data), note.id == old.id else { return }
+        try? coordinatedDelete(url)
+        deleteTranscripts(of: note.id, in: url.deletingLastPathComponent())
+    }
+
     /// Moves one of the phone's notes (and its transcript) into a folder or to the vault root,
     /// only if the note is still exactly what the phone last wrote. Returns the new base.
     public func moveNote(_ base: BaseRecord, toFolder folderID: String?) throws -> BaseRecord {
         try checkMarker()
         let from = root.appendingPathComponent(base.path)
         guard let data = try? coordinatedRead(from) else { throw VaultWriteError.missing }
-        guard sha256Hex(data) == base.sha256 else { throw VaultWriteError.changedElsewhere }
+        guard base.wrote(sha256Hex(data)) else { throw VaultWriteError.changedElsewhere }
         let note = try parseNote(data)
         let dirName = try folderID.map(directory(of:))
         let path = dirName.map { "\($0)/\(note.id).md" } ?? "\(note.id).md"
-        guard path != base.path else { return base }
+        guard path != base.path else { return BaseRecord(id: note.id, path: path, sha256: sha256Hex(data), rev: note.rev) }
         let fromDir = from.deletingLastPathComponent()
         let toDir = dirName.map { root.appendingPathComponent($0) } ?? root
         var files = [(name: "\(note.id).md", data: data)]
@@ -279,7 +425,8 @@ public struct VaultWriter: Sendable {
         // finds the new copy already in place
         try coordinatedDelete(fromDir.appendingPathComponent(files[files.count - 1].name))
         if files.count > 1 { try? coordinatedDelete(fromDir.appendingPathComponent(files[0].name)) }
-        return BaseRecord(id: note.id, path: path, sha256: base.sha256, rev: base.rev)
+        deleteTranscripts(of: note.id, in: fromDir)
+        return BaseRecord(id: note.id, path: path, sha256: sha256Hex(data), rev: note.rev)
     }
 
     /// A directory name for `name` that no other folder uses, compared ignoring case.
@@ -312,7 +459,7 @@ public struct VaultWriter: Sendable {
         if let error = coordinationError ?? moveError { throw error }
     }
 
-    private func coordinatedDelete(_ url: URL) throws {
+    func coordinatedDelete(_ url: URL) throws {
         var coordinationError: NSError?
         var deleteError: Error?
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forDeleting, error: &coordinationError) { target in
@@ -340,7 +487,7 @@ public struct VaultWriter: Sendable {
         return BaseRecord(id: id, path: path, sha256: sha256Hex(data), rev: note.rev)
     }
 
-    private func checkMarker() throws {
+    func checkMarker() throws {
         guard let data = try? coordinatedRead(root.appendingPathComponent("quire-format.json")), let marker = try? parseMarker(data) else {
             throw VaultWriteError.notAVault
         }
@@ -361,7 +508,7 @@ public struct VaultWriter: Sendable {
         throw VaultWriteError.noSuchFolder
     }
 
-    private func coordinatedWrite(_ data: Data, to url: URL) throws {
+    func coordinatedWrite(_ data: Data, to url: URL) throws {
         var coordinationError: NSError?
         var writeError: Error?
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
@@ -370,7 +517,7 @@ public struct VaultWriter: Sendable {
         if let error = coordinationError ?? writeError { throw error }
     }
 
-    private func coordinatedRead(_ url: URL) throws -> Data {
+    func coordinatedRead(_ url: URL) throws -> Data {
         var coordinationError: NSError?
         var result: Result<Data, Error> = .failure(VaultWriteError.missing)
         NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordinationError) { target in

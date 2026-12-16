@@ -12,6 +12,7 @@ const line = (token: string, alpha: number) => ({ fill: 'none', stroke: `rgb(var
 export function HomeHills({ className = '', style }: { className?: string; style?: React.CSSProperties }) {
   return (
     <svg
+      data-home-hills
       style={style}
       aria-hidden="true"
       focusable="false"

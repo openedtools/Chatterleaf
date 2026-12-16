@@ -14,7 +14,7 @@ final class RecordingDiary {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Diary", isDirectory: true)
     }
 
-    /// The kind of line that says the recording ended in a way Quire knew about
+    /// The kind of line that says the recording ended in a way Chatterleaf knew about
     nonisolated static let endKind = "end"
     /// Written on the next launch when a report has no end line: the app was ended by iOS
     nonisolated static let lostKind = "app-ended-without-stopping"
@@ -76,7 +76,7 @@ final class RecordingDiary {
     }
 
     /// At launch: a report whose last line is not an end line belongs to a recording iOS ended
-    /// before Quire could stop it. Says so, once.
+    /// before Chatterleaf could stop it. Says so, once.
     nonisolated static func closeStale(in directory: URL = defaultDirectory, now: Date = Date()) {
         guard let latest = reports(in: directory).first, let text = try? String(contentsOf: latest, encoding: .utf8) else { return }
         let last = text.split(separator: "\n").last.map(String.init) ?? ""
@@ -84,7 +84,7 @@ final class RecordingDiary {
         let clock = DateFormatter()
         clock.locale = Locale(identifier: "en_US_POSIX")
         clock.dateFormat = "HH:mm:ss"
-        let note = "[\(clock.string(from: now))] \(lostKind) found when Quire opened again; the last line above is the last thing it knew\n"
+        let note = "[\(clock.string(from: now))] \(lostKind) found when Chatterleaf opened again; the last line above is the last thing it knew\n"
         if let handle = try? FileHandle(forWritingTo: latest) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
@@ -100,7 +100,7 @@ final class RecordingDiary {
         if recent.isEmpty { parts.append("No recording has been made since this report was added.") }
         for url in recent { parts.append((try? String(contentsOf: url, encoding: .utf8)) ?? "") }
         if let exits = try? String(contentsOf: directory.appendingPathComponent(ExitReports.fileName), encoding: .utf8), !exits.isEmpty {
-            parts.append("# What iOS says about how Quire was ended (counts for each day iOS reported; it can arrive a day late)\n" + exits)
+            parts.append("# What iOS says about how Chatterleaf was ended (counts for each day iOS reported; it can arrive a day late)\n" + exits)
         }
         return parts.joined(separator: "\n")
     }

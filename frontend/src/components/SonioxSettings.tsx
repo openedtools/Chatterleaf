@@ -27,7 +27,7 @@ const money = (n: number | null) => (n == null ? 'Not offered' : `$${n.toFixed(2
 
 /**
  * Live transcription with Soniox (plan Q3): the key, the switch to it, and a price sheet of
- * speech-to-text services for comparison. Only Soniox is built into Quire.
+ * speech-to-text services for comparison. Only Soniox is built into Chatterleaf.
  */
 export function SonioxSettings({
   cloudAllowed,
@@ -85,7 +85,7 @@ export function SonioxSettings({
         <p>
           Soniox sends the recording&apos;s speech to Soniox while you talk, so words and speakers appear as people
           speak. Budget about $0.12 for each hour of meeting: silence is not sent, but Soniox may count the whole
-          time the connection is open. Soniox says live audio is not used to train its models.
+          time the connection is open. Soniox says it does not store live audio or its text, or train its models on them.
         </p>
         <p className="text-ink-muted">
           The audio is still recorded on this computer. If Soniox cannot be reached, the meeting is transcribed here
@@ -139,7 +139,7 @@ export function SonioxSettings({
       <details className="text-sm">
         <summary className="cursor-pointer text-ink">Compare speech-to-text services</summary>
         <p className="mt-2 text-xs text-ink-muted">
-          Per hour of audio, prices checked {checkedDate()}. Only Soniox is built into Quire; the others are for
+          Per hour of audio, prices checked {checkedDate()}. Only Soniox is built into Chatterleaf; the others are for
           comparison.
         </p>
         <div className="mt-2 overflow-x-auto">
@@ -165,7 +165,7 @@ export function SonioxSettings({
                     >
                       {s.name}
                     </button>
-                    {s.inQuire && <span className="ml-1 text-ink-muted">(in Quire)</span>}
+                    {s.inQuire && <span className="ml-1 text-ink-muted">(in Chatterleaf)</span>}
                   </td>
                   <td className="py-1 pr-2">{money(s.liveHr)}</td>
                   <td className="py-1 pr-2">{money(s.fileHr)}</td>

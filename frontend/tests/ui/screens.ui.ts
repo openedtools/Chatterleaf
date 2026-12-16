@@ -87,7 +87,7 @@ test('dialog: delete meeting', async ({ page }) => {
 
 test('about', async ({ page }) => {
   await open(page, '/');
-  await page.getByRole('button', { name: 'About Quire' }).first().click();
+  await page.getByRole('button', { name: 'About Chatterleaf' }).first().click();
   await page.waitForTimeout(500);
   await page.locator('summary', { hasText: 'Third-party notices' }).click();
   await page.waitForTimeout(300);

@@ -23,7 +23,7 @@ func currentRetention() -> Retention {
 /// What happens to a new recording's audio, in one sentence.
 func retentionSentence(_ retention: Retention) -> String {
     switch retention {
-    case .off: "Its audio is deleted as soon as the transcript is safely in the vault."
+    case .off: "Its audio is deleted as soon as the transcript is safely in your Chatterleaf folder."
     case .keep: here("Its audio is kept on this iPhone until you delete it.")
     default: here("Its audio stays on this iPhone and is deleted \(retention.label) after the recording ends.")
     }
@@ -98,13 +98,19 @@ struct HousekeepingResult: Sendable {
     var phoneIDs: Set<String> = []
 }
 
+/// When a meeting's folder was set from another device, this newer move is recorded there too
+private func setFiledFolder(_ id: String, _ folderID: String?, in writer: VaultWriter) {
+    guard let filed = writer.filing(of: id) else { return }
+    try? writer.file(id, title: filed.title, folder: folderID, deviceID: phoneDeviceID(), now: Date())
+}
+
 private func moveProblem(_ error: Error) -> String? {
     switch error as? VaultWriteError {
     case .changedDuringMove?: nil
-    case .newerFormat?: here("The vault was made by a newer version of Quire, so recordings stay on this iPhone. Update the app to move them.")
-    case .notAVault?: here("The vault folder cannot be reached right now, so recordings stay on this iPhone and move later.")
-    case .nameTaken?: here("A recording could not move to the vault because a different file there has its name. It stays on this iPhone.")
-    default: here("A recording could not move to the vault yet. It stays on this iPhone and is tried again.")
+    case .newerFormat?: here("The library was made by a newer version of Chatterleaf, so recordings stay on this iPhone. Update the app to move them.")
+    case .notAVault?: here("The Chatterleaf folder cannot be reached right now, so recordings stay on this iPhone and move later.")
+    case .nameTaken?: here("A recording could not move to the Chatterleaf folder because a different file there has its name. It stays on this iPhone.")
+    default: here("A recording could not move to the Chatterleaf folder yet. It stays on this iPhone and is tried again.")
     }
 }
 
@@ -143,6 +149,15 @@ func housekeep(
     var vaultNotes: [Note] = []
     if let vaultRoot {
         let writer = VaultWriter(root: vaultRoot)
+        ReplacedTranscripts(beside: basesFile).sweep(writer, now: now)
+        try? writer.announce(deviceID: deviceID, name: deviceName)
+        // A deletion the app was ended in the middle of is finished before anything moves, or the
+        // copy still here would go back into the folder
+        for id in writer.deletedHere(deviceID: deviceID) where !InProgress.contains(id) {
+            writer.finishDeletion(id, deviceID: deviceID)
+            _ = removeLocalFiles(of: id, in: local)
+            if bases.records[id] != nil { try? bases.remove(id) }
+        }
         // Folders made on this iPhone before the vault was chosen join it, matched by name, and
         // their meetings go into them
         let phoneFolders = (try? VaultReader(root: local).read().folders) ?? []
@@ -161,11 +176,12 @@ func housekeep(
                 // (Only a folder that has not joined yet still has its phone ID here)
                 // Its folder is not in the vault yet: the meeting waits rather than lose its folder
                 guard let inVault = adopted[id] else {
-                    result.problem = result.problem ?? here("A recording could not move to the vault yet. It stays on this iPhone and is tried again.")
+                    result.problem = result.problem ?? here("A recording could not move to the Chatterleaf folder yet. It stays on this iPhone and is tried again.")
                     continue
                 }
                 folderID = inVault
             }
+            let before = bases.records[note.id]
             do {
                 do {
                     _ = try writer.moveIn(note: url, folderID: folderID) { try bases.set($0) }
@@ -173,6 +189,7 @@ func housekeep(
                     // The folder was removed on the desktop: unfiled instead
                     _ = try writer.moveIn(note: url, folderID: nil) { try bases.set($0) }
                 }
+                if let before, let now = bases.records[note.id] { writer.removeOldCopy(before, now: now) }
                 folders.set(note.id, nil)
                 result.moved += 1
             } catch {
@@ -180,7 +197,21 @@ func housekeep(
             }
         }
         // A meeting being continued is left alone: its vault copy still has the old deadline
-        vaultNotes = ((try? VaultReader(root: vaultRoot).read().meetings) ?? []).map(\.note).filter { !InProgress.contains($0.id) }
+        let inVault = try? VaultReader(root: vaultRoot).read()
+        vaultNotes = (inVault?.meetings ?? []).map(\.note).filter { !InProgress.contains($0.id) }
+        // The phone's own meetings renamed or moved from another device: its files follow (section 9a)
+        for meeting in inVault?.meetings ?? [] where inVault?.filing[meeting.id] != nil && meeting.note.updatedBy == deviceID && !InProgress.contains(meeting.id) {
+            guard let base = bases.records[meeting.id] ?? writer.recoverBase(meeting.id, deviceID: deviceID) else { continue }
+            do {
+                let titled = try writer.update(base, record: { try bases.set($0) }) { setTitle(&$0, title: meeting.note.title, onlyIfDefault: false, now: now, deviceID: deviceID) }
+                try bases.set(titled)
+                // Its folder is still on its way: the files stay until it is known
+                guard !meeting.folderUnknown else { continue }
+                try bases.set(try writer.moveNote(titled, toFolder: meeting.folderID))
+            } catch {
+                continue // The title and folder shown are right; the files follow at the next run
+            }
+        }
         // A phone folder no meeting waits for any more goes (recordings still running included);
         // it lives on in the vault
         let waitingFor = folders.waitingFolders
@@ -196,6 +227,46 @@ func housekeep(
     return result
 }
 
+/// The file work of deleting a meeting this device recorded. The synced folder goes first: if it
+/// cannot be reached nothing is deleted, or the meeting would come back from there.
+/// Returns what went wrong, or nil.
+func removeMeeting(_ id: String, local: URL, vaultRoot: URL?, vaultChosen: Bool, deviceID: String, basesFile: URL, now: Date) -> String? {
+    guard isULID(id) else { return "The meeting could not be deleted." }
+    var bases = BaseStore(file: basesFile)
+    if let vaultRoot {
+        do {
+            try VaultWriter(root: vaultRoot).deleteNote(id, deviceID: deviceID, now: now)
+        } catch VaultWriteError.missing where bases.records[id] == nil {
+            // Never in the folder: only this device has it
+        } catch VaultWriteError.missing {
+            return "This meeting's file in your Chatterleaf folder could not be found, so nothing was deleted. Try again in a moment."
+        } catch VaultWriteError.changedElsewhere {
+            return "This meeting was changed on another device, so it was not deleted here."
+        } catch {
+            return "The Chatterleaf folder cannot be reached right now, so nothing was deleted. Try again in a moment."
+        }
+    } else if vaultChosen {
+        return "The Chatterleaf folder cannot be reached right now, so nothing was deleted. Try again in a moment."
+    }
+    let done = removeLocalFiles(of: id, in: local)
+    try? bases.remove(id)
+    return done ? nil : here("Some files of this meeting could not be deleted from this iPhone. Try again.")
+}
+
+/// A meeting's note, transcript and every audio file in the app's own folder, all named by its ID.
+/// The note goes last, so a deletion cut short leaves a meeting that can be deleted again and not
+/// audio nobody knows of. Returns whether everything went.
+private func removeLocalFiles(of id: String, in local: URL) -> Bool {
+    let fm = FileManager.default
+    let names = ((try? fm.contentsOfDirectory(atPath: local.path)) ?? []).filter { $0.hasPrefix(id) }
+    for name in names.sorted(by: { !$0.hasSuffix(".md") && $1.hasSuffix(".md") }) {
+        let url = local.appendingPathComponent(name)
+        try? fm.removeItem(at: url)
+        if fm.fileExists(atPath: url.path) { return false }
+    }
+    return true
+}
+
 @MainActor
 @Observable
 final class Housekeeper {
@@ -204,8 +275,15 @@ final class Housekeeper {
     /// Recordings the guard held back; a yes deletes exactly these
     private(set) var heldBack: [String] = []
     var notice: String?
+    /// Why the last recording ended by itself, or what it could not save. Kept apart from `notice`,
+    /// which every run writes again, so it stays until the person has read it
+    var recordingNote: String?
+    var shownNotice: String? { recordingNote ?? notice }
     /// Meetings this iPhone recorded: local, in the vault with a base, or last written by this iPhone
     private(set) var phoneIDs: Set<String>
+    /// Meetings deleted since the app opened: a save or summary still on its way to one is dropped,
+    /// or it would write the meeting back
+    private var deleted: Set<String> = []
     /// Runs and edits happen one after another, never at the same time
     private var tail: Task<Void, Never>?
 
@@ -250,7 +328,7 @@ final class Housekeeper {
         heldBack = result.report.heldBack
         phoneIDs = result.phoneIDs
         if result.report.clockWentBack {
-            notice = here("Audio deletion is paused: this iPhone's clock reads earlier than the last time Quire ran. Check the date and time.")
+            notice = here("Audio deletion is paused: this iPhone's clock reads earlier than the last time Chatterleaf ran. Check the date and time.")
         } else {
             notice = result.problem
         }
@@ -260,6 +338,7 @@ final class Housekeeper {
     /// "Keep this one" or "Delete audio now" on one of the phone's meetings, wherever it is now.
     func change(_ id: String, vault: VaultStore, _ edit: @escaping @Sendable (inout Note) -> Void) async {
         await serially {
+            guard !self.deleted.contains(id) else { return }
             let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
             let problem = await Task.detached { applyEdit(id, draft: nil, local: local, vaultRoot: root, deviceID: device, edit).problem }.value
             await self.runNow(vault: vault, confirmed: [])
@@ -274,6 +353,7 @@ final class Housekeeper {
     func edit(_ id: String, draft: Note? = nil, folderID: String? = nil, vault: VaultStore, _ edit: @escaping @Sendable (inout Note) -> Void) async -> Note? {
         var after: Note?
         await serially {
+            guard !self.deleted.contains(id) else { return }
             let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
             let file = local.appendingPathComponent("\(id).md")
             let result = await Task.detached { () -> (note: Note?, problem: String?, new: Bool) in
@@ -292,11 +372,32 @@ final class Housekeeper {
         return after
     }
 
+    /// Corrects lines of this device's transcript, by line ID. Returns what went wrong, or nil.
+    func correct(_ id: String, lines: [String: String], vault: VaultStore) async -> String? {
+        var problem: String?
+        await serially {
+            guard !self.deleted.contains(id) else {
+                problem = "This meeting was deleted."
+                return
+            }
+            guard !InProgress.contains(id) else {
+                problem = "This meeting is being recorded. Stop the recording first."
+                return
+            }
+            let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
+            let result = await Task.detached { applyCorrection(id, lines: lines, local: local, vaultRoot: root, deviceID: device) }.value
+            problem = result.problem
+            if let note = result.note { vault.show(note, isNew: false, segments: result.segments) }
+        }
+        return problem
+    }
+
     /// Reads a meeting to continue it, after every save still under way, and keeps housekeeping
     /// from moving it until the recording ends (or `InProgress.remove`)
     func open(toContinue id: String, vault: VaultStore) async -> VaultMeeting? {
         var meeting: VaultMeeting?
         await serially {
+            guard !self.deleted.contains(id) else { return }
             InProgress.add(id)
             meeting = await loadMeeting(id, vaultRoot: vault.rootURL)
         }
@@ -317,7 +418,6 @@ final class Housekeeper {
             case let .failure(error):
                 switch error as? VaultWriteError {
                 case .emptyName?: self.notice = "A folder needs a name."
-                case .notThisPhonesFolder?: self.notice = "This folder comes from the desktop, so it is renamed there."
                 default: self.notice = "The folder could not be saved. Try again in a moment."
                 }
             }
@@ -327,22 +427,70 @@ final class Housekeeper {
         return made
     }
 
-    /// Moves one of the phone's meetings into a folder (nil: no folder). One still on the phone
-    /// moves there when it goes into the vault.
+    /// A new name, from any device: in the note for this device's own meetings, beside it for others
+    func rename(_ meeting: VaultMeeting, to name: String, vault: VaultStore) async {
+        if isPhoneMeeting(meeting.note) {
+            await change(meeting.id, vault: vault) { setTitle(&$0, title: name, onlyIfDefault: false, now: Date(), deviceID: phoneDeviceID()) }
+        } else {
+            await serially { await self.file(meeting, vault: vault) { (name, $0 == nil ? meeting.folderID : $0?.folder) } }
+        }
+    }
+
+    /// Writes the title and folder of another device's meeting beside its note (section 9a)
+    private func file(_ meeting: VaultMeeting, vault: VaultStore, moving: Bool = false, _ choose: @escaping @Sendable (Filing?) -> (String, String?)) async {
+        guard let root = vault.rootURL else { return }
+        // A rename also says which folder: not before that is known, or it would take it out
+        guard moving || !meeting.folderUnknown else {
+            notice = "This meeting's folder is still arriving. Try again in a moment."
+            return
+        }
+        let (id, device) = (meeting.id, phoneDeviceID())
+        let failed = await Task.detached { () -> Bool in
+            let writer = VaultWriter(root: root)
+            let (title, folder) = choose(writer.filing(of: id))
+            return (try? writer.file(id, title: title, folder: folder, deviceID: device, now: Date())) == nil
+        }.value
+        if failed { notice = "The change could not be saved. Try again in a moment." }
+        vault.reload()
+    }
+
+    /// Deletes a folder on every device; the meetings in it stay, in no folder.
+    func deleteFolder(_ id: String, vault: VaultStore) async {
+        let (device, inVault) = (phoneDeviceID(), vault.rootURL != nil)
+        let own = inVault ? vault.contents.meetings.filter { $0.folderID == id && $0.note.updatedBy == device }.map(\.id) : []
+        await folderWork(vault: vault) { writer in
+            if inVault {
+                var bases = BaseStore(file: baseStoreURL())
+                for note in own {
+                    guard let base = bases.records[note] ?? writer.recoverBase(note, deviceID: device) else { continue }
+                    try bases.set(try writer.moveNote(base, toFolder: nil))
+                }
+            }
+            try writer.deleteFolder(id, deviceID: device, now: Date())
+        }
+    }
+
+    /// Moves a meeting into a folder (nil: no folder), whichever device recorded it. One still on
+    /// the phone moves there when it goes into the vault.
     func move(_ id: String, toFolder folderID: String?, vault: VaultStore) async {
         await serially {
             let local = localVaultFolder().appendingPathComponent("\(id).md")
             if FileManager.default.fileExists(atPath: local.path) {
                 PendingFolders().set(id, folderID)
+                if let root = vault.rootURL { setFiledFolder(id, folderID, in: VaultWriter(root: root)) }
                 vault.reloadLocal()
                 return
             }
             guard let root = vault.rootURL else { return }
             let device = phoneDeviceID()
+            if let meeting = vault.meeting(id), !self.isPhoneMeeting(meeting.note) {
+                await self.file(meeting, vault: vault, moving: true) { ($0?.title ?? meeting.note.title, folderID) }
+                return
+            }
             let problem: String? = await Task.detached {
                 var bases = BaseStore(file: baseStoreURL())
                 let writer = VaultWriter(root: root)
-                guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: device) else { return here("This meeting is read-only on this iPhone.") }
+                guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: device) else { return "The meeting could not be moved. Try again in a moment." }
                 do {
                     do {
                         try bases.set(try writer.moveNote(base, toFolder: folderID))
@@ -351,6 +499,7 @@ final class Housekeeper {
                         guard let found = writer.recoverBase(id, deviceID: device) else { throw VaultWriteError.missing }
                         try bases.set(try writer.moveNote(found, toFolder: folderID))
                     }
+                    setFiledFolder(id, folderID, in: writer)
                     return nil
                 } catch VaultWriteError.changedElsewhere {
                     return "This meeting was changed on another device, so it was not moved here."
@@ -363,7 +512,41 @@ final class Housekeeper {
         }
     }
 
-    func dismissNotice() { notice = nil }
+    /// Deletes one of this device's own meetings everywhere: its recording, transcript, notes and
+    /// summary. Returns whether it went (the notice says why not).
+    @discardableResult
+    func deleteMeeting(_ id: String, vault: VaultStore) async -> Bool {
+        var gone = false
+        await serially {
+            guard !InProgress.contains(id) else {
+                self.notice = "This meeting is being recorded. Stop the recording first."
+                return
+            }
+            let (local, root, chosen, device) = (localVaultFolder(), vault.rootURL, vault.isChosen, phoneDeviceID())
+            let problem = await Task.detached { removeMeeting(id, local: local, vaultRoot: root, vaultChosen: chosen, deviceID: device, basesFile: baseStoreURL(), now: Date()) }.value
+            if let problem {
+                self.notice = problem
+            } else {
+                gone = true
+                self.deleted.insert(id)
+                OpenDrafts.shared.discard(id)
+                PendingFolders().set(id, nil)
+                UnsavedNotes().drop(id)
+                FirstTexts().drop(id)
+                TranscriptDrafts.shared.kept[id] = nil
+                self.phoneIDs.remove(id)
+                vault.forget(meeting: id)
+            }
+            vault.reload()
+            vault.reloadLocal()
+        }
+        return gone
+    }
+
+    func dismissNotice() {
+        // The one shown goes first, so a notice behind it is not lost unseen
+        if recordingNote != nil { recordingNote = nil } else { notice = nil }
+    }
 
     /// "Not now" on the guard: asked again at the next run
     func postpone() { heldBack = [] }

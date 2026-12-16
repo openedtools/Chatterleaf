@@ -1,4 +1,5 @@
 "use client";
+import { isOwnSummary } from '@/lib/summary-content';
 import { meetingKind, THOUGHTS } from '@/lib/thoughts';
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
@@ -25,6 +26,8 @@ import { NoRecordingPanel } from '@/components/MeetingDetails/NoRecordingPanel';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { canStartRecording, claimForRecording } from '@/lib/notesFirst';
 import { saveWithRemoteConfirmation } from '@/lib/cloud';
+import { useSidebar } from '@/components/Sidebar/SidebarProvider';
+import { editThere, RecordedOnContext } from '@/lib/recordedOn';
 
 export default function PageContent({
   meeting,
@@ -67,6 +70,9 @@ export default function PageContent({
     summaryDataKeys: summaryData ? Object.keys(summaryData) : null,
     transcriptsCount: meeting.transcripts?.length
   });
+
+  // Where it was recorded; its contents change only there (spec F-SYNC-5)
+  const recordedOn = useSidebar().meetings.find((m) => m.id === meeting.id)?.recorded_on ?? null;
 
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
@@ -198,6 +204,9 @@ export default function PageContent({
   useEffect(() => {
     if (
       !shouldAutoGenerate
+      || recordedOn !== null
+      // Your own summary is only ever replaced when you say so (plan PW5)
+      || isOwnSummary(meetingData.aiSummary)
       || !(summaryGeneration.summaryStatus === 'idle' || (regenerate && summaryGeneration.summaryStatus === 'completed'))
       || isModelConfigLoading
       || meetingData.transcripts.length === 0
@@ -215,12 +224,14 @@ export default function PageContent({
     void summaryGeneration.handleGenerateSummary('');
   }, [
     shouldAutoGenerate,
+    recordedOn,
     regenerate,
     kindLoaded,
     isThoughts,
     templates.selectedTemplate,
     meeting.id,
     meetingData.transcripts.length,
+    meetingData.aiSummary,
     isModelConfigLoading,
     modelConfig.provider,
     modelConfig.model,
@@ -230,6 +241,7 @@ export default function PageContent({
   ]);
 
   return (
+    <RecordedOnContext.Provider value={recordedOn}>
     <MeetingSpeakersProvider value={speakers}>
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -237,6 +249,11 @@ export default function PageContent({
       transition={{ duration: 0.3, ease: 'easeOut' }}
       className="flex flex-col h-screen min-w-0 bg-surface"
     >
+      {recordedOn && (
+        <p data-testid="recorded-on" className="border-b border-line bg-paper px-4 py-2 text-center text-sm text-ink-muted">
+          {editThere(recordedOn)} You can still copy, move and rename it here.
+        </p>
+      )}
       <div className="flex flex-1 min-w-0 overflow-hidden">
         <MeetingDetailsSplitView
           activeTab={activeTab}
@@ -244,7 +261,9 @@ export default function PageContent({
             manuallySelectedTabMeetingIdsRef.current.add(meeting.id);
             setActiveTab(tab);
           }}
-          transcript={!hasRecording ? (
+          transcript={!hasRecording && recordedOn ? (
+            <p className="p-6 text-sm text-ink-muted">This meeting has notes and no recording.</p>
+          ) : !hasRecording ? (
             <NoRecordingPanel onRecord={handleRecordIntoMeeting} recordingElsewhere={recordingElsewhere} />
           ) : (
             <TranscriptPanel
@@ -294,6 +313,11 @@ export default function PageContent({
                   onStopGeneration={summaryGeneration.handleStopGeneration}
                   customPrompt={customPrompt}
                   onSaveSummary={meetingData.handleSaveSummary}
+                  onPasteSummary={async (text) => {
+                    await meetingData.handlePasteSummary(text);
+                    await summaryGeneration.giveWayToOwnSummary();
+                  }}
+                  pasteCount={meetingData.pasteCount}
                   onSummaryChange={meetingData.handleSummaryChange}
                   onDirtyChange={meetingData.setIsSummaryDirty}
                   summaryError={summaryGeneration.summaryError}
@@ -312,5 +336,6 @@ export default function PageContent({
       </div>
     </motion.div>
     </MeetingSpeakersProvider>
+    </RecordedOnContext.Provider>
   );
 }

@@ -140,6 +140,18 @@
     outline-offset: 2px;
   }
 
+  /* The mark's sound wave while a recording runs */
+  .mark-wave {
+    transform-origin: 256px 287px;
+    animation: mark-wave 2.6s ease-in-out infinite;
+  }
+  @keyframes mark-wave {
+    0%, 100% { transform: scaleY(1); }
+    30% { transform: scaleY(0.62); }
+    55% { transform: scaleY(1.08); }
+    78% { transform: scaleY(0.78); }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
@@ -278,4 +290,9 @@ html .bn-container .bn-editor:focus-visible {
 }
 .quire-notes .bn-block-content {
   padding-block: 1px;
+}
+
+/* The home artwork is drawn above the page, so it steps aside for the library offer's text */
+body:has(#library-offer) [data-home-hills] {
+  display: none;
 }
