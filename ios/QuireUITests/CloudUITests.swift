@@ -105,7 +105,7 @@ final class CloudUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'test-key-not-real'")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'sends the transcript and your notes to Google'")).firstMatch.exists)
         keep(app, "cloud-settings")
-        app.buttons["Done"].tap()
+        app.buttons["Home"].tap()
 
         // Ask: the answer comes from the stand-in provider, with a time to tap
         app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()

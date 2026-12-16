@@ -122,7 +122,8 @@ struct RootView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var workspace = Workspace()
     @Environment(ModelStore.self) private var models
-    @State private var showSettings = false
+    private enum PhoneTab { case home, meetings, people, settings }
+    @State private var tab = PhoneTab.home
     @State private var showStart = false
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(Assistant.self) private var assistant
@@ -329,13 +330,15 @@ struct RootView: View {
     }
 
     private var phone: some View {
-        TabView {
-            Tab("Home", systemImage: "house") { NavigationStack { HomeView(showSettings: $showSettings, showStart: $showStart, importNote: importNote, onRecord: record, onThoughts: recordThoughts, latest: latestOwn, onContinue: continueMeeting) } }
-            Tab("Meetings", systemImage: "folder") { NavigationStack { MeetingsView() } }
+        TabView(selection: $tab) {
+            Tab("Home", systemImage: "house", value: PhoneTab.home) { NavigationStack { HomeView(onSettings: { tab = .settings }, showStart: $showStart, importNote: importNote, onRecord: record, onThoughts: recordThoughts, latest: latestOwn, onContinue: continueMeeting) } }
+            Tab("Meetings", systemImage: "folder", value: PhoneTab.meetings) { NavigationStack { MeetingsView() } }
             // People come from a computer's library; with none there is nothing to see
             if !vault.contents.people.isEmpty {
-                Tab("People", systemImage: "person.2") { NavigationStack { PeopleView() } }
+                Tab("People", systemImage: "person.2", value: PhoneTab.people) { NavigationStack { PeopleView() } }
             }
+            // A tab, so it is in the same place on every screen
+            Tab("Settings", systemImage: "gearshape", value: PhoneTab.settings) { SettingsView() }
         }
     }
 
@@ -386,7 +389,6 @@ struct RootView: View {
             guard models.state == .ready else { return }
             try? await transcriber.prepare(from: models.directory)
         }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(isPresented: $showStart, onDismiss: { recordInto = nil }) {
             RecordStartView { transcriptOnly, folderID in
                 UserDefaults.standard.set(true, forKey: startedBeforeKey)
@@ -444,7 +446,7 @@ struct RootView: View {
 struct HomeView: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
-    @Binding var showSettings: Bool
+    var onSettings: () -> Void
     @Binding var showStart: Bool
     var importNote: String?
     var onRecord: () -> Void = {}
@@ -516,11 +518,6 @@ struct HomeView: View {
         }
         .background(alignment: .top) { HomeLandscape().ignoresSafeArea() }
         .background(Theme.paper)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
-            }
-        }
     }
 
     @ViewBuilder private var vaultSection: some View {
@@ -545,7 +542,7 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Sync your devices").font(.headline).foregroundStyle(Theme.ink)
                         Text("Optional. Put your meetings in a folder, such as one in iCloud Drive, to see them on your other devices too.").foregroundStyle(Theme.inkMuted)
-                        Button("Choose the folder") { showSettings = true }.foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                        Button("Choose the folder", action: onSettings).foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
                     }
                 } }
             }
@@ -1200,12 +1197,10 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
 }
 
 struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             SettingsForm()
                 .navigationTitle("Settings")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 }

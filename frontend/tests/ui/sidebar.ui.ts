@@ -104,6 +104,9 @@ test('collapsing gives the icon bar and expanding returns to the chosen width (P
   await page.getByRole('button', { name: /Hide meeting list|Collapse/ }).first().click();
   await expect.poll(async () => Math.round(await sidebarWidth(page))).toBe(64);
   await expect(page.getByRole('separator', { name: 'Resize sidebar' })).toHaveCount(0);
+  // Settings and About sit at the foot, as they do when the sidebar is open
+  const settings = (await page.getByRole('button', { name: 'Settings', exact: true }).boundingBox())!;
+  expect(settings.y).toBeGreaterThan(page.viewportSize()!.height - 130);
   await page.getByRole('button', { name: 'Show meeting list' }).click();
   await expect.poll(async () => Math.abs((await sidebarWidth(page)) - 360)).toBeLessThan(6);
 });

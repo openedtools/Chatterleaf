@@ -34,6 +34,17 @@ final class QuireUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Choose the folder"].firstMatch.exists)
     }
 
+    @MainActor func testSettingsIsReachableFromEveryPlace() {
+        let app = launch(vault: fixtureVault)
+        XCTAssertTrue(app.staticTexts["Garden Club"].waitForExistence(timeout: 5))
+        app.buttons["Meetings"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.isHittable, "on Meetings")
+        app.staticTexts["Garden Club"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.isHittable, "inside a folder")
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testAMeetingFromAnotherDeviceIsRenamedHereAndSyncSaysHowItIs() {
         let app = launch(vault: fixtureVault)
         XCTAssertTrue(app.staticTexts["Garden Club"].waitForExistence(timeout: 5))

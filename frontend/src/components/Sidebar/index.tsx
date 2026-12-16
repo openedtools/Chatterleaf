@@ -491,11 +491,10 @@ const Sidebar: React.FC = () => {
 
     const isHomePage = pathname === '/';
     const isMeetingPage = pathname?.includes('/meeting-details');
-    const isSettingsPage = pathname === '/settings';
 
     return (
       <TooltipProvider>
-        <div className="flex flex-col items-center space-y-3 mt-3">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center space-y-3 mt-3">
           <Logo isCollapsed={isCollapsed} />
           <Tooltip>
             <TooltipTrigger asChild>
@@ -615,7 +614,17 @@ const Sidebar: React.FC = () => {
               <p>Meeting Notes</p>
             </TooltipContent>
           </Tooltip>
+        </div>
+      </TooltipProvider>
+    );
+  };
 
+  // Settings and About stay at the foot, where they are when the sidebar is open
+  const renderCollapsedFooter = () => {
+    const isSettingsPage = pathname === '/settings';
+    return (
+      <TooltipProvider>
+        <div className="flex-shrink-0 flex flex-col items-center space-y-3 py-3">
           <Tooltip>
             <TooltipTrigger asChild>
               <button
@@ -631,7 +640,6 @@ const Sidebar: React.FC = () => {
               <p>Settings</p>
             </TooltipContent>
           </Tooltip>
-
           <Info isCollapsed={isCollapsed} />
         </div>
       </TooltipProvider>
@@ -1069,6 +1077,7 @@ const Sidebar: React.FC = () => {
         </div>
 
         {/* Footer */}
+        {isCollapsed && renderCollapsedFooter()}
         {!isCollapsed && (
 
           <div className="flex-shrink-0 p-2 border-t border-line">

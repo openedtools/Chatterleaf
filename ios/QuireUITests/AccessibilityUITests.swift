@@ -104,7 +104,7 @@ final class AccessibilityUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         checkLabels(app, "Settings")
         keep(app, "\(prefix)-settings")
-        app.buttons["Done"].tap()
+        app.buttons["Home"].tap()
 
         app.buttons["Record"].tap()
         XCTAssertTrue(app.navigationBars["Record"].waitForExistence(timeout: 5))

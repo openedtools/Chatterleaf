@@ -144,27 +144,33 @@ struct WorkspaceView: View {
     // ===== Rail =====
 
     private func rail(_ toggle: @escaping () -> Void) -> some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                Image("Mark").resizable().frame(width: 34, height: 34).accessibilityHidden(true)
-                RailButton(name: "Open the sidebar", symbol: "sidebar.left", action: toggle)
-                RailButton(name: "Home", symbol: "house", selected: workspace.page == .home) { workspace.page = .home }
-                RailButton(name: "People", symbol: "person.2", selected: isPeople) { workspace.page = .people(nil) }
-                RailButton(name: "New meeting", symbol: "square.and.pencil", fill: Theme.accentStrong) { workspace.newMeeting() }
-                if let live {
-                    RailButton(name: "Go to the recording", symbol: live.recorder.phase == .paused ? "pause.fill" : "waveform", fill: Theme.danger) { workspace.page = .live }
-                } else {
-                    RailButton(name: "Record now", symbol: "mic", action: onRecord)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 12) {
+                    Image("Mark").resizable().frame(width: 34, height: 34).accessibilityHidden(true)
+                    RailButton(name: "Open the sidebar", symbol: "sidebar.left", action: toggle)
+                    RailButton(name: "Home", symbol: "house", selected: workspace.page == .home) { workspace.page = .home }
+                    RailButton(name: "People", symbol: "person.2", selected: isPeople) { workspace.page = .people(nil) }
+                    RailButton(name: "New meeting", symbol: "square.and.pencil", fill: Theme.accentStrong) { workspace.newMeeting() }
+                    if let live {
+                        RailButton(name: "Go to the recording", symbol: live.recorder.phase == .paused ? "pause.fill" : "waveform", fill: Theme.danger) { workspace.page = .live }
+                    } else {
+                        RailButton(name: "Record now", symbol: "mic", action: onRecord)
+                    }
+                    RailButton(name: "Import audio", symbol: "square.and.arrow.down", action: onImport)
                 }
-                RailButton(name: "Import audio", symbol: "square.and.arrow.down", action: onImport)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            // At the foot, where they are when the sidebar is open
+            VStack(spacing: 12) {
                 RailButton(name: "Settings", symbol: "gearshape", selected: workspace.page == .settings) { workspace.page = .settings }
                 RailButton(name: "About", symbol: "info.circle", selected: workspace.page == .about) { workspace.page = .about }
             }
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
         }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
         .frame(width: WorkspaceLayout.railWidth)
         .background(Theme.surface.ignoresSafeArea())
     }
