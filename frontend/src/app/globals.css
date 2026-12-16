@@ -279,3 +279,8 @@ html .bn-container .bn-editor:focus-visible {
 .quire-notes .bn-block-content {
   padding-block: 1px;
 }
+
+/* The home artwork is drawn above the page, so it steps aside for the library offer's text */
+body:has(#library-offer) [data-home-hills] {
+  display: none;
+}

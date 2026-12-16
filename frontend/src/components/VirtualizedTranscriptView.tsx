@@ -1,5 +1,6 @@
 'use client';
 
+import { LibraryOffer } from './LibraryOffer';
 import { LineText } from './MeetingDetails/TranscriptEditing';
 import { LiveWaveform } from './LiveWaveform';
 import { NewMeetingButton } from '@/components/NewMeetingButton';
@@ -360,6 +361,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                     ) : (
                         <>
                             <div className="relative pt-28">
+                                <LibraryOffer />
                                 <h1 className="font-serif text-4xl text-ink">Welcome to {BRAND.name}</h1>
                                 <p className="text-sm mt-2 text-ink-muted">Start a meeting to take notes, or record to see live transcription.</p>
                                 <NewMeetingButton className="mt-6" />

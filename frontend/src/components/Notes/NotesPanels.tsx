@@ -14,6 +14,7 @@ import { CopyForAIButton } from './CopyForAIButton';
 import type { CopyForAIInput } from '@/lib/copyForAI';
 import { CopyButton } from '@/components/CopyButton';
 import { notesChanged } from '@/lib/meetingEvents';
+import { editThere, useRecordedOn } from '@/lib/recordedOn';
 import { saveStatusLabel, useDebouncedSave, type SaveStatus } from './useDebouncedSave';
 
 const NotesEditor = dynamic(() => import('./NotesEditor'), { ssr: false });
@@ -33,8 +34,32 @@ function NotesHeader({ status, hint, copy }: { status: SaveStatus; hint: string;
   );
 }
 
+/** Notes typed on another device: read and copied here, changed there (spec F-SYNC-5). */
+function NotesFromElsewhere({ meetingId, device }: { meetingId: string; device: string }) {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    let gone = false;
+    const load = () => loadMeetingNotes(meetingId).then((n) => !gone && setText(n?.body_markdown ?? '')).catch(() => !gone && setText(''));
+    void load();
+    return () => { gone = true; };
+  }, [meetingId]);
+  return (
+    <div className="flex h-full flex-col">
+      <NotesHeader status="idle" hint={editThere(device)} copy={text ? <CopyButton what="notes" text={async () => text} /> : undefined} />
+      <div className="flex-1 overflow-y-auto whitespace-pre-wrap px-6 pb-6 text-base text-ink" data-testid="notes-from-elsewhere">
+        {text === '' ? <span className="text-sm text-ink-muted">No notes were typed in this meeting.</span> : text}
+      </div>
+    </div>
+  );
+}
+
 /** My notes for a saved meeting, stored in the database (spec F-NOTE-1, F-NOTE-2). */
 export function MeetingNotesPanel({ meetingId, autoFocus = false }: { meetingId: string; autoFocus?: boolean }) {
+  const recordedOn = useRecordedOn();
+  return recordedOn === null ? <OwnNotesPanel meetingId={meetingId} autoFocus={autoFocus} /> : <NotesFromElsewhere meetingId={meetingId} device={recordedOn} />;
+}
+
+function OwnNotesPanel({ meetingId, autoFocus }: { meetingId: string; autoFocus: boolean }) {
   const [initial, setInitial] = useState<{ blocks?: Block[] } | null>(null);
   const save = useCallback(
     (content: NotesContent) => saveMeetingNotes(meetingId, content.blocks, content.markdown),

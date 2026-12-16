@@ -20,6 +20,7 @@ import {
   SummaryLanguageStorage,
 } from '@/lib/summary-language-preferences';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { editThere, useRecordedOn } from '@/lib/recordedOn';
 
 interface SummaryPanelProps {
   meeting: {
@@ -84,6 +85,7 @@ export function SummaryPanel({
   isModelConfigLoading = false,
   onOpenModelSettings,
 }: SummaryPanelProps) {
+  const recordedOn = useRecordedOn();
   const [summaryLang, setSummaryLang] = useState<string | null>(null);
   const [summaryLangStorage, setSummaryLangStorage] = useState<SummaryLanguageStorage>('metadata');
   const [langPickerOpen, setLangPickerOpen] = useState(false);
@@ -245,7 +247,7 @@ export function SummaryPanel({
       {/* Top-level actions - always visible, same pattern as TranscriptPanel */}
       <div className="p-4 border-b border-line">
         <div className="flex items-center justify-center w-full min-w-0 gap-2 flex-wrap">
-          <div className="flex-shrink-0 min-w-0">
+          {recordedOn === null && <div className="flex-shrink-0 min-w-0">
             <SummaryGeneratorButtonGroup
               meetingId={meeting.id}
               modelConfig={modelConfig}
@@ -264,7 +266,7 @@ export function SummaryPanel({
               onOpenModelSettings={onOpenModelSettings}
               languageSlot={transcripts.length > 0 || hasSummary ? languageSlot : undefined}
             />
-          </div>
+          </div>}
 
           {hasSummary && !isSummaryLoading && (
             <div className="flex-shrink-0">
@@ -286,6 +288,8 @@ export function SummaryPanel({
             <p className="text-ink-muted">Generating AI Summary...</p>
           </div>
         </div>
+      ) : !hasSummary && recordedOn !== null ? (
+        <p className="p-6 text-sm text-ink-muted">No summary yet. {editThere(recordedOn, 'Make one')}</p>
       ) : !hasSummary ? (
         <EmptyStateSummary
           onGenerate={() => onGenerateSummary(customPrompt)}

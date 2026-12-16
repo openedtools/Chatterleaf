@@ -3,6 +3,7 @@
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Copy, Save, Loader2 } from 'lucide-react';
+import { useRecordedOn } from '@/lib/recordedOn';
 
 interface SummaryUpdaterButtonGroupProps {
   isSaving: boolean;
@@ -17,10 +18,11 @@ export function SummaryUpdaterButtonGroup({
   onSave,
   onCopy,
 }: SummaryUpdaterButtonGroupProps) {
+  const elsewhere = useRecordedOn() !== null;
   return (
     <ButtonGroup>
       {/* Save button */}
-      <Button
+      {!elsewhere && <Button
         variant="outline"
         size="sm"
         className={`${isDirty ? 'bg-success-tint' : ""}`}
@@ -41,7 +43,7 @@ export function SummaryUpdaterButtonGroup({
             <span className="hidden @[40rem]:inline">Save</span>
           </>
         )}
-      </Button>
+      </Button>}
 
       {/* Copy button */}
       <Button

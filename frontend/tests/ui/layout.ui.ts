@@ -189,9 +189,12 @@ test('recording: a growing transcript never overlaps itself and rests above the 
   const live = page.getByRole('region', { name: 'Live transcript' });
   await waitForListener(page, 'transcript-update');
   const expectNoOverlap = async () => {
-    const boxes = await live.locator('[id^="segment-"]').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
-    const ordered = [...boxes].sort((a, b) => a.top - b.top);
-    for (let i = 1; i < ordered.length; i++) expect(ordered[i].top).toBeGreaterThanOrEqual(ordered[i - 1].bottom - 1);
+    // A line is measured just after it is drawn; an overlap that stays for a second fails
+    await expect(async () => {
+      const boxes = await live.locator('[id^="segment-"]').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
+      const ordered = [...boxes].sort((a, b) => a.top - b.top);
+      for (let i = 1; i < ordered.length; i++) expect(ordered[i].top).toBeGreaterThanOrEqual(ordered[i - 1].bottom - 1);
+    }).toPass({ timeout: 1000, intervals: [50, 100] });
   };
   // Lines come in a few seconds apart (some close enough to join a paragraph), enough to scroll
   for (let i = 0; i < 60; i++) {

@@ -6,7 +6,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { Cloud, FolderOpen, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { askConfirm } from '@/lib/confirm';
-import { describeReport, VAULT_DISCLOSURE, type VaultReport, type VaultStatus } from '@/lib/vault';
+import { findLibrary, joinLibrary } from '@/lib/joinLibrary';
+import { listen } from '@tauri-apps/api/event';
+import { describePreview, syncLine, type VaultPreview, type VaultReport, type VaultStatus } from '@/lib/vault';
 import { Switch } from './ui/switch';
 
 const buttonClass =
@@ -20,10 +22,12 @@ function when(iso: string | null): string {
   return Number.isNaN(date.getTime()) ? 'not yet' : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** The vault for the iPhone app (spec F-SYNC-1, F-SYNC-2, F-SYNC-3, F-SYNC-9; plan Phase E). */
+/** Sync your devices (spec F-SYNC-1, 2, 3, 5, 9 and 11; plan Phase F). */
 export function VaultSettings() {
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  // A library already in iCloud Drive is offered, not left to be found
+  const [found, setFound] = useState<VaultPreview | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -35,22 +39,26 @@ export function VaultSettings() {
 
   useEffect(() => {
     refresh();
+    let stop: (() => void) | undefined;
+    let gone = false;
+    listen('vault-synced', () => refresh()).then((u) => (gone ? u() : (stop = u))).catch(() => {});
+    return () => { gone = true; stop?.(); };
   }, [refresh]);
 
-  /** Nothing is written until the person has read the disclosure and said yes (F-SYNC-1, F-SYNC-2). */
+  useEffect(() => {
+    let gone = false;
+    findLibrary(status).then((p) => !gone && setFound(p));
+    return () => { gone = true; };
+  }, [status]);
+
   const turnOn = async (folder: string) => {
-    const yes = await askConfirm({ title: 'Write a vault to this folder?', body: `${folder}\n\n${VAULT_DISCLOSURE}`, confirmLabel: 'Write the vault' });
-    if (!yes) return;
     setBusy(true);
-    try {
-      setStatus(await invoke<VaultStatus>('api_vault_enable', { folder }));
-      toast.success('The vault is on', { description: 'Your meetings are being written to it in the background.' });
+    const next = await joinLibrary(folder);
+    if (next) {
+      setStatus(next);
       setTimeout(refresh, 3000);
-    } catch (error) {
-      toast.error('Could not use that folder', { description: String(error) });
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   const choose = async () => {
@@ -65,9 +73,9 @@ export function VaultSettings() {
   const turnOff = async () => {
     try {
       setStatus(await invoke<VaultStatus>('api_vault_disable'));
-      toast.success('The vault is off', { description: 'Files already written stay in the folder.' });
+      toast.success('Sync is off', { description: 'Your meetings stay here, and the files stay in the folder.' });
     } catch (error) {
-      toast.error('Could not turn the vault off', { description: String(error) });
+      toast.error('Could not turn sync off', { description: String(error) });
     }
   };
 
@@ -75,10 +83,10 @@ export function VaultSettings() {
     setBusy(true);
     try {
       const report = await invoke<VaultReport>('api_vault_export_now');
-      toast.success(report.written ? `Wrote ${report.written} file${report.written === 1 ? '' : 's'}` : 'The vault is up to date');
+      toast.success(report.verified === false ? 'Some files are not saved yet' : 'Up to date');
       await refresh();
     } catch (error) {
-      toast.error('The export did not finish', { description: String(error) });
+      toast.error('Sync did not finish', { description: String(error) });
     } finally {
       setBusy(false);
     }
@@ -86,8 +94,8 @@ export function VaultSettings() {
 
   const removeFiles = async () => {
     const yes = await askConfirm({
-      title: "Remove Quire's files from the vault?",
-      body: 'This removes the files Quire wrote to the vault folder and turns the vault off. Files changed in the folder since, and anything else in it, stay. Your meetings in Quire are not touched.',
+      title: "Remove this computer's files from the folder?",
+      body: "This removes the files this computer wrote and turns sync off here. Other devices stop showing this computer's meetings. Other devices' files stay, and so do your meetings in Quire.",
       confirmLabel: 'Remove the files',
     });
     if (!yes) return;
@@ -107,28 +115,36 @@ export function VaultSettings() {
 
   if (!status) return null;
   const report = status.last_report;
+  const devices = status.devices ?? [];
 
   return (
     <section aria-labelledby="vault-title" className="space-y-4 p-6 bg-paper rounded-card border border-line">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 id="vault-title" className="text-lg font-semibold text-ink mb-1">Vault for the iPhone app</h3>
-          <p className="text-sm text-ink-muted">Writes your meetings to a folder the Quire iPhone app can read.</p>
+          <h3 id="vault-title" className="text-lg font-semibold text-ink mb-1">Sync your devices</h3>
+          <p className="text-sm text-ink-muted">See the same meetings and folders on your Mac, PC, iPhone and iPad.</p>
           <MoreAbout>
-            <p>One way for now: changes made in the folder are not brought back into Quire.</p>
+            <p>Every device shows every meeting. Move and rename a meeting anywhere. Its transcript, notes and summary are changed on the device that recorded it, so two devices never disagree. Audio stays where it was recorded.</p>
+            <p>iCloud Drive works with the iPhone app. Another shared folder can work between computers, but we have not tested it.</p>
           </MoreAbout>
         </div>
-        {status.enabled && <Switch aria-label="Write the vault" checked onCheckedChange={(on) => !on && turnOff()} />}
+        {status.enabled && <Switch aria-label="Sync your devices" checked onCheckedChange={(on) => !on && turnOff()} />}
       </div>
 
       {!status.enabled && (
         <div className="space-y-3">
+          {found && (
+            <div role="status" className="rounded-control border border-accent bg-accent-tint p-3 text-sm text-ink">
+              <p className="font-semibold">Found your Quire library in iCloud Drive</p>
+              <p className="whitespace-pre-line">{describePreview(found)}</p>
+            </div>
+          )}
           {status.folder && (
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm text-ink-muted">Off. Files already written stay in {status.folder}.</p>
               <button type="button" className={buttonClass} disabled={busy} onClick={removeFiles}>
                 <Trash2 className="w-4 h-4" aria-hidden="true" />
-                Remove Quire's files from the vault
+                Remove this computer's files
               </button>
             </div>
           )}
@@ -136,12 +152,12 @@ export function VaultSettings() {
             {status.suggested_folder && (
               <button type="button" className={primaryClass} disabled={busy} onClick={() => turnOn(status.suggested_folder!)}>
                 <Cloud className="w-4 h-4" aria-hidden="true" />
-                Use iCloud Drive
+                {found ? 'Join' : 'Turn on sync'}
               </button>
             )}
             <button type="button" className={buttonClass} disabled={busy} onClick={choose}>
               <FolderOpen className="w-4 h-4" aria-hidden="true" />
-              Choose a folder
+              Use another folder
             </button>
           </div>
           {status.suggested_folder && <p className="text-xs text-ink-muted">iCloud Drive: {status.suggested_folder}</p>}
@@ -150,15 +166,16 @@ export function VaultSettings() {
 
       {status.enabled && (
         <div className="space-y-3">
-          <p className="text-sm text-ink">
-            Folder: <span className="break-all">{status.folder}</span>
+          <p className="text-sm font-semibold text-ink" data-testid="sync-line">{syncLine(status)}</p>
+          <p className="text-sm text-ink-muted">
+            Last synced {when(status.last_export_at)}.{devices.length > 0 && ` With ${devices.join(', ')}.`}
           </p>
           <p className="text-sm text-ink-muted">
-            Last written {when(status.last_export_at)}. {describeReport(report)}
+            Folder: <span className="break-all">{status.folder}</span>
           </p>
           {report && report.changed_in_vault > 0 && (
             <p role="status" className="text-sm text-ink rounded-control border border-warning bg-warning-tint p-3">
-              {report.changed_in_vault} file{report.changed_in_vault === 1 ? ' was' : 's were'} changed in the vault folder since Quire wrote {report.changed_in_vault === 1 ? 'it' : 'them'}, so Quire left {report.changed_in_vault === 1 ? 'it' : 'them'} alone.
+              {report.changed_in_vault} file{report.changed_in_vault === 1 ? ' was' : 's were'} changed in the folder since Quire wrote {report.changed_in_vault === 1 ? 'it' : 'them'}, so Quire left {report.changed_in_vault === 1 ? 'it' : 'them'} alone.
             </p>
           )}
           {status.long_path && (
@@ -166,18 +183,22 @@ export function VaultSettings() {
               This folder's path is long. Windows limits paths to 260 characters, so a shorter folder is safer.
             </p>
           )}
-          <p className="text-xs text-ink-muted">Audio is never written to the vault in this version.</p>
+          <p className="text-xs text-ink-muted">Audio is never put in this folder.</p>
           <MoreAbout className="text-xs">
             <p>For iCloud Drive on Windows, right-click the folder and choose Always keep on this device.</p>
           </MoreAbout>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={buttonClass} disabled={busy} onClick={exportNow}>
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
-              Write now
+              Sync now
+            </button>
+            <button type="button" className={buttonClass} disabled={busy} onClick={choose}>
+              <FolderOpen className="w-4 h-4" aria-hidden="true" />
+              Change folder
             </button>
             <button type="button" className={buttonClass} disabled={busy} onClick={removeFiles}>
               <Trash2 className="w-4 h-4" aria-hidden="true" />
-              Remove Quire's files from the vault
+              Remove this computer's files
             </button>
           </div>
         </div>

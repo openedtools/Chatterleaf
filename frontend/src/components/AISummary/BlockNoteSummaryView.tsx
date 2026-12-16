@@ -29,6 +29,8 @@ function markAdditions(blocks: Block[], noteLines: Set<string>[]): void {
 }
 import "@blocknote/shadcn/style.css";
 
+import { useRecordedOn } from '@/lib/recordedOn';
+
 // Dynamically import BlockNote Editor to avoid SSR issues
 const Editor = dynamic(() => import('../BlockNoteEditor/Editor'), { ssr: false });
 
@@ -94,6 +96,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
   meeting,
   onDirtyChange
 }, ref) => {
+  const elsewhere = useRecordedOn() !== null;
   const { format, data } = detectSummaryFormat(summaryData);
   const { theme } = useTheme();
   const [isDirty, setIsDirty] = useState(false);
@@ -280,7 +283,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
               console.log('📝 Editor blocks changed:', blocks.length);
               handleEditorChange(blocks);
             }}
-            editable={true}
+            editable={!elsewhere}
           />
         </div>
         </EditorKeyboardExit>
@@ -300,7 +303,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
         <div className="w-full">
           <BlockNoteView
             editor={editor}
-            editable={true}
+            editable={!elsewhere}
             onChange={() => {
               if (isContentLoaded.current) {
                 handleEditorChange(editor.document);

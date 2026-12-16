@@ -15,6 +15,7 @@ import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { invoke } from '@tauri-apps/api/core';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { toast } from 'sonner';
+import { editThere, recordedOnLabel } from '@/lib/recordedOn';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -746,6 +747,7 @@ const Sidebar: React.FC = () => {
     // The last-opened meeting is not "active" while the People page is showing
     const isActive = item.type === 'file' && currentMeeting?.id === item.id && pathname !== '/people';
     const isMeetingItem = item.id.includes('-') && !item.id.startsWith('intro-call');
+    const recordedOn = isMeetingItem ? meetings.find((m) => m.id === item.id)?.recorded_on ?? null : null;
 
     // Check if this item has a matching transcript snippet
     const matchingResult = isMeetingItem ? findMatchingSnippet(item.id) : null;
@@ -861,6 +863,11 @@ const Sidebar: React.FC = () => {
                   </div>
                 )}
                 <span className="flex-1 truncate" title={item.title}>{item.title}</span>
+                {recordedOn && (
+                  <span className="ml-1 flex-shrink-0 rounded-control border border-line px-1.5 text-xs text-ink-muted group-hover:hidden group-focus-within:hidden" title={recordedOnLabel(recordedOn)}>
+                    {recordedOn === 'another device' ? 'Other' : recordedOn.replace('Windows ', '')}
+                  </span>
+                )}
                 {isMeetingItem && (
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
                     <MoveToFolderMenu
@@ -882,9 +889,12 @@ const Sidebar: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        setDeleteModalState({ isOpen: true, itemId: item.id });
+                        // Deleted where it was recorded (F-SYNC-5); says so instead of failing later
+                        if (recordedOn) toast.info(editThere(recordedOn, 'Delete it'));
+                        else setDeleteModalState({ isOpen: true, itemId: item.id });
                       }}
-                      className="hover:text-danger p-1 rounded-md hover:bg-danger-tint flex-shrink-0"
+                      title={recordedOn ? editThere(recordedOn, 'Delete it') : undefined}
+                      className={`p-1 rounded-md flex-shrink-0 ${recordedOn ? 'opacity-50' : 'hover:text-danger hover:bg-danger-tint'}`}
                       aria-label="Delete meeting"
                     >
                       <Trash2 className="w-4 h-4" />
