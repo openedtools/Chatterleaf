@@ -438,7 +438,10 @@ export function useSummaryGeneration({
       toast.info('Loading model configuration, please wait...');
       return;
     }
+    // Moves on when a summary is pasted, or another is started, while this one gets ready
+    const before = generationIdRef.current;
     const allTranscripts = await fetchAllTranscripts(meeting.id);
+    if (before !== generationIdRef.current) return;
     if (!allTranscripts.length) {
       showPreflightError('No transcripts available for summary');
       return;
@@ -476,8 +479,10 @@ export function useSummaryGeneration({
       return;
     }
 
+    const payload = buildSummaryTranscriptPayload(allTranscripts, await fetchSpeakerNames(meeting.id));
+    if (before !== generationIdRef.current) return;
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts, await fetchSpeakerNames(meeting.id)),
+      ...payload,
       customPrompt,
     });
   }, [
@@ -493,6 +498,7 @@ export function useSummaryGeneration({
 
   // Public API: Regenerate summary from the current saved transcript
   const handleRegenerateSummary = useCallback(async () => {
+    const before = generationIdRef.current;
     const allTranscripts = await fetchAllTranscripts(meeting.id);
 
     if (!allTranscripts.length) {
@@ -501,8 +507,10 @@ export function useSummaryGeneration({
       return;
     }
 
+    const payload = buildSummaryTranscriptPayload(allTranscripts, await fetchSpeakerNames(meeting.id));
+    if (before !== generationIdRef.current) return;
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts, await fetchSpeakerNames(meeting.id)),
+      ...payload,
       isRegeneration: true
     });
   }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);
@@ -561,14 +569,24 @@ export function useSummaryGeneration({
     }
   }, [finishGeneration, meeting.id, stopSummaryPolling]);
 
-  // Public API: a summary arrived another way, so an earlier failure no longer matters
-  const clearSummaryStatus = useCallback(() => {
+  // Public API: the person's own summary was just saved. A generation that is running, or still
+  // getting ready, has lost: it is stopped, and nothing it says is shown any more.
+  const giveWayToOwnSummary = useCallback(async () => {
+    const generationId = generationIdRef.current;
+    const processId = activeProcessIdRef.current;
+    generationIdRef.current += 1;
+    activeProcessIdRef.current = null;
     setSummaryStatus('idle');
     setSummaryError(null);
-  }, []);
+    if (processId) {
+      stopSummaryPolling(meeting.id, processId);
+      await invokeTauri('api_cancel_summary', { meetingId: meeting.id, processId }).catch(() => {});
+    }
+    await finishGeneration(generationId, 'cancelled');
+  }, [finishGeneration, meeting.id, stopSummaryPolling]);
 
   return {
-    clearSummaryStatus,
+    giveWayToOwnSummary,
     summaryStatus,
     summaryError,
     handleGenerateSummary,

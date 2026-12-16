@@ -75,3 +75,19 @@ test('without a recording, splitting is off and says what to do instead', async 
   await expect(page.getByRole('button', { name: 'This is really two people' })).toBeDisabled();
   await expect(page.getByText(/click the name on a line and choose This line only/)).toBeVisible();
 });
+
+test('a summary being made gives way to the one you paste', async ({ page }) => {
+  await open(page, '/meeting-details?id=meeting-1&nosummary');
+  await summaryTab(page).click();
+  // The box is open when a summary starts behind it
+  await page.getByRole('button', { name: 'Paste my own summary' }).click();
+  await page.getByRole('dialog').getByLabel('Your summary').fill('# Pond plan');
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Generate Summary')!.click());
+  await expect.poll(async () => (await named(page, 'api_process_transcript')).length).toBe(1);
+  await page.getByRole('dialog').getByRole('button', { name: 'Save summary' }).click();
+  await expect(page.getByRole('heading', { name: 'Pond plan' })).toBeVisible();
+  await expect.poll(async () => (await named(page, 'api_cancel_summary')).length).toBe(1);
+  await page.waitForTimeout(6000);
+  await expect(page.getByRole('heading', { name: 'Pond plan' })).toBeVisible();
+  await expect(page.getByText(/Failed to/)).toHaveCount(0);
+});

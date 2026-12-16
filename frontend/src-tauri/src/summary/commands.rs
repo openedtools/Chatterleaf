@@ -141,7 +141,11 @@ pub async fn api_paste_meeting_summary(
 ) -> Result<(), String> {
     let summary = serde_json::json!({ "markdown": markdown, "pasted": true });
     if !summary_is_renderable(&summary) {
-        return Err("There is no summary in this text to save.".into());
+        return Err(if summary_contains_reasoning_marker(&summary) {
+            "This text has an AI's thinking in it, marked <think>. Take that part out, then save it again.".into()
+        } else {
+            "There is no summary in this text to save.".into()
+        });
     }
     let pool = state.db_manager.pool();
     match SummaryProcessesRepository::save_own_summary(pool, &meeting_id, &summary).await {
@@ -322,12 +326,21 @@ fn summary_contains_reasoning_marker(value: &serde_json::Value) -> bool {
     }
 }
 
+/// A summary the person pasted themselves. Their words are never tidied: "Great progress today."
+/// as a first line is a model's chatter in a generated summary, and theirs to keep in this one.
+fn is_own_summary(value: &serde_json::Value) -> bool {
+    value.get("pasted").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
 fn summary_is_renderable(value: &serde_json::Value) -> bool {
     let Some(object) = value.as_object() else {
         return false;
     };
     if summary_contains_reasoning_marker(value) {
         return false;
+    }
+    if let (Some(markdown), true) = (object.get("markdown").and_then(|m| m.as_str()), is_own_summary(value)) {
+        return !markdown.trim().is_empty();
     }
     if let Some(markdown) = object.get("markdown") {
         return markdown
@@ -354,6 +367,9 @@ fn sanitize_markdown_value(value: Option<&mut serde_json::Value>) -> bool {
 }
 
 fn redact_flagged_reasoning(mut result: serde_json::Value) -> serde_json::Value {
+    if is_own_summary(&result) {
+        return result;
+    }
     let Some(object) = result.as_object_mut() else {
         return result;
     };
@@ -675,5 +691,16 @@ mod tests {
         }));
         assert_eq!(redacted["markdown"], "Visible\n\nTail");
         assert_eq!(redacted["reasoning_stripped"], true);
+    }
+
+    #[test]
+    fn a_pasted_summary_is_read_back_word_for_word() {
+        let words = "Great progress with the vendor today.\n\n## Decisions\n\n- Two benches\n\nLet me know if this is wrong.";
+        let own = json!({"markdown": words, "pasted": true});
+        assert!(summary_is_renderable(&own));
+        assert_eq!(redact_flagged_reasoning(own.clone()), own);
+        assert_ne!(redact_flagged_reasoning(json!({"markdown": words}))["markdown"], words, "a generated one is still tidied");
+        assert!(!summary_is_renderable(&json!({"markdown": " \n", "pasted": true})));
+        assert!(!summary_is_renderable(&json!({"markdown": "<think>hm</think> x", "pasted": true})));
     }
 }

@@ -139,6 +139,9 @@
     api_get_meeting_transcripts: ({ meetingId }) => (isEmpty(meetingId)
       ? { transcripts: [], total_count: 0, has_more: false }
       : { transcripts: transcriptsFor(meetingId), total_count: transcriptsFor(meetingId).length, has_more: false }),
+    // A summary that is still being made until it is cancelled
+    api_process_transcript: () => ({ message: 'started', process_id: 'a1' }),
+    api_cancel_summary: () => ({ cancelled: true }),
     api_paste_meeting_summary: ({ meetingId, markdown }) => { ownSummaries.set(meetingId, markdown); },
     api_get_summary: ({ meetingId }) => (ownSummaries.has(meetingId)
       ? { meeting_id: meetingId, status: 'completed', start: 'a2', end: now, data: { markdown: ownSummaries.get(meetingId), pasted: true }, error: null, meetingName: 'Weekly planning' }

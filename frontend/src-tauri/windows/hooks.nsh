@@ -15,9 +15,9 @@
   Push $R6
   Push $R7
   ReadRegStr $R5 HKCU "${OLD_PRODUCTKEY}" ""
-  ReadRegStr $R6 HKCU "${OLD_UNINSTKEY}" "Publisher"
+  ; The key names this app's maker. It stays until the old app is really gone, so a removal that
+  ; failed is tried again by the next update.
   ${If} $R5 != ""
-  ${AndIf} $R6 == "${MANUFACTURER}"
     ; Noted before the old uninstaller takes its shortcuts away
     StrCpy $R7 0
     ${If} ${FileExists} "$DESKTOP\${OLD_NAME}.lnk"
@@ -26,10 +26,19 @@
 
     ${If} $R5 != $INSTDIR
     ${AndIf} ${FileExists} "$R5\${MAINBINARYNAME}.exe"
-    ${AndIf} ${FileExists} "$R5\uninstall.exe"
       DetailPrint "Removing ${OLD_NAME}, the app's earlier name"
-      ; _?= makes it run in place, so this waits until it has finished
-      ExecWait '"$R5\uninstall.exe" /S _?=$R5'
+      ${If} ${FileExists} "$R5\uninstall.exe"
+        ; _?= makes it run in place, so this waits until it has finished
+        ExecWait '"$R5\uninstall.exe" /S _?=$R5'
+      ${EndIf}
+      ; A virus scanner can hold the program for a moment after it is closed
+      ${For} $R6 1 10
+        ${IfThen} ${FileExists} "$R5\${MAINBINARYNAME}.exe" ${|} Delete "$R5\${MAINBINARYNAME}.exe" ${|}
+        ${IfNot} ${FileExists} "$R5\${MAINBINARYNAME}.exe"
+          ${ExitFor}
+        ${EndIf}
+        Sleep 500
+      ${Next}
       ; Running in place, it cannot delete itself or its folder. Only an empty folder goes.
       ${IfNot} ${FileExists} "$R5\${MAINBINARYNAME}.exe"
         Delete "$R5\uninstall.exe"
