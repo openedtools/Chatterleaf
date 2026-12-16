@@ -44,8 +44,6 @@ enum PeopleSpan: String, CaseIterable {
 struct PeopleBrowser: View {
     @Environment(VaultStore.self) private var vault
     var selected: String?
-    /// A column beside a person's page
-    var narrow = false
     let open: (String) -> Void
     @AppStorage("peopleAsWeb") private var asWeb = false
     @AppStorage("peopleOrder") private var order = PeopleWeb.Order.name
@@ -299,6 +297,8 @@ struct PeopleWebView: View {
             PersonDot(name: p.person.name, color: vault.leafColor(p.folder), size: r * 2)
                 .overlay(Circle().stroke(chosen == p.id ? Theme.ink : Theme.paper, lineWidth: 2))
                 .opacity(lit ? 1 : 0.35)
+                // Paper under it, so a faded person does not show the lines behind
+                .background(Theme.paper, in: .circle)
                 .background(alignment: .top) {
                     Text(p.person.name.split(separator: " ").first.map(String.init) ?? p.person.name)
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(lit ? Theme.ink : Theme.inkMuted).lineLimit(1).fixedSize()
@@ -364,9 +364,9 @@ struct PersonDetail: View {
                         ForEach(meetings) { m in
                             line { openMeeting(m) } label: {
                                 MeetingLeaf(meeting: m, size: 24)
-                                Text(m.note.title).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                                Text(meetingLabel(m.note).title).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
                                 Spacer()
-                                Text(displayDate(m.note.created)).font(.footnote).foregroundStyle(Theme.inkMuted)
+                                Text(shortDate(meetingLabel(m.note))).font(.footnote).foregroundStyle(Theme.inkMuted)
                             }
                         }
                     }
@@ -464,7 +464,7 @@ struct PeoplePage: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("People", systemImage: "person.2").font(.serif(.title2).weight(.semibold)).foregroundStyle(Theme.ink)
                         .accessibilityAddTraits(.isHeader).padding(.horizontal, 18).padding(.top, 18)
-                    PeopleBrowser(selected: selected, narrow: both) { go(.people($0)) }
+                    PeopleBrowser(selected: selected) { go(.people($0)) }
                 }
                 .frame(width: both ? 320 : nil).frame(maxWidth: both ? nil : .infinity)
                 if both { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }

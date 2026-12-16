@@ -424,9 +424,9 @@ private struct MeetingTreeView: View {
         ForEach(hits) { hit in
             Button { workspace.page = .meeting(hit.id) } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(hit.meeting.note.title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2)
+                    Text(meetingLabel(hit.meeting.note).title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2)
                     if let snippet = hit.snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.inkMuted).lineLimit(3) }
-                    Text(displayDate(hit.meeting.note.created)).font(.caption).foregroundStyle(Theme.inkMuted)
+                    Text(shortDate(meetingLabel(hit.meeting.note))).font(.caption).foregroundStyle(Theme.inkMuted)
                 }
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 8).padding(.vertical, 8)
@@ -464,6 +464,7 @@ private struct MeetingTreeView: View {
             .accessibilityValue(open ? "Open" : "Closed")
             .contextMenu {
                 Button("New meeting here", systemImage: "square.and.pencil") { workspace.newMeeting(in: group.id) }
+                GiveToAIMenu(meetings: group.meetings, folder: group.folder.name)
                 Button("Rename", systemImage: "pencil") { onName(group.id, group.folder.name) }
                 Button("Delete folder", systemImage: "trash", role: .destructive) { deleting = group.folder }
             }
@@ -490,10 +491,12 @@ private struct MeetingTreeView: View {
                 } else {
                     MeetingLeaf(meeting: meeting, size: 22)
                 }
-                Text(meeting.note.title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1)
+                Text(meetingLabel(meeting.note).title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1)
                 Spacer(minLength: 0)
+                Text(shortDate(meetingLabel(meeting.note))).font(.caption).foregroundStyle(Theme.inkMuted).lineLimit(1).fixedSize()
                 if let device = vault.recordedOn(meeting.note) {
-                    Text(device == "another device" ? "Other" : device.replacingOccurrences(of: "Windows ", with: "")).font(.caption2).foregroundStyle(Theme.inkMuted)
+                    // A small picture, so the name keeps its room
+                    Image(systemName: device == "iPhone" ? "iphone" : device == "iPad" ? "ipad" : "laptopcomputer").font(.caption2).foregroundStyle(Theme.inkMuted)
                         .accessibilityLabel("Recorded on \(device)")
                 }
             }
@@ -506,7 +509,10 @@ private struct MeetingTreeView: View {
         // Any meeting can be moved, by dragging or from the menu
         if meeting.id != liveID {
             button
-                .contextMenu { MoveMenu(meeting: meeting) }
+                .contextMenu {
+                    GiveToAIMenu(meetings: [meeting])
+                    MoveMenu(meeting: meeting)
+                }
                 .draggable(meeting.id)
         } else {
             button

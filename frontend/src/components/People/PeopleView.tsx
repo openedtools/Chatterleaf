@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { AudioLines, Check, Merge, Network, Pencil, Search, Trash2, UserCheck, Users, X } from 'lucide-react';
+import { AudioLines, Check, FolderTree, Merge, Network, Pencil, Search, Trash2, UserCheck, Users, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -157,10 +157,18 @@ export function PeopleView() {
                 {PEOPLE_ORDERS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
               </select>
             </label>
-            <label className="inline-flex items-center gap-1.5">
-              <input type="checkbox" checked={byFolder === 'yes'} onChange={(e) => setByFolder(e.target.checked ? 'yes' : 'no')} className="accent-accent-strong" />
+            <button
+              type="button"
+              onClick={() => setByFolder(byFolder === 'yes' ? 'no' : 'yes')}
+              aria-pressed={byFolder === 'yes'}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2 py-1',
+                byFolder === 'yes' ? 'bg-accent-tint text-accent-strong' : 'hover:bg-accent-tint hover:text-accent-strong',
+              )}
+            >
+              <FolderTree className="h-4 w-4" aria-hidden="true" />
               By folder
-            </label>
+            </button>
           </div>
         </div>
         <div className="flex-1 overflow-y-auto">

@@ -586,8 +586,8 @@ private struct LatestRow: View {
             MeetingLeaf(meeting: meeting, size: 30)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Latest recording").font(.footnote).foregroundStyle(Theme.inkMuted)
-                Text(meeting.note.title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
-                Text(subtitle(meeting.note)).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                Text(meetingLabel(meeting.note).title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
+                Text(listSubtitle(meeting.note)).font(.subheadline).foregroundStyle(Theme.inkMuted)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
@@ -661,11 +661,12 @@ struct MeetingsView: View {
                                 LabeledContent {
                                     Text("\(vault.meetings(in: folder.id).count)").foregroundStyle(Theme.inkMuted)
                                 } label: {
-                                    Label(folder.name, systemImage: "folder").foregroundStyle(Theme.ink)
+                                    Label { Text(folder.name).foregroundStyle(Theme.ink) } icon: { Image(systemName: "folder").foregroundStyle(vault.leafColor(folder.id)) }
                                 }
                             }
                             .listRowBackground(Theme.surface)
                             .contextMenu {
+                                GiveToAIMenu(meetings: vault.meetings(in: folder.id), folder: folder.name)
                                 Button("Rename", systemImage: "pencil") {
                                     folderName = folder.name
                                     naming = folder.id
@@ -809,14 +810,18 @@ struct MeetingRow: View {
             HStack(spacing: 12) {
                 MeetingLeaf(meeting: meeting)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(meeting.note.title).foregroundStyle(Theme.ink)
+                    Text(meetingLabel(meeting.note).title).foregroundStyle(Theme.ink)
                     if let snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3) }
-                    Text([subtitle(meeting.note), vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                    Text([listSubtitle(meeting.note), vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
                 }
             }
         }
         .swipeActions(edge: .trailing) {
             if housekeeper.isPhoneMeeting(meeting.note) { Button("Delete", systemImage: "trash") { deleting = meeting }.tint(.red) }
+        }
+        .contextMenu {
+            GiveToAIMenu(meetings: [meeting])
+            MoveMenu(meeting: meeting)
         }
         .deleteMeeting($deleting)
         .listRowBackground(Theme.surface)
@@ -840,12 +845,20 @@ struct MeetingList: View {
                     Button { request.recordFolderID = folderID } label: { Image(systemName: "mic.badge.plus") }
                         .accessibilityLabel("New meeting in \(title)")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { GiveToAIMenu(meetings: meetings, folder: title) } label: { Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                }
             }
         }
         .overlay {
             if meetings.isEmpty { EmptyPage(title: "No meetings", detail: "Meetings moved into this folder appear here.") }
         }
     }
+}
+
+/// Beside a name in a list: the short date, then how long
+func listSubtitle(_ note: Note) -> String {
+    [shortDate(meetingLabel(note)), note.durationS.map { clock(Double($0)) }].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
 func subtitle(_ note: Note) -> String {
@@ -992,6 +1005,7 @@ struct MeetingView: View {
                         ShareLink(item: shareText(
                             current.note, date: subtitle(current.note),
                             transcript: transcriptText(current.segments ?? [], timestamps: copyTimestamps, speakers: copySpeakers, paragraphs: copyParagraphs, breaks: RecordingSession.continuedParts(of: current.note).map(\.offset), speakerName: { $0 == nil ? nil : speakerName($0) })))
+                        GiveToAIMenu(meetings: [current])
                         Button("Rename", systemImage: "pencil") { newName = current.note.title }
                         Button("Suggest a name", systemImage: "character.cursor.ibeam") { suggestName() }
                             .disabled(suggesting || assistUnavailableReason() != nil)

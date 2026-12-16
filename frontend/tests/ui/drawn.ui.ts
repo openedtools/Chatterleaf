@@ -64,14 +64,14 @@ test('people sort, and group by the folder you mostly meet them in (PY6)', async
   expect(await listed()).toEqual(['Alex Morgan', 'Jordan Patel', 'Sam Lee']);
   await page.getByLabel('Sort by').selectOption('Most meetings');
   expect(await listed()).toEqual(['Alex Morgan', 'Sam Lee', 'Jordan Patel']);
-  await page.getByLabel('By folder').check();
+  await page.getByRole('button', { name: 'By folder' }).click();
   await expect(page.getByRole('region', { name: 'Planning' }).getByRole('button')).toHaveCount(2);
   await expect(page.getByRole('region', { name: 'People' }).getByRole('button')).toHaveCount(1);
   await shot(page, '62-people-by-folder');
   // Kept for next time
   await page.reload();
   await expect(page.getByLabel('Sort by')).toHaveValue('most');
-  await expect(page.getByLabel('By folder')).toBeChecked();
+  await expect(page.getByRole('button', { name: 'By folder' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('reaching a person on the map lights their lines and fades everyone they have not met (PY7)', async ({ page }) => {

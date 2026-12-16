@@ -282,6 +282,8 @@ final class Housekeeper {
     /// which every run writes again, so it stays until the person has read it
     var recordingNote: String?
     var shownNotice: String? { recordingNote ?? notice }
+    /// What was just copied for an AI chat, said for a few seconds
+    var copied: String?
     /// Meetings this iPhone recorded: local, in the vault with a base, or last written by this iPhone
     private(set) var phoneIDs: Set<String>
     /// Meetings deleted since the app opened: a save or summary still on its way to one is dropped,

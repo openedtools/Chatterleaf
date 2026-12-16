@@ -354,6 +354,7 @@ private struct MeetingWorkspace: View {
             Button("Rename", systemImage: "pencil") { newName = current.note.title }.disabled(opening)
             Button("Suggest a name", systemImage: "character.cursor.ibeam", action: suggestName)
                 .disabled(suggesting || opening || assistUnavailableReason() != nil || (current.segments ?? []).isEmpty)
+            GiveToAIMenu(meetings: [current])
             if vault.meeting(current.id) != nil { MoveMenu(meeting: current) }
             if mine, !typedOnly { Button("Continue recording", systemImage: "mic", action: record).disabled(recording || starting) }
             if mine, vault.meeting(current.id) != nil {
