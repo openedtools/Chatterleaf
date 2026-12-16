@@ -50,6 +50,11 @@ private func fix(_ segments: inout [Segment]) {
     #expect(replaceWords(in: "So, um, we agreed um.", find: "um", with: "") == "So, we agreed.")
     #expect(replaceWords(in: "We um agreed", find: "um", with: "") == "We agreed")
     #expect(replaceWords(in: "Um, yes, um. Good", find: "um", with: "") == "yes. Good")
+    // Only the place it leaves is tidied, never the rest of the line
+    #expect(replaceWords(in: "Um it costs .50 each", find: "um", with: "") == "it costs .50 each")
+    #expect(replaceWords(in: "We um use .NET  now", find: "um", with: "") == "We use .NET  now")
+    #expect(replaceWords(in: "Well um, vraiment ? Oui !", find: "um", with: "") == "Well, vraiment ? Oui !")
+    #expect(replaceWords(in: "...and um um then", find: "um", with: "") == "...and then")
     #expect(replaceWords(in: "Um.", find: "um", with: "") == "Um.")
 }
 
@@ -78,7 +83,13 @@ private func fix(_ segments: inout [Segment]) {
     let meeting = try #require(try VaultReader(root: root).read().meetings.first)
     #expect(meeting.segments?.map(\.text) == ["We need two more benches.", "benches by the pond."])
     #expect(meeting.note == done.note)
-    #expect(try sidecars(root).count == 1)
+    // The old file stays for devices the new one has not reached, and goes when asked later
+    #expect(try sidecars(root).count == 2)
+    let old = try #require(done.old)
+    #expect(writer.removeUnused(transcript: old))
+    #expect(try sidecars(root) == [done.note.transcript?.file])
+    #expect(writer.removeUnused(transcript: try #require(done.note.transcript?.file)))
+    #expect(try sidecars(root).count == 1, "one in use is never taken")
     // And again, over what it just wrote
     let again = try writer.updateTranscript(done.base, now: Date(), deviceID: device) { $0[0].text = "Once more." }
     #expect(again?.note.rev == done.note.rev + 1)
@@ -105,11 +116,46 @@ private func fix(_ segments: inout [Segment]) {
     #expect(try Data(contentsOf: root.appendingPathComponent(base.path)) == note)
 }
 
-@Test func aCrashBeforeTheOldFileGoesLeavesAWholeMeeting() throws {
+@Test func everyVersionFollowsAMoveOrADeletion() throws {
+    let root = try vault(), session = try recording(), writer = VaultWriter(root: root)
+    let base = try writer.moveIn(note: session.noteURL, folderID: nil)
+    let done = try #require(try writer.updateTranscript(base, now: Date(), deviceID: device, change: fix))
+    let folder = try writer.createFolder(named: "Garden Club", deviceID: device, now: Date())
+    let moved = try writer.moveNote(done.base, toFolder: folder.id)
+    #expect(try sidecars(root).isEmpty)
+    _ = try writer.updateTranscript(moved, now: Date(), deviceID: device) { $0[0].text = "Again." }
+    writer.finishDeletion(session.id, deviceID: device)
+    #expect(try sidecars(root.appendingPathComponent("Garden Club")).isEmpty, "a deleted meeting leaves no transcript")
+}
+
+@Test func beingEndedInTheMiddleNeverLocksTheMeeting() throws {
+    struct Crash: Error {}
+    let root = try vault(), session = try recording(), writer = VaultWriter(root: root)
+    var kept = try writer.moveIn(note: session.noteURL, folderID: nil)
+    // Ended right after the note was written: only what was kept before it is known
+    var calls = 0
+    #expect(throws: Crash.self) {
+        try writer.updateTranscript(kept, now: Date(), deviceID: device, record: {
+            calls += 1
+            if calls == 2 { throw Crash() }
+            kept = $0
+        }, change: fix)
+    }
+    let again = try #require(try writer.updateTranscript(kept, now: Date(), deviceID: device) { $0[0].text = "Still mine." })
+    #expect(again.segments.map(\.text) == ["Still mine.", "benches by the pond."])
+    // Ended before the note was written: the old one is still known
+    var early = again.base
+    #expect(throws: Crash.self) {
+        try writer.update(early, record: { early = $0; throw Crash() }) { setNotes(&$0, text: "Ask Sam.", now: Date(), deviceID: device) }
+    }
+    #expect(try writer.update(early) { setNotes(&$0, text: "Ask Sam.", now: Date(), deviceID: device) }.rev == again.note.rev + 1)
+}
+
+@Test func aCrashBeforeTheBaseIsKeptLeavesAWholeMeeting() throws {
     struct Crash: Error {}
     let root = try vault(), session = try recording(), writer = VaultWriter(root: root)
     let base = try writer.moveIn(note: session.noteURL, folderID: nil)
-    #expect(throws: Crash.self) { try writer.updateTranscript(base, now: Date(), deviceID: device, record: { _ in throw Crash() }, change: fix) }
+    #expect(throws: Crash.self) { try writer.updateTranscript(base, now: Date(), deviceID: device, record: { if $0.next == nil { throw Crash() } }, change: fix) }
     let meeting = try #require(try VaultReader(root: root).read().meetings.first)
     #expect(meeting.segments?.last?.text == "benches by the pond.")
 }

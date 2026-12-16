@@ -50,11 +50,11 @@ func applyEdit(
         if let base = bases.records[id] ?? writer.recoverBase(id, deviceID: deviceID) {
             do {
                 do {
-                    try bases.set(try writer.update(base, change: edit))
+                    try bases.set(try writer.update(base, record: { try bases.set($0) }, change: edit))
                 } catch VaultWriteError.missing {
                     // The file moved since (a folder renamed elsewhere): find it again
                     guard let found = writer.recoverBase(id, deviceID: deviceID) else { throw VaultWriteError.missing }
-                    try bases.set(try writer.update(found, change: edit))
+                    try bases.set(try writer.update(found, record: { try bases.set($0) }, change: edit))
                 }
                 return (shown, nil)
             } catch VaultWriteError.changedElsewhere {
@@ -102,21 +102,54 @@ func applyCorrection(
         guard let base = bases.records[id] ?? writer.recoverBase(id, deviceID: deviceID) else {
             return (nil, nil, "This meeting was recorded on another device. Edit it there.")
         }
-        let write = { (base: BaseRecord) in try writer.updateTranscript(base, now: Date(), deviceID: deviceID, record: { try bases.set($0) }, change: change) }
-        let new: (base: BaseRecord, note: Note, segments: [Segment])?
+        let write = { (base: BaseRecord) in
+            try writer.updateTranscript(base, now: Date(), deviceID: deviceID, record: {
+                // Before the note is written, so being ended in the middle loses no first text
+                if $0.next != nil {
+                    var after = before
+                    applyLineTexts(lines, to: &after)
+                    firsts.remember(id, before: before, after: after, forget: false)
+                }
+                try bases.set($0)
+            }, change: change)
+        }
+        let new: (base: BaseRecord, note: Note, segments: [Segment], old: String?)?
         do { new = try write(base) } catch VaultWriteError.missing {
             // The file moved since (a folder renamed elsewhere): find it again
             guard let found = writer.recoverBase(id, deviceID: deviceID) else { throw VaultWriteError.missing }
             new = try write(found)
         }
         guard let new else { return (nil, nil, nil) }
+        if let old = new.old { ReplacedTranscripts(beside: basesFile).add(old, at: Date()) }
         return done(new.note, new.segments)
     } catch VaultWriteError.changedElsewhere {
         return (nil, nil, "This meeting was changed on another device, so it was not changed here.")
+    } catch VaultWriteError.transcriptTooLong {
+        return (nil, nil, "The transcript would be too long to save.")
     } catch VaultWriteError.sidecarMissing {
         return (nil, nil, "The transcript is still syncing. Try again in a moment.")
     } catch {
         return (nil, nil, "The change could not be saved. Try again in a moment.")
+    }
+}
+
+/// Transcript files a correction replaced, and when. They stay in the synced folder for 7 days, for
+/// devices the new file has not reached yet (sync-format.md section 7).
+struct ReplacedTranscripts {
+    private let file: URL
+    init(beside bases: URL) { file = bases.deletingPathExtension().appendingPathExtension("replaced.json") }
+
+    private var all: [String: Date] {
+        get { (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Date].self, from: $0) } ?? [:] }
+        nonmutating set { try? JSONEncoder().encode(newValue).write(to: file, options: .atomic) }
+    }
+
+    func add(_ name: String, at now: Date) { all[name] = now }
+
+    func sweep(_ writer: VaultWriter, now: Date) {
+        let before = all
+        let left = before.filter { now.timeIntervalSince($0.value) < 7 * 86_400 || !writer.removeUnused(transcript: $0.key) }
+        if left.count != before.count { all = left }
     }
 }
 
@@ -137,14 +170,15 @@ struct FirstTexts: Sendable {
     func of(_ meeting: String) -> [String: String] { all()[meeting] ?? [:] }
 
     /// Keeps each changed line's first text; a line back at its first text is no longer marked
-    func remember(_ meeting: String, before: [Segment], after: [Segment]) {
+    /// (unless not to `forget` yet)
+    func remember(_ meeting: String, before: [Segment], after: [Segment], forget: Bool = true) {
         var kept = all()
         var lines = kept[meeting] ?? [:]
         let old = Dictionary(before.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
         for line in after {
             guard let was = old[line.id], was != line.text else { continue }
             let first = lines[line.id] ?? was
-            lines[line.id] = first == line.text ? nil : first
+            lines[line.id] = first == line.text && forget ? nil : first
         }
         kept[meeting] = lines.isEmpty ? nil : lines
         write(kept)

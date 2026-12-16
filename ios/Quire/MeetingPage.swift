@@ -95,6 +95,8 @@ private struct MeetingWorkspace: View {
         .onChange(of: current.note.rev) { _, rev in draft?.take(notes, rev: rev) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { saveBeforeSleep() } }
         .onDisappear(perform: leave)
+        // Here, not on the transcript: that goes when the window gets narrow
+        .sheet(isPresented: $correcting) { TranscriptEditor(meeting: current) }
         .alert("Meeting name", isPresented: Binding(get: { newName != nil }, set: { if !$0 { newName = nil } })) {
             TextField("Name", text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
             Button("Cancel", role: .cancel) {}
@@ -213,7 +215,6 @@ private struct MeetingWorkspace: View {
             if typedOnly { noRecording } else { lines }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(isPresented: $correcting) { TranscriptEditor(meeting: current) }
     }
 
     private var noRecording: some View {

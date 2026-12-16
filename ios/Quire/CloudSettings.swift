@@ -128,7 +128,9 @@ let cloudSend: CloudSend = { request in
 /// A made-up answer in the provider's own shape, for the UI tests.
 private func stubAnswer(_ request: URLRequest) -> (Data, Int) {
     let sent = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-    let text = sent.contains("meeting_content")
+    let text = sent.contains("You proofread meeting transcripts")
+        ? "1 | pond | Pond | a name\\n2 | tap | trap | misheard word\\n3 | benches | beeches | misheard word\\n4 | benches | beeches | misheard word"
+        : sent.contains("meeting_content")
         ? "The water tap costs forty pounds to fix [00:20]."
         : "# Pond benches\\n\\n## Summary\\nThe committee agreed to buy two benches.\\n\\n## Action Items\\n- Sam orders the benches by Friday."
     let body = request.url?.host == CloudProvider.claude.endpoint.host

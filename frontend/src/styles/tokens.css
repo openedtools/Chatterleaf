@@ -14,6 +14,7 @@
   --ink: 43 38 34; /* #2B2622 body text */
   --ink-muted: 107 97 85; /* #6B6155 secondary text, placeholders */
   --accent: 196 98 63; /* #C4623F icons, large shapes, focus */
+  --mark: 196 98 63; /* #C4623F the app's mark, the same as its icon */
   --accent-strong: 169 78 43; /* #A94E2B links, small accent text, primary fill */
   --accent-strong-hover: 147 66 31; /* #93421F */
   --accent-strong-pressed: 126 56 24; /* #7E3818 */

@@ -149,6 +149,7 @@ func housekeep(
     var vaultNotes: [Note] = []
     if let vaultRoot {
         let writer = VaultWriter(root: vaultRoot)
+        ReplacedTranscripts(beside: basesFile).sweep(writer, now: now)
         try? writer.announce(deviceID: deviceID, name: deviceName)
         // A deletion the app was ended in the middle of is finished before anything moves, or the
         // copy still here would go back into the folder
@@ -202,7 +203,7 @@ func housekeep(
         for meeting in inVault?.meetings ?? [] where inVault?.filing[meeting.id] != nil && meeting.note.updatedBy == deviceID && !InProgress.contains(meeting.id) {
             guard let base = bases.records[meeting.id] ?? writer.recoverBase(meeting.id, deviceID: deviceID) else { continue }
             do {
-                let titled = try writer.update(base) { setTitle(&$0, title: meeting.note.title, onlyIfDefault: false, now: now, deviceID: deviceID) }
+                let titled = try writer.update(base, record: { try bases.set($0) }) { setTitle(&$0, title: meeting.note.title, onlyIfDefault: false, now: now, deviceID: deviceID) }
                 try bases.set(titled)
                 // Its folder is still on its way: the files stay until it is known
                 guard !meeting.folderUnknown else { continue }
@@ -371,21 +372,24 @@ final class Housekeeper {
         return after
     }
 
-    /// Corrects lines of this device's transcript, by line ID. Returns whether it is saved.
-    func correct(_ id: String, lines: [String: String], vault: VaultStore) async -> Bool {
-        var saved = false
+    /// Corrects lines of this device's transcript, by line ID. Returns what went wrong, or nil.
+    func correct(_ id: String, lines: [String: String], vault: VaultStore) async -> String? {
+        var problem: String?
         await serially {
-            guard !self.deleted.contains(id) else { return }
+            guard !self.deleted.contains(id) else {
+                problem = "This meeting was deleted."
+                return
+            }
             guard !InProgress.contains(id) else {
-                self.notice = "This meeting is being recorded. Stop the recording first."
+                problem = "This meeting is being recorded. Stop the recording first."
                 return
             }
             let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
             let result = await Task.detached { applyCorrection(id, lines: lines, local: local, vaultRoot: root, deviceID: device) }.value
-            if let problem = result.problem { self.notice = problem } else { saved = true }
+            problem = result.problem
             if let note = result.note { vault.show(note, isNew: false, segments: result.segments) }
         }
-        return saved
+        return problem
     }
 
     /// Reads a meeting to continue it, after every save still under way, and keeps housekeeping
@@ -529,6 +533,7 @@ final class Housekeeper {
                 PendingFolders().set(id, nil)
                 UnsavedNotes().drop(id)
                 FirstTexts().drop(id)
+                TranscriptDrafts.shared.kept[id] = nil
                 self.phoneIDs.remove(id)
                 vault.forget(meeting: id)
             }

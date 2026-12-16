@@ -1,7 +1,8 @@
 // Correcting a saved transcript on the device that recorded it (the desktop's plan PL5 and PW2).
 // The transcript is its own file, named by its hash: a correction writes a new file, then the
-// note that points to it, and reads both back before the old file goes. A crash in between leaves
-// the note with a whole transcript, the old or the new one.
+// note that points to it, and reads both back. In the vault the old file stays for 7 days
+// (sync-format.md section 7), for devices the new one has not reached yet. A crash in between leaves
+// the note with a whole transcript, the old or the new one, and still known as this device's.
 
 import Foundation
 import VaultKit
@@ -22,21 +23,40 @@ public func replaceWords(in text: String, find: String, with: String, options: R
     guard !find.isEmpty else { return text }
     let text = nfc(text)
     // Not \b: a name such as "C++" ends in a character that is no letter
-    let (before, after) = options.wholeWord ? ("(?<![\\p{L}\\p{M}\\p{N}_])", "(?![\\p{L}\\p{M}\\p{N}_])") : ("", "")
+    let (before, after) = options.wholeWord ? ("(?<![\\p{L}\\p{M}\\p{N}_\\u200D])", "(?![\\p{L}\\p{M}\\p{N}_\\u200D])") : ("", "")
     guard let pattern = try? NSRegularExpression(
         pattern: before + NSRegularExpression.escapedPattern(for: find) + after, options: options.matchCase ? [] : [.caseInsensitive]
     ) else { return text }
     let all = NSRange(text.startIndex..., in: text)
     guard pattern.firstMatch(in: text, range: all) != nil else { return text }
-    var out = pattern.stringByReplacingMatches(in: text, range: all, withTemplate: NSRegularExpression.escapedTemplate(for: with))
-    if with.isEmpty {
-        out = out.replacingOccurrences(of: " +([,.;:!?])", with: "$1", options: .regularExpression)
-            .replacingOccurrences(of: ",+([,.;:!?])", with: "$1", options: .regularExpression)
-            .replacingOccurrences(of: "^[,.;: ]+", with: "", options: .regularExpression)
-            .replacingOccurrences(of: " {2,}", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-        if out.rangeOfCharacter(from: .alphanumerics) == nil { return text }
+    guard with.isEmpty else {
+        return pattern.stringByReplacingMatches(in: text, range: all, withTemplate: NSRegularExpression.escapedTemplate(for: with))
     }
-    return out
+    let out = NSMutableString(string: text)
+    let found = pattern.matches(in: text, range: all).map(\.range)
+    // From the end, so the places still to come do not move
+    for (i, range) in found.enumerated().reversed() { takeOut(range, from: out, after: i > 0 ? NSMaxRange(found[i - 1]) : 0) }
+    let left = out as String
+    return left.rangeOfCharacter(from: .alphanumerics) == nil ? text : left
+}
+
+/// Takes words out with the space or comma they leave doubled, and touches nothing else in the
+/// line. Nothing before `after` is taken.
+private func takeOut(_ range: NSRange, from text: NSMutableString, after: Int) {
+    func at(_ i: Int) -> Character? { i >= 0 && i < text.length ? UnicodeScalar(text.character(at: i)).map(Character.init) : nil }
+    var (start, end) = (range.location, NSMaxRange(range))
+    let marks = ",.;:!?"
+    if start == 0 {
+        // First words of a line: their comma and space go too
+        if at(end) == "," { end += 1 }
+        while at(end) == " " { end += 1 }
+    } else if let next = at(end), marks.contains(next), at(end + 1).map({ !$0.isLetter && !$0.isNumber }) ?? true {
+        if start > after, at(start - 1) == " " { start -= 1 }
+        if start > after, at(start - 1) == "," { start -= 1 }
+    } else if at(end) == nil || at(end) == " ", start > after, at(start - 1) == " " {
+        start -= 1
+    }
+    text.deleteCharacters(in: NSRange(location: start, length: end - start))
 }
 
 /// New text for lines, by line ID. An empty text, or the same text, changes nothing.
@@ -57,6 +77,8 @@ private func changedTranscript(
     change(&segments)
     guard segments != before else { return nil }
     let data = Data(renderSidecar(noteID: note.id, segments: segments).utf8)
+    // Past this every device would refuse to read it
+    guard data.count <= maxSidecarBytes else { throw VaultWriteError.transcriptTooLong }
     let sha = sha256Hex(data)
     var note = note
     note.transcript = TranscriptRef(file: sidecarName(noteID: note.id, sha256: sha), sha256: sha, segments: Int64(segments.count))
@@ -86,15 +108,17 @@ public func updateLocalTranscript(note url: URL, now: Date, deviceID: String, ch
 
 extension VaultWriter {
     /// Corrects the transcript of one of this device's meetings in the vault, only if its note is
-    /// still exactly what this device last wrote. Nil when nothing changed.
+    /// still exactly what this device last wrote. Nil when nothing changed. `record` is called
+    /// before the note is written and again after. `old` is the file no longer used, to be taken
+    /// away later (`removeUnused`).
     public func updateTranscript(
         _ base: BaseRecord, now: Date, deviceID: String, record: (BaseRecord) throws -> Void = { _ in }, change: (inout [Segment]) -> Void
-    ) throws -> (base: BaseRecord, note: Note, segments: [Segment])? {
+    ) throws -> (base: BaseRecord, note: Note, segments: [Segment], old: String?)? {
         try checkMarker()
         let url = root.appendingPathComponent(base.path)
         let dir = url.deletingLastPathComponent()
         guard let data = try? coordinatedRead(url) else { throw VaultWriteError.missing }
-        guard sha256Hex(data) == base.sha256 else { throw VaultWriteError.changedElsewhere }
+        guard base.wrote(sha256Hex(data)) else { throw VaultWriteError.changedElsewhere }
         let note = try parseNote(data)
         let old = note.transcript?.file
         let sidecar = old.flatMap { isOwnSidecar($0, of: note.id) ? try? coordinatedRead(dir.appendingPathComponent($0)) : nil }
@@ -103,11 +127,37 @@ extension VaultWriter {
         try coordinatedWrite(new.data, to: file)
         guard (try? coordinatedRead(file)) == new.data else { throw VaultWriteError.readBackFailed }
         let out = Data(renderNote(new.note).utf8)
+        try record(base.writing(sha256Hex(out)))
         try coordinatedWrite(out, to: url)
         guard (try? coordinatedRead(url)) == out else { throw VaultWriteError.readBackFailed }
         let next = BaseRecord(id: note.id, path: base.path, sha256: sha256Hex(out), rev: new.note.rev)
         try record(next)
-        if let old, old != new.name { try? coordinatedDelete(dir.appendingPathComponent(old)) }
-        return (next, new.note, new.segments)
+        return (next, new.note, new.segments, old)
+    }
+
+    /// Takes away a transcript file that was replaced, unless a note or a kept conflict copy uses
+    /// it (again). Returns whether there is nothing left to do.
+    public func removeUnused(transcript name: String) -> Bool {
+        let id = String(name.prefix(26))
+        guard isULID(id), isOwnSidecar(name, of: id) else { return true }
+        // No note: the meeting was deleted, and its transcripts with it
+        guard let path = find(id) else { return true }
+        let url = root.appendingPathComponent(path)
+        guard let data = try? coordinatedRead(url), let note = try? parseNote(data) else { return false }
+        if note.transcript?.file == name { return true }
+        let conflicts = root.appendingPathComponent("_conflicts")
+        for copy in (try? FileManager.default.contentsOfDirectory(atPath: conflicts.path)) ?? [] where copy.hasPrefix(id) {
+            guard let text = try? coordinatedRead(conflicts.appendingPathComponent(copy)), text.range(of: Data(name.utf8)) == nil else { return false }
+        }
+        let file = url.deletingLastPathComponent().appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: file.path) else { return true }
+        return (try? coordinatedDelete(file)) != nil
+    }
+
+    /// Every version of a meeting's transcript in a directory its note has left
+    func deleteTranscripts(of id: String, in dir: URL) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where isOwnSidecar(name, of: id) {
+            try? coordinatedDelete(dir.appendingPathComponent(name))
+        }
     }
 }

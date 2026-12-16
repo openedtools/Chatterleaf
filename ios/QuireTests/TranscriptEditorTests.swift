@@ -60,6 +60,16 @@ private func record(in local: URL) throws -> (id: String, lines: [Segment]) {
     #expect(firsts.of(id) == [lines[0].id: "Two benchs by the pond."], "the very first text, not the one between")
     #expect(correct("Two benchs by the pond.").problem == nil)
     #expect(firsts.of(id).isEmpty, "undone: no longer marked")
+
+    // Replaced files stay a week for other devices, then go
+    func files() throws -> Int { try FileManager.default.contentsOfDirectory(atPath: vault.path).filter { $0.hasSuffix(".transcript.json") }.count }
+    #expect(try files() == 3, "two replaced, one in use")
+    let replaced = ReplacedTranscripts(beside: bases)
+    replaced.sweep(VaultWriter(root: vault), now: Date().addingTimeInterval(6 * 86_400))
+    #expect(try files() == 3, "two replaced, one in use")
+    replaced.sweep(VaultWriter(root: vault), now: Date().addingTimeInterval(8 * 86_400))
+    #expect(try files() == 1)
+    #expect(try VaultReader(root: vault).read().meetings.first?.segments?.count == 2)
 }
 
 @Test func anotherDevicesTranscriptIsNotCorrected() throws {

@@ -16,6 +16,8 @@ public enum VaultWriteError: Error, Equatable {
     case noSuchFolder
     /// A different file already has that name; it is never overwritten
     case nameTaken
+    /// A transcript larger than any device reads
+    case transcriptTooLong
     /// The local transcript is missing or does not match the note
     case sidecarMissing
     /// What was written did not read back the same
@@ -37,6 +39,18 @@ public struct BaseRecord: Codable, Equatable, Sendable {
     public let path: String
     public let sha256: String
     public let rev: Int64
+    /// What the phone is about to write there, kept before it does: if the app is ended in between,
+    /// the file is still known as its own
+    public var next: String?
+
+    /// Whether a file with this hash is what the phone last wrote, or was about to
+    func wrote(_ hash: String) -> Bool { hash == sha256 || hash == next }
+
+    func writing(_ hash: String) -> BaseRecord {
+        var copy = self
+        copy.next = hash
+        return copy
+    }
 
     public init(id: String, path: String, sha256: String, rev: Int64) {
         self.id = id
@@ -69,7 +83,9 @@ public struct BaseStore: Sendable {
         let prefix = from + "/"
         var changed = false
         for (id, r) in records where r.path.hasPrefix(prefix) {
-            records[id] = BaseRecord(id: r.id, path: to + "/" + r.path.dropFirst(prefix.count), sha256: r.sha256, rev: r.rev)
+            var moved = BaseRecord(id: r.id, path: to + "/" + r.path.dropFirst(prefix.count), sha256: r.sha256, rev: r.rev)
+            moved.next = r.next
+            records[id] = moved
             changed = true
         }
         if changed { try save() }
@@ -155,16 +171,18 @@ public struct VaultWriter: Sendable {
 
     /// Changes one of the phone's notes in the vault ("Keep this one", "Delete audio now"), only
     /// if the file is still exactly what the phone last wrote. Returns the new base.
-    public func update(_ base: BaseRecord, change: (inout Note) -> Void) throws -> BaseRecord {
+    /// `record` keeps what is about to be written, so being ended in the middle loses nothing.
+    public func update(_ base: BaseRecord, record: (BaseRecord) throws -> Void = { _ in }, change: (inout Note) -> Void) throws -> BaseRecord {
         try checkMarker()
         let url = root.appendingPathComponent(base.path)
         guard let data = try? coordinatedRead(url) else { throw VaultWriteError.missing }
-        guard sha256Hex(data) == base.sha256 else { throw VaultWriteError.changedElsewhere }
+        guard base.wrote(sha256Hex(data)) else { throw VaultWriteError.changedElsewhere }
         var note = try parseNote(data)
         let before = note
         change(&note)
-        guard note != before else { return base }
+        guard note != before else { return BaseRecord(id: base.id, path: base.path, sha256: sha256Hex(data), rev: note.rev) }
         let out = Data(renderNote(note).utf8)
+        try record(base.writing(sha256Hex(out)))
         try coordinatedWrite(out, to: url)
         guard (try? coordinatedRead(url)) == out else { throw VaultWriteError.readBackFailed }
         return BaseRecord(id: note.id, path: base.path, sha256: sha256Hex(out), rev: note.rev)
@@ -367,11 +385,9 @@ public struct VaultWriter: Sendable {
     public func removeOldCopy(_ old: BaseRecord, now current: BaseRecord) {
         guard old.id == current.id, old.path != current.path else { return }
         let url = root.appendingPathComponent(old.path)
-        guard let data = try? coordinatedRead(url), sha256Hex(data) == old.sha256, let note = try? parseNote(data), note.id == old.id else { return }
+        guard let data = try? coordinatedRead(url), old.wrote(sha256Hex(data)), let note = try? parseNote(data), note.id == old.id else { return }
         try? coordinatedDelete(url)
-        if let ref = note.transcript, isSHA256(ref.sha256), ref.file == sidecarName(noteID: note.id, sha256: ref.sha256) {
-            try? coordinatedDelete(url.deletingLastPathComponent().appendingPathComponent(ref.file))
-        }
+        deleteTranscripts(of: note.id, in: url.deletingLastPathComponent())
     }
 
     /// Moves one of the phone's notes (and its transcript) into a folder or to the vault root,
@@ -380,11 +396,11 @@ public struct VaultWriter: Sendable {
         try checkMarker()
         let from = root.appendingPathComponent(base.path)
         guard let data = try? coordinatedRead(from) else { throw VaultWriteError.missing }
-        guard sha256Hex(data) == base.sha256 else { throw VaultWriteError.changedElsewhere }
+        guard base.wrote(sha256Hex(data)) else { throw VaultWriteError.changedElsewhere }
         let note = try parseNote(data)
         let dirName = try folderID.map(directory(of:))
         let path = dirName.map { "\($0)/\(note.id).md" } ?? "\(note.id).md"
-        guard path != base.path else { return base }
+        guard path != base.path else { return BaseRecord(id: note.id, path: path, sha256: sha256Hex(data), rev: note.rev) }
         let fromDir = from.deletingLastPathComponent()
         let toDir = dirName.map { root.appendingPathComponent($0) } ?? root
         var files = [(name: "\(note.id).md", data: data)]
@@ -409,7 +425,8 @@ public struct VaultWriter: Sendable {
         // finds the new copy already in place
         try coordinatedDelete(fromDir.appendingPathComponent(files[files.count - 1].name))
         if files.count > 1 { try? coordinatedDelete(fromDir.appendingPathComponent(files[0].name)) }
-        return BaseRecord(id: note.id, path: path, sha256: base.sha256, rev: base.rev)
+        deleteTranscripts(of: note.id, in: fromDir)
+        return BaseRecord(id: note.id, path: path, sha256: sha256Hex(data), rev: note.rev)
     }
 
     /// A directory name for `name` that no other folder uses, compared ignoring case.

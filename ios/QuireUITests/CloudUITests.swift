@@ -170,6 +170,25 @@ final class CloudUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'agreed to buy two benches'")).firstMatch.exists)
         keep(app, "cloud-summary")
 
+        // Check transcript: says who it goes to, changes nothing by itself, and the same change in
+        // two lines can be taken at once
+        app.buttons["Transcript"].tap()
+        app.buttons["Edit the transcript"].tap()
+        XCTAssertTrue(app.staticTexts["Sends this transcript to Google. Nothing changes until you accept it."].waitForExistence(timeout: 5))
+        app.buttons["Check for misheard words"].tap()
+        let correction = app.textFields["Correction for pond"]
+        XCTAssertTrue(correction.waitForExistence(timeout: 10))
+        keep(app, "check-transcript")
+        app.buttons["Skip"].firstMatch.tap()
+        app.buttons["Skip"].firstMatch.tap()
+        XCTAssertFalse(correction.exists)
+        app.buttons["Accept all 2"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Nothing left to check."].waitForExistence(timeout: 5))
+        keep(app, "check-accepted")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'order the beeches by Friday'")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'The water tap by the gate'")).firstMatch.exists, "a skipped suggestion changes nothing")
+
         // Turning the switch off goes back to Apple's model, and the key can be removed
         var back = 0
         while !app.buttons["Settings"].exists && back < 4 {

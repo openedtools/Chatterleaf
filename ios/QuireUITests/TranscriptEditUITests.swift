@@ -67,6 +67,16 @@ final class TranscriptEditUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Edited"].waitForExistence(timeout: 5))
         keep("edit-line")
 
+        if pad {
+            // Turning the iPad keeps the corrections, even if the editor has to be opened again
+            for turn in [UIDeviceOrientation.portrait, .landscapeLeft] {
+                XCUIDevice.shared.orientation = turn
+                Thread.sleep(forTimeInterval: 1.5)
+                if !app.buttons["Find and replace"].exists { edit.tap() }
+                XCTAssertTrue(app.staticTexts["Edited"].waitForExistence(timeout: 5))
+            }
+        }
+
         app.buttons["Find and replace"].tap()
         let find = app.textFields["Find"]
         XCTAssertTrue(find.waitForExistence(timeout: 5))
