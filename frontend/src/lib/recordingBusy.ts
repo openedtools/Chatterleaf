@@ -1,6 +1,6 @@
 // Whether the page is still busy with a recording: from starting until the meeting is saved.
 // Rust stops recording before the page has saved the meeting, so an update install (which
-// restarts Quire) asks both. Set by RecordingStateProvider; read by the updater.
+// restarts Chatterleaf) asks both. Set by RecordingStateProvider; read by the updater.
 let busy = false;
 
 export const setRecordingBusy = (value: boolean): void => { busy = value; };

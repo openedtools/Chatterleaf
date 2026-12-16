@@ -45,8 +45,20 @@ test('an unreadable Claude Desktop settings file is left alone', async ({ page }
   await openSettings(page, 'unreadable');
   const section = card(page);
   await expect(section.getByRole('alert')).toContainText('will not change it');
+  await expect(section.getByRole('alert')).toContainText('claude_desktop_config.json');
   await expect(section.getByRole('button', { name: /Claude Desktop/ })).toHaveCount(0);
   await expect(section.locator('code')).toContainText('--mcp');
+});
+
+test('an entry in only some settings files can be finished or removed', async ({ page }) => {
+  await openSettings(page, 'partial');
+  const section = card(page);
+  await expect(section).toContainText('but not all');
+  await expect(section).not.toContainText('Not connected.');
+  await expect(section.getByRole('button', { name: /^Add .+ to Claude Desktop$/ })).toBeVisible();
+  await section.screenshot({ path: path.join(OUT, `11-claude-connector-partial-${test.info().project.name}.png`), animations: 'disabled' });
+  await section.getByRole('button', { name: 'Remove from Claude Desktop' }).click();
+  await expect(section).toContainText('Not connected.');
 });
 
 test('another copy of the app is offered an update, and a missing Claude Desktop is mentioned', async ({ page }) => {

@@ -1108,7 +1108,7 @@ Status: DRAFT, drafted 2026-12-09, not yet approved at a plan gate. Asked for by
 * **W7** close-out: `pnpm verify`, `cargo check --lib` and `cargo test --lib`, independent review against this plan, Playwright screenshots, a desktop release (0.8.2 for W1, then 0.9.0 for the features) and the TestFlight build when you ask.
 
 ### Built for 0.10.0 (2026-12-16)
-PW5 and PW9 only, on `release/chatterleaf-0.10.0`, at the owner's request; the rest of Phase W is as it was.
+PW5 and PW9 only, on `release/chatterleaf-0.10.0`, at the owner's request; the rest of Phase W is as it was. Pull requests #37 (recording checked again before an update installs) and #46 (Claude Desktop installed as a Windows package) are in this release too, approved by the owner the same day.
 * **PW5** has its own save (`api_paste_meeting_summary`): the existing one only updates a meeting that already had a generated summary. Reading a summary no longer needs a stored transcript copy either, which had also hidden the summaries of meetings synced from other devices. A `pasted` marker was cheap, so only your own summary asks before it is replaced.
 * **PW9 measured** on the six AMI clips (four people round a table, CC BY 4.0, outside the repository), taking every pair of people for one speaker, 36 pairs: ordinary detection told "two" puts 72 percent of lines with the right person, a grouping written for this job (start from the direction the lines differ most in) 70 percent, and leaving them as one 66 percent. The simpler one was kept. It is a head start and not an answer: where one of the two says little, it can be worse than moving those lines by hand.
 * **The rename on Windows.** The installer tells apps apart by name, so `windows/hooks.nsh` removes the app installed as Quire once Chatterleaf is in place, keeps all data, and makes the shortcuts an in-app update does not. The Claude Desktop entry is repaired at start-up when the copy it names is gone. Compiled here; it can only be tried on the PC.
@@ -1164,12 +1164,20 @@ The owner records on a Mac, an iPhone and a Windows PC, and wants every device t
 * In Quire, Settings, Connect to Claude: click "Add Quire to Claude Desktop", restart Claude Desktop, and ask "What meetings did I have this week?" and "What did we agree in the last meeting?".
 * Ask about a word you know is in one transcript: the search should find that meeting.
 * Remove the connector in Settings and check Claude Desktop no longer lists Quire.
-* On the PC: the same three checks, which also prove `--mcp` over pipes on Windows. If Claude Desktop came from the Microsoft Store, check whether it reads `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude` instead; if so, Settings needs to find that file (follow-up).
+* On the PC: the same three checks, which also prove `--mcp` over pipes on Windows.
 
 ### Follow-ups from the X1 review (minor, not blocking)
 * Warn in Settings when the app runs from a temporary place (macOS App Translocation, a Linux AppImage mount, a development build), since the saved command would break later.
 * Add and Remove re-sort the keys of Claude Desktop's settings file (serde_json without `preserve_order`); nothing is lost, but the file churns. "Update" replaces any extra `env` or arguments a person added to Quire's entry.
 * A `limit` given as text or a decimal is ignored and 10 is used, without saying so.
+
+### X1 fix: Claude Desktop installed as a Windows package (approved in chat 2026-12-15)
+The first PC check found that Quire said "Connected" while Claude Desktop did not list its tools. `--mcp` over pipes worked on Windows. Claude Desktop was installed as a package (MSIX) and read `%LOCALAPPDATA%\Claude-Data\claude_<id>`, not `%APPDATA%\Claude`, where Quire had written.
+* Quire now looks for `%APPDATA%\Claude`, `%LOCALAPPDATA%\Claude-Data\claude_*` and `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`, and adds to, updates or removes from each one that exists. With none, it uses the first, as before.
+* "Connected" needs the entry in all of them. With the entry in only some, Settings says so and offers both Add and Remove, since Claude may still read meetings. If any file cannot be read, none is changed and Settings names the file. If one cannot be saved, the others still are, and Settings says the change did not finish.
+* Not done: reading the running Claude's `--user-data-dir` to pick one folder. It needs Claude to be open, and an entry in an unused file does no harm.
+* Known limit: Claude Desktop also saves this file while it runs, so it could drop a new entry. This has not been seen. The guide says what to do.
+* PC check for the release with this fix: remove and add Quire in Settings, quit and reopen Claude Desktop, and ask for recent meetings.
 
 ### Risks
 * Whatever Claude reads goes wherever that assistant sends it (for Claude Desktop, to Anthropic). The connector itself sends nothing; the Settings text says so plainly, and nothing is connected until the person clicks.
