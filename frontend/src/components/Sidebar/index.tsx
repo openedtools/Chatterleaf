@@ -2,9 +2,11 @@
 
 import { BRAND } from '@/lib/brand.generated';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { ChevronDown, ChevronRight, File, Folder, FolderOpen, FolderPlus, Users, Settings, Calendar, StickyNote, Home, Trash2, Mic, Square, Plus, Search, Pencil, NotebookPen, SearchIcon, X, Upload, PanelLeftClose, PanelLeftOpen, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, File, Folder, FolderOpen, FolderPlus, Users, Settings, Calendar, StickyNote, Home, Mic, Square, Plus, Search, MoreHorizontal, NotebookPen, SearchIcon, X, Upload, PanelLeftClose, PanelLeftOpen, Sparkles } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useSidebar } from './SidebarProvider';
+import { RowMenu, type RowMenuTarget } from './RowMenu';
+import { fullDate, listTitle, shortDate } from '@/lib/meetingLabel';
 import type { CurrentMeeting, SidebarItem } from '@/components/Sidebar/SidebarProvider';
 import { FolderNameDialog } from './FolderNameDialog';
 import { MoveToFolderMenu } from './MoveToFolderMenu';
@@ -35,9 +37,6 @@ import { Input } from '../ui/input';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../ui/input-group';
 import { saveWithRemoteConfirmation } from '@/lib/cloud';
 import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from '@/lib/sidebarWidth';
-
-/** How long a dragged meeting is held over a closed folder before the folder opens (plan PW1). */
-const FOLDER_OPEN_HOLD_MS = 800;
 
 const Sidebar: React.FC = () => {
   const router = useRouter();
@@ -70,19 +69,10 @@ const Sidebar: React.FC = () => {
   // import) blocks HTML5 drag and drop in the Windows webview, and WebKit's dragleave flickers.
   const [drag, setDrag] = useState<{ meetingId: string; title: string; x: number; y: number } | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClick = useRef(false);
   const dragCleanup = useRef<(() => void) | null>(null);
-  // Looks again at what is under the pointer; set while a meeting is being dragged (plan PW1)
-  const dragRetarget = useRef<(() => void) | null>(null);
-  const clearOpenTimer = () => {
-    if (openTimer.current) clearTimeout(openTimer.current);
-    openTimer.current = null;
-  };
-  useEffect(() => () => {
-    dragCleanup.current?.();
-    clearOpenTimer();
-  }, []);
+  useEffect(() => () => dragCleanup.current?.(), []);
+  const [rowMenu, setRowMenu] = useState<RowMenuTarget | null>(null);
 
   // Get recording state from RecordingStateContext (single source of truth)
   const { isRecording } = useRecordingState();
@@ -142,18 +132,6 @@ const Sidebar: React.FC = () => {
 
   const expandFolder = (folderId: string) =>
     setExpandedFolders(prev => (prev.has(folderId) ? prev : new Set(prev).add(folderId)));
-  const collapseFolders = (folderIds: string[]) =>
-    setExpandedFolders(prev => {
-      const next = new Set(prev);
-      folderIds.forEach(id => next.delete(id));
-      return next.size === prev.size ? prev : next;
-    });
-
-  // Rows slide when a folder opens or closes. During a drag, look again at what is under the
-  // still pointer, so the highlight and the hold timer follow the folder that slid there.
-  useEffect(() => {
-    dragRetarget.current?.();
-  }, [expandedFolders]);
 
   const handleFolderDialogSubmit = async (name: string): Promise<boolean> => {
     if (!folderDialog) return false;
@@ -653,83 +631,62 @@ const Sidebar: React.FC = () => {
   };
 
   /** Marks a drop target: a folder (its id) or the Meeting notes heading ('unfile'). */
-  const dropProps = (key: string, isExpanded = true) => ({
+  const dropProps = (key: string) => ({
     'data-drop-key': key,
-    'data-drop-open': isExpanded ? 'true' : 'false',
     'data-drop-target': dropTarget === key ? 'true' : undefined,
   });
 
-  /** The drop target under a point, if any. */
-  const targetAt = (x: number, y: number): { key: string; open: boolean } | null => {
-    const el = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>('[data-drop-key]');
-    return el ? { key: el.dataset.dropKey!, open: el.dataset.dropOpen === 'true' } : null;
+  /** The key of the drop target under a point, if any. */
+  const targetAt = (x: number, y: number): string | null =>
+    (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>('[data-drop-key]')?.dataset.dropKey ?? null;
+
+  const openRowMenu = (e: React.MouseEvent, kind: RowMenuTarget['kind'], id: string, title: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    // A click, or the keyboard's menu key, which gives no position: open by the element instead
+    const box = e.currentTarget.getBoundingClientRect();
+    const atPointer = e.type === 'contextmenu' && (e.clientX || e.clientY);
+    setRowMenu({ kind, id, title, x: atPointer ? e.clientX : box.left, y: atPointer ? e.clientY : box.bottom });
   };
 
   const startMeetingDrag = (e: React.PointerEvent, meetingId: string, title: string) => {
-    // Primary button only, and not from the row's own buttons
-    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    // Primary button only (Control and click is a right click on a Mac), and not from the row's own buttons
+    if (e.button !== 0 || e.ctrlKey || (e.target as HTMLElement).closest('button')) return;
     const startX = e.clientX;
     const startY = e.clientY;
     let dragging = false;
     let current: string | null = null;
-    let last = { x: startX, y: startY };
-    // Folders this drag opened (plan PW1). A folder the person had open is never in here, so a
-    // drag never closes it.
-    const opened = new Set<string>();
 
-    // Closes what this drag opened, except the folder the meeting is dropped into
-    const finish = (keep: string | null = null) => {
+    const finish = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('pointercancel', finish);
       window.removeEventListener('keydown', onKey);
       dragCleanup.current = null;
-      dragRetarget.current = null;
-      clearOpenTimer();
-      const close = [...opened].filter((id) => id !== keep);
-      opened.clear();
-      if (close.length) collapseFolders(close);
       setDropTarget(null);
       setDrag(null);
     };
-    const cancel = () => finish();
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') finish();
     };
-    const update = () => {
-      const target = targetAt(last.x, last.y);
-      const key = target?.key ?? null;
-      if (key === current) return;
-      const left = current;
-      current = key;
-      setDropTarget(key);
-      clearOpenTimer();
-      // A folder this drag opened closes again when the pointer leaves it
-      if (left && opened.delete(left)) collapseFolders([left]);
-      // A closed folder opens when the meeting is held over it
-      if (key && key !== 'unfile' && !target!.open) {
-        openTimer.current = setTimeout(() => {
-          opened.add(key);
-          expandFolder(key);
-        }, FOLDER_OPEN_HOLD_MS);
-      }
-    };
     const onMove = (ev: PointerEvent) => {
-      last = { x: ev.clientX, y: ev.clientY };
       if (!dragging) {
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
         dragging = true;
-        dragRetarget.current = update;
       }
       setDrag({ meetingId, title, x: ev.clientX, y: ev.clientY });
-      update();
+      // Folders only light up: holding a meeting over one never opens it
+      const key = targetAt(ev.clientX, ev.clientY);
+      if (key !== current) {
+        current = key;
+        setDropTarget(key);
+      }
     };
     const onUp = async (ev: PointerEvent) => {
       const wasDragging = dragging;
       const target = wasDragging ? targetAt(ev.clientX, ev.clientY) : null;
-      const folderId = target && target.key !== 'unfile' ? target.key : null;
-      // The folder the meeting is dropped into stays open
-      finish(folderId);
+      const folderId = target && target !== 'unfile' ? target : null;
+      finish();
       if (!wasDragging) return;
       // The click that ends a drag must not open the meeting
       suppressClick.current = true;
@@ -737,15 +694,22 @@ const Sidebar: React.FC = () => {
       if (!target) return;
       const currentFolder = meetings.find((m) => m.id === meetingId)?.folder_id ?? null;
       if (currentFolder === folderId) return;
-      if ((await moveMeetingToFolder(meetingId, folderId)) && folderId) expandFolder(folderId);
+      await moveMeetingToFolder(meetingId, folderId);
     };
 
     dragCleanup.current?.();
     dragCleanup.current = finish;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('pointercancel', finish);
     window.addEventListener('keydown', onKey);
+  };
+
+  const askToDelete = (meetingId: string) => {
+    // Deleted where it was recorded (F-SYNC-5); says so instead of failing later
+    const recordedOn = meetings.find((m) => m.id === meetingId)?.recorded_on;
+    if (recordedOn) toast.info(editThere(recordedOn, 'Delete it'));
+    else setDeleteModalState({ isOpen: true, itemId: meetingId });
   };
 
   const renderItem = (item: SidebarItem, depth = 0) => {
@@ -755,7 +719,24 @@ const Sidebar: React.FC = () => {
     // The last-opened meeting is not "active" while the People page is showing
     const isActive = item.type === 'file' && currentMeeting?.id === item.id && pathname !== '/people';
     const isMeetingItem = item.id.includes('-') && !item.id.startsWith('intro-call');
-    const recordedOn = isMeetingItem ? meetings.find((m) => m.id === item.id)?.recorded_on ?? null : null;
+    const listed = isMeetingItem ? meetings.find((m) => m.id === item.id) : undefined;
+    const recordedOn = listed?.recorded_on ?? null;
+    const when = shortDate(listed?.created_at);
+    const hasMenu = isMeetingItem || !!item.userFolder;
+    const openMenu = (e: React.MouseEvent) => openRowMenu(e, item.type === 'folder' ? 'folder' : 'meeting', item.id, item.title);
+    // Out of the way until the row is pointed at or reached with the keyboard, so the name has the room
+    const rowButtons = 'flex items-center w-0 overflow-hidden opacity-0 group-hover:w-auto group-hover:opacity-100 group-focus-within:w-auto group-focus-within:opacity-100 transition-opacity duration-150';
+    const menuButton = (
+      <button
+        onClick={openMenu}
+        className="hover:text-accent-strong p-1 rounded-md hover:bg-accent-tint flex-shrink-0"
+        aria-label="More actions"
+        aria-haspopup="menu"
+        title="More"
+      >
+        <MoreHorizontal className="w-4 h-4" />
+      </button>
+    );
 
     // Check if this item has a matching transcript snippet
     const matchingResult = isMeetingItem ? findMatchingSnippet(item.id) : null;
@@ -773,8 +754,9 @@ const Sidebar: React.FC = () => {
             } cursor-pointer`
             }`}
           style={item.type === 'folder' && depth === 0 ? {} : { paddingLeft }}
-          {...(item.type === 'folder' && item.userFolder ? dropProps(item.id, isExpanded) : {})}
+          {...(item.type === 'folder' && item.userFolder ? dropProps(item.id) : {})}
           onPointerDown={item.type === 'file' && isMeetingItem ? (e) => startMeetingDrag(e, item.id, item.title) : undefined}
+          onContextMenu={hasMenu ? openMenu : undefined}
           role="button"
           tabIndex={0}
           aria-expanded={item.type === 'folder' ? isExpanded : undefined}
@@ -801,7 +783,7 @@ const Sidebar: React.FC = () => {
               )}
               <span className="flex-1 truncate" title={item.title}>{item.title}</span>
               <span className="text-xs text-ink-muted mx-1">{item.children?.length ?? 0}</span>
-              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+              <div className={rowButtons}>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -814,26 +796,7 @@ const Sidebar: React.FC = () => {
                 >
                   <Plus className="w-4 h-4" />
                 </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setFolderDialog({ mode: 'rename', folderId: item.id, initialName: item.title });
-                  }}
-                  className="hover:text-accent-strong p-1 rounded-md hover:bg-accent-tint flex-shrink-0"
-                  aria-label="Rename folder"
-                >
-                  <Pencil className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDeleteFolderState({ id: item.id, name: item.title, count: item.children?.length ?? 0 });
-                  }}
-                  className="hover:text-danger p-1 rounded-md hover:bg-danger-tint flex-shrink-0"
-                  aria-label="Delete folder"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {menuButton}
               </div>
               {isExpanded ? (
                 <ChevronDown className="w-4 h-4 ml-1 text-ink-muted flex-shrink-0" />
@@ -870,43 +833,21 @@ const Sidebar: React.FC = () => {
                     <Plus className="w-3.5 h-3.5 text-accent-strong" />
                   </div>
                 )}
-                <span className="flex-1 truncate" title={item.title}>{item.title}</span>
+                <span className="flex-1 truncate" title={when ? `${item.title}\n${fullDate(listed?.created_at)}` : item.title}>{listTitle(item.title, listed?.created_at)}</span>
                 {recordedOn && (
                   <span className="ml-1 flex-shrink-0 rounded-control border border-line px-1.5 text-xs text-ink-muted group-hover:hidden group-focus-within:hidden" title={recordedOnLabel(recordedOn)}>
                     {recordedOn === 'another device' ? 'Other' : recordedOn.replace('Windows ', '')}
                   </span>
                 )}
+                {when && <span className="ml-2 flex-shrink-0 text-xs font-normal tabular-nums text-ink-muted group-hover:hidden group-focus-within:hidden">{when}</span>}
                 {isMeetingItem && (
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+                  <div className={rowButtons}>
                     <MoveToFolderMenu
                       meetingId={item.id}
                       currentFolderId={meetings.find(m => m.id === item.id)?.folder_id}
-                      onMoved={(folderId) => { if (folderId) expandFolder(folderId); }}
                       onNewFolder={(meetingId) => setFolderDialog({ mode: 'create', moveMeetingId: meetingId })}
                     />
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleEditStart(item.id, item.title);
-                      }}
-                      className="hover:text-accent-strong p-1 rounded-md hover:bg-accent-tint flex-shrink-0"
-                      aria-label="Edit meeting title"
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        // Deleted where it was recorded (F-SYNC-5); says so instead of failing later
-                        if (recordedOn) toast.info(editThere(recordedOn, 'Delete it'));
-                        else setDeleteModalState({ isOpen: true, itemId: item.id });
-                      }}
-                      title={recordedOn ? editThere(recordedOn, 'Delete it') : undefined}
-                      className={`p-1 rounded-md flex-shrink-0 ${recordedOn ? 'opacity-50' : 'hover:text-danger hover:bg-danger-tint'}`}
-                      aria-label="Delete meeting"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {menuButton}
                   </div>
                 )}
               </div>
@@ -931,6 +872,14 @@ const Sidebar: React.FC = () => {
 
   return (
     <aside aria-label="Meetings sidebar" className={`fixed top-0 left-0 h-screen z-40 ${drag ? 'select-none cursor-grabbing' : ''}`}>
+      <RowMenu
+        target={rowMenu}
+        onClose={() => setRowMenu(null)}
+        onRename={({ kind, id, title }) => (kind === 'folder' ? setFolderDialog({ mode: 'rename', folderId: id, initialName: title }) : handleEditStart(id, title))}
+        onDelete={({ kind, id, title }) => (kind === 'folder'
+          ? setDeleteFolderState({ id, name: title, count: meetings.filter((m) => m.folder_id === id).length })
+          : askToDelete(id))}
+      />
       <div
         className="h-screen bg-surface border-r border-line flex flex-col"
         style={{ width: 'var(--sidebar-width, 4rem)' }}

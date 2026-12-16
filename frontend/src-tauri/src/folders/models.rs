@@ -21,6 +21,8 @@ pub struct FolderSummary {
 /// One row of the sidebar meeting list. `folder_id` is None for unfiled meetings.
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize, PartialEq)]
 pub struct MeetingListItem {
+    /// As stored, which can be in more than one form
+    pub created_at: String,
     pub id: String,
     pub title: String,
     pub folder_id: Option<String>,

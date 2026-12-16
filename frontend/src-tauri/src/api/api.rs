@@ -29,6 +29,10 @@ pub struct Meeting {
     pub folder_id: Option<String>,
     /// Being deleted, waiting for a recording file that is in use (spec F-RET-12)
     pub deleting: bool,
+    /// When it started, as RFC 3339; None when the stored time cannot be read
+    pub created_at: Option<String>,
+    /// The device it was recorded on, or None when that was this computer (F-SYNC-6)
+    pub recorded_on: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -201,6 +205,8 @@ pub async fn api_get_meetings<R: Runtime>(
                     title: m.title,
                     folder_id: m.folder_id,
                     deleting: m.deleting,
+                    created_at: crate::markdown_export::store::parse_stored_time(&m.created_at).map(|t| t.to_rfc3339()),
+                    recorded_on: m.recorded_on,
                 })
                 .collect();
             Ok(result)

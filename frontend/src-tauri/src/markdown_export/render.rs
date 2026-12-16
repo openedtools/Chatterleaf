@@ -191,6 +191,26 @@ pub fn render(meeting: &ExportMeeting) -> String {
     front_matter(meeting) + &body
 }
 
+/// Text on one line with its Markdown made inert, for a title inside a document.
+pub fn one_line(text: &str) -> String {
+    neutralize(&text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// One meeting as a part of a longer document: its title, date and speakers in plain lines
+/// instead of properties, then the same sections as its own file.
+pub fn render_section(meeting: &ExportMeeting) -> String {
+    let mut body = render_body(meeting, false);
+    if !is_inert(&body) {
+        body = render_body(meeting, true);
+    }
+    let mut out = format!("# {}\n\nDate: {}\n", one_line(&meeting.title), meeting.created_local.format("%Y-%m-%d %H:%M"));
+    let names = speakers(meeting);
+    if !names.is_empty() {
+        out.push_str(&format!("Speakers: {}\n", names.join(", ")));
+    }
+    out + &body
+}
+
 /// The sections under the properties. `strict` escapes every Markdown character, for the rare
 /// body that still holds live content after the normal pass.
 fn render_body(meeting: &ExportMeeting, strict: bool) -> String {

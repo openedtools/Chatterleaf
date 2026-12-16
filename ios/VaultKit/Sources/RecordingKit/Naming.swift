@@ -7,7 +7,7 @@ import Foundation
 import VaultKit
 
 /// The format used until the person picks another
-public let defaultTitleFormat = "{date} {topic}"
+public let defaultTitleFormat = "{topic}"
 /// The start of the transcript the title call reads
 public let titleTranscriptTokens = 1500
 /// Room for the person's notes in the title call
@@ -146,6 +146,7 @@ public func formatTitle(_ format: String, _ fields: TitleFields) -> String {
         let s = fields.start
         let filled = format
             .replacingOccurrences(of: "{date}", with: String(format: "%04d", s.year ?? 0) + "-" + two(s.month) + "-" + two(s.day))
+            .replacingOccurrences(of: "{short date}", with: two(s.month) + "." + two(s.day) + "." + two((s.year ?? 0) % 100))
             .replacingOccurrences(of: "{time}", with: two(s.hour) + "." + two(s.minute))
             .replacingOccurrences(of: "{topic}", with: fields.topic)
             .replacingOccurrences(of: "{folder}", with: fields.folder)

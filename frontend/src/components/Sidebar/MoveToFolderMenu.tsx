@@ -9,21 +9,18 @@ import { useSidebar } from './SidebarProvider';
 interface MoveToFolderMenuProps {
   meetingId: string;
   currentFolderId?: string | null;
-  /** Called after a successful move so the sidebar can reveal the target folder. */
-  onMoved: (folderId: string | null) => void;
   /** Ask the sidebar to create a folder and then file this meeting in it. */
   onNewFolder: (meetingId: string) => void;
 }
 
 /** Hover button on a meeting row: pick the folder it belongs in. */
-export function MoveToFolderMenu({ meetingId, currentFolderId, onMoved, onNewFolder }: MoveToFolderMenuProps) {
+export function MoveToFolderMenu({ meetingId, currentFolderId, onNewFolder }: MoveToFolderMenuProps) {
   const { folders, moveMeetingToFolder } = useSidebar();
   const [open, setOpen] = useState(false);
 
   const choose = async (folderId: string | null) => {
     if (folderId !== (currentFolderId ?? null) && !(await moveMeetingToFolder(meetingId, folderId))) return;
     setOpen(false);
-    onMoved(folderId);
   };
 
   return (

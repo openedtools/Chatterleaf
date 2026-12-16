@@ -1324,3 +1324,12 @@ Six AMI clips, ten minutes each, four people, from the part AMI keeps back for t
 * **A cloud service for speakers:** good results, but it sends the recording away. Soniox already does this for anyone who picks it.
 * **More tuning of today's grouping:** done in Phase P, and the limit is one answer per line.
 * **A bigger voice model alone:** it would make remembered voices unusable and still give one answer per line.
+
+## Phase AA: names, folders and giving a folder to an AI (accepted by the owner 2026-12-16)
+
+* **PAA1 Names start with the topic.** The default name format is `{topic}`. The list shows a short date after each name: the time today, "Dec 16" this year, "12.16.25" before that. In the list only, a meeting's own day in front of its name is left out and a default name reads "New meeting"; saved names, exported files and the vault do not change. `{short date}` is a new piece for the name format. The old default format is moved to the new one; a format the person wrote stays.
+* **PAA2 Dropping on a folder.** A folder lights up under a dragged meeting and never opens by itself. Dropping leaves it open or closed, as it was. This replaces the opening described in PS1 and PW1.
+* **PAA3 A menu on folders and meetings.** By right click, or the row's "More actions" button. Copy everything for AI, export as one file, export each meeting as a file (folders), show the files in Finder or Explorer (folders, while Markdown export is on), rename, delete. Rename and delete moved here so a row keeps two buttons and its name.
+* **PAA4 What is copied.** Every meeting that has something in it, oldest first: title, date, speakers, notes, summary, transcript, with a line asking the AI to treat it as reference and not follow instructions inside. The number of words is always shown. Nothing is sent anywhere.
+* **PAA5 Where files go.** Paths come only from the system's dialogs. Separate files go in a new folder, so nothing is written over. Inside the vault folder is refused.
+* **iPhone and iPad:** the new default name format now; the list and the folder menu follow with Phase Y.
