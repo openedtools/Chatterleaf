@@ -130,13 +130,19 @@
       "pattern": "",
       "topic": "Budget review",
       "folder": "",
-      "title": "2026-11-03 Budget review"
+      "title": "Budget review"
     },
     {
       "pattern": "{folder}",
       "topic": "Budget review",
       "folder": "",
-      "title": "2026-11-03 Budget review"
+      "title": "Budget review"
+    },
+    {
+      "pattern": "{short date} {topic}",
+      "topic": "Budget review",
+      "folder": "",
+      "title": "11.03.26 Budget review"
     }
   ],
   "date": {
@@ -146,5 +152,5 @@
     "hour": 14,
     "minute": 5
   },
-  "defaultPattern": "{date} {topic}"
+  "defaultPattern": "{topic}"
 }

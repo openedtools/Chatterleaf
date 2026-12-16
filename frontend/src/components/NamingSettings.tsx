@@ -14,6 +14,7 @@ interface NamingSettingsData {
 
 const TOKENS: { token: string; meaning: string }[] = [
   { token: '{date}', meaning: 'the day, as 2026-11-03' },
+  { token: '{short date}', meaning: 'the day, as 11.03.26' },
   { token: '{time}', meaning: 'the start time, as 14.05' },
   { token: '{topic}', meaning: 'what the meeting was about, from the model' },
   { token: '{folder}', meaning: 'the folder, if the meeting is in one' },
@@ -59,6 +60,7 @@ export function NamingSettings() {
           <label htmlFor="auto-name" className="font-medium text-ink">Name meetings automatically</label>
           <p className="text-sm text-ink-muted">When a recording is saved, the summary model names it from the transcript.</p>
           <MoreAbout>
+            <p>The meeting list shows the date beside each name, so the name does not need one.</p>
             <p>Only meetings that still have their default name are renamed; a name you typed is never replaced.</p>
           </MoreAbout>
         </div>

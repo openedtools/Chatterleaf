@@ -162,7 +162,7 @@ impl FoldersRepository {
     /// Every meeting, newest first, with the folder it is filed in.
     pub async fn list_meetings(pool: &SqlitePool) -> Result<Vec<MeetingListItem>, FolderError> {
         let meetings = sqlx::query_as::<_, MeetingListItem>(
-            "SELECT m.id, m.title, m.folder_id, m.delete_requested_at IS NOT NULL AS deleting,
+            "SELECT m.id, m.title, m.folder_id, CAST(m.created_at AS TEXT) AS created_at, m.delete_requested_at IS NOT NULL AS deleting,
                     CASE WHEN m.origin_device IS NOT NULL THEN COALESCE(d.name, 'another device') END AS recorded_on
              FROM meetings m LEFT JOIN vault_devices d ON d.id = m.origin_device ORDER BY m.created_at DESC",
         )

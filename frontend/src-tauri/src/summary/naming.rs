@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use super::processor::rough_token_count;
 
 /// The format used until the person picks another
-pub const DEFAULT_TITLE_FORMAT: &str = "{date} {topic}";
+pub const DEFAULT_TITLE_FORMAT: &str = "{topic}";
 /// The start of the transcript the title call reads
 pub const TITLE_TRANSCRIPT_TOKENS: usize = 1500;
 /// Room for the person's notes in the title call
@@ -136,6 +136,7 @@ pub fn format_title(format: &str, fields: &TitleFields) -> String {
         let (y, mo, d, h, mi) = fields.start;
         let filled = format
             .replace("{date}", &format!("{y:04}-{mo:02}-{d:02}"))
+            .replace("{short date}", &format!("{mo:02}.{d:02}.{:02}", y.rem_euclid(100)))
             .replace("{time}", &format!("{h:02}.{mi:02}"))
             .replace("{topic}", fields.topic)
             .replace("{folder}", fields.folder);

@@ -78,9 +78,8 @@ test('onboarding', async ({ page }) => {
 test('dialog: delete meeting', async ({ page }) => {
   await open(page, '/');
   await showSidebar(page);
-  await page.getByText('Course design sync').first().hover();
-  // The delete button only shows on hover, so click it directly
-  await page.getByRole('button', { name: 'Delete meeting' }).first().click({ force: true });
+  await page.getByText('Course design sync').first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
   await page.waitForTimeout(400);
   await shot(page, '07-dialog-delete');
 });

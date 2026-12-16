@@ -793,6 +793,10 @@ pub fn run() {
             markdown_export::commands::api_markdown_export_all,
             markdown_export::commands::api_markdown_export_replace,
             markdown_export::commands::api_markdown_export_pick_folder,
+            markdown_export::bundle::api_bundle_text,
+            markdown_export::bundle::api_bundle_save_file,
+            markdown_export::bundle::api_bundle_save_each,
+            markdown_export::bundle::api_show_exported_folder,
             // Audio retention (spec F-RET)
             retention::commands::api_finalize_recording,
             summary::auto_name::api_naming_get_settings,

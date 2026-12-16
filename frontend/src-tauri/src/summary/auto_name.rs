@@ -289,8 +289,8 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(named.as_deref(), Some("2026-11-03 Roof repair quotes"));
-        assert_eq!(title(&pool, "m1").await, "2026-11-03 Roof repair quotes");
+        assert_eq!(named.as_deref(), Some("Roof repair quotes"));
+        assert_eq!(title(&pool, "m1").await, "Roof repair quotes");
         assert!(seen.lock().unwrap().contains("The roof leaks again.\nThree quotes came in."));
     }
 
@@ -315,7 +315,7 @@ mod tests {
         let pool = pool().await;
         meeting(&pool, "m1", "Choir planning", &["We need more altos."]).await;
         let named = name_meeting(&pool, "m1", Trigger::Requested, reply("Alto recruitment")).await.unwrap();
-        assert_eq!(named.as_deref(), Some("2026-11-03 Alto recruitment"));
+        assert_eq!(named.as_deref(), Some("Alto recruitment"));
         assert_eq!(title(&pool, "m1").await, "Choir planning", "a suggestion is only saved by the person");
     }
 

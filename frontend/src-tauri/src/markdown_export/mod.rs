@@ -4,6 +4,7 @@
 //! Commands that change a meeting call `schedule`; a single background worker exports after a
 //! short pause, so a burst of changes (typing notes) writes the file once. Every export, from
 //! the worker or a command, runs under one lock, so two never touch the same file at once.
+pub mod bundle;
 pub mod commands;
 pub mod render;
 pub mod store;
