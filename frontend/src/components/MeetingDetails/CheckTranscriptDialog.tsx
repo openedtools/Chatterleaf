@@ -153,6 +153,14 @@ export function CheckTranscriptDialog({ open, onOpenChange, meetingId, onChanged
             change can be undone from the line.
           </DialogDescription>
         </DialogHeader>
+        {suggestions && suggestions.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+            <p className="text-sm text-ink-muted" aria-live="polite">
+              {accepting ? `Changing ${accepting.done + 1} of ${accepting.total}...` : 'Skip any that look wrong, then accept the rest.'}
+            </p>
+            <button className={primaryClass} disabled={busy} onClick={() => void acceptEverything()}>Accept all {suggestions.length}</button>
+          </div>
+        )}
         <div aria-live="polite" className="max-h-[60vh] space-y-3 overflow-y-auto py-2">
           {problem && <p className="text-sm text-danger">{problem}</p>}
           {!problem && suggestions === null && (
@@ -200,14 +208,6 @@ export function CheckTranscriptDialog({ open, onOpenChange, meetingId, onChanged
             </div>
           ))}
         </div>
-        {suggestions && suggestions.length > 1 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
-            <p className="text-sm text-ink-muted" aria-live="polite">
-              {accepting ? `Changing ${accepting.done + 1} of ${accepting.total}...` : 'Skip any that look wrong, then accept the rest.'}
-            </p>
-            <button className={primaryClass} disabled={busy} onClick={() => void acceptEverything()}>Accept all {suggestions.length}</button>
-          </div>
-        )}
         <p className="text-xs text-ink-muted">AI generated suggestions. They use the model chosen in Settings, Models.</p>
       </DialogContent>
     </Dialog>

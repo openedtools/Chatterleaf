@@ -68,7 +68,7 @@ test('the check only changes what is accepted', async ({ page }) => {
   expect(await calls(page)).not.toContain('api_apply_suggestion');
   await dialog.getByRole('button', { name: 'Skip the suggestion for agree' }).click();
   await expect(dialog.getByText('missing word')).toHaveCount(0);
-  await dialog.getByRole('button', { name: /Accept all 2/ }).first().click();
+  await dialog.getByRole('button', { name: /Accept all 2, and every other/ }).first().click();
   expect(await calls(page)).toContain('api_replace_in_transcript');
   await expect(dialog.getByText('Nothing left to check.')).toBeVisible();
   expect(await calls(page)).not.toContain('api_apply_suggestion');
@@ -83,6 +83,9 @@ test('Accept all takes every card left, and one Undo puts the lines back', async
   await dialog.getByRole('textbox', { name: 'Correction' }).fill('settle');
   await dialog.getByRole('button', { name: 'Skip the suggestion for numbers' }).first().click();
   await page.screenshot({ path: path.join(OUT, `26-check-accept-all-${test.info().project.name}.png`) });
+  // At the top, above the first card
+  const top = async (name: string) => (await dialog.getByRole('button', { name, exact: true }).first().boundingBox())!.y;
+  expect(await top('Accept all 2')).toBeLessThan(await top('Accept settle for agree'));
   await dialog.getByRole('button', { name: 'Accept all 2', exact: true }).click();
   await expect(dialog.getByText('Accepted 2 changes.')).toBeVisible();
   expect((await argsOf('api_apply_suggestion')).map((a) => [a.lineId, a.replace])).toEqual([['t1', 'settle'], ['t3', 'figures']]);
