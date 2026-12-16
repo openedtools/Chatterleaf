@@ -127,6 +127,7 @@ Priority: M = must for this spec, S = should (deferrable at the gate), C = could
 8. **F-SYNC-8 (M)** Retention is enforced on synced audio (F-RET-5) and by deadline on every device (`sync-format.md` section 10).
 9. **F-SYNC-9 (M)** Turning sync off stops watching and writing and leaves the files in place. A separate, confirmed action removes the app's files from the vault.
 10. **F-SYNC-10 (M)** Voiceprints, keys, models and settings never enter the vault.
+11. **F-SYNC-11 (M)** Setting up another device is one offer. Quire finds a library already in iCloud Drive, says how many meetings will be added and shared and how many folders combined before anything changes, and then shows one line saying how sync is doing. Changing the folder says that other devices stop following.
 
 ### 2.9 Housekeeping (F-HK)
 1. **F-HK-1 (M)** Remove Pro scaffolding: the `licensing` table (new migration that drops it), the profile commands and `license_key` structures, and the profile calls to the local app server on port 5167. Applied migrations are not edited. The two backend-connection test commands, the `localhost:5167` CSP entry and the sidebar's server address, which only served the archived backend, go too.
@@ -396,7 +397,7 @@ All checks are run in Stage 4 and their output is pasted into the pull request. 
 | AC-SYNC-1 | Round trip | Export a corpus of at least 50 generated meetings, import into an empty database | Titles, summaries, segments, speakers, people, folders and timestamps equal; second export writes zero files |
 | AC-SYNC-2 | Shared fixtures | Run the fixtures in `sync-format.md` section 18 | All pass; unknown keys survive; byte-stable rewrite |
 | AC-SYNC-3 | One writer | Two simulated devices sharing one vault | Neither writes the other's notes; the latest rename or move wins on both; they settle and then write nothing; the database refuses an edit to another device's meeting; missing files delete nothing |
-| AC-SYNC-4 | Deletion | Fixture tests | Delete propagates; edit-after-delete restores; audio delete beats extend; audio file removed from the vault |
+| AC-SYNC-4 | Deletion | Two simulated devices sharing one vault | A meeting deleted by its recorder goes everywhere; a deleted folder goes everywhere, does not come back, and its meetings stay; deleting another device's meeting is refused |
 | AC-SYNC-5 | Hostile input | Fixture tests and a fuzz run of 10,000 mutated files | No panic; no file deleted or overwritten that could not be parsed; no path outside the vault touched; markdown from the vault cannot run script in any renderer (summary editor and viewer) |
 | AC-SYNC-6 | Windows rules | Tests | Reserved names, leading and trailing dots, long and Unicode folder names, emoji names over 80 UTF-16 units, `Work` and `work`, and two folders with the same cleaned name all handled; longest path 132 characters relative, root warning above 100 and refusal above 120 |
 | AC-SYNC-7 | Real devices | Manual checklist on your PC, Mac and iPhone | Before release: a meeting recorded on each device appears on the others, a move and a rename made elsewhere reach the recorder, and a deletion reaches every device |
@@ -444,6 +445,7 @@ All checks are run in Stage 4 and their output is pasted into the pull request. 
 | AC-MOD-7 | Cost guide | Unit and UI tests | Each priced provider has a date, a price page and one cheapest model; the guide names the cost of an hour-long meeting, the cheapest model and the date; Gemini shows the free-tier note |
 | AC-MOD-8 | Graphics card on Windows | Tests and a check on a real PC | The graphics-card engine is chosen until it fails, then the processor engine; the Windows installer contains both; on a PC the card is used and summaries are faster, and on a PC without a Vulkan driver summaries still work |
 | AC-SYNC-8 | Sync screen | UI and filesystem tests | No file is written before the folder is chosen and confirmed; the disclosure shows before the first write; audio sync is off by default; Off and transcript-only recordings are never uploaded with audio sync on; turning sync off leaves files and stops writes; removing the app's vault files needs a separate confirmation |
+| AC-SYNC-10 | Joining | Rust and UI tests | The preview counts match what joining does and it writes nothing; an existing library is offered without being looked for; changing the folder warns about the other devices |
 | AC-SYNC-9 | Never synced | Test over an exported vault | No voiceprint, key, model file or setting appears in any file |
 | AC-HK-5 | Dead code and updater | `rg` and build | Listed dead files are gone and the build passes; the upstream updater plugin, key, dialog and endpoint are removed (Phase U later adds Quire's own updater, AC-UP-1); no call to the upstream project's endpoint |
 | AC-UP-1 | Built-in updater (F-UP-1) | Unit and UI tests with a mocked updater; network inventory | No update request is made unless the person presses Check for updates or turned on the automatic check (off by default; at most once a day); the only endpoint is this repository's latest release; a newer version shows its notes with Install and restart and Not now; installing is blocked during a recording; every update is checked against the public key built into the app |
@@ -549,6 +551,7 @@ Every requirement maps to at least one criterion. `scripts/check-traceability.mj
 | F-SYNC-7 | AC-SYNC-5 |
 | F-SYNC-8 | AC-RET-2, AC-SYNC-4 |
 | F-SYNC-10 | AC-SYNC-9 |
+| F-SYNC-11 | AC-SYNC-10 |
 | F-HK-1 | AC-ID-5 |
 | F-HK-2 | AC-HK-1 |
 | F-HK-3, F-HK-4 | AC-HK-5 |

@@ -256,6 +256,11 @@ Added in Phase F. A note has one writer: the device in its `updated_by`. Any oth
 * When the file exists it decides the title and folder, whatever the note says. The larger `updated` wins; equal times compare `updated_by`.
 * The recording device applies it to its own note. Once the file exists, that device also records its own later renames and moves there.
 * An unreadable file is ignored and never repaired.
+* A writer stamps `updated` later than the file it replaces, even when its own clock is behind, so the change made last wins.
+* A file is written only for a rename or move made on that device. The recording device moving its own note leaves the note's bytes, and so its `updated`, as they were: readers follow the new place.
+* A directory with no readable `_folder.json` is an unknown folder, not no folder. Nothing is filed or moved because of it.
+* A device that deletes a folder writes `folder: null` for each meeting another device wrote in it.
+* A device that deletes one of its notes removes the note's filing file too, so the title does not stay behind.
 
 ## 9b. Devices
 

@@ -35,7 +35,9 @@ Quire is a private, local-first meeting recorder for the desktop, with an iPhone
 * **Folders** to organise meetings: drag meetings in, resize the sidebar, and pick a folder when you start a **New meeting** to take notes before you record.
 * **Markdown export**: every meeting as a readable `.md` file in a folder you choose, for Obsidian or another notes app. Files you edit there are never overwritten.
 * **Your audio, your rules**: keep recordings, delete them after a number of days, or keep the transcript only. A consent reminder shows before you record.
-* **The iPhone app** records and transcribes on the phone with a speech model that runs there, can summarise and answer questions with your own cloud key, and keeps meetings in a vault folder you choose. It is not on the App Store: you build it from `ios/` or test it through TestFlight. Meetings made on the phone do not come back to the desktop yet.
+* **Sync your devices**: the same meetings and folders on your Mac, PC, iPhone and iPad through a folder you choose, such as iCloud Drive, with no account and no server. Organise anywhere; edit a meeting on the device that recorded it. [How to set it up](docs/guides/sync-your-devices.md).
+* **Ask Claude about your meetings**: let the Claude app search and read them on your computer, never change them. [How to set it up](docs/guides/claude-connector.md).
+* **The iPhone app** records and transcribes on the phone with a speech model that runs there, can summarise and answer questions with your own cloud key, and keeps meetings in a vault folder you choose. It is not on the App Store: you build it from `ios/` or test it through TestFlight.
 * **Updates inside the app**: open About and press Check for updates. Each update is checked against a signing key built into the app.
 * A calm paper look in light and dark.
 
@@ -70,7 +72,7 @@ Built in phases, each with its own spec, plan, tests and independent review (`in
 | G, C2 | People map, Continue recording | Done |
 | U | Check for updates inside the app | Done |
 | iPhone | Recording and transcription on the phone, retention, cloud summaries, folders, Continue recording | Done, tested through TestFlight |
-| F | Two-way sync between the desktop and the iPhone | Planned |
+| F | Sync between computers, iPhone and iPad: organise anywhere, edit where it was recorded | Built, being tested on real devices |
 | W | Fixes from using 0.8.1: the folder drag, a steadier iPhone start, an iPhone recording report | Done (0.8.3); find and replace, paste a summary and sub-folders are planned |
 | V | Voice clean-up with DPDFNet, measured first | Draft, not approved |
 
