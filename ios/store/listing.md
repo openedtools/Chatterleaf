@@ -37,8 +37,13 @@ REMEMBER
 • Type your own notes, and the summary builds on them
 • Record your own thoughts and get them back as one clear piece of text
 
+PEOPLE
+• Say who was in a meeting you recorded, and see everyone you meet with and when
+• A web of people shows who meets with whom, coloured by folder
+
 KEEP IT TIDY
 • Folders, search and automatic names
+• Copy or export a whole folder, ready for the AI assistant you already use
 • Choose how long audio is kept, from not at all to forever
 • Copy a transcript or your notes in one tap
 
@@ -66,9 +71,9 @@ Tell people when you record them, and get a clear yes. The rules differ from pla
 
 ## Notes for the reviewer
 
-Chatterleaf needs no account. Before the first recording it downloads a speech model (about 480 MB, from Hugging Face), so please use Wi-Fi: Home, Recording options, Speech model, Download. The model is data for Core ML, pinned to one version and checked against a fixed fingerprint. It contains no code.
+Chatterleaf needs no account. Before the first recording it downloads a speech model (about 480 MB, from Hugging Face), so please use Wi-Fi: tap Record, and the Record sheet opens with Speech model and a Download button. The model is data for Core ML, pinned to one version and checked against a fixed fingerprint. It contains no code.
 
-To try it: tap the record button, allow the microphone, speak for half a minute with a pause or two, and tap Stop. The transcript appears on the recording screen after each pause. The summary is made after Stop, on a device with Apple Intelligence on.
+To try it: tap Start recording, allow the microphone, speak for half a minute with a pause or two, and tap Stop. The transcript appears on the recording screen after each pause. The summary is made after Stop, on a device with Apple Intelligence on.
 
 Everything else is optional. Choosing a folder in Settings only matters for seeing meetings on another device. Cloud services are off; they use the person's own API key with Google, OpenAI, Anthropic, Groq or OpenRouter for summaries, or Soniox for live transcription, and Chatterleaf names the provider and what is sent, and asks, before anything goes to each. Chatterleaf sells nothing.
 
