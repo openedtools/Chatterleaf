@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Private, local-first meeting recorder. Tauri 2 desktop app: Rust core in `frontend/src-tauri`, Next.js 14 static-export UI in `frontend/src`. The app is Chatterleaf; it was called Quire until 2026-12-16. Names people never see keep "quire", because installed copies and saved files depend on them: the vault format (`quire-format.json`, the `quire:` key), `slug` in `brand/brand.json` (settings keys, the program file), the Claude connector's entry, the Windows task, the iOS project and folder, `QUIRE_*` variables and the GitHub repository. Personal use only.
+Private, local-first meeting recorder. Tauri 2 desktop app: Rust core in `frontend/src-tauri`, Next.js 14 static-export UI in `frontend/src`. The app is Chatterleaf; it was called Quire until 2026-12-16. Names people never see keep "quire", because installed copies and saved files depend on them: the vault format (`quire-format.json`, the `quire:` key), `slug` in `brand/brand.json` (settings keys, the program file), the Claude connector's entry, the Windows task, the iOS project and folder, and `QUIRE_*` variables. The GitHub repository was renamed from Quire to Chatterleaf on 2026-12-17. Installed copies still look for updates at the old address, which GitHub forwards, so never make a new repository called Quire. Personal use only.
 
 Read `intent/private-meeting-recorder/` before changing behaviour: `intent.md` (why), `spec.md` (what, with acceptance criteria), `sync-format.md` (shared vault), `plan.md` (how, per phase). No product code without an accepted plan.
 

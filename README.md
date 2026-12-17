@@ -6,7 +6,7 @@
 
 **Every meeting, remembered.** Private meeting notes that stay on your own computer.
 
-[Website](https://openedtools.github.io/Quire/) · [Download for Mac](https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-mac-arm64.dmg) · [Download for Windows](https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-windows-x64-setup.exe) · [Support](https://openedtools.github.io/Quire/support.html)
+[Website](https://openedtools.github.io/Chatterleaf/) · [Download for Mac](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-mac-arm64.dmg) · [Download for Windows](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe) · [Support](https://openedtools.github.io/Chatterleaf/support.html)
 
 <img src="site/img/desktop-meeting.webp" width="860" alt="Chatterleaf on a computer: a transcript with each speaker named, beside a summary with decisions and action items" />
 
@@ -18,8 +18,8 @@ Chatterleaf records your meetings, writes down who said what, and sums it all up
 
 | | Needs | |
 |---|---|---|
-| **Mac** | Apple silicon, macOS 14.4 or later | [Download](https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-mac-arm64.dmg) |
-| **Windows** | 64-bit | [Download](https://github.com/openedtools/Quire/releases/latest/download/Chatterleaf-windows-x64-setup.exe) |
+| **Mac** | Apple silicon, macOS 14.4 or later | [Download](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-mac-arm64.dmg) |
+| **Windows** | 64-bit | [Download](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe) |
 | **iPhone and iPad** | iOS 26 or iPadOS 26 | [Coming soon to the App Store](#iphone-and-ipad) |
 
 The installers are not signed yet, so your computer asks you to confirm the first time:
@@ -27,7 +27,7 @@ The installers are not signed yet, so your computer asks you to confirm the firs
 * **Mac**: drag Chatterleaf to Applications and open it. When your Mac says it could not check it, choose Done. Then, in System Settings, open Privacy & Security, scroll down and choose Open Anyway.
 * **Windows**: run the download. If Windows warns you, choose More info, then Run anyway.
 
-[All releases](https://github.com/openedtools/Quire/releases), with changes and checksums.
+[All releases](https://github.com/openedtools/Chatterleaf/releases), with changes and checksums.
 
 ## What it does
 
@@ -58,7 +58,7 @@ The installers are not signed yet, so your computer asks you to confirm the firs
 <img src="site/img/ipad-people.webp" width="32%" alt="iPad: a web of who meets with whom" />
 </p>
 
-[See all the pictures and what it can do](https://openedtools.github.io/Quire/#mobile).
+[See all the pictures and what it can do](https://openedtools.github.io/Chatterleaf/#mobile).
 
 ## Privacy
 
