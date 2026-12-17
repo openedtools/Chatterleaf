@@ -136,7 +136,16 @@ struct RootView: View {
     @State private var importing = false
     /// A typed meeting that Record was tapped in before the speech model was there
     @State private var recordInto: String?
-    private let transcriber = Transcriber()
+    /// Kept as state, so a redraw never makes a second one with a model of its own to load
+    @State private var transcriber: Transcriber
+    @State private var retranscriber: Retranscriber
+
+    init() {
+        let transcriber = Transcriber()
+        _transcriber = State(initialValue: transcriber)
+        _retranscriber = State(initialValue: Retranscriber(transcriber: transcriber))
+    }
+
     /// A window wide enough for the desktop's format; narrow iPad windows get the iPhone layout
     private var wide: Bool { deviceName == "iPad" && sizeClass == .regular }
 
@@ -370,6 +379,7 @@ struct RootView: View {
         .onChange(of: wide) { _, wide in if wide, recording != nil { workspace.page = .live } }
         .tint(Theme.accentStrong)
         .environment(continueRequest)
+        .environment(retranscriber)
         .onChange(of: continueRequest.recordFolderID) { _, id in
             guard let id else { return }
             continueRequest.recordFolderID = nil
@@ -1302,6 +1312,7 @@ struct SettingsForm: View {
                 if shows(.recordings) {
                     Section("Recording") {
                         NavigationLink("Telling people you're recording") { ConsentGuideView() }
+                        NavigationLink(here("Audio on this iPhone")) { SavedAudioView() }
                         NavigationLink("Recording report") { RecordingReportView() }
                     }
                 }

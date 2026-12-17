@@ -1361,3 +1361,12 @@ Six AMI clips, ten minutes each, four people, from the part AMI keeps back for t
 * **Needs a real iPhone:** Resume with the phone locked, after a short pause and after one of several minutes, and a recording of 30 minutes or more with the screen locked.
 * **Also on a device:** pause, take a call, then Resume; swipe the card away while recording after a Resume from the Lock Screen.
 * **Independent review** (2026-12-16): eight findings, all answered. The ones that matter: a call during a pause ended the recording (PAB6); the last words before a pause on a locked phone could be lost, so the app now asks iOS for time to write them; the card no longer says that everything is saved, which a full phone could make untrue.
+
+## Phase AC: transcribe again from the saved audio (asked for and accepted by the owner 2026-12-17)
+
+* **Why.** A recording on build 176 ended at about 40 minutes again (PW8), and its transcript held only the first minutes. Audio on the phone could be played but not transcribed again or taken out, and a continued part that iOS cut off (`<ID>.part.aac`) was shown nowhere.
+* **PAC1 Transcribe again**, on a meeting this device recorded and still has the audio of. It makes a new meeting, "(transcribed again)"; the audio and the first meeting are only read. The file is read ten seconds at a time, so an hour needs no more memory than a minute, and a damaged end gives what came before it.
+* **PAC2 Settings, Audio on this iPhone.** Every audio file here, newest first, with its start, length and size, also those no meeting points to, each with Transcribe again and Share the audio.
+* **PAC3 The recording report** also lists what is saved: codes that are times, lengths, sizes and line counts. Never names or words.
+* **Independent review** (2026-12-17): seven findings. Fixed: continuing a meeting emptied a part iOS had cut off earlier (it is set aside now); sound after a damaged spot was dropped in silence (the frames are read one by one, which also gives the real length, where the player only guessed); iOS ending the app could leave half a transcript that looked whole (it is written apart and moved in when complete); a live recording and a warm phone come first; a speech model that keeps refusing ends the try; a file that has been deleted is not said to be there. Open, for the owner: with audio retention Off, the audio of a recording iOS cut short is deleted at the next launch, before anyone can transcribe it again.
+* **Not in this phase:** the cause of the 40-minute ends. It needs the owner's recording report.

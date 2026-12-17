@@ -123,8 +123,8 @@ private func moveProblem(_ error: Error) -> String? {
 /// How long the saved audio of a recording is, or nil when there is none to read
 func savedAudioSeconds(of id: String, in folder: URL) -> Double? {
     let url = folder.appendingPathComponent("\(id).\(RecordingAudio.fileExtension)")
-    guard let file = try? AVAudioFile(forReading: url), file.fileFormat.sampleRate > 0 else { return nil }
-    return Double(file.length) / file.fileFormat.sampleRate
+    let seconds = audioLength(url)
+    return seconds > 0 ? seconds : nil
 }
 
 /// The file work, away from the main thread. `vaultChosen` is true whenever a vault folder is

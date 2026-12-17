@@ -342,6 +342,12 @@ final class Recorder {
                 // Continue recording: the meeting resumes in the app's own folder, keeps all it has,
                 // and moves back over its vault copy when it ends (2026-12-01)
                 let mainAudio = localVaultFolder().appendingPathComponent("\(resume.id).\(RecordingAudio.fileExtension)")
+                // A part iOS cut off earlier, or audio that cannot be opened, is set aside: opening
+                // its name for writing would empty it
+                try Recorder.setAside(mainAudio.deletingPathExtension().appendingPathExtension("part.\(RecordingAudio.fileExtension)"))
+                if resume.note.audio.state == "present", FileManager.default.fileExists(atPath: mainAudio.path), (try? AVAudioFile(forReading: mainAudio)) == nil {
+                    try Recorder.setAside(mainAudio)
+                }
                 if resume.note.mode == "audio", FileManager.default.fileExists(atPath: mainAudio.path), let earlier = try? AVAudioFile(forReading: mainAudio) {
                     audioSoFar = Double(earlier.length) / earlier.fileFormat.sampleRate
                 }
@@ -442,6 +448,21 @@ final class Recorder {
             transcriptionLog.error("start failed at \(step, privacy: .public): \(failureKind(error), privacy: .public)")
             phase = .failed(Recorder.startFailureMessage(step: step, error: error))
         }
+    }
+
+    /// Renames audio that would be written over, to "<ID>.part-2.aac" and so on, where Settings,
+    /// Audio on this iPhone still finds it
+    nonisolated static func setAside(_ url: URL) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return }
+        let id = url.lastPathComponent.prefix(26)
+        var n = 2
+        var free = url
+        repeat {
+            free = url.deletingLastPathComponent().appendingPathComponent("\(id).part-\(n).\(RecordingAudio.fileExtension)")
+            n += 1
+        } while fm.fileExists(atPath: free.path)
+        try fm.moveItem(at: url, to: free)
     }
 
     /// Why a start failed, in plain words with the step and a short error label, so a failure can be
