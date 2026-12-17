@@ -1,0 +1,27 @@
+# Puts site/ online as the project's page. Nothing is built: the files are served as they are.
+name: Website
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/website.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: website
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: page
+        uses: actions/deploy-pages@v5
