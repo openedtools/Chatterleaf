@@ -136,7 +136,10 @@ impl PeopleRepository {
         let people = sqlx::query_as::<_, PersonSummary>(
             r#"SELECT p.id, p.name,
                       COUNT(DISTINCT ms.meeting_id) AS meeting_count,
-                      MAX(m.created_at) AS last_meeting_at
+                      MAX(m.created_at) AS last_meeting_at,
+                      (SELECT m2.folder_id FROM meeting_speakers s2 JOIN meetings m2 ON m2.id = s2.meeting_id
+                       WHERE s2.person_id = p.id AND m2.folder_id IS NOT NULL
+                       GROUP BY m2.folder_id ORDER BY COUNT(DISTINCT m2.id) DESC, m2.folder_id LIMIT 1) AS folder_id
                FROM people p
                LEFT JOIN meeting_speakers ms ON ms.person_id = p.id
                LEFT JOIN meetings m ON m.id = ms.meeting_id
@@ -1220,6 +1223,35 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_folder_someone_is_mostly_met_in() {
+        let pool = test_pool().await;
+        for f in ["f1", "f2"] {
+            sqlx::query("INSERT INTO folders (id, name, created_at, updated_at) VALUES (?, ?, 'x', 'x')").bind(f).bind(f).execute(&pool).await.unwrap();
+        }
+        for p in ["most", "level", "none"] {
+            sqlx::query("INSERT INTO people (id, name, created_at, updated_at) VALUES (?, ?, 'x', 'x')").bind(p).bind(p).execute(&pool).await.unwrap();
+        }
+        for (m, folder, there) in [
+            ("a", Some("f1"), vec!["most", "level"]),
+            ("b", Some("f2"), vec!["most", "level"]),
+            ("c", Some("f2"), vec!["most"]),
+            ("d", None, vec!["most", "none"]),
+            ("e", None, vec!["most"]),
+            ("f", None, vec!["most"]),
+        ] {
+            add_meeting(&pool, m).await;
+            sqlx::query("UPDATE meetings SET folder_id = ? WHERE id = ?").bind(folder).bind(m).execute(&pool).await.unwrap();
+            for (n, p) in there.iter().enumerate() {
+                sqlx::query("INSERT INTO meeting_speakers (id, meeting_id, speaker_key, person_id, created_at) VALUES (?, ?, ?, ?, 'x')")
+                    .bind(format!("{m}{n}")).bind(m).bind(format!("S{}", n + 1)).bind(p).execute(&pool).await.unwrap();
+            }
+        }
+        let people = PeopleRepository::list_people(&pool, None).await.unwrap();
+        let folder = |id: &str| people.iter().find(|p| p.id == id).unwrap().folder_id.clone();
+        assert_eq!((folder("most").as_deref(), folder("level").as_deref(), folder("none")), (Some("f2"), Some("f1"), None));
     }
 
     #[test]

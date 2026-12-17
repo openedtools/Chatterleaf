@@ -224,8 +224,9 @@ final class VaultStore {
     func meetings(in folderID: String?) -> [VaultMeeting] {
         if root == nil {
             let known = Set(local.folders.map(\.id))
+            let filedIn = PendingFolders().all
             return local.meetings.filter { m in
-                let filed = PendingFolders().get(m.id).flatMap { known.contains($0) ? $0 : nil }
+                let filed = filedIn[m.id].flatMap { known.contains($0) ? $0 : nil }
                 return filed == folderID
             }
         }
@@ -278,7 +279,27 @@ extension VaultStore {
 
     func speakerName(_ slot: Int64?, in note: Note) -> String {
         guard let speaker = note.speakers.first(where: { $0.slot == slot }) else { return "Speaker" }
-        return contents.person(speaker.person)?.name ?? speaker.name
+        return (contents.person(speaker.person) ?? local.person(speaker.person))?.name ?? speaker.name
+    }
+
+    /// People in the synced folder, and those added here that are not in it yet
+    var people: [Person] {
+        let there = Set(contents.people.map(\.id))
+        return contents.people + local.people.filter { !there.contains($0.id) }
+    }
+
+    func web(folder: String? = nil, since: Date? = nil) -> PeopleWeb {
+        // `home(of:)` for all of them, reading what is waiting once
+        let waiting = PendingFolders().all, here = Set(local.meetings.map(\.id))
+        let meetings = allMeetings.map { m in (note: m.note, folder: (rootURL == nil ? nil : m.folderID) ?? (here.contains(m.id) ? waiting[m.id] : nil)) }
+        return PeopleWeb(people: people, meetings: meetings, folder: folder, since: since)
+    }
+
+    var web: PeopleWeb { web() }
+
+    func meetings(with id: String) -> [VaultMeeting] {
+        let same = samePeople(people), id = same[id] ?? id
+        return newestFirst(allMeetings.filter { $0.note.speakers.contains { $0.person.flatMap { same[$0] } == id } })
     }
 }
 

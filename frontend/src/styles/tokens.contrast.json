@@ -240,6 +240,36 @@
       "fg": "speaker-8-ink",
       "bg": "speaker-8",
       "role": "text"
+    },
+    {
+      "fg": "paper",
+      "bg": "accent-strong",
+      "role": "text",
+      "note": "a person's initial"
+    },
+    {
+      "fg": "paper",
+      "bg": "speaker-2-ink",
+      "role": "text",
+      "note": "a person's initial"
+    },
+    {
+      "fg": "paper",
+      "bg": "speaker-3-ink",
+      "role": "text",
+      "note": "a person's initial"
+    },
+    {
+      "fg": "paper",
+      "bg": "speaker-4-ink",
+      "role": "text",
+      "note": "a person's initial"
+    },
+    {
+      "fg": "paper",
+      "bg": "speaker-8-ink",
+      "role": "text",
+      "note": "a person's initial"
     }
   ],
   "decorative": [

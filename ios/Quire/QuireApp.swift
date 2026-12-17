@@ -47,7 +47,7 @@ struct QuireApp: App {
     var body: some Scene {
         WindowGroup {
             // The app's own terracotta for links and buttons, never the system blue
-            RootView().environment(vault).environment(models).environment(housekeeper).environment(assistant)
+            RootView().saysWhatWasCopied().environment(vault).environment(models).environment(housekeeper).environment(assistant)
                 .tint(Theme.accentStrong)
                 // Text that names no style: the desktop's typeface on iPad, Apple's own choice on iPhone
                 .font(deviceName == "iPad" ? .body : nil)

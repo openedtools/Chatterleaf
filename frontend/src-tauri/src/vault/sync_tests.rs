@@ -175,6 +175,7 @@ async fn joining_combines_folders_with_the_same_name() {
     let (_d, root) = vault();
     folder(&pc, "f1", "Thoughts").await;
     folder(&mac, "g1", "thoughts").await;
+    sqlx::query("UPDATE folders SET created_at = '2026-03-01T10:00:00Z'").execute(&mac).await.unwrap();
     meeting(&pc, "m1", "One", Some("f1")).await;
     meeting(&mac, "m2", "Two", Some("g1")).await;
     sync(&pc, &root).await;
@@ -183,6 +184,9 @@ async fn joining_combines_folders_with_the_same_name() {
         assert_eq!(count(pool, "SELECT COUNT(*) FROM folders").await, 1);
         assert_eq!(count(pool, "SELECT COUNT(*) FROM meetings WHERE folder_id IS NOT NULL").await, 2);
     }
+    // Made at one time on both, so folders take the same colours (PY2)
+    let made = "SELECT created_at FROM folders";
+    assert_eq!(one(&pc, made).await, one(&mac, made).await);
 }
 
 #[tokio::test]

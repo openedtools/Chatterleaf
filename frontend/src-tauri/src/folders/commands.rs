@@ -17,6 +17,18 @@ pub async fn api_list_folders(state: tauri::State<'_, AppState>) -> Result<Vec<F
         .map_err(|e| ui_error("api_list_folders", e))
 }
 
+/// How much was said in each sixth of every meeting, for its leaf (plan PY1).
+#[tauri::command]
+pub async fn api_meeting_leaves(
+    state: tauri::State<'_, AppState>,
+) -> Result<std::collections::HashMap<String, [f64; super::leaves::PARTS]>, String> {
+    static KNOWN: std::sync::LazyLock<tokio::sync::Mutex<super::leaves::Known>> = std::sync::LazyLock::new(Default::default);
+    super::leaves::meeting_leaves(state.db_manager.pool(), &mut *KNOWN.lock().await).await.map_err(|e| {
+        log::warn!("api_meeting_leaves failed: {}", e);
+        "Could not read the meetings".to_string()
+    })
+}
+
 #[tauri::command]
 pub async fn api_create_folder(
     state: tauri::State<'_, AppState>,

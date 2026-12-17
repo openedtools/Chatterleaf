@@ -64,6 +64,12 @@ struct PendingFolders: @unchecked Sendable {
         return raw.map { adopted[$0] ?? $0 }
     }
 
+    /// Every meeting waiting to be filed, as `get` gives it
+    var all: [String: String] {
+        let joined = adopted
+        return (defaults.dictionary(forKey: pendingFoldersKey) as? [String: String] ?? [:]).mapValues { joined[$0] ?? $0 }
+    }
+
     /// Phone folders that joined the vault: phone folder ID to the vault's.
     var adopted: [String: String] { defaults.dictionary(forKey: adoptedFoldersKey) as? [String: String] ?? [:] }
 
@@ -169,6 +175,9 @@ func housekeep(
             folders.adopt(adopted)
         }
         let phoneFolderIDs = Set(phoneFolders.map(\.id))
+        // People added before the folder was chosen go first, so no meeting points to nobody
+        let phonePeople = (try? VaultReader(root: local).read().people) ?? []
+        for id in (try? writer.adoptPeople(phonePeople)) ?? [] { VaultWriter(root: local).removePersonFile(id) }
         for note in localNotes() {
             let url = local.appendingPathComponent("\(note.id).md")
             var folderID = folders.get(note.id)
@@ -279,6 +288,8 @@ final class Housekeeper {
     /// which every run writes again, so it stays until the person has read it
     var recordingNote: String?
     var shownNotice: String? { recordingNote ?? notice }
+    /// What was just copied for an AI chat, said for a few seconds
+    var copied: String?
     /// Meetings this iPhone recorded: local, in the vault with a base, or last written by this iPhone
     private(set) var phoneIDs: Set<String>
     /// Meetings deleted since the app opened: a save or summary still on its way to one is dropped,
@@ -390,6 +401,67 @@ final class Housekeeper {
             if let note = result.note { vault.show(note, isNew: false, segments: result.segments) }
         }
         return problem
+    }
+
+    /// Says who a speaker is, or (no `slot`) who else was there (plan PY5). A name not known yet is
+    /// added to People first.
+    func name(_ meeting: VaultMeeting, slot: Int64?, as typed: String, vault: VaultStore) async {
+        guard let name = personName(typed), hasItsVoices(meeting) else { return }
+        var person = vault.web.people.first { $0.person.name.lowercased() == name.lowercased() }?.person
+        if person == nil {
+            let device = phoneDeviceID()
+            person = await peopleWork(vault: vault) { try $0.createPerson(named: name, deviceID: device, now: Date()) }
+        }
+        guard let person else { return }
+        let (known, segments, same) = ((id: person.id, name: person.name), meeting.segments ?? [], samePeople(vault.people))
+        await nameEdit(meeting, vault: vault) { namePerson(&$0, slot: slot, person: known, segments: segments, same: same, now: Date(), deviceID: phoneDeviceID()) }
+    }
+
+    func unname(_ meeting: VaultMeeting, slot: Int64, vault: VaultStore) async {
+        guard hasItsVoices(meeting) else { return }
+        let segments = meeting.segments ?? []
+        await nameEdit(meeting, vault: vault) { unnamePerson(&$0, slot: slot, segments: segments, now: Date(), deviceID: phoneDeviceID()) }
+    }
+
+    /// Without the transcript nobody can tell a voice from someone added by hand, and taking a voice
+    /// out would lose its name for good
+    private func hasItsVoices(_ meeting: VaultMeeting) -> Bool {
+        guard awaitsTranscript(meeting) else { return true }
+        notice = "This meeting's transcript is still arriving. Try again in a moment."
+        return false
+    }
+
+    private func nameEdit(_ meeting: VaultMeeting, vault: VaultStore, _ change: @escaping @Sendable (inout Note) -> Void) async {
+        guard !InProgress.contains(meeting.id) else {
+            notice = "This meeting is being recorded. Stop the recording first."
+            return
+        }
+        _ = await edit(meeting.id, vault: vault, change)
+    }
+
+    func renamePerson(_ id: String, to name: String, vault: VaultStore) async {
+        let device = phoneDeviceID()
+        _ = await peopleWork(vault: vault) { try $0.renamePerson(id, to: name, deviceID: device, now: Date()) }
+    }
+
+    private func peopleWork<T: Sendable>(vault: VaultStore, _ work: @escaping @Sendable (VaultWriter) throws -> T) async -> T? {
+        var made: T?
+        await serially {
+            let root = vault.rootURL ?? localVaultFolder()
+            let result: Result<T, Error> = await Task.detached { Result { try work(VaultWriter(root: root)) } }.value
+            switch result {
+            case let .success(value): made = value
+            case let .failure(error):
+                switch error as? VaultWriteError {
+                case .changedElsewhere?: self.notice = "This person was added on another device. Rename them there."
+                case .newerFormat?: self.notice = "This library was made by a newer version of Chatterleaf. Update the app to edit it."
+                default: self.notice = "The name could not be saved. Try again in a moment."
+                }
+            }
+            vault.reload()
+            vault.reloadLocal()
+        }
+        return made
     }
 
     /// Reads a meeting to continue it, after every save still under way, and keeps housekeeping

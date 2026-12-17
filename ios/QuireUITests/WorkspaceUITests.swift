@@ -65,8 +65,8 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     @MainActor private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-        // Another device's meeting also says where it was recorded
-        app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@ OR label BEGINSWITH %@", name, name, "\(name), Recorded on ")).firstMatch
+        // A meeting also says when it was, and where if that was another device
+        app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@ OR label BEGINSWITH %@", name, name, "\(name), ")).firstMatch
     }
 
     @MainActor private func checkLabels(_ app: XCUIApplication, _ screen: String) {

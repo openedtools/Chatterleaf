@@ -36,7 +36,7 @@ export default function Home() {
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
 
   // Use contexts for state management
-  const { meetingTitle } = useTranscripts();
+  const { meetingTitle, transcripts } = useTranscripts();
   const { transcriptModelConfig, selectedDevices } = useConfig();
   const recordingState = useRecordingState();
 
@@ -247,10 +247,10 @@ export default function Home() {
           </div>
         </HideTranscriptContext.Provider>
 
-        {/* The iPhone's landscapes (PL6): sage hills in the corner at rest, terracotta hills while recording */}
-        {!recordingState.isRecording && (
+        {/* The iPhone's landscapes (PL6): paper hills across the top at rest, terracotta hills while recording */}
+        {!recordingState.isRecording && transcripts.length === 0 && (
           <HomeHills
-            className="fixed top-0 z-20 w-[620px] max-w-[55vw]"
+            className="fixed right-0 top-0 z-0 h-40"
             style={{ left: 'var(--sidebar-width, 4rem)' }}
           />
         )}

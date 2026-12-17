@@ -16,6 +16,8 @@ pub struct FolderSummary {
     pub id: String,
     pub name: String,
     pub meeting_count: i64,
+    /// Folders take their colours in the order they were made (plan PY2)
+    pub created_at: String,
 }
 
 /// One row of the sidebar meeting list. `folder_id` is None for unfiled meetings.

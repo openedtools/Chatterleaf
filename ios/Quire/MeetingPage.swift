@@ -23,7 +23,7 @@ struct MeetingPage: View {
             if let meeting = found ?? last {
                 MeetingWorkspace(current: meeting, workspace: workspace, recording: recording)
             } else if looked {
-                ContentUnavailableView("This meeting is not here any more", systemImage: "doc", description: Text("It may have been removed or renamed on another device."))
+                EmptyPage(title: "This meeting is not here any more", detail: "It may have been removed or renamed on another device.")
             } else {
                 ProgressView("Opening the meeting")
             }
@@ -354,6 +354,7 @@ private struct MeetingWorkspace: View {
             Button("Rename", systemImage: "pencil") { newName = current.note.title }.disabled(opening)
             Button("Suggest a name", systemImage: "character.cursor.ibeam", action: suggestName)
                 .disabled(suggesting || opening || assistUnavailableReason() != nil || (current.segments ?? []).isEmpty)
+            GiveToAIMenu(meetings: [current])
             if vault.meeting(current.id) != nil { MoveMenu(meeting: current) }
             if mine, !typedOnly { Button("Continue recording", systemImage: "mic", action: record).disabled(recording || starting) }
             if mine, vault.meeting(current.id) != nil {
@@ -368,8 +369,12 @@ private struct MeetingWorkspace: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(current.note.title).font(.serifTitle(28)).foregroundStyle(Theme.ink).lineLimit(2).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 12) {
+                MeetingLeaf(meeting: current, size: 32)
+                Text(current.note.title).font(.serif(.title2)).foregroundStyle(Theme.ink).lineLimit(2).accessibilityAddTraits(.isHeader)
+            }
             Text([subtitle(current.note), folderName].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.inkMuted)
+            if vault.meeting(current.id) != nil { WhoWasThere(meeting: current, mine: mine && !opening && !recording) }
             if !mine {
                 Label(editThere(vault.recordedOn(current.note) ?? "another device"), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
             }

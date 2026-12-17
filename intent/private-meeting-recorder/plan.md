@@ -1235,6 +1235,19 @@ Every meeting shows where it was recorded. A control that does not work here say
 * Merging edits from two devices: conflicts for people to sort out, for a case that may never come up.
 * A Quire server or account: the same reading work, plus holding other people's meetings.
 
+## Phase Y. The drawn look, and People that scales (the owner's request, 2026-12-16)
+
+Status: APPROVED by the owner in chat on 2026-12-16, from a mockup: "every voice a leaf" with the paper scenery, drawn smaller than shown, on the iPhone, the iPad and the desktop; and People as described there, starting with naming speakers on the iPhone and iPad. Same rules as every phase: tests first, independent review, made-up fixtures only.
+
+* **PY1. A leaf for every meeting.** The app's leaf with a vein drawn from the rhythm of the talk: how much was said in each sixth of the meeting. It is worked out from the transcript, which every device has, not from the sound, which may be deleted. Nothing is stored and the synced files do not change. The desktop and iOS draw the same leaf (one shared fixture tests both). With no transcript the vein is a plain line.
+* **PY2. A leaf's colour is its folder's**, in the order the folders were made; no folder is the app's terracotta. Colour never carries the meaning alone: the folder is always written too.
+* **PY3. Scenery.** Paper hills with a sprig that sways on Home, and a small drawn sprig on empty screens. All of it is decoration: hidden from screen readers, behind the content, and still when the person asks for less motion. One source (`frontend/scripts/brand-mark.mjs`) makes the drawings for both apps.
+* **PY4. Smaller.** Leaves are 22 to 30 points in lists. Home's title and record button get smaller.
+* **PY5. Naming on the iPhone and iPad.** On a meeting this device recorded: name a speaker who was told apart, or add someone who was there when nobody was told apart (the on-device transcription). An added person is a speaker slot with no lines, which the format and the desktop already read. A name typed before is offered again. People are `_people` files; a person is renamed only on the device that added them.
+* **PY6. People scales.** A list with search, sorted by name, by most recent or by most meetings, and grouped by the folder where you mostly meet. It needs no upkeep: the groups follow the folders.
+* **PY7. The web.** Who meets with whom: a larger circle for more meetings, a thicker line for more together, coloured by folder. Choosing a person lights up their links. It shows the 40 people met most, says so, and narrows by folder and by time. The list says the same in words, for anyone who does not use the picture. The desktop's map gets the same look.
+* **PY8. A person's page** on the iPhone and iPad: meetings, who they meet with most, and what they agreed to do, read from the action items as on the desktop (PG6).
+* **PY9. Phase AA on the iPhone and iPad.** The same short names and dates in lists, and the same menu on a folder or a meeting: copy everything for AI, export as one file, export each as a file. Copying says how many words it took; files go through the system's share sheet, which has no room for that, and no copy is kept on the device. A transcript that has not arrived yet is said, never left out quietly.
 ## Phase Z. Who said what: listen for the change of voice (the owner's request, 2026-12-16)
 
 Status: APPROVED, written 2026-12-16. Z1 approved and done the same day; Z2 to Z6 APPROVED by the owner in chat on 2026-12-16 as recommended (Nemotron as an optional download). Asked for because two people are often heard as one, and results are "very mixed". Desktop first. Same rules as every phase: failing tests first, one commit per item, independent review, made-up fixtures only.

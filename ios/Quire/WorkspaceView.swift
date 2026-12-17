@@ -424,9 +424,9 @@ private struct MeetingTreeView: View {
         ForEach(hits) { hit in
             Button { workspace.page = .meeting(hit.id) } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(hit.meeting.note.title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2)
+                    Text(meetingLabel(hit.meeting.note).title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2)
                     if let snippet = hit.snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.inkMuted).lineLimit(3) }
-                    Text(displayDate(hit.meeting.note.created)).font(.caption).foregroundStyle(Theme.inkMuted)
+                    Text([shortDate(meetingLabel(hit.meeting.note)), vault.folderName(vault.home(of: hit.meeting))].compactMap(\.self).joined(separator: " · ")).font(.caption).foregroundStyle(Theme.inkMuted)
                 }
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 8).padding(.vertical, 8)
@@ -451,7 +451,7 @@ private struct MeetingTreeView: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "folder").sideIcon().foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
+                    Image(systemName: open ? "folder.fill" : "folder").sideIcon().foregroundStyle(vault.leafColor(group.id)).accessibilityHidden(true)
                     Text(group.folder.name).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(1)
                     Text("\(group.meetings.count)").font(.caption).foregroundStyle(Theme.inkMuted)
                     Spacer(minLength: 0)
@@ -464,6 +464,7 @@ private struct MeetingTreeView: View {
             .accessibilityValue(open ? "Open" : "Closed")
             .contextMenu {
                 Button("New meeting here", systemImage: "square.and.pencil") { workspace.newMeeting(in: group.id) }
+                GiveToAIMenu(meetings: group.meetings, folder: group.folder.name)
                 Button("Rename", systemImage: "pencil") { onName(group.id, group.folder.name) }
                 Button("Delete folder", systemImage: "trash", role: .destructive) { deleting = group.folder }
             }
@@ -483,14 +484,20 @@ private struct MeetingTreeView: View {
 
     @ViewBuilder private func row(_ meeting: VaultMeeting) -> some View {
         let selected = workspace.page == .meeting(meeting.id) || (meeting.id == liveID && workspace.page == .live)
+        let label = meetingLabel(meeting.note)
         let button = Button { workspace.page = meeting.id == liveID ? .live : .meeting(meeting.id) } label: {
             HStack(spacing: 10) {
-                Image(systemName: meeting.id == liveID ? "waveform" : "doc").sideIcon()
-                    .foregroundStyle(meeting.id == liveID ? Theme.danger : Theme.inkMuted).accessibilityHidden(true)
-                Text(meeting.note.title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1)
+                if meeting.id == liveID {
+                    Image(systemName: "waveform").sideIcon().foregroundStyle(Theme.danger).accessibilityHidden(true)
+                } else {
+                    MeetingLeaf(meeting: meeting, size: 22)
+                }
+                Text(label.title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1)
                 Spacer(minLength: 0)
+                Text(shortDate(label)).font(.caption).foregroundStyle(Theme.inkMuted).lineLimit(1).fixedSize()
                 if let device = vault.recordedOn(meeting.note) {
-                    Text(device == "another device" ? "Other" : device.replacingOccurrences(of: "Windows ", with: "")).font(.caption2).foregroundStyle(Theme.inkMuted)
+                    // A small picture, so the name keeps its room
+                    Image(systemName: device == "iPhone" ? "iphone" : device == "iPad" ? "ipad" : "laptopcomputer").font(.caption2).foregroundStyle(Theme.inkMuted)
                         .accessibilityLabel("Recorded on \(device)")
                 }
             }
@@ -503,7 +510,10 @@ private struct MeetingTreeView: View {
         // Any meeting can be moved, by dragging or from the menu
         if meeting.id != liveID {
             button
-                .contextMenu { MoveMenu(meeting: meeting) }
+                .contextMenu {
+                    GiveToAIMenu(meetings: [meeting])
+                    MoveMenu(meeting: meeting)
+                }
                 .draggable(meeting.id)
         } else {
             button
@@ -559,7 +569,8 @@ struct HomePage: View {
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(spacing: 12) {
-                        Text("Welcome to Chatterleaf").font(.serifTitle(34)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                        Text("Welcome to Chatterleaf").font(.serif(.title)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                        DrawnLine(width: 130).padding(.top, -6)
                         Text("Start a meeting to take notes, or record to see live transcription.").foregroundStyle(Theme.inkMuted)
                         Button(action: onNew) {
                             Label("New meeting", systemImage: "square.and.pencil").font(.body.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 46)
@@ -569,7 +580,7 @@ struct HomePage: View {
                         vaultNote.padding(.top, 18)
                     }
                     .multilineTextAlignment(.center)
-                    .padding(.top, max(150, geo.size.height * 0.24))
+                    .padding(.top, max(190, geo.size.height * 0.26))
                     Spacer(minLength: 40)
                     record.padding(.bottom, 36)
                 }
@@ -578,7 +589,7 @@ struct HomePage: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .background(alignment: .topLeading) { DesktopHills().ignoresSafeArea() }
+        .background(alignment: .top) { PaperHills(height: 170).ignoresSafeArea() }
     }
 
     private var record: some View {
@@ -637,30 +648,3 @@ struct HomePage: View {
     }
 }
 
-/// The desktop's home landscape (Landscape.tsx HomeHills), the same curves
-struct DesktopHills: View {
-    private func hill(_ size: CGSize, _ start: Double, _ a: [Double], _ b: [Double], close: Bool) -> Path {
-        let k = size.width / 640
-        func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * k, y: y * k) }
-        return Path { p in
-            if close { p.move(to: .zero); p.addLine(to: at(start, 0)) } else { p.move(to: at(start, 0)) }
-            p.addCurve(to: at(a[4], a[5]), control1: at(a[0], a[1]), control2: at(a[2], a[3]))
-            p.addCurve(to: at(b[4], b[5]), control1: at(b[0], b[1]), control2: at(b[2], b[3]))
-            if close { p.closeSubpath() }
-        }
-    }
-
-    var body: some View {
-        Canvas { context, size in
-            context.fill(hill(size, 640, [560, 40, 470, 70, 380, 88], [250, 114, 120, 150, 0, 250], close: true), with: .color(Theme.sage.opacity(0.16)))
-            context.fill(hill(size, 520, [450, 52, 360, 92, 270, 118], [170, 146, 80, 178, 0, 222], close: true), with: .color(Theme.sage.opacity(0.2)))
-            context.fill(hill(size, 380, [320, 50, 250, 84, 170, 108], [110, 126, 50, 150, 0, 178], close: true), with: .color(Theme.sage.opacity(0.24)))
-            context.stroke(hill(size, 470, [400, 30, 320, 50, 240, 70], [150, 92, 70, 118, 0, 150], close: false), with: .color(Theme.paper.opacity(0.55)), lineWidth: 1.4)
-            context.stroke(hill(size, 350, [310, 20, 260, 36, 200, 52], [130, 70, 60, 92, 0, 118], close: false), with: .color(Theme.paper.opacity(0.45)), lineWidth: 1.4)
-            let k = size.width / 640
-            context.fill(Path(ellipseIn: CGRect(x: 403 * k, y: 115 * k, width: 34 * k, height: 34 * k)), with: .color(Theme.accent.opacity(0.9)))
-        }
-        .frame(maxWidth: 560).aspectRatio(640 / 280, contentMode: .fit)
-        .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}

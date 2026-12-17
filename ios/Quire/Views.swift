@@ -457,17 +457,21 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 28) {
-                Text("Record & Transcribe").font(.serifTitle()).foregroundStyle(Theme.ink).padding(.top, 56)
-                VStack(spacing: 12) {
+            VStack(spacing: 22) {
+                VStack(spacing: 4) {
+                    Text("Record & Transcribe").font(.serif(.title)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                    DrawnLine()
+                }
+                .padding(.top, 118)
+                VStack(spacing: 10) {
                     Button(action: onRecord) {
                         ZStack {
                             PulseRings()
-                            Circle().fill(Theme.accent.opacity(0.16)).frame(width: 136, height: 136)
-                            Circle().stroke(Theme.accent.opacity(0.25), lineWidth: 1).frame(width: 136, height: 136)
-                            Circle().fill(Theme.accent).frame(width: 108, height: 108)
+                            Circle().fill(Theme.accent.opacity(0.16)).frame(width: 100, height: 100)
+                            Circle().stroke(Theme.accent.opacity(0.25), lineWidth: 1).frame(width: 100, height: 100)
+                            Circle().fill(Theme.accent).frame(width: 78, height: 78)
                                 .shadow(color: Theme.accentStrong.opacity(0.25), radius: 10, y: 4)
-                            Image(systemName: "mic").font(.system(size: 40, weight: .regular)).foregroundStyle(Theme.onAccent)
+                            Image(systemName: "mic").font(.system(size: 29, weight: .regular)).foregroundStyle(Theme.onAccent)
                         }
                     }
                     .buttonStyle(.plain)
@@ -516,7 +520,7 @@ struct HomeView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
         }
-        .background(alignment: .top) { HomeLandscape().ignoresSafeArea() }
+        .background(alignment: .top) { PaperHills(height: 176).ignoresSafeArea() }
         .background(Theme.paper)
     }
 
@@ -529,7 +533,7 @@ struct HomeView: View {
                     NavigationLink {
                         MeetingList(title: folder.name, meetings: newestFirst(vault.meetings(in: folder.id)), folderID: folder.id)
                     } label: {
-                        FolderRow(name: folder.name, count: vault.meetings(in: folder.id).count)
+                        FolderRow(name: folder.name, count: vault.meetings(in: folder.id).count, folder: folder.id)
                     }
                 }
                 if !vault.folders.isEmpty, !vault.meetings(in: nil).isEmpty {
@@ -556,7 +560,7 @@ struct HomeView: View {
                     NavigationLink {
                         MeetingList(title: folder.name, meetings: vault.meetings(in: folder.id), folderID: folder.id)
                     } label: {
-                        FolderRow(name: folder.name, count: vault.meetings(in: folder.id).count)
+                        FolderRow(name: folder.name, count: vault.meetings(in: folder.id).count, folder: folder.id)
                     }
                 }
                 let unfiled = vault.meetings(in: nil)
@@ -576,19 +580,20 @@ struct HomeView: View {
 
 /// The newest recording, one tap from Home, so stopping never leaves the person looking for it
 private struct LatestRow: View {
+    @Environment(VaultStore.self) private var vault
     let meeting: VaultMeeting
     var body: some View {
-        HStack(spacing: 16) {
-            Image(systemName: "doc.text.fill").font(.title2).foregroundStyle(Theme.accent.opacity(0.42)).accessibilityHidden(true)
+        HStack(spacing: 12) {
+            MeetingLeaf(meeting: meeting, size: 30)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Latest recording").font(.footnote).foregroundStyle(Theme.inkMuted)
-                Text(meeting.note.title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
-                Text(subtitle(meeting.note)).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                Text(meetingLabel(meeting.note).title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
+                Text([listSubtitle(meeting.note), vault.folderName(vault.home(of: meeting))].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.inkMuted)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
         }
-        .padding(.horizontal, 18).padding(.vertical, 16)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
@@ -599,9 +604,12 @@ private struct LatestRow: View {
 struct FolderRow: View {
     let name: String
     let count: Int
+    /// Coloured as the leaves of the meetings in it
+    var folder: String? = nil
+    @Environment(VaultStore.self) private var vault
     var body: some View {
-        HStack(spacing: 16) {
-            Image(systemName: "folder.fill").font(.title2).foregroundStyle(Theme.accent.opacity(0.42)).accessibilityHidden(true)
+        HStack(spacing: 12) {
+            Image(systemName: "folder.fill").font(.title3).foregroundStyle(vault.leafColor(folder).opacity(0.6)).frame(width: 30).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.body.weight(.medium)).foregroundStyle(Theme.ink)
                 Text("\(count) meeting\(count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(Theme.inkMuted)
@@ -609,7 +617,7 @@ struct FolderRow: View {
             Spacer()
             Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
         }
-        .padding(.horizontal, 18).padding(.vertical, 16)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
@@ -654,11 +662,12 @@ struct MeetingsView: View {
                                 LabeledContent {
                                     Text("\(vault.meetings(in: folder.id).count)").foregroundStyle(Theme.inkMuted)
                                 } label: {
-                                    Label(folder.name, systemImage: "folder").foregroundStyle(Theme.ink)
+                                    Label { Text(folder.name).foregroundStyle(Theme.ink) } icon: { Image(systemName: "folder").foregroundStyle(vault.leafColor(folder.id)) }
                                 }
                             }
                             .listRowBackground(Theme.surface)
                             .contextMenu {
+                                GiveToAIMenu(meetings: vault.meetings(in: folder.id), folder: folder.name)
                                 Button("Rename", systemImage: "pencil") {
                                     folderName = folder.name
                                     naming = folder.id
@@ -679,7 +688,7 @@ struct MeetingsView: View {
                     Section("Not in a folder") { ForEach(unfiled) { MeetingRow(meeting: $0) } }
                 }
             } else {
-                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet) } }
+                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet, found: true) } }
             }
         }
         .scrollContentBackground(.hidden)
@@ -701,7 +710,7 @@ struct MeetingsView: View {
         .folderDeleting($deleting)
         .overlay {
             if vault.rootURL != nil ? vault.contents.meetings.isEmpty && waiting.isEmpty : vault.local.meetings.isEmpty && vault.folders.isEmpty {
-                ContentUnavailableView("No meetings yet", systemImage: "folder", description: Text("Meetings from all your devices appear here."))
+                EmptyPage(title: "No meetings yet", detail: "Meetings from all your devices appear here.")
             } else if !query.trimmingCharacters(in: .whitespaces).isEmpty && searched == query && hits.isEmpty {
                 ContentUnavailableView.search(text: query)
             }
@@ -795,18 +804,27 @@ struct MeetingRow: View {
     let meeting: VaultMeeting
     /// The line a search found
     var snippet: String? = nil
+    var found = false
     @Environment(Housekeeper.self) private var housekeeper
     @State private var deleting: VaultMeeting?
     var body: some View {
         NavigationLink { MeetingView(meeting: meeting) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(meeting.note.title).foregroundStyle(Theme.ink)
-                if let snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3) }
-                Text([subtitle(meeting.note), vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
+            HStack(spacing: 12) {
+                MeetingLeaf(meeting: meeting)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(meetingLabel(meeting.note).title).foregroundStyle(Theme.ink)
+                    if let snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3) }
+                    // A search finds meetings in every folder, so it names the folder
+                    Text([listSubtitle(meeting.note), found ? vault.folderName(vault.home(of: meeting)) : nil, vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                }
             }
         }
         .swipeActions(edge: .trailing) {
             if housekeeper.isPhoneMeeting(meeting.note) { Button("Delete", systemImage: "trash") { deleting = meeting }.tint(.red) }
+        }
+        .contextMenu {
+            GiveToAIMenu(meetings: [meeting])
+            MoveMenu(meeting: meeting)
         }
         .deleteMeeting($deleting)
         .listRowBackground(Theme.surface)
@@ -830,12 +848,20 @@ struct MeetingList: View {
                     Button { request.recordFolderID = folderID } label: { Image(systemName: "mic.badge.plus") }
                         .accessibilityLabel("New meeting in \(title)")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { GiveToAIMenu(meetings: meetings, folder: title) } label: { Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                }
             }
         }
         .overlay {
-            if meetings.isEmpty { ContentUnavailableView("No meetings", systemImage: "doc.text", description: Text("Meetings moved into this folder appear here.")) }
+            if meetings.isEmpty { EmptyPage(title: "No meetings", detail: "Meetings moved into this folder appear here.") }
         }
     }
+}
+
+/// Beside a name in a list: the short date, then how long
+func listSubtitle(_ note: Note) -> String {
+    [shortDate(meetingLabel(note)), note.durationS.map { clock(Double($0)) }].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
 func subtitle(_ note: Note) -> String {
@@ -922,8 +948,14 @@ struct MeetingView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(current.note.title).font(.serifTitle(28)).foregroundStyle(Theme.ink)
-                        Text(subtitle(current.note)).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                        HStack(alignment: .top, spacing: 12) {
+                            MeetingLeaf(meeting: current, size: 34).padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(current.note.title).font(.serif(.title2)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                                Text(subtitle(current.note)).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                            }
+                        }
+                        WhoWasThere(meeting: current, mine: mine)
                     }
                     AudioSection(note: current.note)
                     SectionTabs(selection: $tab, titles: ["Transcript", isThoughts(current.note) ? "Prompt" : "Summary", "Notes"])
@@ -976,6 +1008,7 @@ struct MeetingView: View {
                         ShareLink(item: shareText(
                             current.note, date: subtitle(current.note),
                             transcript: transcriptText(current.segments ?? [], timestamps: copyTimestamps, speakers: copySpeakers, paragraphs: copyParagraphs, breaks: RecordingSession.continuedParts(of: current.note).map(\.offset), speakerName: { $0 == nil ? nil : speakerName($0) })))
+                        GiveToAIMenu(meetings: [current])
                         Button("Rename", systemImage: "pencil") { newName = current.note.title }
                         Button("Suggest a name", systemImage: "character.cursor.ibeam") { suggestName() }
                             .disabled(suggesting || assistUnavailableReason() != nil)
@@ -1162,26 +1195,6 @@ struct SummarySection: View {
             Text("\(reason) Your transcript works as usual.").font(.footnote).foregroundStyle(Theme.inkMuted)
         } else {
             summarizeButton
-        }
-    }
-}
-
-struct PeopleView: View {
-    @Environment(VaultStore.self) private var vault
-    var body: some View {
-        List(vault.contents.people, id: \.id) { person in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(person.name).foregroundStyle(Theme.ink)
-                let count = vault.contents.meetings.filter { $0.note.speakers.contains { $0.person == person.id } }.count
-                Text("\(count) meeting\(count == 1 ? "" : "s")").font(.footnote).foregroundStyle(Theme.inkMuted)
-            }
-            .listRowBackground(Theme.surface)
-        }
-        .scrollContentBackground(.hidden)
-        .background(Theme.paper)
-        .navigationTitle("People")
-        .overlay {
-            if vault.contents.people.isEmpty { ContentUnavailableView("No people yet", systemImage: "person.2") }
         }
     }
 }

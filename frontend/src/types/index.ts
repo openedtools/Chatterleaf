@@ -159,6 +159,7 @@ export interface FolderSummary {
   id: string;
   name: string;
   meeting_count: number;
+  created_at?: string;
 }
 
 // People directory and per-meeting speakers
@@ -283,6 +284,8 @@ export interface PersonSummary {
   name: string;
   meeting_count: number;
   last_meeting_at: string | null;
+  /** The folder they are mostly met in */
+  folder_id?: string | null;
 }
 
 export interface PersonMeeting {

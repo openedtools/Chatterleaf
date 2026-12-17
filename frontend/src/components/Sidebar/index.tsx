@@ -2,10 +2,12 @@
 
 import { BRAND } from '@/lib/brand.generated';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { ChevronDown, ChevronRight, File, Folder, FolderOpen, FolderPlus, Users, Settings, Calendar, StickyNote, Home, Mic, Square, Plus, Search, MoreHorizontal, NotebookPen, SearchIcon, X, Upload, PanelLeftClose, PanelLeftOpen, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, Users, Settings, Calendar, StickyNote, Home, Mic, Square, Plus, Search, MoreHorizontal, NotebookPen, SearchIcon, X, Upload, PanelLeftClose, PanelLeftOpen, Sparkles } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useSidebar } from './SidebarProvider';
 import { RowMenu, type RowMenuTarget } from './RowMenu';
+import { MeetingLeaf } from '@/components/Drawn';
+import { leafColour } from '@/lib/leaf';
 import { fullDate, meetingLabel, shortDate } from '@/lib/meetingLabel';
 import type { CurrentMeeting, SidebarItem } from '@/components/Sidebar/SidebarProvider';
 import { FolderNameDialog } from './FolderNameDialog';
@@ -56,6 +58,7 @@ const Sidebar: React.FC = () => {
     setMeetings,
     createFolder,
     renameFolder,
+    folders,
     deleteFolder,
     moveMeetingToFolder,
     sidebarWidth,
@@ -72,6 +75,13 @@ const Sidebar: React.FC = () => {
   const suppressClick = useRef(false);
   const dragCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => dragCleanup.current?.(), []);
+  // The rhythm of each meeting's talk, for its leaf (plan PY1). Without it the leaves are plain.
+  const [leaves, setLeaves] = useState<Record<string, number[]>>({});
+  useEffect(() => {
+    let gone = false;
+    invoke<Record<string, number[]> | null>('api_meeting_leaves').then((found) => { if (!gone) setLeaves(found ?? {}); }).catch(() => {});
+    return () => { gone = true; };
+  }, [meetings]);
   const [rowMenu, setRowMenu] = useState<RowMenuTarget | null>(null);
 
   // Get recording state from RecordingStateContext (single source of truth)
@@ -778,9 +788,9 @@ const Sidebar: React.FC = () => {
           {item.type === 'folder' && item.userFolder ? (
             <>
               {isExpanded ? (
-                <FolderOpen className="w-4 h-4 mr-2 flex-shrink-0 text-ink-muted" />
+                <FolderOpen className="w-4 h-4 mr-2 flex-shrink-0" style={{ color: `rgb(var(${leafColour(item.id, folders)}))` }} />
               ) : (
-                <Folder className="w-4 h-4 mr-2 flex-shrink-0 text-ink-muted" />
+                <Folder className="w-4 h-4 mr-2 flex-shrink-0" style={{ color: `rgb(var(${leafColour(item.id, folders)}))` }} />
               )}
               <span className="flex-1 truncate" title={item.title}>{item.title}</span>
               <span className="text-xs text-ink-muted mx-1">{item.children?.length ?? 0}</span>
@@ -828,7 +838,7 @@ const Sidebar: React.FC = () => {
             <div className="flex flex-col w-full">
               <div className="flex items-center w-full">
                 {isMeetingItem ? (
-                  <File className="w-4 h-4 mr-2 flex-shrink-0 text-ink-muted" />
+                  <MeetingLeaf said={leaves[item.id]} token={leafColour(listed?.folder_id, folders)} className="-ml-0.5 mr-1.5" />
                 ) : (
                   <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full mr-2 bg-accent-tint">
                     <Plus className="w-3.5 h-3.5 text-accent-strong" />
