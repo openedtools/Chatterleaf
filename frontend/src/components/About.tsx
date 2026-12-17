@@ -44,7 +44,7 @@ export function About() {
             <UpdateSection />
 
             <div className="space-y-3">
-                <TextBlock title="MIT licence" text={licenseText} />
+                <TextBlock title="Licence (AGPL version 3)" text={licenseText} />
                 <TextBlock title="Third-party notices" text={noticesText} />
             </div>
         </div>

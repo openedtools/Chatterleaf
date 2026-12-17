@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 // @ts-ignore plain ES module without types
-import { findPersonalData, inScope, loadDenyList } from '../../scripts/lint/privacy.mjs';
+import { findPersonalData, inScope, isStandardLicence, loadDenyList } from '../../scripts/lint/privacy.mjs';
 
 // Real-looking samples are built from parts, so this file never trips the check it tests.
 const AT = '@';
@@ -40,6 +40,13 @@ describe('findPersonalData', () => {
     writeFileSync(file, '# comment\n\\bAlpha\\b\n\nBeta\n');
     expect(loadDenyList(file).map((r: RegExp) => r.source)).toEqual(['\\bAlpha\\b', 'Beta']);
     expect(loadDenyList(path.join(dir, 'missing.txt'))).toEqual([]);
+  });
+
+  test('only the unchanged licence text skips the check', () => {
+    const text = readFileSync(path.join(import.meta.dir, '../../../LICENSE.md'), 'utf8');
+    expect(isStandardLicence('LICENSE.md', text)).toBe(true);
+    expect(isStandardLicence('LICENSE.md', text + 'Jane')).toBe(false);
+    expect(isStandardLicence('README.md', text)).toBe(false);
   });
 
   test('binary files and lockfiles are out of scope', () => {
