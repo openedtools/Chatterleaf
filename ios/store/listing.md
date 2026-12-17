@@ -65,10 +65,10 @@ Tell people when you record them, and get a clear yes. The rules differ from pla
 
 ## URLs
 
-* Privacy policy: https://github.com/openedtools/Quire/blob/main/PRIVACY_POLICY.md
-* Support: needs a web page (Apple takes a link here, not an address). The page carries the support address the owner already uses for another app (kept out of this repository) and links to https://github.com/openedtools/Quire/issues
+* Privacy policy: https://github.com/openedtools/Chatterleaf/blob/main/PRIVACY_POLICY.md
+* Support: https://openedtools.github.io/Chatterleaf/support.html
 * EU trader status: not a trader, the same as the owner's other app
-* Marketing: none
+* Marketing: https://openedtools.github.io/Chatterleaf/
 
 ## Notes for the reviewer
 

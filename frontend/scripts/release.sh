@@ -171,7 +171,8 @@ From this version on, Chatterleaf can update itself: open About and press Check 
 install of this version is still by hand, and an update that Chatterleaf downloads itself shows no
 security prompt).
 
-Neither installer is code-signed. On a Mac, right-click Chatterleaf, choose Open, then Open again. On
+Neither installer is code-signed. On a Mac, open Chatterleaf, choose Done, then in
+System Settings, Privacy & Security, choose Open Anyway. On
 Windows, choose More info, then Run anyway. $windows_line
 
 For personal use only. Recording and transcription rules differ by

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chatterleaf: private meeting notes</title>
+<meta name="description" content="Chatterleaf records your meetings, writes them down and sums them up on your own computer. Free and open source, for Mac and Windows. iPhone and iPad coming soon.">
+<meta name="theme-color" content="#B5532F">
+<meta property="og:title" content="Chatterleaf: private meeting notes">
+<meta property="og:description" content="Chatterleaf records your meetings, writes them down and sums them up on your own computer. Free and open source, for Mac and Windows. iPhone and iPad coming soon.">
+<meta property="og:image" content="https://openedtools.github.io/Chatterleaf/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="band terra top">
+<div class="in">
+<nav aria-label="Main">
+<span class="name"><svg viewBox="28 22 456 456" aria-hidden="true"><path d="M460 70C459.7 80 457.8 110 458 130C458.2 150 461.5 170 461 190C460.5 210 458.7 231.3 455 250C451.3 268.7 446 286.3 439 302C432 317.7 424.2 330.2 413 344C401.8 357.8 387.8 373.8 372 385C356.2 396.2 338 405.3 318 411C298 416.7 273.7 419.7 252 419C230.3 418.3 207.7 412.5 188 407C168.3 401.5 143 389.5 134 386C127.7 390 109.7 402.8 96 410C82.3 417.2 59.3 425.8 52 429C55.7 422.2 68.2 403.2 74 388C79.8 372.8 84.8 346.3 87 338C85 328.7 75.8 300.3 75 282C74.2 263.7 76.7 245.5 82 228C87.3 210.5 95.5 193.5 107 177C118.5 160.5 134.2 143 151 129C167.8 115 187.2 102 208 93C228.8 84 253 78.2 276 75C299 71.8 325.3 72.8 346 74C366.7 75.2 385 81.2 400 82C415 82.8 426 81 436 79C446 77 456 71.5 460 70Z" fill="#FAF6EE"/><path d="M70 332C94 298 122 290 142 287C172 283 168 219 191 219C217 219 212 330 237 330C263 330 258 160 284 160C310 160 308 301 334 301C356 301 352 219 375 219C394 219 392 254 423 248" fill="none" stroke="#B5532F" stroke-width="30" stroke-linecap="round"/></svg>Chatterleaf</span>
+<a href="#does">What it does</a>
+<a href="#mobile">iPhone and iPad</a>
+<a href="#built">How it is built</a>
+<a href="support.html">Support</a>
+<a href="https://github.com/openedtools/Chatterleaf">GitHub</a>
+</nav>
+<header>
+<h1>Every meeting, remembered</h1>
+<p class="lead">Chatterleaf records your meetings, writes down who said what, and sums it all up. It works on your own computer, with no account and no bot joining the call.</p>
+<div class="get" id="download">
+<a href="https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-mac-arm64.dmg">Download for Mac<small>Apple silicon, macOS 14.4 or later</small></a>
+<a href="https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe">Download for Windows<small>64-bit</small></a>
+</div>
+<p class="fine">Free and open source. <a href="#install">How to install</a></p>
+</header>
+<div class="scene">
+<div class="window"><img src="img/desktop-meeting.webp" width="1800" height="1125" alt="Chatterleaf on a computer: the transcript of a made-up meeting with each speaker named, beside a summary with decisions and action items"></div>
+<div class="phone"><img src="img/phone-summary.webp" width="720" height="1564" alt="The same meeting in Chatterleaf on an iPhone"></div>
+</div>
+<svg class="hills" viewBox="0 0 640 180" preserveAspectRatio="none" aria-hidden="true"><path d="M0 92C80 58 170 60 262 88C352 114 470 66 640 78C640 180 640 180 640 180C0 180 0 180 0 180Z" fill="#9A4524"/><path d="M0 124C120 78 210 88 318 116C430 144 540 108 640 96C640 180 640 180 640 180C0 180 0 180 0 180Z" fill="#5D6742"/><path d="M0 150C110 132 220 118 342 142C450 162 560 150 640 132C640 180 640 180 640 180C0 180 0 180 0 180Z" fill="#FAF6EE"/></svg>
+</div>
+</div>
+
+<main>
+<section class="band" id="does">
+<div class="in">
+<h2>From talk to a to-do list</h2>
+<p class="lead">Press record. The words appear as people speak, from your microphone and from your computer's own sound, so it works with any meeting app and with a room full of people.</p>
+<div class="row">
+<div><h3>Ask, and see where the answer came from</h3><p>Ask anything about a meeting. Each answer carries the time it was said. Click the time to go to that moment in the transcript.</p></div>
+<div class="window"><img src="img/desktop-ask.webp" width="1800" height="1125" loading="lazy" alt="A question about a meeting, who books the village hall, answered with a link to the moment it was said"></div>
+</div>
+<div class="row">
+<div class="window"><img src="img/desktop-people.webp" width="1800" height="1125" loading="lazy" alt="A map of nine made-up people, with lines between those who met and one person picked out"></div>
+<div><h3>Know who meets with whom</h3><p>Name a voice once and Chatterleaf can suggest it next time. Each person gets a page: their meetings, what they agreed to do, and who they meet with.</p></div>
+</div>
+<ul class="more">
+<li><b>Your notes come first</b>Type before, during or after a meeting. The summary builds on what you wrote.</li>
+<li><b>Folders that make sense</b>Drag meetings into folders, search across everything, and let meetings name themselves.</li>
+<li><b>Plain files</b>Keep every meeting as a readable text file, ready for Obsidian or any other notes app.</li>
+<li><b>Ready for your AI</b>Copy a meeting or a whole folder in one click, or let Claude search and read your meetings. It can never change them.</li>
+<li><b>Your audio, your rules</b>Keep recordings, delete them after some days, or never save any audio at all.</li>
+<li><b>The same on every device</b>Share meetings between your devices through a folder you choose, such as one in iCloud Drive.</li>
+</ul>
+</div>
+</section>
+
+<section class="band night" id="private">
+<div class="in">
+<h2>It stays with you</h2>
+<p class="lead">The models that hear, write and sum up run on your own device. Cloud services are there if you want them, and off until you turn them on.</p>
+<table class="leaves">
+<thead><tr><th scope="col">Part of a meeting</th><th scope="col">Out of the box</th><th scope="col">If you turn on a cloud service</th></tr></thead>
+<tbody>
+<tr><th scope="row">Recordings</th><td class="stay">Stay on your device</td><td>Sound goes to Soniox only if you choose it for live transcription.</td></tr>
+<tr><th scope="row">Transcripts and notes</th><td class="stay">Stay on your device</td><td>Sent to the provider you pick, with your own key, to make a summary or answer a question.</td></tr>
+<tr><th scope="row">Voice patterns</th><td class="stay">Stay on your computer</td><td>Never sent, and never synced.</td></tr>
+<tr><th scope="row">Usage statistics</th><td class="stay">None are collected</td><td>None are collected.</td></tr>
+</tbody>
+</table>
+<p class="after">Chatterleaf goes online for downloads you start, such as a speech model, and to check for updates when you ask. The <a href="https://github.com/openedtools/Chatterleaf/blob/main/PRIVACY_POLICY.md">privacy policy</a> lists every case.</p>
+</div>
+</section>
+
+<section class="band mist" id="mobile">
+<div class="in">
+<span class="soon">Coming soon to the App Store</span>
+<h2>Chatterleaf for iPhone and iPad</h2>
+<p class="lead">A full recorder of its own, not a remote control. It listens, writes and keeps your meetings on the device in your hand, and works with the Mac and Windows apps.</p>
+<h3>iPhone</h3>
+<div class="strip iphone" tabindex="0" role="group" aria-label="Pictures of the iPhone app">
+<img src="img/iphone-remembered.webp" width="720" height="1564" loading="lazy" alt="Every meeting, remembered: the summary of a made-up meeting, with decisions and action items">
+<img src="img/iphone-private.webp" width="720" height="1564" loading="lazy" alt="It stays on your iPhone: a recording in progress, with the words appearing">
+<img src="img/iphone-promised.webp" width="720" height="1564" loading="lazy" alt="See who said they would do what: one person, with everything they agreed to do">
+<img src="img/iphone-people.webp" width="720" height="1564" loading="lazy" alt="Know who meets with whom: people drawn as a web, colored by folder">
+<img src="img/iphone-ai.webp" width="720" height="1564" loading="lazy" alt="Hand a whole folder to your AI: the menu that copies or exports a folder">
+<img src="img/iphone-yours.webp" width="720" height="1564" loading="lazy" alt="Plain files, always yours: the home screen with folders and the record button">
+</div>
+<h3>iPad</h3>
+<div class="strip ipad" tabindex="0" role="group" aria-label="Pictures of the iPad app">
+<img src="img/ipad-remembered.webp" width="720" height="960" loading="lazy" alt="Every meeting, remembered: the summary of a made-up meeting, with decisions and action items">
+<img src="img/ipad-private.webp" width="720" height="960" loading="lazy" alt="It stays on your iPad: a recording in progress, with the words appearing">
+<img src="img/ipad-promised.webp" width="720" height="960" loading="lazy" alt="See who said they would do what: one person, with everything they agreed to do">
+<img src="img/ipad-people.webp" width="720" height="960" loading="lazy" alt="Know who meets with whom: people drawn as a web, colored by folder">
+<img src="img/ipad-ai.webp" width="720" height="960" loading="lazy" alt="Hand a whole folder to your AI: the menu that copies or exports a folder">
+<img src="img/ipad-yours.webp" width="720" height="960" loading="lazy" alt="Plain files, always yours: the home screen with folders and the record button">
+</div>
+<div class="lock">
+<div><h3>Pause without unlocking</h3><p>The Lock Screen and the Dynamic Island show that Chatterleaf is recording and for how long. They never show anything about the meeting.</p></div>
+<div><img src="img/lock-screen.webp" width="1232" height="238" loading="lazy" alt="The Lock Screen card: a leaf, the word Recording, the time so far and a Pause button"></div>
+</div>
+<ul class="can">
+<li>Record with the screen locked, and see the transcript as you go</li>
+<li>Transcribe offline in 25 European languages, after one download</li>
+<li>Summaries and answers from Apple's model, on devices with Apple Intelligence</li>
+<li>Bring in a voice memo or another recording</li>
+<li>Carry on recording into a meeting you already stopped</li>
+<li>Record your own thoughts and get them back as one clear piece of text</li>
+<li>On iPad, notes and transcript side by side</li>
+<li>Needs iOS 26 or iPadOS 26</li>
+</ul>
+</div>
+</section>
+
+<section class="band sage" id="built">
+<div class="in">
+<h2>How it is built</h2>
+<p class="lead">On a computer, a meeting goes through four steps. Each can run without the internet once its model is downloaded.</p>
+<ol class="path">
+<li><b>Listen</b>Rust code records the microphone and the computer's sound, and finds where people are talking.</li>
+<li><b>Write</b>A speech model turns talk into text: NVIDIA's Parakeet, or OpenAI's Whisper.</li>
+<li><b>Recognize</b>A second model tells the voices apart, so each line can have a name.</li>
+<li><b>Sum up</b>A small language model, Qwen or Gemma, writes the summary and answers questions.</li>
+</ol>
+<div class="made">
+<div><h3>Two apps, one format</h3><p>The computer app is Rust and Tauri with a Next.js interface. The iPhone and iPad app is native Swift. They share meetings as plain text files, and the same example files test both.</p></div>
+<div><h3>Open to assistants, carefully</h3><p>A built-in connector uses the Model Context Protocol, so an assistant such as Claude can search and read the library. It has no tool that can change it.</p></div>
+<div><h3>Planned in the open</h3><p>Each phase starts with a written plan and ends with tests and a review. The reasons, the requirements and the plans are all in the repository.</p></div>
+</div>
+<p class="links"><a href="https://github.com/openedtools/Chatterleaf">Read the code</a><a href="https://github.com/openedtools/Chatterleaf/blob/main/intent/private-meeting-recorder/intent.md">Why it exists</a><a href="https://github.com/openedtools/Chatterleaf/blob/main/intent/private-meeting-recorder/spec.md">What it must do</a><a href="https://github.com/openedtools/Chatterleaf/blob/main/intent/private-meeting-recorder/sync-format.md">The shared file format</a></p>
+</div>
+</section>
+
+<section class="band" id="install">
+<div class="in">
+<h2>Install it</h2>
+<p class="lead">The installers are not signed yet, so your computer asks you to confirm the first time.</p>
+<div class="steps">
+<div><h3>Mac</h3><ol><li>Open the download and drag Chatterleaf to Applications.</li><li>Open Chatterleaf. When your Mac says it could not check it, choose Done.</li><li>In System Settings, open Privacy &amp; Security, scroll down and choose Open Anyway.</li></ol><a class="btn" href="https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-mac-arm64.dmg">Download for Mac</a></div>
+<div><h3>Windows</h3><ol><li>Run the download.</li><li>If Windows warns you, choose More info, then Run anyway.</li><li>Open Chatterleaf from the Start menu.</li></ol><a class="btn" href="https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe">Download for Windows</a></div>
+</div>
+<p class="note">On first start Chatterleaf offers a speech model to download, about 670 MB, once. <a href="https://github.com/openedtools/Chatterleaf/releases">All versions, changes and checksums</a> are on GitHub.</p>
+<p class="note">Parts of the computer app come from an earlier open-source project, used under the MIT license. See the <a href="https://github.com/openedtools/Chatterleaf/blob/main/LICENSE.md">license</a> and the <a href="https://github.com/openedtools/Chatterleaf/blob/main/THIRD_PARTY_NOTICES.md">credits</a>. The meetings and people in the pictures are made up.</p>
+</div>
+</section>
+</main>
+<footer>
+<div class="in">
+<span class="name"><a href="index.html">Chatterleaf</a></span>
+<a href="support.html">Support</a>
+<a href="https://github.com/openedtools/Chatterleaf/blob/main/PRIVACY_POLICY.md">Privacy policy</a>
+<a href="https://github.com/openedtools/Chatterleaf">Source code</a>
+<a href="https://github.com/openedtools/Chatterleaf/blob/main/THIRD_PARTY_NOTICES.md">Credits</a>
+<p>Tell people when you record them, and get a clear yes. The rules differ from place to place.</p>
+</div>
+</footer>
+</body>
+</html>

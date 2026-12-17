@@ -50,4 +50,4 @@ Chatterleaf is not directed at children, and we collect nothing from anyone.
 
 ## Changes and contact
 
-Changes to this policy appear on this page with a new date. Chatterleaf is open source, so you can check every statement here against [the code](https://github.com/openedtools/Quire). Questions: [open an issue on GitHub](https://github.com/openedtools/Quire/issues). Please leave out anything private, because issues are public.
+Changes to this policy appear on this page with a new date. Chatterleaf is open source, so you can check every statement here against [the code](https://github.com/openedtools/Chatterleaf). Questions: [open an issue on GitHub](https://github.com/openedtools/Chatterleaf/issues). Please leave out anything private, because issues are public.
