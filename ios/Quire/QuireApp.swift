@@ -25,6 +25,12 @@ struct QuireApp: App {
         // A recording iOS ended before Chatterleaf could stop it is said so in the report, and iOS's own account of how the app was ended is collected (Phase W, W8)
         RecordingDiary.closeStale()
         ExitReports.shared.start()
+        // The Lock Screen card: none can be true yet, and its button reaches the recording here
+        RecordingCard.shared.closeLeftovers()
+        RecordingControl.setPaused = { paused in
+            if paused { Recorder.current?.pause() } else { Recorder.current?.resume() }
+            await RecordingCard.shared.settled()
+        }
         let vault = VaultStore()
         let housekeeper = Housekeeper()
         _vault = State(initialValue: vault)

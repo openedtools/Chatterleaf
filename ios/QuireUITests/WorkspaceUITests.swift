@@ -113,6 +113,21 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No recording yet"].waitForExistence(timeout: 5))
     }
 
+    /// The first recording opens the options: Start has to be in sight, not under the sheet's edge
+    @MainActor func testStartRecordingIsInSightWithoutScrolling() {
+        for (way, large) in [(UIDeviceOrientation.portrait, false), (.landscapeLeft, false), (.landscapeLeft, true)] {
+            let app = launch(way, largeText: large)
+            let record = app.buttons["Record now"].firstMatch
+            XCTAssertTrue(record.waitForExistence(timeout: 15))
+            record.tap()
+            let start = app.buttons["Start recording"]
+            XCTAssertTrue(start.waitForExistence(timeout: 5), "in sight")
+            XCTAssertTrue(start.isHittable, "can be tapped")
+            keep(app, "record-options-\(way.rawValue)-\(large)")
+            app.terminate()
+        }
+    }
+
     @MainActor func testASavedMeetingShowsTranscriptBesideNotesAndDesktopOnesAreReadOnly() throws {
         let app = launch()
         XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 15))

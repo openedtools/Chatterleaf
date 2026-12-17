@@ -407,6 +407,11 @@ struct RootView: View {
         // Share → Chatterleaf: a recording sent from another app (a call recording in Notes, a voice
         // memo, Files) arrives here as a copy and is transcribed on this iPhone
         .onOpenURL { url in
+            // The Lock Screen card was tapped: iPhone already shows the recording, iPad goes to it
+            if url == recordingCardLink {
+                if wide, recording != nil { workspace.page = .live }
+                return
+            }
             guard url.isFileURL else { return }
             guard models.state == .ready else {
                 importNote = "Download the transcription model first (Record, then Transcription), then share the recording again."
