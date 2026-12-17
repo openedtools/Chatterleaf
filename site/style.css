@@ -5,7 +5,7 @@
 html{scroll-behavior:smooth;scroll-padding-top:24px}
 body{margin:0;background:var(--cream);color:var(--ink);font:18px/1.6 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:"Source Serif 4",Georgia,serif;font-weight:600;line-height:1.1;letter-spacing:-.015em;margin:0;text-wrap:balance}
-h1{font-size:clamp(42px,6.4vw,76px)}
+h1{font-size:clamp(40px,5.6vw,68px);max-width:15em}
 h2{font-size:clamp(32px,4.2vw,50px)}
 h3{font-size:24px;line-height:1.25}
 p{margin:0;text-wrap:pretty}
@@ -15,7 +15,7 @@ a{color:var(--rust);text-underline-offset:3px}
 .band{padding:clamp(64px,8vw,120px) max(5vw,20px);position:relative}
 .in{max-width:1160px;margin-inline:auto}
 .lead{font-size:clamp(19px,1.7vw,22px);line-height:1.5;max-width:38em;margin-top:18px}
-.terra{background:var(--terra);color:var(--cream)}.night{background:var(--night);color:var(--cream)}.mist{background:#DDE1CC}.sage{background:var(--sage);color:var(--cream)}
+.terra{background:var(--terra);color:var(--cream)}.night{background:var(--night);color:var(--cream)}.mist{background:#DDE1CC}.sand{background:var(--sand)}.sage{background:var(--sage);color:var(--cream)}
 .terra a,.night a,.sage a{color:inherit}
 .hills{display:block;width:100%;max-width:none;height:clamp(60px,10vw,150px);margin-bottom:-1px}
 
@@ -41,10 +41,22 @@ nav a{text-decoration:none;padding:10px 0}nav a:hover{text-decoration:underline}
 
 /* what it does */
 .row{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:clamp(28px,5vw,72px);align-items:center;margin-top:clamp(56px,7vw,96px)}
-.row:nth-of-type(even){grid-template-columns:minmax(0,8fr) minmax(0,5fr)}
+.row:nth-of-type(even),#local .row{grid-template-columns:minmax(0,8fr) minmax(0,5fr)}
 .row h3{font-size:clamp(26px,2.6vw,34px);line-height:1.15}.row p{margin-top:14px}
 .more{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:34px 48px;margin:clamp(64px,7vw,96px) 0 0;padding:0;list-style:none}
 .more b{display:block;font:600 22px/1.3 "Source Serif 4",Georgia,serif;margin-bottom:4px}
+
+/* local or cloud */
+.choice{display:grid;grid-template-columns:minmax(0,8fr) minmax(0,5fr);gap:26px;margin-top:clamp(56px,7vw,90px)}
+.choice>div{border-radius:20px;padding:clamp(24px,3vw,38px);box-shadow:8px 10px 0 rgba(30,20,10,.14)}
+.choice p{margin-top:8px}
+.own{background:var(--sage);color:var(--cream)}.key{background:var(--blush)}
+.own table{width:100%;border-collapse:collapse;margin:18px 0 20px;text-align:left}
+.own th,.own td{padding:11px 14px 11px 0;border-top:1px solid rgba(250,246,238,.26);vertical-align:top}
+.own thead th{border:0;padding-top:0;font-weight:400;color:#DDE1CC}.own tbody th{font-weight:700}.own td:last-child{white-space:nowrap;padding-right:0}
+.key ul{display:flex;flex-wrap:wrap;gap:9px;list-style:none;padding:0;margin:20px 0}
+.key li{background:var(--cream);border-radius:9px;padding:6px 14px;font-weight:600}
+.key p:last-child{margin-top:18px}
 
 /* what leaves */
 .leaves{width:100%;border-collapse:collapse;margin-top:44px;text-align:left}
@@ -90,10 +102,10 @@ footer p{flex-basis:100%;color:#C9D0DB;font-size:16px;margin-top:10px}
 
 @media(max-width:860px){nav a[href="#does"]{display:none}}
 @media(max-width:820px){
- .row,.row:nth-of-type(even),.lock{grid-template-columns:minmax(0,1fr)}.row>.window:first-child{order:2}
+ .row,.row:nth-of-type(even),#local .row,.lock,.choice{grid-template-columns:minmax(0,1fr)}.row>.window:first-child{order:2}
  .path{grid-template-columns:repeat(2,minmax(0,1fr))}.can{columns:1}
  .leaves thead{display:none}.leaves tr{display:grid;padding:18px 0;border-top:1px solid rgba(250,246,238,.24)}.leaves tbody th,.leaves td{width:auto!important;border:0;padding:0}
  .scene .phone{width:29%;bottom:-24px}
 }
-@media(max-width:520px){body{font-size:17px}.path{grid-template-columns:minmax(0,1fr)}nav{gap:0 22px}nav a[href="#built"]{display:none}.name{flex-basis:100%}.get,.get a{width:100%}}
+@media(max-width:520px){.own td:last-child{white-space:normal}.own table{font-size:15.5px}body{font-size:17px}.path{grid-template-columns:minmax(0,1fr)}nav{gap:0 22px}nav a[href="#built"],nav a[href="#local"]{display:none}.name{flex-basis:100%}.get,.get a{width:100%}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.get a{transition:none}}

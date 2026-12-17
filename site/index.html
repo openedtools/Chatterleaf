@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chatterleaf: private meeting notes</title>
-<meta name="description" content="Chatterleaf records your meetings, writes them down and sums them up on your own computer. Free and open source, for Mac and Windows. iPhone and iPad coming soon.">
+<meta name="description" content="Chatterleaf records your meetings, writes them down and sums them up with AI models that run on your own computer. Free and open source, for Mac and Windows. iPhone and iPad coming soon.">
 <meta name="theme-color" content="#B5532F">
-<meta property="og:title" content="Chatterleaf: private meeting notes">
-<meta property="og:description" content="Chatterleaf records your meetings, writes them down and sums them up on your own computer. Free and open source, for Mac and Windows. iPhone and iPad coming soon.">
+<meta property="og:title" content="Chatterleaf: AI meeting notes, made on your own computer">
+<meta property="og:description" content="Chatterleaf records your meetings, writes them down and sums them up with AI models that run on your own computer. Free and open source, for Mac and Windows. iPhone and iPad coming soon.">
 <meta property="og:image" content="https://openedtools.github.io/Chatterleaf/img/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="img/icon.png">
@@ -18,6 +18,7 @@
 <div class="in">
 <nav aria-label="Main">
 <span class="name"><svg viewBox="28 22 456 456" aria-hidden="true"><path d="M460 70C459.7 80 457.8 110 458 130C458.2 150 461.5 170 461 190C460.5 210 458.7 231.3 455 250C451.3 268.7 446 286.3 439 302C432 317.7 424.2 330.2 413 344C401.8 357.8 387.8 373.8 372 385C356.2 396.2 338 405.3 318 411C298 416.7 273.7 419.7 252 419C230.3 418.3 207.7 412.5 188 407C168.3 401.5 143 389.5 134 386C127.7 390 109.7 402.8 96 410C82.3 417.2 59.3 425.8 52 429C55.7 422.2 68.2 403.2 74 388C79.8 372.8 84.8 346.3 87 338C85 328.7 75.8 300.3 75 282C74.2 263.7 76.7 245.5 82 228C87.3 210.5 95.5 193.5 107 177C118.5 160.5 134.2 143 151 129C167.8 115 187.2 102 208 93C228.8 84 253 78.2 276 75C299 71.8 325.3 72.8 346 74C366.7 75.2 385 81.2 400 82C415 82.8 426 81 436 79C446 77 456 71.5 460 70Z" fill="#FAF6EE"/><path d="M70 332C94 298 122 290 142 287C172 283 168 219 191 219C217 219 212 330 237 330C263 330 258 160 284 160C310 160 308 301 334 301C356 301 352 219 375 219C394 219 392 254 423 248" fill="none" stroke="#B5532F" stroke-width="30" stroke-linecap="round"/></svg>Chatterleaf</span>
+<a href="#local">Local AI</a>
 <a href="#does">What it does</a>
 <a href="#mobile">iPhone and iPad</a>
 <a href="#built">How it is built</a>
@@ -25,8 +26,8 @@
 <a href="https://github.com/openedtools/Chatterleaf">GitHub</a>
 </nav>
 <header>
-<h1>Every meeting, remembered</h1>
-<p class="lead">Chatterleaf records your meetings, writes down who said what, and sums it all up. It works on your own computer, with no account and no bot joining the call.</p>
+<h1>AI meeting notes, made on your own computer</h1>
+<p class="lead">Chatterleaf records your meetings, writes down who said what, and sums it all up, with AI models that run on your device. No account, no cloud unless you add one, and no bot joining the call.</p>
 <div class="get" id="download">
 <a href="https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-mac-arm64.dmg">Download for Mac<small>Apple silicon, macOS 14.4 or later</small></a>
 <a href="https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe">Download for Windows<small>64-bit</small></a>
@@ -42,7 +43,41 @@
 </div>
 
 <main>
-<section class="band" id="does">
+<section class="band" id="local">
+<div class="in">
+<h2>Local first: the AI runs on your computer</h2>
+<p class="lead">Many meeting tools send your conversations to their servers. Chatterleaf brings the models to you. Download them once, right inside the app, and they keep working with the internet off.</p>
+<div class="row">
+<div class="window"><img src="img/desktop-models.webp" width="1800" height="1125" loading="lazy" alt="Settings in Chatterleaf: a list of summary models, each with a Download button, and a guide that recommends one for this computer"></div>
+<div><h3>Press Download. That is the setup.</h3><p>No terminal, no server and no keys. Chatterleaf looks at your computer's memory and graphics, recommends a model that suits it, and can time it on a sample meeting.</p></div>
+</div>
+<div class="choice">
+<div class="own">
+<h3>On your device</h3>
+<p>Free to use as much as you like.</p>
+<table>
+<thead><tr><th scope="col">Model</th><th scope="col">Its job</th><th scope="col">Download</th></tr></thead>
+<tbody>
+<tr><th scope="row">Parakeet</th><td>Speech to text, in 25 languages</td><td>670 MB</td></tr>
+<tr><th scope="row">Whisper</th><td>Speech to text, in sizes to suit any computer</td><td>32 MB to 3.1 GB</td></tr>
+<tr><th scope="row">Nemotron and WeSpeaker</th><td>Telling speakers apart</td><td>About 130 MB</td></tr>
+<tr><th scope="row">Qwen 3.5</th><td>Summaries and answers</td><td>1.3 or 2.7 GB</td></tr>
+<tr><th scope="row">Gemma 3</th><td>Summaries and answers</td><td>1.1 or 2.5 GB</td></tr>
+</tbody>
+</table>
+<p>Already run Ollama or LM Studio? Chatterleaf can use those too.</p>
+</div>
+<div class="key">
+<h3>Or bring your own key</h3>
+<p>Want a bigger model? Turn on cloud services and add an API key from a provider you trust. You pay them directly, and a guide in the app shows the rough price of an hour-long meeting.</p>
+<ul><li>OpenAI</li><li>Claude</li><li>Gemini</li><li>Groq</li><li>OpenRouter</li><li>Soniox, for live transcription</li></ul>
+<p>It is your choice, it is off to begin with, and you can go back to local at any time.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band sand" id="does">
 <div class="in">
 <h2>From talk to a to-do list</h2>
 <p class="lead">Press record. The words appear as people speak, from your microphone and from your computer's own sound, so it works with any meeting app and with a room full of people.</p>
@@ -68,7 +103,7 @@
 <section class="band night" id="private">
 <div class="in">
 <h2>It stays with you</h2>
-<p class="lead">The models that hear, write and sum up run on your own device. Cloud services are there if you want them, and off until you turn them on.</p>
+<p class="lead">Here is exactly where each part of a meeting goes, with the local models and with a cloud service.</p>
 <table class="leaves">
 <thead><tr><th scope="col">Part of a meeting</th><th scope="col">Out of the box</th><th scope="col">If you turn on a cloud service</th></tr></thead>
 <tbody>
@@ -86,11 +121,11 @@
 <div class="in">
 <span class="soon">Coming soon to the App Store</span>
 <h2>Chatterleaf for iPhone and iPad</h2>
-<p class="lead">A full recorder of its own, not a remote control. It listens, writes and keeps your meetings on the device in your hand, and works with the Mac and Windows apps.</p>
+<p class="lead">A full recorder of its own, not a remote control. The AI runs on the device in your hand: a speech model you download inside the app, and Apple's own model for summaries. It works with the Mac and Windows apps.</p>
 <h3>iPhone</h3>
 <div class="strip iphone" tabindex="0" role="group" aria-label="Pictures of the iPhone app">
+<img src="img/iphone-private.webp" width="720" height="1564" loading="lazy" alt="AI notes, made on your iPhone: a recording in progress, with the words appearing">
 <img src="img/iphone-remembered.webp" width="720" height="1564" loading="lazy" alt="Every meeting, remembered: the summary of a made-up meeting, with decisions and action items">
-<img src="img/iphone-private.webp" width="720" height="1564" loading="lazy" alt="It stays on your iPhone: a recording in progress, with the words appearing">
 <img src="img/iphone-promised.webp" width="720" height="1564" loading="lazy" alt="See who said they would do what: one person, with everything they agreed to do">
 <img src="img/iphone-people.webp" width="720" height="1564" loading="lazy" alt="Know who meets with whom: people drawn as a web, colored by folder">
 <img src="img/iphone-ai.webp" width="720" height="1564" loading="lazy" alt="Hand a whole folder to your AI: the menu that copies or exports a folder">
@@ -98,8 +133,8 @@
 </div>
 <h3>iPad</h3>
 <div class="strip ipad" tabindex="0" role="group" aria-label="Pictures of the iPad app">
+<img src="img/ipad-private.webp" width="720" height="960" loading="lazy" alt="AI notes, made on your iPad: a recording in progress, with the words appearing">
 <img src="img/ipad-remembered.webp" width="720" height="960" loading="lazy" alt="Every meeting, remembered: the summary of a made-up meeting, with decisions and action items">
-<img src="img/ipad-private.webp" width="720" height="960" loading="lazy" alt="It stays on your iPad: a recording in progress, with the words appearing">
 <img src="img/ipad-promised.webp" width="720" height="960" loading="lazy" alt="See who said they would do what: one person, with everything they agreed to do">
 <img src="img/ipad-people.webp" width="720" height="960" loading="lazy" alt="Know who meets with whom: people drawn as a web, colored by folder">
 <img src="img/ipad-ai.webp" width="720" height="960" loading="lazy" alt="Hand a whole folder to your AI: the menu that copies or exports a folder">
@@ -111,8 +146,9 @@
 </div>
 <ul class="can">
 <li>Record with the screen locked, and see the transcript as you go</li>
-<li>Transcribe offline in 25 European languages, after one download</li>
+<li>Transcribe offline in 25 European languages, after one 480 MB download</li>
 <li>Summaries and answers from Apple's model, on devices with Apple Intelligence</li>
+<li>Or use your own API key for OpenAI, Claude, Gemini, Groq or OpenRouter</li>
 <li>Bring in a voice memo or another recording</li>
 <li>Carry on recording into a meeting you already stopped</li>
 <li>Record your own thoughts and get them back as one clear piece of text</li>

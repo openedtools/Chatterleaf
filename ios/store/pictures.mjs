@@ -62,17 +62,17 @@ const right = PX + PW, art = (phone, pad) => (ipad ? pad : phone);
 
 const cards = [
   {
-    file: '1-remembered', bg: C.terra, ink: C.cream, hills: ['#D27A57', '#B5542F', '#9A4524'], screen: 'summary',
-    head: 'Every meeting,<br>remembered', sub: 'Transcript, summary and who does what',
-    behind: disc(W - art(330, 560), art(640, 730), art(300, 360), C.gold),
-    front: leaf(art(40, 150), art(655, 690), art(300, 330), -12, C.sage, C.cream) + leaf(right - art(20, 60), art(2420, 2200), art(280, 380), 22, C.blush, C.rust),
-  },
-  {
-    file: '2-private', bg: C.night, ink: C.cream, hills: ['#33415A', '#4D6280', '#3A2E3E'], screen: 'recording-dark', frame: '#0E1116',
-    head: `It stays on<br>your ${device}`, sub: 'No account. No cloud, unless you add one.',
+    file: '1-private', bg: C.night, ink: C.cream, hills: ['#33415A', '#4D6280', '#3A2E3E'], screen: 'recording-dark', frame: '#0E1116',
+    head: `AI notes, made<br>on your ${device}`, sub: 'Works offline. No cloud, unless you add one.',
     behind: disc(art(150, 300), art(660, 700), art(230, 280), C.sand) + disc(art(215, 380), art(630, 665), art(220, 268), C.night).replace('class="cut" style="', 'class="cut" style="filter:none;')
       + [[120, 130], [1190, 110], [1100, 700], [660, 60], [70, 470], [1240, 420]].map(([x, y], i) => disc((x * W) / 1320, y, i % 2 ? 14 : 20, C.gold)).join(''),
     front: sprig(right - art(100, 60), art(2240, 2000), art(520, 640), 10, C.moss, C.sand),
+  },
+  {
+    file: '2-remembered', bg: C.terra, ink: C.cream, hills: ['#D27A57', '#B5542F', '#9A4524'], screen: 'summary',
+    head: 'Every meeting,<br>remembered', sub: 'Transcript, summary and who does what',
+    behind: disc(W - art(330, 560), art(640, 730), art(300, 360), C.gold),
+    front: leaf(art(40, 150), art(655, 690), art(300, 330), -12, C.sage, C.cream) + leaf(right - art(20, 60), art(2420, 2200), art(280, 380), 22, C.blush, C.rust),
   },
   {
     file: '3-promised', bg: C.sand, ink: C.ink, hills: ['#E3B98F', '#CF8259', '#A94E2B'], screen: 'person',

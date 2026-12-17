@@ -21,7 +21,7 @@ final class StoreShots: XCTestCase {
 
     ## Decisions
 
-    - Hold the fair on Saturday, May 8
+    - Hold the fair on Saturday, May 1
     - Put the plant stall by the gate
     - Keep entry free, with a donation box
 
@@ -65,11 +65,16 @@ final class StoreShots: XCTestCase {
             let p = Person(id: id("7P0", i), name: name, aliases: [], created: "2026-01-05\(t)", updated: "2026-01-05\(t)", updatedBy: device, rev: 1, mergedInto: nil, extra: [], body: "")
             try Data(renderPerson(p).utf8).write(to: vault.appendingPathComponent("_people/\(p.id).md"))
         }
+        // The first Saturday of May 2027 is May 1. Three people take turns, so each promise in the
+        // summary is made by the person it names
         let talk = [
             "Let's start with the spring fair. Last year it clashed with the school play.", "The first Saturday in May is free. I checked with the hall this morning.",
             "Then May it is. Where do we want the plant stall?", "By the gate. People see it on the way in, and again on the way out.",
-            "I can order the seedlings. They need about five weeks.", "Could we have some music this year? The choir might sing at noon.",
-            "I'll ask them on Tuesday, before rehearsal.", "And I'll book the village hall, in case it rains.",
+            "Could we have some music this year? The choir might sing at noon.", "Lovely. I can order the seedlings by April 2. They need a few weeks to grow.",
+            "And I'll book the village hall by Friday, in case it rains.", "I'll ask the choir on Tuesday, before rehearsal.",
+            "Are we still keeping entry free?", "Yes, with a donation box by the door.",
+            "That worked well last time.", "We need two more people to help set up.",
+            "I'll put a note in the newsletter.", "Who is looking after the tea urn?", "I have it at home. I'll bring it along.",
         ]
         let meetings: [(String, String, String, [Int], String)] = [
             ("Spring fair plan", "Garden Club", "2026-12-14", [0, 1, 2], springFair),
