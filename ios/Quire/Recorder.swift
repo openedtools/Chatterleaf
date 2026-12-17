@@ -97,7 +97,20 @@ final class Recorder {
         case failed(String)
     }
 
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { if phase != oldValue { tellCard() } }
+    }
+    /// The recording going on, for the Lock Screen card's button
+    private(set) static weak var current: Recorder?
+    /// Told at every change and every half minute (RecordingCard); tests listen instead
+    var showCard: (CardState) -> Void = { _ in }
+    /// The last Resume was refused by iOS
+    private var refused = false
+    /// The microphone was taken or changed during a pause, so it is set up anew at Resume
+    private var microphoneLost = false
+    private var resumedAt = Date.distantPast
+    /// The recording ended by itself, not by the person
+    private var stoppedAlone = false
     private(set) var lines: [Segment] = []
     private(set) var level: Float = 0
     private(set) var elapsed: Double = 0
@@ -190,6 +203,7 @@ final class Recorder {
 
     init(transcriber: Transcriber) {
         self.transcriber = transcriber
+        showCard = { RecordingCard.shared.show($0) }
         if Recorder.pretends {
             let lines = PretendTranscript()
             transcribe = { _ in await lines.next() }
@@ -225,9 +239,13 @@ final class Recorder {
     }
 
     #if DEBUG
+    /// Tests: stands in for starting the microphone again after a pause
+    private var testMicrophone: (() throws -> Void)?
+
     /// Tests: a recorder with a stand-in transcriber, already "recording" into `folder`, no microphone
-    init(testTranscribe: @escaping @Sendable ([Float]) async throws -> String, folder: URL) {
+    init(testTranscribe: @escaping @Sendable ([Float]) async throws -> String, folder: URL, microphone: (() throws -> Void)? = nil) {
         transcriber = nil
+        testMicrophone = microphone
         transcribe = testTranscribe
         session = RecordingSession(folder: folder, title: "Test", started: Date(), deviceID: "dev-00000000", transcriptOnly: true)
         phase = .recording
@@ -375,6 +393,7 @@ final class Recorder {
             // Notes refused earlier were carried over, so they are in the meeting's file from here on
             if let resume { UnsavedNotes().drop(resume.id) }
             meetingID = s.id
+            Recorder.current = self
             phase = .recording
             CutShort.add(s.id)
             diary = RecordingDiary()
@@ -524,7 +543,7 @@ final class Recorder {
             let reason = (note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt).map(String.init) ?? "none"
             Task { @MainActor in
                 self?.report(began ? "interruption-began" : "interruption-ended", "reason=\(reason)")
-                if began { await self?.stop(note: "The recording stopped because another app or a call took the microphone. What was recorded is saved.") }
+                if began { await self?.microphoneTaken("The recording stopped because another app or a call took the microphone. What was recorded is saved.") }
             }
         })
         // Things that do not stop the recording but may explain why it ended: the report keeps them
@@ -554,8 +573,27 @@ final class Recorder {
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.report("engine-configuration-changed", "input=\(self?.currentInput() ?? "?")")
-                await self?.stop(note: "The recording stopped because the microphone changed (a headset was connected or removed). What was recorded is saved.") }
+                await self?.microphoneTaken("The recording stopped because the microphone changed (a headset was connected or removed). What was recorded is saved.") }
         })
+    }
+
+    /// The microphone went to a call or another app, or changed. While recording, that ends the
+    /// recording with what it has. While paused it takes nothing away: people pause to take a call.
+    func microphoneTaken(_ note: String) async {
+        if phase == .paused {
+            microphoneLost = true
+        } else if phase == .recording, Date().timeIntervalSince(resumedAt) < 3 {
+            // iOS tells an app it had put to sleep about the call only once it wakes, so this is
+            // news from the pause. If the sound did stop, it is started again, or the pause goes on
+            guard !engine.isRunning else { return }
+            microphoneLost = true
+            do { try wakeMicrophone() } catch {
+                pause()
+                resumeRefused(error)
+            }
+        } else {
+            await stop(note: note)
+        }
     }
 
     private func removeObservers() {
@@ -606,6 +644,7 @@ final class Recorder {
         if elapsed - lastBeatAt >= 30 {
             lastBeatAt = elapsed
             report("heartbeat", snapshot())
+            tellCard()
             buffersSinceBeat = 0
         }
         switch Recorder.watchdogAction(silentSeconds: now.timeIntervalSince(lastBufferAt), restartsUsed: micRestarts) {
@@ -706,6 +745,8 @@ final class Recorder {
             if queue.isEmpty && phase == .finishing {
                 finishSave()
             } else {
+                if phase == .paused, queue.isEmpty { endBackgroundTask() }
+                if phase == .finishing { tellCard() }
                 drain()
             }
         }
@@ -718,21 +759,69 @@ final class Recorder {
         elapsed = recordedSeconds
         if let rest = segmenter.flush() { queue.append(held(rest)) }
         drain()
+        // Without sound coming in, iOS may put the app to sleep: the last words are written first
+        if working || !queue.isEmpty { keepAwake("Write the last words") }
+        refused = false
         phase = .paused
+    }
+
+    private func resumeRefused(_ error: Error) {
+        report("resume-refused", "\(failureKind(error)) \(snapshot())")
+        interruptionNote = Recorder.resumeRefusedNote
+        refused = true
+        tellCard()
+    }
+
+    private static let resumeRefusedNote = "The recording could not go on just now. What was recorded is saved. Try Resume again, or stop to finish it."
+
+    /// What the Lock Screen card shows now
+    private func tellCard() {
+        let stage: CardState.Stage
+        switch phase {
+        case .idle, .failed: return
+        case .recording: stage = .recording
+        case .paused: stage = refused ? .refused : .paused
+        case .finishing: stage = .saving
+        case .done: stage = stoppedAlone ? .stopped : .over
+        }
+        let recorded = phase == .recording ? recordedSeconds : elapsed
+        showCard(CardState(stage: stage, countsFrom: Date(timeIntervalSinceNow: -recorded), recorded: recorded))
+    }
+
+    private func wakeMicrophone() throws {
+        #if DEBUG
+        if let testMicrophone { return try testMicrophone() }
+        #endif
+        guard !Recorder.pretends else { return }
+        // iOS may have let the app's hold on the microphone go while it was paused
+        try AVAudioSession.sharedInstance().setActive(true)
+        if microphoneLost {
+            guard restartMicrophone() else { throw URLError(.resourceUnavailable) }
+            microphoneLost = false
+        } else {
+            try engine.start()
+        }
     }
 
     func resume() {
         guard phase == .paused, let pausedAt else { return }
+        do {
+            try wakeMicrophone()
+        } catch {
+            // Still paused, and nothing about the pause has changed, so it can be tried again
+            resumeRefused(error)
+            return
+        }
         pausedTotal += Date().timeIntervalSince(pausedAt)
         self.pausedAt = nil
         lastBufferAt = Date()
-        do {
-            if !Recorder.pretends { try engine.start() }
-            phase = .recording
-        } catch {
-            phase = .paused
-            interruptionNote = "The recording could not continue. What was recorded is saved; stop to finish it."
-        }
+        lastTickAt = Date()
+        resumedAt = Date()
+        refused = false
+        endBackgroundTask()
+        if interruptionNote == Recorder.resumeRefusedNote { interruptionNote = nil }
+        report("resumed", snapshot())
+        phase = .recording
     }
 
     func bookmark() {
@@ -742,10 +831,9 @@ final class Recorder {
     func stop(note: String? = nil) async {
         guard phase == .recording || phase == .paused else { return }
         report("stop", "\(note ?? "stopped by you") \(snapshot())")
+        stoppedAlone = note != nil
         // Finishing the last lines may take a few seconds; keep running if the app goes to the background
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Finish the transcript") { [weak self] in
-            Task { @MainActor in self?.endBackgroundTask() }
-        }
+        keepAwake("Finish the transcript")
         elapsed = recordedSeconds
         if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
         engine.stop()
@@ -787,6 +875,14 @@ final class Recorder {
         heatNote = nil
         phase = .done
         endBackgroundTask()
+    }
+
+    private func keepAwake(_ why: String) {
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: why) { [weak self] in
+            // iOS calls this on the main thread and wants the task ended before it returns
+            MainActor.assumeIsolated { self?.endBackgroundTask() }
+        }
     }
 
     private func endBackgroundTask() {

@@ -26,6 +26,7 @@ There is no account to make and nothing to pay. Recordings are transcribed on yo
 
 RECORD
 • One tap to start, and it keeps going when the screen locks
+• See the time and pause from the Lock Screen or the Dynamic Island
 • See the transcript as you go, and bookmark the moments that matter
 • Carry on recording into a meeting you already stopped
 • Import a voice memo or another recording
@@ -77,7 +78,7 @@ To try it: tap Start recording, allow the microphone, speak for half a minute wi
 
 Everything else is optional. Choosing a folder in Settings only matters for seeing meetings on another device. Cloud services are off; they use the person's own API key with Google, OpenAI, Anthropic, Groq or OpenRouter for summaries, or Soniox for live transcription, and Chatterleaf names the provider and what is sent, and asks, before anything goes to each. Chatterleaf sells nothing.
 
-Background audio is used only to keep recording when the screen locks or another app is in front. Background refresh deletes audio whose keeping time is over.
+Background audio is used only to keep recording when the screen locks or another app is in front. Meanwhile a Live Activity shows the recording, with its time and a Pause button, on the Lock Screen and in the Dynamic Island. It never shows anything about the meeting. Background refresh deletes audio whose keeping time is over.
 
 ## Answers in App Store Connect
 

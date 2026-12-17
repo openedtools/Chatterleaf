@@ -55,6 +55,7 @@ Out (v1, from intent.md): Android, phone call audio (iOS does not allow it), a s
 | AC-IOS-2 | Desktop vault | UI test with a generated vault | Meetings, folders, people, transcripts and summaries from the desktop show correctly, read-only |
 | AC-IOS-3 | Offline | Network test with cloud off | No request during recording, transcription, summary or Ask |
 | AC-IOS-4 | Lock screen | Device test | A 10-minute recording with the screen locked keeps transcribing |
+| AC-IOS-4b | Lock Screen card | UI test on the Lock Screen; device test for the microphone | While recording, a card shows the state and time and can pause and resume; it carries nothing about the meeting; it stops claiming to record within 2 minutes of the app ending |
 | AC-IOS-5 | Retention | Unit tests with an injected clock | The desktop's AC-RET rules hold (deadlines, mass-expiry guard, clock going back) |
 | AC-IOS-6 | Transcript only | Test | No audio file exists at any point |
 | AC-IOS-7 | Consent | UI test | The reminder shows at start, never claims compliance, "Never show this again" sticks |
