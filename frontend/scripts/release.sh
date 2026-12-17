@@ -122,8 +122,8 @@ fi
 cat > "$out/FFMPEG-NOTICE.txt" <<EOF
 FFmpeg in Chatterleaf
 
-Chatterleaf runs FFmpeg as a separate program for audio conversion. Chatterleaf's own code is under the MIT
-licence; FFmpeg is not part of it and keeps its own licence. FFmpeg is a trademark of Fabrice Bellard.
+Chatterleaf runs FFmpeg as a separate program for audio conversion. Chatterleaf's own code is under the GNU
+AGPL version 3; FFmpeg is not part of it and keeps its own licence. FFmpeg is a trademark of Fabrice Bellard.
 
 Mac installer ($mac_name)
   FFmpeg 8.0, a third-party static build for Apple silicon, configured with --enable-gpl, so it is

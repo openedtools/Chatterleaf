@@ -3,6 +3,7 @@
 // The deny list lives outside the repository (it is itself personal):
 //   ~/.config/quire/privacy-deny.txt   one regular expression per line, # for comments
 // Usage: node scripts/lint/privacy.mjs
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,13 @@ const BINARY = /\.(png|jpe?g|webp|ico|icns|bmp|gif|m4a|wav|mp3|mp4|onnx|ttf|woff
 // Lockfiles hold upstream package metadata; applied migrations must never change (sqlx checksums).
 const EXEMPT = /(^|\/)(pnpm-lock\.yaml|Cargo\.lock|package-lock\.json)$/;
 const MIGRATION = /^frontend\/src-tauri\/migrations\//;
+// The GNU AGPL version 3, word for word. Its wording can look like a private term, so this exact text
+// passes; change one character and the file is checked like any other.
+const STANDARD_LICENCE = '8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef';
+
+export function isStandardLicence(file, text) {
+  return file === 'LICENSE.md' && createHash('sha256').update(text).digest('hex') === STANDARD_LICENCE;
+}
 
 export const DENY_FILE = path.join(os.homedir(), '.config', 'quire', 'privacy-deny.txt');
 
@@ -66,6 +74,7 @@ if (isMain(import.meta.url)) {
     } catch {
       continue;
     }
+    if (isStandardLicence(file, text)) continue;
     for (const hit of findPersonalData(text, deny, { migration: MIGRATION.test(file) })) {
       failures.push(`${file}:${hit.line}: ${hit.kind}: ${hit.text}`);
     }

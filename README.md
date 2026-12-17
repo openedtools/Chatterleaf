@@ -99,6 +99,10 @@ Chatterleaf is for personal use. Tell people when you record them, and get a cle
 
 ## Licence
 
-[MIT](LICENSE.md). Parts of the computer app come from an earlier open-source project under the same licence; see the [licence](LICENSE.md) and [third-party notices](THIRD_PARTY_NOTICES.md). The installers include FFmpeg as a separate program under the GNU GPL, and each release carries its licence, source code and notes.
+Copyright (c) 2026 openedtools. Chatterleaf is open source under the [GNU Affero General Public License, version 3](LICENSE.md). You may use it, change it and share it, also at work. If you share a changed version, or let people use one over a network, you have to share its source code under the same licence. Everything published before this change, up to version 0.13.0, was under the MIT licence and stays available under it.
+
+The name Chatterleaf, the leaf mark and the app icon are not part of that licence. [If you make your own version](NAME_AND_LOGO.md), give it its own name and icon.
+
+Parts of the computer app come from an earlier open-source project under the MIT licence. Its notice is in the [third-party notices](THIRD_PARTY_NOTICES.md). The installers include FFmpeg as a separate program under the GNU GPL, and each release carries its licence, source code and notes.
 
 The meetings and people in the pictures are made up.

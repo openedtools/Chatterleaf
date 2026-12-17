@@ -27,7 +27,7 @@ Model choices (user-selectable, same spirit as desktop)
 
 * Me first. Target devices: a current iPhone, and a Windows desktop as the primary desktop. A Mac desktop build comes later. A Mac with Xcode is used to build the iOS app. Possibly other people later if released on the App Store.
 * Desktop fork of the upstream app and its Windows build: must read and write the same note and folder format.
-* Upstream: the upstream app is MIT. Keep its copyright and license notice in `LICENSE.md` (since Phase R there is no credit in About), and do not copy its paid Pro features.
+* Upstream: the upstream app is MIT. Keep its copyright and license notice in `THIRD_PARTY_NOTICES.md` (Chatterleaf itself is under the GNU AGPL version 3 since 2026-12-17) (since Phase R there is no credit in About), and do not copy its paid Pro features.
 * Dependencies: FluidAudio (Parakeet, diarization, VAD), a Whisper-family library, iCloud Drive.
 
 ## Constraints
