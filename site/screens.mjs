@@ -28,14 +28,14 @@ function library() {
     ['S2', 'The first Saturday in May is free. I checked with the hall this morning.'],
     ['S3', 'Then May it is. Where do we want the plant stall?'],
     ['S1', 'By the gate. People see it on the way in, and again on the way out.'],
-    ['S3', 'I can order the seedlings. They need about five weeks.'],
-    ['S1', 'Could we have some music this year? The choir might sing at noon.'],
-    ['S2', "I'll ask them on Tuesday, before rehearsal."],
-    ['S1', "And I'll book the village hall, in case of rain."],
+    ['S2', 'Could we have some music this year? The choir might sing at noon.'],
+    ['S3', 'Lovely. I can order the seedlings by April 2. They need a few weeks to grow.'],
+    ['S1', "And I'll book the village hall by Friday, in case it rains."],
+    ['S2', "I'll ask the choir on Tuesday, before rehearsal."],
   ];
   const transcripts = lines.map(([speaker, text], i) => ({ id: `t${i}`, text, timestamp: `15:0${i}:00`, audio_start_time: i * 20, audio_end_time: i * 20 + 17, speaker, sequence_id: i }));
-  const speakers = [['S1', 'p1', 4], ['S2', 'p2', 2], ['S3', 'p3', 2]].map(([speaker_key, person_id, segment_count]) => ({ speaker_key, person_id, person_name: names[person_id], segment_count }));
-  const markdown = 'The committee settled the plan for the spring fair. It moves to the first Saturday in May, with the plant stall by the gate and music from noon.\n\n## Decisions\n\n- Hold the fair on Saturday, May 8\n- Put the plant stall by the gate\n- Keep entry free, with a donation box\n\n## Action items\n\n- Nora Rivera: book the village hall in case of rain, by Friday\n- Sam Lee: ask the choir to sing at noon, on Tuesday\n- Priya Shah: order seedlings for the stall, by April 2\n\n## Main points\n\n- Last year\'s date clashed with the school play\n- Two more volunteers are needed for setup';
+  const speakers = [['S1', 'p1', 3], ['S2', 'p2', 3], ['S3', 'p3', 2]].map(([speaker_key, person_id, segment_count]) => ({ speaker_key, person_id, person_name: names[person_id], segment_count }));
+  const markdown = 'The committee settled the plan for the spring fair. It moves to the first Saturday in May, with the plant stall by the gate and music from noon.\n\n## Decisions\n\n- Hold the fair on Saturday, May 1\n- Put the plant stall by the gate\n- Keep entry free, with a donation box\n\n## Action items\n\n- Nora Rivera: book the village hall in case of rain, by Friday\n- Sam Lee: ask the choir to sing at noon, on Tuesday\n- Priya Shah: order seedlings for the stall, by April 2\n\n## Main points\n\n- Last year\'s date clashed with the school play\n- Two more volunteers are needed for setup';
   const link = (a, b, n) => ({ a, b, kind: 'met', meeting_ids: meetings.slice(0, n).map((m) => m.id) });
   const links = [link('p1', 'p2', 3), link('p1', 'p3', 3), link('p1', 'p4', 2), link('p1', 'p5', 2), link('p1', 'p6', 1), link('p1', 'p7', 1), link('p2', 'p3', 2), link('p2', 'p7', 2), link('p3', 'p7', 1), link('p4', 'p5', 3), link('p4', 'p6', 2), link('p5', 'p6', 1), link('p2', 'p8', 1), link('p8', 'p9', 2), link('p7', 'p8', 1), link('p2', 'p9', 1)];
   const find = (id) => meetings.find((m) => m.id === id) ?? meetings[0];
@@ -55,7 +55,7 @@ function library() {
     api_get_speaker_suggestions: () => [],
     api_get_summary: ({ meetingId }) => ({ meeting_id: meetingId, status: 'completed', start: 'a1', end: day(14), data: { markdown }, error: null, meetingName: 'Spring fair plan' }),
     api_get_user_notes: () => null,
-    api_ask_transcript: () => ({ answer: 'Nora does, in case of rain [02:20].', citations: [{ label: '02:20', seconds: 140 }], answeredFrom: 'Answered from the whole transcript' }),
+    api_ask_transcript: () => ({ answer: 'Nora does, by Friday, in case it rains [02:00].', citations: [{ label: '02:00', seconds: 120 }], answeredFrom: 'Answered from the whole transcript' }),
     api_people_map: () => ({
       people: people.map((p) => ({ id: p.id, name: p.name, meetings: p.meeting_count, is_me: false })), links, me: null,
       meetings, meetings_in_range: 11, meetings_without_names: 0, ambiguous_mentions: 0, unmatched_owners: [], lines_capped: false,
@@ -63,6 +63,18 @@ function library() {
     is_recording: () => recording,
     get_recording_state: () => ({ is_recording: recording, is_paused: false, is_active: recording, recording_duration: recording ? 754 : null, active_duration: recording ? 754 : null }),
     api_recording_level: () => 0.25 + 0.35 * Math.abs(Math.sin((t += 0.45))),
+    // The built-in summary models as models.rs lists them, and the guide's words for a 16 GB Mac
+    builtin_ai_list_models: () => [
+      ['qwen3.5:2b', 'Qwen 3.5 2B (Balanced)', 1221, 'Balanced Qwen 3.5 model for built-in summaries. Higher quality with modest local requirements.'],
+      ['qwen3.5:4b', 'Qwen 3.5 4B (High Quality)', 2614, 'High-quality Qwen 3.5 model for built-in summaries. Best local Qwen option in the current lineup.'],
+      ['gemma3:4b', 'Gemma 3 4B (Balanced)', 2374, 'Balanced model. Great quality/speed trade-off. Requires ~3.5GB RAM.'],
+      ['gemma3:1b', 'Gemma 3 1B (Fast)', 1019, 'Fastest model. Runs on any hardware with ~1GB RAM. Good for quick summaries.'],
+    ].map(([name, display_name, size_mb, description]) => ({ name, display_name, size_mb, description, context_size: 32768, gguf_file: '', status: { type: name === 'qwen3.5:4b' ? 'available' : 'not_downloaded' } })),
+    api_naming_get_settings: () => ({ autoName: true, titleFormat: '{topic}' }),
+    api_model_guide: () => ({
+      machine: { appleSilicon: true, memoryGb: 16, cores: 10, nvidia: false, windows: false },
+      recommendation: { model: 'qwen3.5:4b', label: 'Qwen 3.5 4B (High Quality)', reason: 'This Mac has Apple Silicon and 16 GB of memory, enough for the best built-in model.', otherOption: null },
+    }),
     __start: () => { recording = true; },
   };
 }
@@ -112,10 +124,12 @@ await page.getByRole('button', { name: /Nora Rivera, 6 meetings/ }).focus();
 await page.waitForTimeout(800);
 await save(page, 'people');
 
-page = await open('/');
-await sidebar(page, 'Garden Club');
-await page.mouse.move(800, 420);
-await page.waitForTimeout(400);
-await save(page, 'home');
+page = await open('/settings?tab=models');
+await page.getByRole('tab', { name: /Models/ }).click().catch(() => {});
+await page.waitForTimeout(600);
+await page.getByText('Which model suits this computer').evaluate((e) => e.scrollIntoView({ block: 'end' }));
+await page.mouse.wheel(0, 190);
+await page.waitForTimeout(500);
+await save(page, 'models');
 
 await browser.close();

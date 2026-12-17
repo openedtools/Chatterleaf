@@ -4,7 +4,7 @@
 
 # Chatterleaf
 
-**Every meeting, remembered.** Private meeting notes that stay on your own computer.
+**AI meeting notes, made on your own computer.**
 
 [Website](https://openedtools.github.io/Chatterleaf/) · [Download for Mac](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-mac-arm64.dmg) · [Download for Windows](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe) · [Support](https://openedtools.github.io/Chatterleaf/support.html)
 
@@ -12,7 +12,7 @@
 
 </div>
 
-Chatterleaf records your meetings, writes down who said what, and sums it all up. The models that do this run on your own device. There is no account and no bot joining the call, and cloud services are off until you turn them on.
+Chatterleaf records your meetings, writes down who said what, and sums it all up. It is local first: the AI models run on your own device. There is no account and no bot joining the call.
 
 ## Download
 
@@ -28,6 +28,18 @@ The installers are not signed yet, so your computer asks you to confirm the firs
 * **Windows**: run the download. If Windows warns you, choose More info, then Run anyway.
 
 [All releases](https://github.com/openedtools/Chatterleaf/releases), with changes and checksums.
+
+## Local AI, or your own key
+
+You download the models once, inside the app, and they then work offline. Chatterleaf looks at your computer's memory and graphics and recommends one that suits it.
+
+| Job | Models you can download | Size |
+|---|---|---|
+| Speech to text | Parakeet, or Whisper | 670 MB, or 32 MB to 3.1 GB |
+| Telling speakers apart | Nemotron and WeSpeaker | About 130 MB |
+| Summaries and answers | Qwen 3.5 or Gemma 3 | 1.1 to 2.7 GB |
+
+Ollama and LM Studio work too. If you would rather use a cloud service, turn it on and add your own API key for OpenAI, Claude, Gemini, Groq or OpenRouter, or Soniox for live transcription.
 
 ## What it does
 
@@ -47,14 +59,14 @@ The installers are not signed yet, so your computer asks you to confirm the firs
 **Coming soon to the App Store.** A native app that records, transcribes and keeps meetings on the device itself, and works with the Mac and Windows apps.
 
 <p align="center">
-<img src="site/img/iphone-remembered.webp" width="24%" alt="iPhone: the summary of a meeting" />
 <img src="site/img/iphone-private.webp" width="24%" alt="iPhone: a recording in progress, with the words appearing" />
+<img src="site/img/iphone-remembered.webp" width="24%" alt="iPhone: the summary of a meeting" />
 <img src="site/img/iphone-promised.webp" width="24%" alt="iPhone: everything one person agreed to do" />
 <img src="site/img/iphone-people.webp" width="24%" alt="iPhone: a web of who meets with whom" />
 </p>
 <p align="center">
-<img src="site/img/ipad-remembered.webp" width="32%" alt="iPad: transcript and summary side by side" />
 <img src="site/img/ipad-private.webp" width="32%" alt="iPad: a recording in progress, with notes beside it" />
+<img src="site/img/ipad-remembered.webp" width="32%" alt="iPad: transcript and summary side by side" />
 <img src="site/img/ipad-people.webp" width="32%" alt="iPad: a web of who meets with whom" />
 </p>
 
