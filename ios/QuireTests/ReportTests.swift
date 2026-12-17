@@ -58,12 +58,9 @@ private func scratch() -> URL {
     #expect(RecordingDiary.fullReport(in: dir).contains("never meeting text"))
 }
 
-@Test func theWatchdogWaitsSixSecondsRestartsThreeTimesThenGivesUp() {
-    #expect(Recorder.watchdogAction(silentSeconds: 0, restartsUsed: 0) == .none)
-    #expect(Recorder.watchdogAction(silentSeconds: 5.9, restartsUsed: 0) == .none, "a busy moment is not a stopped microphone")
-    #expect(Recorder.watchdogAction(silentSeconds: 6, restartsUsed: 0) == .restart)
-    #expect(Recorder.watchdogAction(silentSeconds: 30, restartsUsed: 2) == .restart)
-    #expect(Recorder.watchdogAction(silentSeconds: 6, restartsUsed: 3) == .giveUp)
+@Test func sixSecondsWithNoSoundMeansTheMicrophoneStopped() {
+    #expect(!Recorder.microphoneIsSilent(for: 5.9), "a busy moment is not a stopped microphone")
+    #expect(Recorder.microphoneIsSilent(for: 6))
     #expect(Recorder.silentMicNote.contains("microphone stopped sending sound"))
 }
 

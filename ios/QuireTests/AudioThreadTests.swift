@@ -23,3 +23,18 @@ import Testing
     }
     #expect(samples > 1000, "48 kHz in, about 1,600 samples at 16 kHz out")
 }
+
+/// A headset connects in the middle: its microphone has another rate, and the sound goes on
+@Test func theSameTapFollowsAChangeOfMicrophone() throws {
+    func format(_ rate: Double) throws -> AVAudioFormat { try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)) }
+    let converter = try #require(TapConverter(from: format(48_000), to: format(16_000)))
+    for rate in [48_000.0, 24_000, 16_000, 48_000] {
+        var got = 0
+        for _ in 0..<10 {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format(rate), frameCapacity: AVAudioFrameCount(rate / 10)))
+            buffer.frameLength = buffer.frameCapacity
+            got += converter.convert(buffer)?.samples.count ?? 0
+        }
+        #expect(abs(got - 16_000) < 400, "one second in, one second out, at \(rate)")
+    }
+}

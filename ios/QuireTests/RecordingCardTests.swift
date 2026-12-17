@@ -117,3 +117,92 @@ private struct NoMicrophone: Error {}
     #expect(r.lines.count == 1)
     #expect(r.phase == .paused)
 }
+
+/// 2026-12-17: a headset connected in the fifth minute and ended a long meeting
+@Test @MainActor func aHeadsetThatConnectsDoesNotEndTheRecording() async {
+    var tries = 0
+    let r = recorder {
+        tries += 1
+        if tries < 3 { throw NoMicrophone() }
+    }
+    await r.microphoneChanged(waits: [0, 0.01, 0.01, 0.01])
+    #expect(r.phase == .recording, "iOS needed a moment, then it went on")
+    #expect(tries == 3)
+    await r.stop()
+}
+
+@Test @MainActor func aMicrophoneThatNeverComesBackEndsItAndSaysWhy() async {
+    let r = recorder { throw NoMicrophone() }
+    var last: CardState?
+    r.showCard = { last = $0 }
+    await r.microphoneChanged(waits: [0, 0.01])
+    #expect(r.phase == .done)
+    #expect(r.interruptionNote == Recorder.changedMicNote)
+    #expect(last?.stage == .stopped)
+}
+
+@Test @MainActor func aHeadsetDuringAPauseWaitsForResume() async {
+    var tries = 0
+    let r = recorder { tries += 1 }
+    r.pause()
+    await r.microphoneChanged(waits: [0])
+    #expect(r.phase == .paused && tries == 0)
+    r.resume()
+    #expect(r.phase == .recording && tries == 1)
+    await r.stop()
+}
+
+/// A start is no success until sound comes
+@Test @MainActor func aMicrophoneThatStartsButSendsNothingIsTriedAgain() async {
+    var tries = 0
+    var silence: (Bool) -> Void = { _ in }
+    let r = recorder {
+        tries += 1
+        silence(tries < 3)
+    }
+    silence = { [weak r] in r?.testSilent = $0 }
+    await r.microphoneChanged(waits: [0, 0.01, 0.01, 0.01], listen: 0.1)
+    #expect(r.phase == .recording && tries == 3)
+    await r.stop()
+}
+
+/// Pause and Resume while iOS is settling: what they set up is left alone
+@Test @MainActor func aResumeDuringAChangeIsNotUndone() async {
+    var refuses = true
+    var tries = 0
+    let r = recorder {
+        tries += 1
+        if refuses { throw NoMicrophone() }
+    }
+    let change = Task { await r.microphoneChanged(waits: [0, 0.4, 0]) }
+    while tries == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+    r.pause()
+    refuses = false
+    r.resume()
+    await change.value
+    #expect(r.phase == .recording && tries == 2)
+    await r.stop()
+}
+
+@Test @MainActor func theTimeWithoutAMicrophoneIsNotCounted() async {
+    var tries = 0
+    let r = recorder {
+        tries += 1
+        if tries == 1 { throw NoMicrophone() }
+    }
+    await r.microphoneChanged(waits: [0, 1])
+    await r.stop()
+    #expect(r.elapsed < 0.6, "a second went by without sound; the recording is no longer for it")
+}
+
+@Test @MainActor func aRecordingThatEndsByItselfSoundsAtOnceAndOnlyThen() async {
+    var said: [Recorder.Phase] = []
+    let alone = recorder()
+    alone.sayItStopped = { [weak alone] in if let alone { said.append(alone.phase) } }
+    await alone.stop(note: "The phone got too hot.")
+    #expect(said == [.finishing], "before the transcript is done")
+    let asked = recorder()
+    asked.sayItStopped = { said.append(.done) }
+    await asked.stop()
+    #expect(said.count == 1)
+}

@@ -32,7 +32,10 @@ final class RecordingCard {
             guard let ending = card else { return }
             card = nil
             // One that ended by itself stays to be seen; iOS takes it away after some hours
-            send { await Self.end(ending, content, stays: state.stage == .stopped) }
+            let alone = state.stage == .stopped
+            send {
+                await Self.end(ending, content, stays: alone)
+            }
         case .recording, .paused, .refused, .saving:
             latest = state
             if let card { return send { await Self.update(card, content) } }
@@ -40,6 +43,17 @@ final class RecordingCard {
             let earlier = Card.activities.map(\.id)
             card = try? Card.request(attributes: RecordingCardAttributes(), content: content).id
             if card != nil { send { for old in earlier { await Self.end(old, nil, stays: false) } } }
+        }
+    }
+
+    /// The recording ended by itself: the phone says so now, not when somebody happens to look
+    func alarm() {
+        guard let card, let latest else { return }
+        send {
+            await Self.update(card, ActivityContent(state: latest, staleDate: latest.staysTrueFor.map { Date(timeIntervalSinceNow: $0) }),
+                              alert: AlertConfiguration(title: "Recording stopped", body: "Open Chatterleaf to see it", sound: .default))
+            // The card's last change must not cut the alert short
+            try? await Task.sleep(for: .seconds(2))
         }
     }
 
@@ -57,8 +71,8 @@ final class RecordingCard {
     /// Waits until iOS has everything sent so far
     func settled() async { await sending?.value }
 
-    private nonisolated static func update(_ id: String, _ content: ActivityContent<CardState>) async {
-        for card in Card.activities where card.id == id { await card.update(content) }
+    private nonisolated static func update(_ id: String, _ content: ActivityContent<CardState>, alert: AlertConfiguration? = nil) async {
+        for card in Card.activities where card.id == id { await card.update(content, alertConfiguration: alert) }
     }
 
     private nonisolated static func end(_ id: String, _ content: ActivityContent<CardState>?, stays: Bool) async {
