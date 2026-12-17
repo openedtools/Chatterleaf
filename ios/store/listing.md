@@ -39,7 +39,7 @@ REMEMBER
 
 PEOPLE
 • Say who was in a meeting you recorded, and see everyone you meet with and when
-• A web of people shows who meets with whom, coloured by folder
+• A web of people shows who meets with whom, colored by folder
 
 KEEP IT TIDY
 • Folders, search and automatic names
