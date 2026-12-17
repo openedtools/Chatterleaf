@@ -19,6 +19,7 @@ Rust, from `frontend/src-tauri/`:
   - `xcode-select -p` must point at `/Applications/Xcode.app`. `brew install rustup cmake`, then `rustup default stable` and put `$(brew --prefix)/opt/rustup/bin` on `PATH`.
   - `npm install -g pnpm@10 bun@1` (the Homebrew bun tap refuses to install while the Command Line Tools are older than Xcode). Then `pnpm install` and, once, `pnpm exec playwright install chromium`.
   - `export CARGO_TARGET_DIR=~/Developer/cargo-target/quire`. No ONNX Runtime variables: `ort` downloads and links its own runtime.
+  - Build folders get large, so keep few of them. Reuse one target dir per platform (macOS, Windows) and one Xcode `-derivedDataPath` for iOS; do not make a new one per branch, task or review. If a one-off folder is unavoidable, delete it before you finish. Never delete a folder another session may be building in or an app is running from. A weekly job on the Mac clears old copies, folders unused for 14 days, and all but the three newest packaged releases.
   - Sidecars: from the repo root, `cargo build --release -p llama-helper --features metal`, then copy `$CARGO_TARGET_DIR/release/llama-helper` to `frontend/src-tauri/binaries/llama-helper-aarch64-apple-darwin`. `build.rs` downloads `binaries/ffmpeg-aarch64-apple-darwin` itself (not hash-pinned; a GPL build).
   - `pnpm tauri:build` writes `$CARGO_TARGET_DIR/release/bundle/macos/Chatterleaf.app` and a `.dmg`, ad-hoc signed.
 - Windows installer cross-built on the Mac (2026-11-02; the PC's `build_installer_windows.bat` stays the reference):
