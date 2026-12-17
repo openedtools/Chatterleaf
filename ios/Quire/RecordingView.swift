@@ -298,23 +298,26 @@ struct RecordStartView: View {
                     }
                     if models.state == .ready { Section("Transcription") { ModelRow(askCellular: $askCellular) } }
                     Section {
-                        Button {
-                            onStart(transcriptOnly, folderID)
-                            dismiss()
-                        } label: {
-                            Text("Start recording").fontWeight(.semibold).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, minHeight: 34)
-                        }
-                        .buttonStyle(.borderedProminent).tint(Theme.accentStrong)
-                        .disabled(models.state != .ready)
-                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
-                    }
-                    Section {
                         Button("Import a recording") { importing = true }.disabled(models.state != .ready)
                     } footer: {
                         Text((activeSonioxKey() == nil ? here("Recording and transcription happen on this iPhone.") : "The sound is sent to Soniox to be transcribed.") + " Tell everyone you're recording and get a clear yes first.")
                     }
                 }
                 .listRowBackground(Theme.surface)
+            }
+            // Always in sight: on an iPad the sheet is shorter than its options
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button {
+                    onStart(transcriptOnly, folderID)
+                    dismiss()
+                } label: {
+                    Text("Start recording").fontWeight(.semibold).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                .disabled(models.state != .ready)
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(Theme.paper)
+                .overlay(alignment: .top) { Theme.line.frame(height: 1) }
             }
             .scrollContentBackground(.hidden).background(Theme.paper)
             .navigationTitle("Record")

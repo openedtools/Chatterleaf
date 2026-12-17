@@ -53,12 +53,6 @@ enum Theme {
     static func speakerInk(_ slot: Int64?) -> Color { onAccent }
 }
 
-extension Font {
-    /// The serif used for page titles, as on the desktop. A text style, so it follows the
-    /// person's text size, also when it changes while the app is open
-    static func serifTitle(_ size: CGFloat = 30) -> Font { serif(size >= 30 ? .largeTitle : .title) }
-}
-
 /// A rounded card on the paper background.
 struct Card<Content: View>: View {
     @ViewBuilder var content: Content
