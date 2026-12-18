@@ -72,8 +72,8 @@ final class RecordingCardUITests: XCTestCase {
         keep("card-gone")
     }
 
-    /// The app ended in the middle of a recording: the card must stop saying that it records, and
-    /// say what happened once the app is opened again
+    /// The owner wants the timer, never "Is it still recording?". If the app is ended mid-recording,
+    /// the card says what happened once the app is opened again
     @MainActor func testACardLeftByAnEndedAppSaysSo() {
         let app = record()
         XCUIDevice.shared.press(.home)
@@ -85,8 +85,8 @@ final class RecordingCardUITests: XCTestCase {
         pressSideButton()
         sleep(110)
         pressSideButton()
-        XCTAssertTrue(springboard.staticTexts["Open Chatterleaf to check"].waitForExistence(timeout: 20))
-        XCTAssertFalse(springboard.buttons["Pause recording"].exists, "no button that cannot work")
+        XCTAssertTrue(springboard.staticTexts["Recording"].waitForExistence(timeout: 20), "the timer stays")
+        XCTAssertFalse(springboard.staticTexts["Open Chatterleaf to check"].exists)
         keep("card-quiet")
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = nil
         app.launch()

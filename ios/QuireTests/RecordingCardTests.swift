@@ -47,14 +47,14 @@ private struct NoMicrophone: Error {}
     #expect(last?.detail(stale: false) == "Open Chatterleaf to see it")
 }
 
-@Test func aCardTheAppHasGoneQuietOnStopsClaimingToRecord() {
+/// 2026-12-17, owner: the timer is the proof that it records; "Is it still recording?" only annoyed
+@Test func aRecordingCardAlwaysShowsTheTimer() {
     let recording = CardState(stage: .recording, countsFrom: Date(), recorded: 0)
-    #expect(recording.title(stale: false) == "Recording")
-    #expect(recording.detail(stale: false) == nil)
-    #expect(recording.title(stale: true) != "Recording")
-    #expect(recording.detail(stale: true) == "Open Chatterleaf to check")
-    // The app speaks every 30 s: one late word is no alarm
-    #expect(recording.staysTrueFor! > 60)
+    for stale in [false, true] {
+        #expect(recording.title(stale: stale) == "Recording")
+        #expect(recording.detail(stale: stale) == nil)
+    }
+    #expect(recording.staysTrueFor == nil, "iOS never marks it out of date")
     // A paused app may be put to sleep by iOS: that is normal for a good while
     #expect(CardState(stage: .paused, countsFrom: Date(), recorded: 5).staysTrueFor! >= 1800)
 }
