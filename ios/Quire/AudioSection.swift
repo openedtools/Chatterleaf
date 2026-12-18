@@ -41,7 +41,9 @@ final class AudioPlayback {
     init(url: URL) {
         player = try? AVAudioPlayer(contentsOf: url)
         player?.enableRate = true
-        duration = player?.duration ?? 0
+        // The player only guesses the length of an .aac file, and can be far off
+        let counted = audioLength(url)
+        duration = counted > 0 ? counted : player?.duration ?? 0
     }
 
     var available: Bool { player != nil }
@@ -92,6 +94,7 @@ struct AudioSection: View {
     var compact = false
     @State private var confirmDelete = false
     @State private var playback: AudioPlayback?
+    @State private var saved: SavedAudio?
 
     /// This iPhone's copy: `.aac` from I5 on, `.m4a` for recordings made before
     private var localAudio: URL? {
@@ -128,15 +131,21 @@ struct AudioSection: View {
                 .buttonStyle(.bordered)
                 .font(.subheadline)
             }
+            if mine, let saved { TranscribeAgainButton(audio: saved, meeting: vault.meeting(note.id)).font(.subheadline).tint(Theme.accentStrong) }
         }
         .onAppear {
             if playback == nil, let url = localAudio, case .kept = status { playback = AudioPlayback(url: url) }
+        }
+        .task(id: note.id) {
+            let id = note.id
+            saved = await Task.detached { savedAudio(in: localVaultFolder()).first { $0.meetingID == id && !$0.isPart } }.value
         }
         .onDisappear { playback?.stop() }
         .confirmationDialog("Delete the audio of this meeting?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete audio", role: .destructive) {
                 playback?.stop()
                 playback = nil
+                saved = nil
                 Task { await housekeeper.change(note.id, vault: vault) { deleteAudioNow(&$0, now: Date(), deviceID: phoneDeviceID()) } }
             }
         } message: {

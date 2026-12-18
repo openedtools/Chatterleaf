@@ -1,6 +1,6 @@
 // The recording's card on the Lock Screen and in the Dynamic Island (plan AB), in the app's own
 // drawn look. iOS runs this apart from the app and counts the time itself; the app only says when
-// something changes, and every half minute that it is still recording.
+// something changes. While recording it always shows the timer (owner, 2026-12-17).
 
 import ActivityKit
 import AppIntents
@@ -120,7 +120,7 @@ private struct Glance: View {
     var body: some View {
         Group {
             switch state.stage {
-            case .recording where !stale:
+            case .recording:
                 // A counting text asks for all the width there is, so it is given what it needs
                 Text(verbatim: state.recorded < 3400 ? "00:00" : "0:00:00").monospacedDigit().hidden()
                     .overlay(alignment: .trailing) { Clock(state: state).multilineTextAlignment(.trailing) }
@@ -141,7 +141,7 @@ private struct PauseButton: View {
     let stale: Bool
 
     var body: some View {
-        if state.stage == .paused || (state.stage == .recording && !stale) {
+        if state.stage == .paused || state.stage == .recording {
             let paused = state.stage == .paused
             Button(intent: SetRecordingPaused(paused: !paused)) {
                 Image(systemName: paused ? "play.fill" : "pause.fill").font(.title3).foregroundStyle(Theme.onAccent)

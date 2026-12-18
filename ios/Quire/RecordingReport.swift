@@ -4,6 +4,8 @@
 import SwiftUI
 
 struct RecordingReportView: View {
+    @Environment(VaultStore.self) private var vault
+    @Environment(Housekeeper.self) private var housekeeper
     @State private var report = ""
     @State private var copied = false
 
@@ -27,6 +29,10 @@ struct RecordingReportView: View {
                 ShareLink(item: report)
             }
         }
-        .task { report = RecordingDiary.fullReport() }
+        .task {
+            let meetings = vault.allMeetings.filter { housekeeper.isPhoneMeeting($0.note) }
+            let saved = await Task.detached { storageReport(local: localVaultFolder(), meetings: meetings) }.value
+            report = RecordingDiary.fullReport() + "\n" + saved
+        }
     }
 }

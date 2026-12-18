@@ -44,7 +44,8 @@ struct CardState: Codable, Hashable, Sendable {
     /// been heard from, so the card must not go on claiming that it records.
     func detail(stale: Bool) -> String? {
         switch stage {
-        case .recording: stale ? "Open Chatterleaf to check" : nil
+        // The timer is the proof that it records: it is never swapped for a question
+        case .recording: nil
         case .paused: stale ? "Open Chatterleaf to check" : nil
         case .over: nil
         case .refused: "Open Chatterleaf to resume"
@@ -53,13 +54,17 @@ struct CardState: Codable, Hashable, Sendable {
         }
     }
 
-    func title(stale: Bool) -> String { stale && stage == .recording ? "Is it still recording?" : title }
+    func title(stale: Bool) -> String { title }
 
     /// How long this can be believed without another word from the app
     var staysTrueFor: TimeInterval? {
         switch stage {
-        // The app speaks every 30 s while it records, and after each line while it finishes
-        case .recording, .saving: 90
+        // iOS delays a locked phone's card updates, so a quiet spell is no sign of trouble. If the
+        // recording stops, the app says so with an alert, and a card left by an ended app is closed
+        // at the next launch
+        case .recording: nil
+        // The app speaks after each line while it finishes
+        case .saving: 90
         // iOS puts a paused app to sleep and may end it, so a long pause is worth a look
         case .paused: 1800
         case .refused, .stopped, .over: nil
