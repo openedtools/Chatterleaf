@@ -84,28 +84,86 @@ private struct NoMicrophone: Error {}
     r.resume()
     #expect(r.phase == .recording)
     // iOS may tell a woken app about that call only now
-    await r.microphoneTaken("A call took the microphone.")
+    await r.microphoneTaken("A call took the microphone.", wasAsleep: true)
     #expect(r.phase == .recording)
 }
 
-@Test @MainActor func lateNewsOfACallThatStillHasTheMicrophoneGoesBackToThePause() async {
-    var refuses = false
-    let r = recorder { if refuses { throw NoMicrophone() } }
-    var last: CardState?
-    r.showCard = { last = $0 }
-    r.pause()
-    r.resume()
-    refuses = true
-    await r.microphoneTaken("A call took the microphone.")
-    #expect(r.phase == .paused)
-    #expect(last?.stage == .refused)
-}
-
-@Test @MainActor func aCallWhileRecordingStillEndsItWithWhatItHas() async {
+/// A call that comes right after the end of another one is paused for too, and goes on after it
+@Test @MainActor func aSecondCallRightAfterTheFirstStillGoesOnAfter() async {
     let r = recorder()
     await r.microphoneTaken("A call took the microphone.")
-    #expect(r.phase == .done)
-    #expect(r.interruptionNote == "A call took the microphone.")
+    await r.callEnded(waits: [0])
+    await r.microphoneTaken("A call took the microphone.")
+    #expect(r.phase == .paused)
+    await r.callEnded(waits: [0])
+    #expect(r.phase == .recording)
+    await r.stop()
+}
+
+/// A new call while the tries after the first are still going: they stop, and no alert sounds in it
+@Test @MainActor func triesFromAnEarlierCallStopWhenANewOneBegins() async {
+    var refuses = true
+    let r = recorder { if refuses { throw NoMicrophone() } }
+    var alarms = 0
+    r.sayItPaused = { alarms += 1 }
+    await r.microphoneTaken("A call took the microphone.")
+    let first = Task { await r.callEnded(waits: [0, 0.3]) }
+    try? await Task.sleep(for: .milliseconds(100))
+    await r.microphoneTaken("A call took the microphone.")
+    await first.value
+    #expect(r.phase == .paused && alarms == 0)
+    refuses = false
+    await r.callEnded(waits: [0])
+    #expect(r.phase == .recording)
+    await r.stop()
+}
+
+/// Another app gave the microphone back without saying it may be taken again
+@Test @MainActor func withoutLeaveToResumeItWaitsForThePerson() async {
+    var tries = 0
+    let r = recorder { tries += 1 }
+    var alarms = 0
+    r.sayItPaused = { alarms += 1 }
+    await r.microphoneTaken("A call took the microphone.")
+    await r.callEnded(shouldResume: false, waits: [0])
+    #expect(r.phase == .paused && tries == 0 && alarms == 1)
+}
+
+/// 2026-12-17, owner: a phone call must not end the meeting
+@Test @MainActor func aCallPausesTheRecordingAndItGoesOnAfter() async {
+    let r = recorder()
+    await r.microphoneTaken("A call took the microphone.")
+    #expect(r.phase == .paused)
+    #expect(r.interruptionNote == Recorder.callPausedNote)
+    await r.callEnded(waits: [0])
+    #expect(r.phase == .recording)
+    #expect(r.interruptionNote == nil)
+    await r.stop()
+}
+
+@Test @MainActor func aMicrophoneStillTakenAfterTheCallLeavesItPausedAndSaysSo() async {
+    var refuses = false
+    let r = recorder { if refuses { throw NoMicrophone() } }
+    var alarms = 0
+    r.sayItPaused = { alarms += 1 }
+    await r.microphoneTaken("A call took the microphone.")
+    refuses = true
+    await r.callEnded(waits: [0, 0.01])
+    #expect(r.phase == .paused, "nothing is lost: it waits for Resume")
+    #expect(alarms == 1, "the phone says so")
+    refuses = false
+    r.resume()
+    #expect(r.phase == .recording)
+    await r.stop()
+}
+
+/// The person paused it themselves before the call: it stays paused
+@Test @MainActor func theEndOfACallDoesNotUndoAPersonsPause() async {
+    let r = recorder()
+    r.pause()
+    await r.microphoneTaken("A call took the microphone.")
+    await r.callEnded(waits: [0])
+    #expect(r.phase == .paused)
 }
 
 /// Pause on a locked phone: the words said just before it are still written

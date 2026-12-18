@@ -47,11 +47,11 @@ final class RecordingCard {
     }
 
     /// The recording ended by itself: the phone says so now, not when somebody happens to look
-    func alarm() {
+    func alarm(title: LocalizedStringResource = "Recording stopped", body: LocalizedStringResource = "Open Chatterleaf to see it") {
         guard let card, let latest else { return }
         send {
             await Self.update(card, ActivityContent(state: latest, staleDate: latest.staysTrueFor.map { Date(timeIntervalSinceNow: $0) }),
-                              alert: AlertConfiguration(title: "Recording stopped", body: "Open Chatterleaf to see it", sound: .default))
+                              alert: AlertConfiguration(title: title, body: body, sound: .default))
             // The card's last change must not cut the alert short
             try? await Task.sleep(for: .seconds(2))
         }
