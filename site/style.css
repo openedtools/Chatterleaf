@@ -67,6 +67,7 @@ nav a{text-decoration:none;padding:10px 0}nav a:hover{text-decoration:underline}
 .after{margin-top:26px;color:#D6DBE3;max-width:44em}
 
 /* mobile */
+.soon{text-decoration:none}
 .soon{display:inline-block;background:var(--rust);color:var(--cream);font-weight:700;padding:6px 16px;border-radius:9px;transform:rotate(-2deg);box-shadow:4px 5px 0 rgba(30,20,10,.16);margin-bottom:20px}
 .strip{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x proximity;margin:28px calc(50% - 50vw) 0;padding:4px max(5vw,20px,calc(50vw - 580px)) 22px;scroll-padding-inline:max(5vw,20px,calc(50vw - 580px))}
 .strip img{flex:none;scroll-snap-align:start;border-radius:18px;box-shadow:6px 8px 0 rgba(30,20,10,.14)}
