@@ -221,6 +221,7 @@ final class Recorder {
         self.transcriber = transcriber
         showCard = { RecordingCard.shared.show($0) }
         sayItStopped = { RecordingCard.shared.alarm() }
+        sayItPaused = { RecordingCard.shared.alarm(title: "Recording paused", body: "Tap play to go on") }
         if Recorder.pretends {
             let lines = PretendTranscript()
             transcribe = { _ in await lines.next() }
@@ -593,20 +594,27 @@ final class Recorder {
         }
     }
 
-    /// A call or another app taking the microphone, or the microphone itself changing (a headset
-    /// connected or removed, which stops the audio engine). A call ends the recording with what it
-    /// has; a change of microphone does not.
+    /// A call or another app taking the microphone pauses the recording until it ends; the
+    /// microphone itself changing (a headset connected or removed) does not stop it.
     private func observe() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue
             let reason = (note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt).map(String.init) ?? "none"
+            let raw = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+            let wasAsleep = (note.userInfo?[AVAudioSessionInterruptionWasSuspendedKey] as? Bool) == true
+                || raw == AVAudioSession.InterruptionReason.appWasSuspended.rawValue
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
             Task { @MainActor in
                 self?.report(began ? "interruption-began" : "interruption-ended", "reason=\(reason)")
                 // A headset that went away is no call
                 if began, reason == String(AVAudioSession.InterruptionReason.routeDisconnected.rawValue) {
                     await self?.microphoneChanged()
-                } else if began { await self?.microphoneTaken("The recording stopped because another app or a call took the microphone. What was recorded is saved.") }
+                } else if began {
+                    await self?.microphoneTaken("A call took the microphone.", wasAsleep: wasAsleep)
+                } else {
+                    await self?.callEnded(shouldResume: options.contains(.shouldResume))
+                }
             }
         })
         // Things that do not stop the recording but may explain why it ended: the report keeps them
@@ -620,6 +628,9 @@ final class Recorder {
             (UIApplication.protectedDataDidBecomeAvailableNotification, "phone-unlocked"),
             (NSNotification.Name.NSProcessInfoPowerStateDidChange, "power-mode-changed"),
         ]
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.cameToFront() }
+        })
         for (name, kind) in events {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.report(kind, self?.snapshot() ?? "") }
@@ -642,23 +653,66 @@ final class Recorder {
         })
     }
 
-    /// The microphone went to a call or another app, or changed. While recording, that ends the
-    /// recording with what it has. While paused it takes nothing away: people pause to take a call.
-    func microphoneTaken(_ note: String) async {
-        if phase == .paused {
-            microphoneLost = true
-        } else if phase == .recording, Date().timeIntervalSince(resumedAt) < 3 {
-            // iOS tells an app it had put to sleep about the call only once it wakes, so this is
-            // news from the pause. If the sound did stop, it is started again, or the pause goes on
-            guard !engine.isRunning else { return }
-            microphoneLost = true
-            do { try wakeMicrophone() } catch {
-                pause()
-                resumeRefused(error)
+    /// The microphone went to a call or another app. While recording, the recording pauses and
+    /// goes on once the call is over. While paused it takes nothing away: people pause to take a call.
+    /// `wasAsleep`: news from while iOS had the app asleep, about an interruption already over.
+    func microphoneTaken(_ note: String, wasAsleep: Bool = false) async {
+        // The microphone may come back as another one (a call on a car's or headset's)
+        if phase == .paused || phase == .recording { microphoneLost = true }
+        guard !wasAsleep else { return }
+        interruptions += 1
+        interrupted = true
+        guard phase == .recording else { return }
+        pause()
+        pausedByCall = true
+        microphoneLost = true
+        interruptionNote = Recorder.callPausedNote
+        report("paused-for-call", snapshot())
+    }
+
+    nonisolated static let callPausedNote = "Paused for a call. It goes on by itself when the call ends; if it does not, tap Resume."
+    /// Set while a pause is the call's and not the person's
+    private var pausedByCall = false
+    /// A call or another app has the microphone now
+    private var interrupted = false
+    /// Counts interruptions, so an older one's tries stop when a new one begins
+    private var interruptions = 0
+    /// The call is over, but iOS still keeps the microphone: the phone says so
+    var sayItPaused: () -> Void = {}
+
+    /// The call ended: the recording goes on if the pause was the call's. iOS can need a moment
+    /// to give the microphone back. `shouldResume`: iOS says the microphone is free to take again;
+    /// without it, taking it back would cut off the app that had it.
+    func callEnded(shouldResume: Bool = true, waits: [Double] = [0, 0.5, 1, 2, 3]) async {
+        interrupted = false
+        guard pausedByCall, phase == .paused else { return }
+        let mine = interruptions
+        // Woken only to hear that the call ended: stay awake for the tries
+        keepAwake("Resume after a call")
+        defer { if phase == .paused, !working, queue.isEmpty { endBackgroundTask() } }
+        var lastError: Error = URLError(.resourceUnavailable)
+        if shouldResume {
+            for wait in waits {
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard pausedByCall, phase == .paused, interruptions == mine, !interrupted else { return }
+                do {
+                    try wakeMicrophone()
+                    resumeAfterWake()
+                    report("resumed-after-call", snapshot())
+                    return
+                } catch { lastError = error }
             }
-        } else {
-            await stop(note: note)
         }
+        guard pausedByCall, phase == .paused, interruptions == mine, !interrupted else { return }
+        pausedByCall = false
+        resumeRefused(lastError)
+        sayItPaused()
+    }
+
+    /// The app is opened while a call's pause is still on: iOS may never have said that it ended
+    private func cameToFront() {
+        guard pausedByCall, phase == .paused else { return }
+        Task { await callEnded() }
     }
 
     nonisolated static let changedMicNote = "The recording stopped because the microphone changed and could not be started again. What was recorded is saved."
@@ -872,6 +926,7 @@ final class Recorder {
 
     func pause() {
         guard phase == .recording else { return }
+        pausedByCall = false
         micGeneration += 1
         engine.pause()
         // Still without sound from a change of microphone: the pause began there
@@ -929,8 +984,7 @@ final class Recorder {
     }
 
     func resume() {
-        guard phase == .paused, let pausedAt else { return }
-        micGeneration += 1
+        guard phase == .paused, pausedAt != nil else { return }
         do {
             try wakeMicrophone()
         } catch {
@@ -938,6 +992,14 @@ final class Recorder {
             resumeRefused(error)
             return
         }
+        resumeAfterWake()
+    }
+
+    /// The microphone is back: the pause ends
+    private func resumeAfterWake() {
+        guard let pausedAt else { return }
+        micGeneration += 1
+        pausedByCall = false
         pausedTotal += Date().timeIntervalSince(pausedAt)
         self.pausedAt = nil
         lastBufferAt = Date()
@@ -946,7 +1008,7 @@ final class Recorder {
         resumedAt = Date()
         refused = false
         endBackgroundTask()
-        if interruptionNote == Recorder.resumeRefusedNote { interruptionNote = nil }
+        if interruptionNote == Recorder.resumeRefusedNote || interruptionNote == Recorder.callPausedNote { interruptionNote = nil }
         report("resumed", snapshot())
         phase = .recording
     }
