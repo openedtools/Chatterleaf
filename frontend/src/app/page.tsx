@@ -1,12 +1,16 @@
 'use client';
 import { currentPlace, stillThere } from '@/lib/autoNavigate';
-import { HomeHills, RecordingHills } from '@/components/Landscape';
-import { Lightbulb, Mic } from 'lucide-react';
+import { RecordingHills } from '@/components/Landscape';
+import { PaperHome } from '@/components/HomePaper';
+import { PermissionWarning } from '@/components/PermissionWarning';
+import { useIsLinux } from '@/hooks/usePlatform';
+import { startError } from '@/lib/startError';
+import { LibraryOffer } from '@/components/LibraryOffer';
 import { invoke } from '@tauri-apps/api/core';
 import { continueRecording, type ContinueInfo } from '@/lib/continueRecording';
 import { requestThoughts } from '@/lib/thoughts';
 
-import { useState, useEffect, type CSSProperties } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { RecordingControls } from '@/components/RecordingControls';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { usePermissionCheck } from '@/hooks/usePermissionCheck';
@@ -44,8 +48,9 @@ export default function Home() {
   const { status, isStopping, isProcessing, isSaving } = recordingState;
 
   // Hooks
-  const { hasMicrophone } = usePermissionCheck();
-  const { setIsMeetingActive, refetchMeetings } = useSidebar();
+  const { hasMicrophone, hasSystemAudio, checkPermissions, isChecking } = usePermissionCheck();
+  const isLinux = useIsLinux();
+  const { setIsMeetingActive, refetchMeetings, startNotesMeeting } = useSidebar();
   const { modals, messages, showModal, hideModal } = useModalState(transcriptModelConfig);
   const { isRecordingDisabled, setIsRecordingDisabled } = useRecordingStateSync(isRecording, setIsRecordingState, setIsMeetingActive);
   const { handleRecordingStart, requestAutoStart } = useRecordingStart(isRecording, setIsRecordingState, showModal);
@@ -205,6 +210,25 @@ export default function Home() {
 
   // Computed values using global status
   const isProcessingStop = status === RecordingStatus.PROCESSING_TRANSCRIPTS || isProcessing;
+  // Nothing recording and nothing on screen: Home's paper scene
+  const atRest = !recordingState.isRecording && transcripts.length === 0 &&
+    ![RecordingStatus.STARTING, RecordingStatus.STOPPING, RecordingStatus.PROCESSING_TRANSCRIPTS, RecordingStatus.SAVING].includes(status);
+  // React 18 has no inert prop, so it is set on the elements themselves
+  const underHome = useRef<HTMLDivElement>(null);
+  const controlsUnderHome = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    for (const el of [underHome.current, controlsUnderHome.current]) if (el) el.inert = atRest;
+  });
+  // Home's leaf starts a recording itself, so it says why when one will not start
+  const startFromHome = async (thoughts = false) => {
+    if (thoughts) requestThoughts();
+    try {
+      await handleRecordingStart();
+    } catch (error) {
+      const { title, message } = startError(error);
+      showModal('errorAlert', `${title}. ${message}`);
+    }
+  };
 
   return (
     <div className="flex flex-col h-screen bg-surface">
@@ -236,6 +260,9 @@ export default function Home() {
           <div
             role="region"
             aria-label="Live transcript"
+            // Under Home's paper scene at rest: out of reach of the keyboard and screen readers
+            ref={underHome}
+            aria-hidden={atRest || undefined}
             className={transcriptHidden ? 'hidden' : 'flex min-w-0 flex-shrink-0'}
             style={{ width: recordingState.isRecording ? `${split.ratio * 100}%` : '100%' }}
           >
@@ -247,11 +274,28 @@ export default function Home() {
           </div>
         </HideTranscriptContext.Provider>
 
-        {/* The iPhone's landscapes (PL6): paper hills across the top at rest, terracotta hills while recording */}
-        {!recordingState.isRecording && transcripts.length === 0 && (
-          <HomeHills
-            className="fixed right-0 top-0 z-0 h-40"
-            style={{ left: 'var(--sidebar-width, 4rem)' }}
+        {/* Home at rest: the paper scene, with the leaf to record, as on the iPhone and iPad (PAD7) */}
+        {atRest && (
+          <PaperHome
+            onRecord={() => void startFromHome()}
+            onNewMeeting={() => void startNotesMeeting()}
+            onThoughts={() => void startFromHome(true)}
+            continueTitle={latest?.title}
+            onContinue={latest ? () => {
+              continueRecording(latest.id)
+                .then(() => requestAutoStart())
+                .catch((error) => toast.error('Could not continue the recording', { description: String(error) }));
+            } : undefined}
+            disabled={isRecordingDisabled || !hasMicrophone}
+            top={
+              <div className="relative mx-auto flex w-full max-w-xl flex-col items-center gap-3 px-6 pt-6">
+                <LibraryOffer />
+                {!isChecking && !isLinux && (
+                  <PermissionWarning hasMicrophone={hasMicrophone} hasSystemAudio={hasSystemAudio} onRecheck={checkPermissions} isRechecking={isChecking} />
+                )}
+              </div>
+            }
+            bottom={<TranscriptOnlySwitch />}
           />
         )}
         {recordingState.isRecording && !transcriptHidden && (
@@ -276,40 +320,13 @@ export default function Home() {
           status !== RecordingStatus.PROCESSING_TRANSCRIPTS &&
           status !== RecordingStatus.SAVING && (
             <div
-              className="absolute bottom-12 z-10"
+              ref={controlsUnderHome}
+              aria-hidden={atRest || undefined}
+              className={`absolute bottom-12 z-10 ${atRest ? 'invisible' : ''}`}
               style={{ left: recordingState.isRecording ? (transcriptHidden ? '2.25rem' : 0) : 0, right: 'var(--live-right)' }}
             >
               <div className="flex justify-center">
                 <div className="w-2/3 min-w-[11rem] max-w-[750px] flex flex-col items-center gap-3">
-                  {!recordingState.isRecording && <TranscriptOnlySwitch />}
-                  {!recordingState.isRecording && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        requestThoughts();
-                        handleRecordingStart();
-                      }}
-                      className="inline-flex min-h-8 items-center gap-2 rounded-full px-3 text-sm text-accent-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Lightbulb className="h-4 w-4" aria-hidden="true" />
-                      Record my thoughts
-                    </button>
-                  )}
-                  {!recordingState.isRecording && latest && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        continueRecording(latest.id)
-                          .then(() => requestAutoStart())
-                          .catch((error) => toast.error('Could not continue the recording', { description: String(error) }));
-                      }}
-                      className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-full px-3 text-sm text-ink-muted hover:bg-surface-hover hover:text-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      title="Record more onto your most recent recording"
-                    >
-                      <Mic className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
-                      <span className="truncate">Continue “{latest.title}”</span>
-                    </button>
-                  )}
                   <div className="bg-paper rounded-full flex items-center">
                     <RecordingControls
                       isRecording={recordingState.isRecording}

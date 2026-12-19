@@ -7,13 +7,14 @@
 // and drawn from the design tokens. People come first in the tab order, then lines, each with a
 // visible focus ring. Computed on this computer; nothing is sent.
 
+import { PaperScrap } from '@/components/HomePaper';
 import React, { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationNodeDatum } from 'd3-force';
 import { Hash, Network, Table } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
-import { Sprig, initial } from '@/components/Drawn';
+import { initial } from '@/components/Drawn';
 import { leafColour, personColour } from '@/lib/leaf';
 import type { MapLink, PeopleMap, PersonSummary } from '@/types';
 import { TopicsPanel } from './TopicsPanel';
@@ -282,7 +283,7 @@ export function PeopleMapView({ onOpenPerson, onOpenMeeting }: { onOpenPerson: (
 
       {view !== 'topics' && map && links.length === 0 && (
         <div className="flex items-center gap-4 text-sm text-ink bg-paper border border-line rounded-lg p-4">
-          <Sprig height={64} />
+          <PaperScrap width={160} />
           <p>
           No links to show. Name the speakers in a few meetings (click a speaker label in the transcript), or loosen the filters.
           </p>

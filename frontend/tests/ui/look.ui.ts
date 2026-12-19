@@ -46,7 +46,7 @@ async function shot(page: Page, name: string) {
 
 test('home with the landscape', async ({ page }) => {
   await open(page, '/');
-  await expect(page.getByRole('heading', { name: /Welcome to/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Record & Transcribe' })).toBeVisible();
   await shot(page, '20-look-home');
 });
 

@@ -18,6 +18,7 @@ import { ModelSources } from '@/components/ModelSources';
 import { VaultSettings } from '@/components/VaultSettings';
 import { LanguageGuidance } from '@/components/LanguageGuidance';
 import { useConfig } from '@/contexts/ConfigContext';
+import { GRAIN, PaperStrip } from '@/components/HomePaper';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 
 // Tabs configuration (constant)
@@ -36,6 +37,11 @@ export default function SettingsPage() {
 
   // Animation state for tabs
   const [activeTab, setActiveTab] = useState('general');
+  // Home's Recording options link opens a tab by name: /settings?tab=recording
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('tab');
+    if (wanted && TABS.some((t) => t.value === wanted)) setActiveTab(wanted);
+  }, []);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [underlineStyle, setUnderlineStyle] = useState({ left: 0, width: 0 });
 
@@ -70,10 +76,13 @@ export default function SettingsPage() {
   }, [activeTab]);
 
   return (
-    <div className="h-screen bg-surface flex flex-col">
-      {/* Fixed Header */}
-      <div className="sticky top-0 z-10 bg-surface border-b border-line">
-        <div className="max-w-6xl mx-auto px-8 py-6">
+    <div className="relative h-screen bg-paper flex flex-col">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0" style={{ ...GRAIN, opacity: 0.45 }} />
+      {/* Header, on the pale torn strip (PAD7) */}
+      <div className="sticky top-0 z-10 bg-paper">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0" style={{ ...GRAIN, opacity: 0.45 }} />
+        <PaperStrip height={118} />
+        <div className="relative max-w-6xl mx-auto px-8 py-6">
           <div className="flex items-center gap-4">
             <button
               onClick={() => router.back()}
@@ -82,13 +91,13 @@ export default function SettingsPage() {
               <ArrowLeft className="w-5 h-5" />
               <span>Back</span>
             </button>
-            <h1 className="text-3xl font-bold">Settings</h1>
+            <h1 className="font-serif text-4xl text-ink">Settings</h1>
           </div>
         </div>
       </div>
 
       {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="relative flex-1 overflow-y-auto">
         <div className="max-w-6xl mx-auto p-8 pt-6">
           {/* Tabs */}
           <Tabs value={activeTab} onValueChange={setActiveTab}>

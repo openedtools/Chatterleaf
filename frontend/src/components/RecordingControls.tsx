@@ -1,6 +1,7 @@
 'use client';
 
 import { invoke } from '@tauri-apps/api/core';
+import { startError } from '@/lib/startError';
 import { appDataDir } from '@tauri-apps/api/path';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { Play, Pause, Square, Mic, AlertCircle, X } from 'lucide-react';
@@ -84,6 +85,14 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
     checkTauri();
   }, []);
 
+  // Starting from Home's leaf removes the leaf, so focus would fall to the page: put it on Stop
+  const stopRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isRecording) return;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (lost) stopRef.current?.focus();
+  }, [isRecording]);
+
   const handleStartRecording = useCallback(async () => {
     if (isStarting || isValidatingModel || isStartingRecording) return;
     console.log('Starting recording...');
@@ -110,31 +119,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
         stack: error instanceof Error ? error.stack : undefined
       });
 
-      // Parse error message to provide user-friendly feedback
-      const errorMsg = error instanceof Error ? error.message : String(error);
-
-      // Check for device-related errors
-      if (errorMsg.includes('microphone') || errorMsg.includes('mic') || errorMsg.includes('input')) {
-        setDeviceError({
-          title: 'Microphone Not Available',
-          message: 'Unable to access your microphone. Please check that:\n• Your microphone is connected\n• The app has microphone permissions\n• No other app is using the microphone'
-        });
-      } else if (errorMsg.includes('system audio') || errorMsg.includes('speaker') || errorMsg.includes('output')) {
-        setDeviceError({
-          title: 'System Audio Not Available',
-          message: 'Unable to capture system audio. Please check that:\n• A virtual audio device (like BlackHole) is installed\n• The app has screen recording permissions (macOS)\n• System audio is properly configured'
-        });
-      } else if (errorMsg.includes('permission')) {
-        setDeviceError({
-          title: 'Permission Required',
-          message: 'Recording permissions are required. Please:\n• Grant microphone access in System Settings\n• Grant screen recording access for system audio (macOS)\n• Restart the app after granting permissions'
-        });
-      } else {
-        setDeviceError({
-          title: 'Recording Failed',
-          message: 'Unable to start recording. Please check your audio device settings and try again.'
-        });
-      }
+      setDeviceError(startError(error));
     }
   }, [onRecordingStart, isStarting, isValidatingModel, selectedDevices, meetingName, isRecording]);
 
@@ -431,6 +416,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <button
+                            ref={stopRef}
                             aria-label="Stop recording"
                             onClick={() => {
                               handleStopRecording();

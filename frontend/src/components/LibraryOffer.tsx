@@ -39,7 +39,7 @@ export function LibraryOffer() {
   };
 
   return (
-    <section aria-labelledby="library-offer" className="mx-auto -mt-24 mb-6 max-w-lg rounded-card border border-accent bg-accent-tint px-4 py-3 text-left text-sm text-ink">
+    <section aria-labelledby="library-offer" className="mx-auto mb-2 max-w-lg rounded-card border border-accent bg-accent-tint px-4 py-3 text-left text-sm text-ink">
       <h2 id="library-offer" className="font-semibold">Found your Chatterleaf library in iCloud Drive</h2>
       <p className="mt-1">{describePreview(offer.preview).replaceAll('\n', ' ')}</p>
       <div className="mt-3 flex gap-2">

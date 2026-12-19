@@ -1,7 +1,7 @@
 'use client';
 
+import { PaperScrap } from '@/components/HomePaper';
 import { Mic } from 'lucide-react';
-import { Sprig } from '@/components/Drawn';
 import { Button } from '@/components/ui/button';
 import { TranscriptOnlySwitch } from '@/components/TranscriptOnlySwitch';
 
@@ -15,7 +15,7 @@ interface NoRecordingPanelProps {
 export function NoRecordingPanel({ onRecord, recordingElsewhere }: NoRecordingPanelProps) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 bg-paper px-8 text-center">
-      <Sprig height={72} />
+      <PaperScrap width={180} />
       <h2 className="text-lg text-ink">No recording yet</h2>
       <p className="max-w-xs text-sm text-ink-muted">
         Take notes now. Record when the meeting starts and the transcript joins this meeting.

@@ -121,7 +121,6 @@ test('the home page offers the library it found, and Not now is remembered', asy
   const main = page.getByRole('main');
   const [card, last, below] = await Promise.all([offer, main.getByRole('button', { name: 'New meeting' }), main.getByText('Transcript only')].map((l) => l.first().boundingBox()));
   expect(card!.y).toBeGreaterThan(0);
-  await expect(page.locator('[data-home-hills]')).toBeHidden();
   expect(last!.y).toBeGreaterThan(card!.y + card!.height);
   expect(below!.y).toBeGreaterThan(last!.y + last!.height);
   await offer.getByRole('button', { name: 'Join' }).click();
