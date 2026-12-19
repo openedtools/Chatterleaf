@@ -102,7 +102,7 @@ const cards = [
 
 const special = {
   agreed: () => (ipad ? lift('person', [572, 358, 1444, 508], 330, 1245, 1.15, -2, 34) : lift('person', [57, 621, 1206, 656], 38, 1362, 1.03, -3, 56)),
-  menu: () => (ipad ? lift('folder', [42, 1262, 444, 280], 130, 1720, 2.3, -3, 60) : lift('folder', [285, 1493, 748, 486], 215, 2050, 1.2, -3, 96)),
+  menu: () => (ipad ? lift('folder', [42, 1262, 444, 280], 130, 1720, 2.3, -3, 60) : lift('folder', [64, 1530, 748, 486], 215, 2050, 1.2, -3, 96)),
 };
 
 const page = (c, n) => `<!doctype html><meta charset="utf-8"><style>

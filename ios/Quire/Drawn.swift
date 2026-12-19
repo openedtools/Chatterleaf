@@ -66,13 +66,11 @@ struct LeafShape: View {
     }
 }
 
-/// A sprig in ink, its colour printed a little off the line as on an old plate. It sways.
+/// A sprig in ink, its colour printed a little off the line as on an old plate. It stands still:
+/// the owner found a swaying sprig on opening silly (2026-12-19).
 struct Sprig: View {
     var color: Color = Theme.accent
     var height: CGFloat = 72
-    var sways = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var leaning = false
     private static let stem = svgPath(sprigStem)
     private static let leaves = sprigLeaves.map(svgPath)
 
@@ -88,49 +86,9 @@ struct Sprig: View {
             for leaf in Self.leaves { canvas.stroke(leaf, with: .color(Theme.ink.opacity(0.75)), style: ink) }
         }
         .frame(width: height * 84 / 122, height: height)
-        .rotationEffect(.degrees(sways && !reduceMotion ? (leaning ? 3 : -2.5) : 0), anchor: .bottom)
-        .animation(sways && !reduceMotion ? .easeInOut(duration: 4).repeatForever(autoreverses: true) : nil, value: leaning)
-        .onAppear { leaning = true }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-}
-
-/// Paper hills under a low sun, across the top of Home. The front hill is the page itself.
-struct PaperHills: View {
-    var height: CGFloat = 150
-
-    var body: some View {
-        GeometryReader { geo in
-            // As wide as the window, but never so narrow that the hills turn into spikes
-            let width = max(geo.size.width, height * 2.6)
-            ZStack(alignment: .bottomLeading) {
-                Theme.accentTint
-                Circle().fill(Theme.accent.opacity(0.75)).frame(width: 34, height: 34)
-                    .position(x: geo.size.width * 0.72, y: height * 0.36)
-                Canvas { canvas, box in
-                    canvas.scaleBy(x: box.width / 640, y: box.height / 180)
-                    canvas.fill(Self.hills[0], with: .color(Theme.sage.opacity(0.3)))
-                    canvas.fill(Self.hills[1], with: .color(Theme.sage.opacity(0.55)))
-                }
-                .frame(width: width, height: height)
-                Sprig(color: Theme.accent, height: height * 0.46).offset(x: geo.size.width * 0.09, y: -height * 0.12)
-                Sprig(color: Theme.sage, height: height * 0.3).offset(x: geo.size.width * 0.09 + height * 0.26, y: -height * 0.12)
-                Canvas { canvas, box in
-                    canvas.scaleBy(x: box.width / 640, y: box.height / 180)
-                    canvas.fill(Self.hills[2], with: .color(Theme.paper))
-                }
-                .frame(width: width, height: height)
-            }
-            .frame(width: geo.size.width, height: height, alignment: .bottomLeading)
-            .clipped()
-        }
-        .frame(height: height)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private static let hills = paperHills.map(svgPath)
 }
 
 /// A line drawn by hand under a title
@@ -153,7 +111,7 @@ struct EmptyPage: View {
     let detail: String
     var body: some View {
         VStack(spacing: 10) {
-            Sprig(height: 84).padding(.bottom, 6)
+            PaperScrap().padding(.bottom, 2)
             Text(title).font(.serif(.title3).weight(.semibold)).foregroundStyle(Theme.ink)
             Text(detail).font(.subheadline).foregroundStyle(Theme.inkMuted).multilineTextAlignment(.center)
         }

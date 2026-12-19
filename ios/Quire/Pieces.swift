@@ -135,30 +135,38 @@ struct RecordingHills: View {
     }
 }
 
-/// Soft rings that pulse out from the record button and fade (the owner's request, 2026-11-03).
-/// Still when Reduce Motion is on.
-struct PulseRings: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var out = false
+/// When the app was started. Home's pieces arrive once, just after launch, and are still after that
+/// (the owner found the endless sway and pulse silly, 2026-12-19).
+/// When the app started: read in the App's init, so it is set at launch and not when first used
+let appStarted = Date()
 
-    var body: some View {
-        ZStack {
-            ForEach(0..<2, id: \.self) { i in
-                Circle()
-                    .fill(Theme.accent.opacity(0.14))
-                    .frame(width: 100, height: 100)
-                    .scaleEffect(out ? 1.45 : 1)
-                    .opacity(out ? 0 : 1)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 2.4).repeatForever(autoreverses: false).delay(Double(i) * 1.2), value: out)
-            }
+/// Rises a few points into place, once, in the moments after launch, as the paper settles, on the
+/// opening's 12 frame clock. A tab switch or a return from another screen shows it at once, and so does Reduce Motion.
+struct Arrives: ViewModifier {
+    var order: Int
+
+    func body(content: Content) -> some View {
+        StopMotionClock { t in
+            let p = StopMotion.progress(t, delay: 0.3 + Double(order) * 0.12, duration: 0.4)
+            content.opacity(p).offset(y: (1 - p) * 12)
         }
-        .onAppear { if !reduceMotion { out = true } }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
-/// The longer explanation of a Settings section, folded away until asked for (plan PN5).
+extension View {
+    func arrives(_ order: Int) -> some View { modifier(Arrives(order: order)) }
+}
+
+/// The record button gives a little under the finger, with a tap felt in the hand.
+struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.93 : 1)
+            .animation(.spring(duration: 0.3, bounce: 0.35), value: configuration.isPressed)
+            .sensoryFeedback(.impact(weight: .medium), trigger: configuration.isPressed) { _, pressed in pressed }
+    }
+}
+
 struct MoreAbout: View {
     let text: String
     @State private var open = false

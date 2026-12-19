@@ -11,7 +11,7 @@ struct SettingsPage: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Settings").font(.serifTitle()).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader).padding(.horizontal, 28).padding(.top, 18)
+                Text("Settings").font(.serif(.largeTitle)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader).padding(.horizontal, 28).padding(.top, 18)
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
                         ForEach(SettingsGroup.allCases) { tab in
@@ -34,7 +34,9 @@ struct SettingsPage: View {
                     .scrollContentBackground(.hidden)
                     .frame(maxWidth: 760).frame(maxWidth: .infinity)
             }
-            .background(Theme.paper)
+            .background(alignment: .top) { PaperStrip(height: 118).ignoresSafeArea(edges: .top) }
+            .background { PaperGrain().opacity(0.45).ignoresSafeArea() }
+            .background(Theme.paper.ignoresSafeArea())
             .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationTitle("Settings")
         }

@@ -13,6 +13,8 @@ struct QuireApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // The opening plays in the first seconds after launch, timed from here
+        _ = appStarted
         learnDeviceName()
         useDesktopFontsInBars()
         #if DEBUG
