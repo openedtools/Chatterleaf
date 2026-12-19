@@ -20,7 +20,7 @@ Chatterleaf records your meetings, writes down who said what, and sums it all up
 |---|---|---|
 | **Mac** | Apple silicon, macOS 14.4 or later | [Download](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-mac-arm64.dmg) |
 | **Windows** | 64-bit | [Download](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe) |
-| **iPhone and iPad** | iOS 26 or iPadOS 26 | [Coming soon to the App Store](#iphone-and-ipad) |
+| **iPhone and iPad** | iOS 26 or iPadOS 26 | [App Store](https://apps.apple.com/app/id6841232896) |
 
 The installers are not signed yet, so your computer asks you to confirm the first time:
 
@@ -56,7 +56,7 @@ Ollama and LM Studio work too. If you would rather use a cloud service, turn it 
 
 ## iPhone and iPad
 
-**Coming soon to the App Store.** A native app that records, transcribes and keeps meetings on the device itself, and works with the Mac and Windows apps.
+**[On the App Store](https://apps.apple.com/app/id6841232896).** A native app that records, transcribes and keeps meetings on the device itself, and works with the Mac and Windows apps.
 
 <p align="center">
 <img src="site/img/iphone-private.webp" width="24%" alt="iPhone: a recording in progress, with the words appearing" />
