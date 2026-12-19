@@ -104,6 +104,8 @@ enum StopMotion {
 /// Gives its content the seconds since the opening began, on the 12 frame clock; a large number
 /// once it is over, after the first seconds of the app, or with Reduce Motion
 struct StopMotionClock<Content: View>: View {
+    /// How long this piece moves; the leaf's paper rings run a little past the opening
+    var length = StopMotion.length
     @ViewBuilder var content: (Double) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
@@ -115,7 +117,7 @@ struct StopMotionClock<Content: View>: View {
         }
         .task {
             guard !over else { return }
-            try? await Task.sleep(for: .seconds(StopMotion.length))
+            try? await Task.sleep(for: .seconds(length))
             over = true
         }
     }
@@ -177,10 +179,27 @@ struct RecordLeaf: View {
     var size: CGFloat = 150
 
     var body: some View {
-        StopMotionClock { t in
+        StopMotionClock(length: 3.4) { t in
             let land = StopMotion.progress(t, delay: 0.55, duration: 0.35)
             let vein = StopMotion.progress(t, delay: 0.85, duration: 0.7)
             ZStack {
+                // Two discs of cut paper spread a little way out from behind the leaf once it has
+                // landed, like concept 4, then lift away: the leaf says "press me" once (plan PAD9)
+                ForEach(0..<2, id: \.self) { i in
+                    let grow = StopMotion.progress(t, delay: 1.35 + 0.3 * Double(i), duration: 0.7)
+                    // Then they tuck back behind the leaf, solid paper all the way, outer one last
+                    let tuck = StopMotion.progress(t, delay: 2.55 + 0.15 * Double(1 - i), duration: 0.5)
+                    let out = grow * (1 - tuck)
+                    TornCircle(seed: Double(i) * 3.1)
+                        .fill(Theme.paper)
+                        .overlay(PaperGrain().opacity(0.6).mask(TornCircle(seed: Double(i) * 3.1)))
+                        .shadow(color: paperShadow.opacity(0.16), radius: 3, y: 2)
+                        .frame(width: size, height: size)
+                        .scaleEffect(0.7 + (i == 0 ? 0.5 : 0.75) * out)
+                        .opacity(grow > 0 && tuck < 1 ? 1 : 0)
+                        .zIndex(Double(-i))
+                        .allowsHitTesting(false)
+                }
                 LeafOutline().fill(Theme.accent)
                     .overlay(PaperGrain().opacity(0.7).mask(LeafOutline()))
                     .overlay(LeafOutline().stroke(Color.white.opacity(0.22), lineWidth: 1.2))
@@ -193,6 +212,34 @@ struct RecordLeaf: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+/// A disc cut from paper by hand: round, with a slightly uneven, torn rim
+struct TornCircle: Shape {
+    var seed: Double = 0
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) / 2
+        let steps = 180
+        for k in 0...steps {
+            let a = Double(k) / Double(steps) * 2 * .pi
+            // A gentle wobble plus fine fibres, fixed so the rim is the same on every frame
+            let wobble = 0.014 * sin(3 * a + seed) + 0.01 * sin(7 * a + seed * 2)
+            let fibre = (TornCircle.hash(Double(k) * 0.71 + seed) - 0.5) * 0.02
+            let rr = r * (1 + wobble + fibre)
+            let p = CGPoint(x: c.x + rr * cos(a), y: c.y + rr * sin(a))
+            if k == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private static func hash(_ v: Double) -> Double {
+        let s = sin(v * 12.9898) * 43758.5453
+        return s - floor(s)
     }
 }
 
@@ -237,6 +284,58 @@ struct PaperStrip: View {
         .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Home's title and date, pinned at the top on the page's own paper (plan PAD8). As the page
+/// scrolls the title shrinks, the date folds away and a torn edge shows the page passing under.
+struct HomeHeader: View {
+    /// 0 at rest, 1 once scrolled far enough
+    var shrink: CGFloat
+    /// The title's full height, so the header gives back the room the shrunk title no longer uses
+    @State private var titleHeight: CGFloat = 0
+    @State private var dateHeight: CGFloat = 0
+
+    var body: some View {
+        VStack(spacing: 6 * (1 - shrink)) {
+            Text("Record & Transcribe").font(.serif(.largeTitle)).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
+                .scaleEffect(1 - 0.38 * shrink)
+                .frame(height: titleHeight > 0 ? titleHeight * (1 - 0.38 * shrink) : nil)
+                .accessibilityAddTraits(.isHeader)
+            Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dateHeight = $0 }
+                .opacity(Double(1 - shrink * 1.6))
+                .frame(height: dateHeight > 0 ? dateHeight * (1 - shrink) : nil, alignment: .top)
+                .clipped()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.top, 8 - 6 * shrink)
+        .padding(.bottom, 4 + 6 * shrink)
+        .background {
+            ZStack(alignment: .bottom) {
+                Theme.paper
+                PaperGrain().opacity(0.45)
+            }
+            .ignoresSafeArea(edges: .top)
+            // A torn edge below, with a soft shadow, once something passes under it
+            .overlay(alignment: .bottom) {
+                // TornWave fills below its edge; turned over, the paper is above it. Only a thin
+                // strip is kept, grained like the rest, so it adds no edge of its own higher up.
+                let edge = TornWave(base: 0.5, amplitude: 2.5, cycles: 3.2, phase: 1.7)
+                edge.fill(Theme.paper)
+                    .overlay(PaperGrain().opacity(0.45).mask(edge))
+                    .scaleEffect(x: 1, y: -1)
+                    .frame(height: 12)
+                    .clipped()
+                    .offset(y: 6)
+                    .shadow(color: paperShadow.opacity(0.18 * Double(shrink)), radius: 3, y: 2)
+                    .opacity(shrink > 0 ? 1 : 0)
+            }
+        }
     }
 }
 

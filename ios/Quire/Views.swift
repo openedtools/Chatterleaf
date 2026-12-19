@@ -470,20 +470,14 @@ struct HomeView: View {
     /// The phone's most recent recording, and continuing it (2026-12-01)
     var latest: VaultMeeting?
     var onContinue: (String) -> Void = { _ in }
+    /// How far the page has scrolled, up to the point where the title has shrunk (PAD8)
+    @State private var scrolled: CGFloat = 0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                // One centred column, under the centred leaf
-                VStack(spacing: 6) {
-                    Text("Record & Transcribe").font(.serif(.largeTitle)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                    Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(Theme.inkMuted)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 24)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
-                .arrives(0)
+                // Room for the header above, which stays put while the page scrolls under it
+                HomeHeader(shrink: 0).hidden().accessibilityHidden(true)
                 // The paper scene, its leaf the record button (plan PAD2, PAD3)
                 PaperBand(height: 290) {
                     Button(action: onRecord) {
@@ -555,6 +549,16 @@ struct HomeView: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
+        // The title stays at the top on its own paper, and the page passes under it (PAD8).
+        // Past 60 points the value stops changing, so nothing redraws while scrolling further.
+        .onScrollGeometryChange(for: CGFloat.self) { min(max($0.contentOffset.y + $0.contentInsets.top, 0), 60) } action: { _, y in scrolled = y }
+        // An overlay, not a safe area inset: a header that changes the page's insets as it shrinks
+        // would move the scroll position, which shrinks it again, without end
+        // The header is the edge: the system's soft blur under the clock would draw a line across it
+        .scrollEdgeEffectHidden(true, for: .top)
+        // Home has no bar of its own; an empty one would still draw its glass above the header
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) { HomeHeader(shrink: scrolled / 60).arrives(0) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Every pixel is the page: without this, Home could come up narrower than the screen (PAD1).
         // The whole page has a faint grain, so the paper scene has no edge against it

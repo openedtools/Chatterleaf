@@ -34,6 +34,21 @@ final class QuireUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Choose the folder"].firstMatch.exists)
     }
 
+    /// PAD8: Home's title stays at the top, clear of the clock and camera, when the page scrolls
+    @MainActor func testHomeTitleStaysPinnedWhenScrolled() {
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_VAULT_PATH"] = fixtureVault
+        // Larger text, so the page is taller than the screen and scrolls
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+        app.launch()
+        let title = app.staticTexts["Record & Transcribe"]
+        XCTAssertTrue(app.staticTexts["Garden Club"].firstMatch.waitForExistence(timeout: 5))
+        for _ in 0..<3 { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(title.exists && title.isHittable, "the title is still on screen")
+        XCTAssertGreaterThan(title.frame.minY, app.windows.firstMatch.frame.minY + 44, "the title sits below the status bar")
+    }
+
     @MainActor func testSettingsIsReachableFromEveryPlace() {
         let app = launch(vault: fixtureVault)
         XCTAssertTrue(app.staticTexts["Garden Club"].waitForExistence(timeout: 5))
