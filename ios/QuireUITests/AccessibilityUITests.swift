@@ -89,7 +89,11 @@ final class AccessibilityUITests: XCTestCase {
         keep(app, "\(prefix)-home")
 
         app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
-        app.staticTexts["Pond benches"].tap()
+        // Recordings left on the simulator by other tests can push it down the list at large text
+        let meeting = app.staticTexts["Pond benches"]
+        _ = meeting.waitForExistence(timeout: 3)
+        for _ in 0..<12 where !(meeting.exists && meeting.isHittable) { app.swipeUp() }
+        meeting.tap()
         XCTAssertTrue(app.buttons["Ask about this meeting"].waitForExistence(timeout: 5))
         checkLabels(app, "Meeting")
         keep(app, "\(prefix)-meeting")

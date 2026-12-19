@@ -36,6 +36,8 @@ struct TornWave: Shape {
     var amplitude: Double
     var cycles: Double
     var phase: Double
+    /// Fixes the torn unevenness when the wave moves, so only its swell changes (the voice bands)
+    var seed: Double? = nil
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -45,7 +47,7 @@ struct TornWave: Shape {
             let u = x / max(rect.width, 1) * 2 * .pi * cycles + phase
             let wave = 0.75 * sin(u) + 0.25 * sin(2.4 * u + 1.3)
             // A torn edge: small, fixed unevenness, the same on every redraw
-            let tear = (TornWave.hash(x * 0.37 + phase * 11) - 0.5) * 1.6
+            let tear = (TornWave.hash(x * 0.37 + (seed ?? phase) * 11) - 0.5) * 1.6
             let y = rect.height * base + amplitude * wave + tear
             if x == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
             x += step

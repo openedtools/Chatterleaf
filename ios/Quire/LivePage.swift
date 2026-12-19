@@ -1,4 +1,4 @@
-// A recording on iPad (spec-ipad.md IP6): the live transcript on the left over the hills, My notes
+// A recording on iPad (spec-ipad.md IP6): the live transcript on the left in paper (PAD10), My notes
 // on the right. The recording belongs to the root view, so other pages can be opened meanwhile.
 
 import RecordingKit
@@ -83,30 +83,34 @@ struct LivePage: View {
         }
     }
 
+    @ScaledMetric(relativeTo: .largeTitle) private var timeSize: CGFloat = 46
+
+    /// The same paper as the iPhone's recording screen (plan PAD10): bands that move with the
+    /// voice, a serif status and time, paper buttons, notes for the newest lines, a growing vine
     private var transcript: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 12) {
-                Circle().fill(recorder.phase == .recording ? Theme.danger : Theme.inkMuted).frame(width: 9, height: 9).accessibilityHidden(true)
-                Text(status).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
-                Text(clock(recorder.elapsed)).font(.serif(.title3).monospacedDigit()).foregroundStyle(Theme.ink)
-                    .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
+        VStack(spacing: 12) {
+            if !short { VoiceBands(level: recorder.level, moving: recorder.phase == .recording).frame(height: 110) }
+            VStack(spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    switch recorder.phase {
+                    case .recording: Circle().fill(Theme.accent).frame(width: 10, height: 10).accessibilityHidden(true)
+                    case .paused: Image(systemName: "pause.circle.fill").foregroundStyle(Theme.sage).accessibilityHidden(true)
+                    default: EmptyView()
+                    }
+                    Text(status).font(.serif(.title)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                    Text(clock(recorder.elapsed)).font(.system(size: short ? timeSize * 0.6 : timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
+                        .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
+                }
+                controls
+                lines
+                messages
+                if !short { GrowingVine(seconds: recorder.elapsed).frame(maxWidth: 720) }
             }
-            .padding(.horizontal, 18).frame(minHeight: 46).background(Theme.surface, in: .rect(cornerRadius: 8))
-            if !short { LevelBars(level: recorder.level).frame(minWidth: 0, maxWidth: .infinity).frame(height: 56).clipped().accessibilityHidden(true) }
-            lines
-            messages
-            controls.padding(.bottom, short ? 8 : 22)
+            .padding(.horizontal, 18).padding(.bottom, short ? 8 : 16)
         }
-        .padding(.top, 18).padding(.horizontal, 18)
+        .padding(.top, short ? 12 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Down to the screen's real edge: the container reaches past the safe area, the hills sit at its foot
-        .background {
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                RecordingHills()
-            }
-            .ignoresSafeArea(edges: .bottom)
-        }
+        .background { PaperGrain().opacity(0.45).ignoresSafeArea() }
         .overlay(alignment: .bottom) {
             if workspace.reminderShown { ConsentReminder(shown: $workspace.reminderShown).padding(.bottom, 12) }
         }
@@ -137,18 +141,29 @@ struct LivePage: View {
                         }
                         MicrophoneButton(phase: recorder.phase)
                     }
+                    // The newest few lines on torn notes, older ones plain and quieter (plan PAD10)
+                    let notesFrom = max(0, recorder.lines.count - 3)
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("[\(clock(line.start))]").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                            Text(line.text).foregroundStyle(Theme.ink).lineSpacing(4)
+                        Group {
+                            if index >= notesFrom {
+                                PaperNote(line: line, index: index)
+                            } else {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("[\(clock(line.start))]").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
+                                    Text(line.text).foregroundStyle(Theme.inkMuted).lineSpacing(4)
+                                }
+                                .accessibilityElement(children: .combine)
+                            }
                         }
-                        .id(index).accessibilityElement(children: .combine)
+                        .id(index)
                     }
                     if !recorder.hearing.isEmpty { Text(recorder.hearing).foregroundStyle(Theme.inkMuted).id("hearing") }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
+                .padding(.vertical, 4).padding(.horizontal, 2)
                 .frame(maxWidth: .infinity)
             }
+            .scrollIndicators(.hidden)
             .onChange(of: recorder.lines.count, initial: true) { _, count in if count > 0 { proxy.scrollTo(count - 1, anchor: .bottom) } }
             .onChange(of: jump) { _, index in
                 guard let index else { return }
@@ -164,22 +179,16 @@ struct LivePage: View {
         } else {
             HStack(spacing: 12) {
                 Button { recorder.phase == .paused ? recorder.resume() : recorder.pause() } label: {
-                    Image(systemName: recorder.phase == .paused ? "play.fill" : "pause.fill").font(.title3).frame(width: 48, height: 48)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.lineStrong, lineWidth: 1.5)).contentShape(.rect)
+                    Label(recorder.phase == .paused ? "Resume" : "Pause", systemImage: recorder.phase == .paused ? "play.fill" : "pause.fill")
                 }
-                .accessibilityLabel(recorder.phase == .paused ? "Resume" : "Pause")
-                Button { Task { await recorder.stop() } } label: {
-                    Image(systemName: "stop.fill").font(.title3).foregroundStyle(Theme.onAccent).frame(width: 48, height: 48)
-                        .background(Theme.danger, in: .rect(cornerRadius: 8))
-                }
-                .accessibilityLabel("Stop")
-                Button { recorder.bookmark() } label: { Image(systemName: "bookmark").font(.title3).frame(width: 48, height: 48).contentShape(.rect) }
+                .buttonStyle(PaperButtonStyle())
+                Button { Task { await recorder.stop() } } label: { Label("Stop", systemImage: "stop.fill") }
+                    .buttonStyle(PaperButtonStyle(filled: true))
+                Button { recorder.bookmark() } label: { Image(systemName: "bookmark") }
+                    .buttonStyle(PaperButtonStyle())
                     .accessibilityLabel("Bookmark this moment")
             }
-            .buttonStyle(.plain).foregroundStyle(Theme.ink)
-            .padding(.horizontal, 16).padding(.vertical, 9)
-            .background(Theme.paper, in: .capsule).overlay(Capsule().stroke(Theme.line))
-            .disabled(!running).opacity(running ? 1 : 0.6)
+            .disabled(!running)
         }
     }
 }
