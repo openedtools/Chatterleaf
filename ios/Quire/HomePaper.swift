@@ -7,6 +7,9 @@
 import SwiftUI
 import UIKit
 
+/// Paper casts a dark shadow in light and dark mode alike (Theme.ink turns pale in dark mode)
+let paperShadow = Color.black
+
 /// The layers, back to front. Colours come from the theme, so dark mode follows.
 private struct PaperLayer {
     let base: Double      // where the edge sits, as a share of the band's height
@@ -62,20 +65,22 @@ struct TornWave: Shape {
 
 /// Fine paper grain, made once.
 struct PaperGrain: View {
+    /// Black specks of varying strength, made from one buffer of bytes (quick, once)
     private static let tile: UIImage = {
         let size = 96
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
+        var bytes = [UInt8](repeating: 0, count: size * size * 4)
         var seed: UInt64 = 0x9E3779B97F4A7C15
-        return renderer.image { context in
-            for y in 0..<size {
-                for x in 0..<size {
-                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                    let v = Double(seed >> 33) / Double(1 << 31)
-                    UIColor(white: 0, alpha: 0.015 + 0.035 * v).setFill()
-                    context.fill(CGRect(x: x, y: y, width: 1, height: 1))
-                }
-            }
+        for i in 0..<(size * size) {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let v = Double(seed >> 33) / Double(1 << 31)
+            // Premultiplied black: colour bytes stay 0, only the alpha varies
+            bytes[i * 4 + 3] = UInt8(255 * (0.015 + 0.035 * v))
         }
+        let image = bytes.withUnsafeMutableBytes { buffer -> CGImage? in
+            CGContext(data: buffer.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+        return image.map { UIImage(cgImage: $0) } ?? UIImage()
     }()
 
     var body: some View {
@@ -136,12 +141,12 @@ struct PaperBand<Leaf: View>: View {
                         let p = StopMotion.progress(t, delay: Double(i) * 0.08, duration: 0.45)
                         // Each sheet is solid: its colour over the page's paper, so nothing shows through
                         sheet.fill(layer.color).background(sheet.fill(Theme.paper))
-                            .shadow(color: Theme.ink.opacity(0.14), radius: 3, y: -1.5)
+                            .shadow(color: paperShadow.opacity(0.14), radius: 3, y: -1.5)
                             .offset(y: (1 - p) * (26 + CGFloat(i) * 6))
                             .opacity(p > 0 ? 1 : 0)
                     }
                     // More grain on the coloured sheets than on the page around them
-                    PaperGrain().blendMode(.multiply)
+                    PaperGrain()
                         .mask {
                             ZStack {
                                 sheetShape(paperLayers[0]).fill(.black)
@@ -151,7 +156,7 @@ struct PaperBand<Leaf: View>: View {
                         }
                         .opacity(t > 0.5 ? 1 : 0)
                     // The last sheet is the page: the same faint grain as the page below it
-                    PaperGrain().blendMode(.multiply).opacity(0.45)
+                    PaperGrain().opacity(0.45)
                         .mask(sheetShape(paperLayers[paperLayers.count - 1]).fill(.black))
                     leaf.position(x: geo.size.width / 2, y: height * 0.52)
                 }
@@ -177,9 +182,9 @@ struct RecordLeaf: View {
             let vein = StopMotion.progress(t, delay: 0.85, duration: 0.7)
             ZStack {
                 LeafOutline().fill(Theme.accent)
-                    .overlay(PaperGrain().blendMode(.multiply).opacity(0.7).mask(LeafOutline()))
+                    .overlay(PaperGrain().opacity(0.7).mask(LeafOutline()))
                     .overlay(LeafOutline().stroke(Color.white.opacity(0.22), lineWidth: 1.2))
-                    .shadow(color: Theme.ink.opacity(0.28), radius: 4 + 6 * land, x: 2, y: 2 + 5 * land)
+                    .shadow(color: paperShadow.opacity(0.28), radius: 4 + 6 * land, x: 2, y: 2 + 5 * land)
                 LeafVein().trim(from: 0, to: vein)
                     .stroke(Theme.paper, style: StrokeStyle(lineWidth: size * 26 / 456, lineCap: .round, lineJoin: .round))
             }
@@ -225,7 +230,7 @@ struct PaperStrip: View {
                 let l = Self.layers[i]
                 TornWave(base: l.base, amplitude: l.amplitude, cycles: l.cycles, phase: l.phase)
                     .fill(l.color)
-                    .shadow(color: Theme.ink.opacity(0.08), radius: 2, y: -1)
+                    .shadow(color: paperShadow.opacity(0.08), radius: 2, y: -1)
             }
         }
         .frame(height: height)
@@ -245,11 +250,12 @@ struct PaperPage: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scrollContentBackground(.hidden)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in scrolled = y }
+            // Only while the strip fades: past 90 points the value stops changing, so nothing redraws
+            .onScrollGeometryChange(for: CGFloat.self) { strip ? min(max($0.contentOffset.y + $0.contentInsets.top, 0), 90) : 0 } action: { _, y in scrolled = y }
             .background(alignment: .top) {
                 if strip { PaperStrip().ignoresSafeArea(edges: .top).opacity(Double(max(0, 1 - scrolled / 90))) }
             }
-            .background { PaperGrain().blendMode(.multiply).opacity(0.45).ignoresSafeArea() }
+            .background { PaperGrain().opacity(0.45).ignoresSafeArea() }
             .background(Theme.paper.ignoresSafeArea())
     }
 }
@@ -278,7 +284,7 @@ extension View {
 /// A small, still scrap of the paper scene for an empty page, its edges fading into the page
 struct PaperScrap: View {
     var body: some View {
-        PaperBand(height: 120) { LeafOutline().fill(Theme.accent).frame(width: 48, height: 48).shadow(color: Theme.ink.opacity(0.2), radius: 4, y: 3) }
+        PaperBand(height: 120) { LeafOutline().fill(Theme.accent).frame(width: 48, height: 48).shadow(color: paperShadow.opacity(0.2), radius: 4, y: 3) }
             .frame(width: 240)
             .mask(RadialGradient(colors: [.black, .black, .clear], center: .center, startRadius: 10, endRadius: 125))
             .accessibilityHidden(true)

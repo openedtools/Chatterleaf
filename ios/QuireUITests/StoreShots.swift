@@ -175,6 +175,19 @@ final class StoreShots: XCTestCase {
         keep("settings-lower")
     }
 
+    @MainActor func testDarkPages() {
+        defer { XCUIDevice.shared.appearance = .light }
+        let app = launch(dark: true)
+        keep("home-dark")
+        if !pad {
+            go(app, "Meetings")
+            XCTAssertTrue(button(app, "Garden Club").waitForExistence(timeout: 8))
+            keep("meetings-dark")
+        }
+        go(app, "Settings")
+        keep("settings-dark")
+    }
+
     @MainActor func testPeople() {
         let app = launch()
         go(app, "People")

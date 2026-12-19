@@ -137,6 +137,7 @@ struct RecordingHills: View {
 
 /// When the app was started. Home's pieces arrive once, just after launch, and are still after that
 /// (the owner found the endless sway and pulse silly, 2026-12-19).
+/// When the app started: read in the App's init, so it is set at launch and not when first used
 let appStarted = Date()
 
 /// Rises a few points into place, once, in the moments after launch, as the paper settles, on the

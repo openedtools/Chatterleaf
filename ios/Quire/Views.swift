@@ -558,7 +558,7 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Every pixel is the page: without this, Home could come up narrower than the screen (PAD1).
         // The whole page has a faint grain, so the paper scene has no edge against it
-        .background { PaperGrain().blendMode(.multiply).opacity(0.45).ignoresSafeArea() }
+        .background { PaperGrain().opacity(0.45).ignoresSafeArea() }
         .background(Theme.paper.ignoresSafeArea())
     }
     @ViewBuilder private var vaultSection: some View {

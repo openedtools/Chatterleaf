@@ -553,6 +553,7 @@ struct MoveMenu: View {
 
 struct HomePage: View {
     @Environment(VaultStore.self) private var vault
+    @Environment(\.dynamicTypeSize) private var textSize
     @AppStorage("transcriptOnly") private var transcriptOnly = false
     @Environment(ContinueRequest.self) private var request
     let recording: Bool
@@ -585,6 +586,7 @@ struct HomePage: View {
                         .buttonStyle(PressableStyle())
                         .hoverEffect(.lift)
                         .disabled(recording)
+                        .opacity(recording ? 0.5 : 1)
                         .accessibilityLabel("Record")
                         .accessibilityHint("Starts recording at once with your last choices")
                         .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in onOptions() })
@@ -592,7 +594,7 @@ struct HomePage: View {
                     }
                     VStack(spacing: 18) {
                         Text(importNote ?? (recording ? "Recording" : "Tap the leaf to record")).font(.subheadline).foregroundStyle(Theme.inkMuted)
-                        HStack(spacing: 32) {
+                        AnyLayout(textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 32))) {
                             Button("New meeting", action: onNew)
                             Button("Recording options", action: onOptions)
                             Button("Record my thoughts", action: onThoughts)
@@ -622,7 +624,7 @@ struct HomePage: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .background { PaperGrain().blendMode(.multiply).opacity(0.45).ignoresSafeArea() }
+        .background { PaperGrain().opacity(0.45).ignoresSafeArea() }
     }
 
     @ViewBuilder private var vaultNote: some View {

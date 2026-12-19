@@ -35,7 +35,7 @@ struct SettingsPage: View {
                     .frame(maxWidth: 760).frame(maxWidth: .infinity)
             }
             .background(alignment: .top) { PaperStrip(height: 118).ignoresSafeArea(edges: .top) }
-            .background { PaperGrain().blendMode(.multiply).opacity(0.45).ignoresSafeArea() }
+            .background { PaperGrain().opacity(0.45).ignoresSafeArea() }
             .background(Theme.paper.ignoresSafeArea())
             .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationTitle("Settings")
