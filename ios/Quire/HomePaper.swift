@@ -179,25 +179,26 @@ struct RecordLeaf: View {
     var size: CGFloat = 150
 
     var body: some View {
-        StopMotionClock(length: 3.4) { t in
+        StopMotionClock(length: 2.7) { t in
             let land = StopMotion.progress(t, delay: 0.55, duration: 0.35)
             let vein = StopMotion.progress(t, delay: 0.85, duration: 0.7)
             ZStack {
-                // Two discs of cut paper spread a little way out from behind the leaf once it has
-                // landed, like concept 4, then lift away: the leaf says "press me" once (plan PAD9)
-                ForEach(0..<2, id: \.self) { i in
-                    let grow = StopMotion.progress(t, delay: 1.35 + 0.3 * Double(i), duration: 0.7)
-                    // Then they tuck back behind the leaf, solid paper all the way, outer one last
-                    let tuck = StopMotion.progress(t, delay: 2.55 + 0.15 * Double(1 - i), duration: 0.5)
+                // Three discs of cut paper ripple a little way out from behind the leaf once it has
+                // landed, like concept 4: the first nearly solid, each further one fainter, then
+                // they tuck back behind it. The leaf says "press me" once (plan PAD9).
+                ForEach(0..<3, id: \.self) { i in
+                    let d = Double(i)
+                    let grow = StopMotion.progress(t, delay: 1.3 + 0.16 * d, duration: 0.45)
+                    let tuck = StopMotion.progress(t, delay: 2.15 + 0.08 * (2 - d), duration: 0.35)
                     let out = grow * (1 - tuck)
-                    TornCircle(seed: Double(i) * 3.1)
+                    TornCircle(seed: d * 3.1)
                         .fill(Theme.paper)
-                        .overlay(PaperGrain().opacity(0.6).mask(TornCircle(seed: Double(i) * 3.1)))
+                        .overlay(PaperGrain().opacity(0.6).mask(TornCircle(seed: d * 3.1)))
                         .shadow(color: paperShadow.opacity(0.16), radius: 3, y: 2)
                         .frame(width: size, height: size)
-                        .scaleEffect(0.7 + (i == 0 ? 0.5 : 0.75) * out)
-                        .opacity(grow > 0 && tuck < 1 ? 1 : 0)
-                        .zIndex(Double(-i))
+                        .scaleEffect(0.7 + [0.42, 0.62, 0.82][i] * out)
+                        .opacity(grow > 0 && tuck < 1 ? [0.95, 0.7, 0.45][i] : 0)
+                        .zIndex(-d)
                         .allowsHitTesting(false)
                 }
                 LeafOutline().fill(Theme.accent)
