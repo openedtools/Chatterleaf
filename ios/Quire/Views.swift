@@ -497,7 +497,7 @@ struct HomeView: View {
                     .accessibilityAction(named: "Recording options") { showStart = true }
                 }
                 VStack(spacing: 18) {
-                    Text(importNote ?? "Tap to record").font(.subheadline).foregroundStyle(Theme.inkMuted)
+                    Text(importNote ?? "Tap the leaf to record").font(.subheadline).foregroundStyle(Theme.inkMuted)
                         .frame(maxWidth: .infinity)
                     AnyLayout(textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 28))) {
                         Button("Recording options") { showStart = true }
