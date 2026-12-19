@@ -1,17 +1,18 @@
 'use client';
 
+import { PaperScrap, PaperStrip } from '@/components/HomePaper';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { AudioLines, Check, FolderTree, Merge, Network, Pencil, Search, Trash2, UserCheck, Users, X } from 'lucide-react';
+import { AudioLines, Check, FolderTree, Merge, Network, Pencil, Search, Trash2, UserCheck, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import type { Person, PersonDetail, PersonLine, PersonSummary } from '@/types';
-import { PersonDot, Sprig } from '@/components/Drawn';
+import { PersonDot } from '@/components/Drawn';
 import { leafColour, personColour } from '@/lib/leaf';
 import { PEOPLE_ORDERS, groupPeople, sortPeople, type PeopleOrder } from '@/lib/peopleList';
 import { PersonLinksSections } from './PersonLinksSections';
@@ -125,12 +126,10 @@ export function PeopleView() {
     <div className="flex h-screen min-w-0 bg-surface">
       {/* People list */}
       <div className="w-80 flex-shrink-0 border-r border-line bg-paper flex flex-col">
-        <div className="p-4 border-b border-line">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-xl font-semibold text-ink flex items-center">
-              <Users className="w-5 h-5 mr-2 text-ink-muted" />
-              People
-            </h1>
+        <div className="relative p-4 border-b border-line">
+          <PaperStrip height={96} />
+          <div className="relative flex items-center justify-between gap-2">
+            <h1 className="font-serif text-3xl text-ink">People</h1>
             <button
               onClick={() => router.replace('/people?view=map')}
               aria-pressed={showMap}
@@ -176,7 +175,7 @@ export function PeopleView() {
         <div className="flex-1 overflow-y-auto">
           {isLoaded && people.length === 0 && (
             <div className="flex flex-col items-center gap-3 p-6 text-center text-sm text-ink-muted">
-              {!filter.trim() && <Sprig height={64} />}
+              {!filter.trim() && <PaperScrap width={160} />}
               <p>
                 {filter.trim()
                   ? 'No one matches that name.'
@@ -233,7 +232,7 @@ export function PeopleView() {
           />
         ) : (
           <div className="h-full flex flex-col items-center justify-center text-center text-ink-muted px-6">
-            <Sprig height={84} className="mb-4" />
+            <PaperScrap width={200} className="mb-4" />
             <p className="font-medium text-ink-muted">Select a person</p>
             <p className="text-sm mt-1 max-w-sm">
               See every meeting you have had with them, search what they said, and keep notes.

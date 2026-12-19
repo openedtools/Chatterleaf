@@ -76,7 +76,8 @@ for (const url of SCREENS) {
         .filter((el) => {
           const r = el.getBoundingClientRect();
           const container = ['tablist', 'radiogroup', 'menubar', 'toolbar'].includes(el.getAttribute('role') ?? '');
-          return !container && el.tabIndex >= 0 && !el.dataset.tabbed && r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+          // Content made inert (under Home's paper scene) is out of reach on purpose
+          return !container && !el.closest('[inert]') && el.tabIndex >= 0 && !el.dataset.tabbed && r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
         })
         .map((el) => `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 30)}"`);
     });

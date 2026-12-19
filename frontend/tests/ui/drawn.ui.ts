@@ -26,36 +26,51 @@ test('every meeting has its own leaf, in its folder\'s colour (PY1, PY2)', async
   await shot(page, '60-drawn-home');
 });
 
-test('the hills on Home never cover anything you can click (PY3)', async ({ page }) => {
+test('the paper scene on Home leaves the title and links clear (PAD7)', async ({ page }) => {
   for (const [width, height] of [[1280, 800], [900, 620]]) {
     await page.setViewportSize({ width, height });
     await open(page, '/');
-    await expect(page.locator('[data-home-hills]')).toBeVisible();
-    await page.getByRole('button', { name: 'New meeting' }).last().click({ trial: true });
-    const hills = (await page.locator('[data-home-hills]').boundingBox())!;
-    const title = (await page.getByRole('heading', { name: /Welcome to/ }).boundingBox())!;
-    expect(title.y).toBeGreaterThanOrEqual(hills.y + hills.height - 12);
-    // Nothing is painted over the sky either
-    const top = await page.evaluate(() => {
-      const hills = document.querySelector('[data-home-hills]') as HTMLElement;
-      const box = hills.getBoundingClientRect();
-      hills.style.pointerEvents = 'auto';
-      const over = document.elementsFromPoint(box.x + box.width / 2, 8);
-      hills.style.pointerEvents = '';
-      const above = over.slice(0, over.findIndex((e) => hills.contains(e)));
-      return above.filter((e) => getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)').length;
-    });
-    expect(top).toBe(0);
+    const band = page.locator('[data-paper-band]');
+    await expect(band).toBeVisible();
+    const scene = (await band.boundingBox())!;
+    const title = (await page.getByRole('heading', { name: 'Record & Transcribe' }).boundingBox())!;
+    expect(title.y + title.height).toBeLessThanOrEqual(scene.y + 4);
+    // The leaf is the record button, in the middle of the scene
+    const leaf = page.getByRole('main').getByRole('button', { name: 'Start recording' });
+    await leaf.click({ trial: true });
+    const box = (await leaf.boundingBox())!;
+    expect(Math.abs(box.x + box.width / 2 - (scene.x + scene.width / 2))).toBeLessThan(4);
+    for (const name of ['New meeting', 'Record my thoughts']) {
+      const link = (await page.getByRole('main').getByRole('button', { name }).last().boundingBox())!;
+      expect(link.y).toBeGreaterThan(scene.y + scene.height);
+    }
+    await expect(page.getByRole('main').getByRole('link', { name: 'Recording options' })).toHaveAttribute('href', /settings\?tab=recording/);
     await shot(page, `61-home-${width}`);
   }
 });
 
-test('nothing sways for anyone who asks for less motion (PY3)', async ({ page }) => {
+test('a recording that will not start from the leaf says why (PAD7)', async ({ page }) => {
+  await page.addInitScript(() => { (window as unknown as { __mockStartFails: string }).__mockStartFails = 'microphone is busy'; });
+  await open(page, '/');
+  await page.getByRole('main').getByRole('button', { name: 'Start recording' }).click();
+  await expect(page.getByText(/Microphone Not Available/)).toBeVisible();
+});
+
+test('at rest, the keyboard reaches only what Home shows (PAD7)', async ({ page }) => {
+  await open(page, '/');
+  await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole('main').getByRole('button', { name: 'New meeting' })).toHaveCount(1);
+  const inert = await page.evaluate(() => (document.querySelector('[aria-label="Live transcript"]') as HTMLElement & { inert: boolean }).inert);
+  expect(inert).toBe(true);
+});
+
+test('with less motion, Home starts settled and nothing sways (PAD7)', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page, '/');
-  const names = await page.locator('[data-sprig]').evaluateAll((all) => all.map((s) => getComputedStyle(s).animationName));
-  expect(names.length).toBeGreaterThan(0);
-  expect(new Set(names)).toEqual(new Set(['none']));
+  const offsets = await page.locator('[data-paper-band] > svg > path').evaluateAll((all) => all.map((p) => p.getAttribute('transform')));
+  expect(offsets.length).toBeGreaterThan(0);
+  expect(new Set(offsets)).toEqual(new Set(['translate(0 0.0)']));
+  await expect(page.locator('[data-sprig]')).toHaveCount(0);
 });
 
 test('people sort, and group by the folder you mostly meet them in (PY6)', async ({ page }) => {

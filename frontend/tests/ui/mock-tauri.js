@@ -305,7 +305,12 @@
     'plugin:app|version': () => '0.4.1',
     'plugin:app|name': () => 'Chatterleaf',
     'plugin:event|listen': ({ event, handler }) => { listeners.push({ event, handler }); return handler; },
-    start_recording_with_devices_and_meeting: () => { setTimeout(() => window.__emit('recording-started', {}), 50); return null; },
+    // A test sets window.__mockStartFails to a message to make the next start fail
+    start_recording_with_devices_and_meeting: () => {
+      if (window.__mockStartFails) throw window.__mockStartFails;
+      setTimeout(() => window.__emit('recording-started', {}), 50);
+      return null;
+    },
     api_save_transcript: ({ intoMeetingId }) => ({ meeting_id: intoMeetingId ?? 'meeting-saved' }),
     'plugin:event|unlisten': () => null,
     'plugin:event|emit': () => null,

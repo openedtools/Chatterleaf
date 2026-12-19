@@ -1,8 +1,9 @@
 'use client';
 
+import { FolderLeaf } from '@/components/HomePaper';
 import { BRAND } from '@/lib/brand.generated';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, Users, Settings, Calendar, StickyNote, Home, Mic, Square, Plus, Search, MoreHorizontal, NotebookPen, SearchIcon, X, Upload, PanelLeftClose, PanelLeftOpen, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderPlus, Users, Settings, Calendar, StickyNote, Home, Mic, Square, Plus, Search, MoreHorizontal, NotebookPen, SearchIcon, X, Upload, PanelLeftClose, PanelLeftOpen, Sparkles } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useSidebar } from './SidebarProvider';
 import { RowMenu, type RowMenuTarget } from './RowMenu';
@@ -788,9 +789,9 @@ const Sidebar: React.FC = () => {
           {item.type === 'folder' && item.userFolder ? (
             <>
               {isExpanded ? (
-                <FolderOpen className="w-4 h-4 mr-2 flex-shrink-0" style={{ color: `rgb(var(${leafColour(item.id, folders)}))` }} />
+                <FolderLeaf token={leafColour(item.id, folders)} size={16} className="mr-2 -rotate-12" />
               ) : (
-                <Folder className="w-4 h-4 mr-2 flex-shrink-0" style={{ color: `rgb(var(${leafColour(item.id, folders)}))` }} />
+                <FolderLeaf token={leafColour(item.id, folders)} size={16} className="mr-2" />
               )}
               <span className="flex-1 truncate" title={item.title}>{item.title}</span>
               <span className="text-xs text-ink-muted mx-1">{item.children?.length ?? 0}</span>

@@ -1,8 +1,8 @@
 'use client';
 
+import { PaperScrap } from '@/components/HomePaper';
 import { motion } from 'framer-motion';
 import { ClipboardPaste, Sparkles } from 'lucide-react';
-import { Sprig } from '@/components/Drawn';
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -34,7 +34,7 @@ export function EmptyStateSummary({
       transition={{ duration: 0.3, ease: 'easeOut' }}
       className="flex flex-col items-center justify-center h-full p-8 text-center"
     >
-      <Sprig height={72} className="mb-4" />
+      <PaperScrap width={180} className="mb-4" />
       <h3 className="text-lg font-semibold text-ink mb-2">
         No summary yet
       </h3>
