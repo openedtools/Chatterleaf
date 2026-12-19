@@ -158,11 +158,21 @@ final class StoreShots: XCTestCase {
         XCTAssertTrue(button(app, "Garden Club").waitForExistence(timeout: 8))
         button(app, "Garden Club").tap()
         XCTAssertTrue(button(app, "Spring fair plan").waitForExistence(timeout: 8))
+        keep("folder-list")
         button(app, "Spring fair plan").tap()
         if !pad, app.buttons["Summary"].waitForExistence(timeout: 5) { keep("transcript"); app.buttons["Summary"].tap() }
         keep("summary")
         app.swipeUp(velocity: .slow)
         keep("summary-lower")
+    }
+
+    @MainActor func testSettings() {
+        let app = launch()
+        go(app, "Settings")
+        XCTAssertTrue((pad ? app.buttons["General"] : app.staticTexts["Keep audio"]).firstMatch.waitForExistence(timeout: 8))
+        keep("settings")
+        app.swipeUp(velocity: .slow)
+        keep("settings-lower")
     }
 
     @MainActor func testPeople() {

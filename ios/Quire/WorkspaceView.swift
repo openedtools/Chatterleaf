@@ -451,7 +451,7 @@ private struct MeetingTreeView: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: open ? "folder.fill" : "folder").sideIcon().foregroundStyle(vault.leafColor(group.id)).accessibilityHidden(true)
+                    LeafOutline().fill(vault.leafColor(group.id).opacity(open ? 1 : 0.75)).frame(width: 18, height: 18).frame(width: 22).accessibilityHidden(true)
                     Text(group.folder.name).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(1)
                     Text("\(group.meetings.count)").font(.caption).foregroundStyle(Theme.inkMuted)
                     Spacer(minLength: 0)
@@ -564,62 +564,65 @@ struct HomePage: View {
     var onThoughts: () -> Void
     var onVault: () -> Void
 
+    // The same paper scene as the iPhone's Home (plan PAD2, PAD3, PAD6): the leaf is the record
+    // button, the other choices are plain text links under it
     var body: some View {
         GeometryReader { geo in
             ScrollView {
                 VStack(spacing: 0) {
-                    VStack(spacing: 12) {
-                        Text("Welcome to Chatterleaf").font(.serif(.title)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                        DrawnLine(width: 130).padding(.top, -6)
-                        Text("Start a meeting to take notes, or record to see live transcription.").foregroundStyle(Theme.inkMuted)
-                        Button(action: onNew) {
-                            Label("New meeting", systemImage: "square.and.pencil").font(.body.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 46)
-                                .foregroundStyle(Theme.onAccent).background(Theme.accentStrong, in: .rect(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain).hoverEffect(.lift).padding(.top, 10)
-                        vaultNote.padding(.top, 18)
+                    // Centred up and down, as on a sheet of paper
+                    Spacer(minLength: 28)
+                    VStack(spacing: 6) {
+                        Text("Record & Transcribe").font(.serif(.largeTitle)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                        Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(Theme.inkMuted)
                     }
+                    .padding(.bottom, 8)
+                    .arrives(0)
+                    PaperBand(height: min(360, max(280, geo.size.height * 0.32))) {
+                        Button(action: onRecord) {
+                            RecordLeaf(size: 170).contentShape(LeafOutline())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .hoverEffect(.lift)
+                        .disabled(recording)
+                        .accessibilityLabel("Record")
+                        .accessibilityHint("Starts recording at once with your last choices")
+                        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in onOptions() })
+                        .accessibilityAction(named: "Recording options", onOptions)
+                    }
+                    VStack(spacing: 18) {
+                        Text(importNote ?? (recording ? "Recording" : "Tap the leaf to record")).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                        HStack(spacing: 32) {
+                            Button("New meeting", action: onNew)
+                            Button("Recording options", action: onOptions)
+                            Button("Record my thoughts", action: onThoughts)
+                        }
+                        .font(.subheadline).underline().foregroundStyle(Theme.ink)
+                        .buttonStyle(.plain).hoverEffect(.highlight)
+                        if let latest {
+                            Button { request.meetingID = latest.id } label: {
+                                Text("Continue \u{201C}\(latest.note.title)\u{201D}").lineLimit(1)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.footnote).foregroundStyle(Theme.inkMuted).frame(minHeight: 32)
+                            .accessibilityHint("Records more onto your most recent recording")
+                        }
+                        Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).fixedSize().tint(Theme.accentStrong).foregroundStyle(Theme.inkMuted).font(.footnote)
+                        vaultNote.padding(.top, 8)
+                    }
+                    .disabled(recording)
+                    .opacity(recording ? 0.5 : 1)
                     .multilineTextAlignment(.center)
-                    .padding(.top, max(190, geo.size.height * 0.26))
+                    .padding(.horizontal, 24)
+                    .padding(.top, 10)
+                    .arrives(3)
                     Spacer(minLength: 40)
-                    record.padding(.bottom, 36)
                 }
-                .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .background(alignment: .top) { PaperHills(height: 170).ignoresSafeArea() }
-    }
-
-    private var record: some View {
-        VStack(spacing: 18) {
-            if let importNote { Text(importNote).font(.subheadline).foregroundStyle(Theme.inkMuted) }
-            Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).fixedSize().tint(Theme.accentStrong).foregroundStyle(Theme.ink)
-            Button("Record my thoughts", systemImage: "lightbulb", action: onThoughts).foregroundStyle(Theme.accentStrong).frame(minHeight: 32)
-            if let latest {
-                Button { request.meetingID = latest.id } label: {
-                    Label("Continue \u{201C}\(latest.note.title)\u{201D}", systemImage: "mic").lineLimit(1)
-                }
-                .foregroundStyle(Theme.inkMuted).frame(minHeight: 32)
-                .accessibilityHint("Records more onto your most recent recording")
-            }
-            HStack(spacing: 14) {
-                Button(action: onRecord) {
-                    Image(systemName: "mic").font(.title2).foregroundStyle(Theme.onAccent).frame(width: 60, height: 60)
-                        .background(Theme.accentStrong, in: .circle).padding(6).background(Theme.accentTint, in: .circle)
-                }
-                .accessibilityLabel("Record").accessibilityHint("Starts recording at once with your last choices")
-                Button(action: onOptions) { Image(systemName: "ellipsis").font(.title3.weight(.bold)).foregroundStyle(Theme.accentStrong).frame(width: 44, height: 44) }
-                    .accessibilityLabel("Recording options")
-            }
-            .buttonStyle(.plain)
-            .padding(.leading, 6).padding(.trailing, 14).padding(.vertical, 6)
-            .background(Theme.paper, in: .capsule).overlay(Capsule().stroke(Theme.line))
-        }
-        .font(.subheadline)
-        .disabled(recording)
-        .opacity(recording ? 0.5 : 1)
+        .background { PaperGrain().blendMode(.multiply).opacity(0.45).ignoresSafeArea() }
     }
 
     @ViewBuilder private var vaultNote: some View {

@@ -461,6 +461,7 @@ struct RootView: View {
 struct HomeView: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
+    @Environment(\.dynamicTypeSize) private var textSize
     var onSettings: () -> Void
     @Binding var showStart: Bool
     var importNote: String?
@@ -472,77 +473,98 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 22) {
-                VStack(spacing: 4) {
-                    Text("Record & Transcribe").font(.serif(.title)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                    DrawnLine()
+            VStack(alignment: .leading, spacing: 0) {
+                // One centred column, under the centred leaf
+                VStack(spacing: 6) {
+                    Text("Record & Transcribe").font(.serif(.largeTitle)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                    Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(Theme.inkMuted)
                 }
-                .padding(.top, 118)
-                VStack(spacing: 10) {
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+                .arrives(0)
+                // The paper scene, its leaf the record button (plan PAD2, PAD3)
+                PaperBand(height: 290) {
                     Button(action: onRecord) {
-                        ZStack {
-                            PulseRings()
-                            Circle().fill(Theme.accent.opacity(0.16)).frame(width: 100, height: 100)
-                            Circle().stroke(Theme.accent.opacity(0.25), lineWidth: 1).frame(width: 100, height: 100)
-                            Circle().fill(Theme.accent).frame(width: 78, height: 78)
-                                .shadow(color: Theme.accentStrong.opacity(0.25), radius: 10, y: 4)
-                            Image(systemName: "mic").font(.system(size: 29, weight: .regular)).foregroundStyle(Theme.onAccent)
-                        }
+                        RecordLeaf(size: 150).contentShape(LeafOutline())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableStyle())
                     .accessibilityLabel("Record")
                     .accessibilityHint("Starts recording at once with your last choices")
                     // A long press, or the link below, opens the choices (plan PN3)
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in showStart = true })
                     .accessibilityAction(named: "Recording options") { showStart = true }
+                }
+                VStack(spacing: 18) {
                     Text(importNote ?? "Tap to record").font(.subheadline).foregroundStyle(Theme.inkMuted)
-                    HStack(spacing: 18) {
+                        .frame(maxWidth: .infinity)
+                    AnyLayout(textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 28))) {
                         Button("Recording options") { showStart = true }
-                        Button("Record my thoughts", systemImage: "lightbulb", action: onThoughts)
+                        Button("Record my thoughts", action: onThoughts)
                     }
-                    .font(.footnote).foregroundStyle(Theme.accentStrong)
+                    .font(.subheadline).underline().foregroundStyle(Theme.ink)
                     if let latest {
                         Button {
                             onContinue(latest.id)
                         } label: {
-                            Label("Continue \u{201C}\(latest.note.title)\u{201D}", systemImage: "mic").lineLimit(1)
+                            Text("Continue \u{201C}\(latest.note.title)\u{201D}").lineLimit(1)
                         }
                         .font(.footnote).foregroundStyle(Theme.inkMuted)
+                        .frame(maxWidth: .infinity)
                         .accessibilityHint("Records more onto your most recent recording")
                     }
                 }
-                if let latest {
-                    NavigationLink { MeetingView(meeting: latest) } label: { LatestRow(meeting: latest) }
-                }
-                if !vault.local.meetings.isEmpty {
-                    NavigationLink {
-                        MeetingList(title: here("On this iPhone"), meetings: vault.local.meetings)
-                    } label: {
-                        FolderRow(name: here("On this iPhone"), count: vault.local.meetings.count)
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .arrives(3)
+                VStack(spacing: 0) {
+                    if let latest {
+                        Divider().overlay(Theme.line)
+                        NavigationLink { MeetingView(meeting: latest) } label: { LatestRow(meeting: latest) }
                     }
-                }
-                if let notice = housekeeper.shownNotice {
-                    Card {
-                        HStack(alignment: .top) {
-                            Text(notice).font(.footnote).foregroundStyle(Theme.ink)
-                            Spacer()
-                            Button { housekeeper.dismissNotice() } label: { Image(systemName: "xmark") }.accessibilityLabel("Dismiss")
+                    if !vault.local.meetings.isEmpty {
+                        Divider().overlay(Theme.line)
+                        NavigationLink {
+                            MeetingList(title: here("On this iPhone"), meetings: vault.local.meetings)
+                        } label: {
+                            HomeRow(title: here("On this iPhone"), detail: "\(vault.local.meetings.count) meeting\(vault.local.meetings.count == 1 ? "" : "s")")
                         }
                     }
+                    if latest != nil || !vault.local.meetings.isEmpty { Divider().overlay(Theme.line) }
                 }
-                vaultSection
+                .padding(.horizontal, 24)
+                .padding(.top, 26)
+                .arrives(4)
+                VStack(spacing: 22) {
+                    if let notice = housekeeper.shownNotice {
+                        Card {
+                            HStack(alignment: .top) {
+                                Text(notice).font(.footnote).foregroundStyle(Theme.ink)
+                                Spacer()
+                                Button { housekeeper.dismissNotice() } label: { Image(systemName: "xmark") }.accessibilityLabel("Dismiss")
+                            }
+                        }
+                    }
+                    vaultSection
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 26)
+                .arrives(5)
             }
-            .padding(.horizontal, 20)
             .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
         }
-        .background(alignment: .top) { PaperHills(height: 176).ignoresSafeArea() }
-        .background(Theme.paper)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Every pixel is the page: without this, Home could come up narrower than the screen (PAD1).
+        // The whole page has a faint grain, so the paper scene has no edge against it
+        .background { PaperGrain().blendMode(.multiply).opacity(0.45).ignoresSafeArea() }
+        .background(Theme.paper.ignoresSafeArea())
     }
-
     @ViewBuilder private var vaultSection: some View {
         switch vault.state {
         case .none:
-            VStack(spacing: 10) {
+            VStack(spacing: 0) {
                 // Folders made on this iPhone before a vault folder is chosen
                 ForEach(vault.folders, id: \.id) { folder in
                     NavigationLink {
@@ -563,14 +585,15 @@ struct HomeView: View {
                         Text("Optional. Put your meetings in a folder, such as one in iCloud Drive, to see them on your other devices too.").foregroundStyle(Theme.inkMuted)
                         Button("Choose the folder", action: onSettings).foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
                     }
-                } }
+                }
+                .padding(.top, vault.folders.isEmpty ? 0 : 18) }
             }
         case .loading:
             ProgressView("Reading your library")
         case let .failed(message):
             Card { Text(message).foregroundStyle(Theme.ink) }
         case .ready:
-            VStack(spacing: 10) {
+            VStack(spacing: 0) {
                 ForEach(vault.contents.folders, id: \.id) { folder in
                     NavigationLink {
                         MeetingList(title: folder.name, meetings: vault.meetings(in: folder.id), folderID: folder.id)
@@ -595,23 +618,32 @@ struct HomeView: View {
 
 /// The newest recording, one tap from Home, so stopping never leaves the person looking for it
 private struct LatestRow: View {
-    @Environment(VaultStore.self) private var vault
     let meeting: VaultMeeting
     var body: some View {
-        HStack(spacing: 12) {
-            MeetingLeaf(meeting: meeting, size: 30)
+        HomeRow(title: "Latest recording", subtitle: meetingLabel(meeting.note).title, detail: listSubtitle(meeting.note))
+    }
+}
+
+/// A plain line on Home: a name, maybe a second line, and a quiet detail on the right
+private struct HomeRow: View {
+    let title: String
+    var subtitle: String? = nil
+    var detail: String? = nil
+    @Environment(\.dynamicTypeSize) private var textSize
+    var body: some View {
+        let stacked = textSize.isAccessibilitySize
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Latest recording").font(.footnote).foregroundStyle(Theme.inkMuted)
-                Text(meetingLabel(meeting.note).title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
-                Text([listSubtitle(meeting.note), vault.folderName(vault.home(of: meeting))].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+                if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(Theme.inkMuted).lineLimit(stacked ? 3 : 1) }
+                if stacked, let detail { Text(detail).font(.footnote).foregroundStyle(Theme.inkMuted) }
             }
-            Spacer()
-            Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
+            Spacer(minLength: 8)
+            if !stacked, let detail { Text(detail).font(.footnote).foregroundStyle(Theme.inkMuted).lineLimit(1) }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -622,21 +654,26 @@ struct FolderRow: View {
     /// Coloured as the leaves of the meetings in it
     var folder: String? = nil
     @Environment(VaultStore.self) private var vault
+    @Environment(\.dynamicTypeSize) private var textSize
     var body: some View {
+        // A plain line with a small paper leaf, like the Meetings page (plan PAD5). At the largest
+        // text sizes the count goes under the name, so the name is never broken mid-word
+        let stacked = textSize.isAccessibilitySize
+        let counted = Text("\(count) meeting\(count == 1 ? "" : "s")").font(.footnote).foregroundStyle(Theme.inkMuted)
         HStack(spacing: 12) {
-            Image(systemName: "folder.fill").font(.title3).foregroundStyle(vault.leafColor(folder).opacity(0.6)).frame(width: 30).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            LeafOutline().fill(vault.leafColor(folder)).frame(width: 22, height: 22).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.body.weight(.medium)).foregroundStyle(Theme.ink)
-                Text("\(count) meeting\(count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(Theme.inkMuted)
+                if stacked { counted }
             }
-            Spacer()
-            Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
+            Spacer(minLength: 8)
+            if !stacked { counted }
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
-        .shadow(color: Theme.ink.opacity(0.05), radius: 8, y: 3)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -675,12 +712,16 @@ struct MeetingsView: View {
                                 MeetingList(title: folder.name, meetings: newestFirst(vault.meetings(in: folder.id)), folderID: folder.id)
                             } label: {
                                 LabeledContent {
-                                    Text("\(vault.meetings(in: folder.id).count)").foregroundStyle(Theme.inkMuted)
+                                    Text("\(vault.meetings(in: folder.id).count)").font(.footnote).foregroundStyle(Theme.inkMuted)
                                 } label: {
-                                    Label { Text(folder.name).foregroundStyle(Theme.ink) } icon: { Image(systemName: "folder").foregroundStyle(vault.leafColor(folder.id)) }
+                                    // A folder is a small paper leaf in its colour (plan PAD5)
+                                    Label { Text(folder.name).font(.body.weight(.medium)).foregroundStyle(Theme.ink) } icon: {
+                                        LeafOutline().fill(vault.leafColor(folder.id)).frame(width: 22, height: 22)
+                                    }
                                 }
+                                .padding(.vertical, 4)
                             }
-                            .listRowBackground(Theme.surface)
+                            .paperRow()
                             .contextMenu {
                                 GiveToAIMenu(meetings: vault.meetings(in: folder.id), folder: folder.name)
                                 Button("Rename", systemImage: "pencil") {
@@ -690,12 +731,14 @@ struct MeetingsView: View {
                                 Button("Delete folder", systemImage: "trash", role: .destructive) { deleting = folder }
                             }
                         }
-                    } header: {
-                        Text("Folders")
-                    } footer: {
+                        // A plain line, not a footer: a plain list draws its footer on a white band
                         Text(vault.rootURL != nil
                              ? "Folders are the same on all your devices."
                              : here("These folders are on this iPhone. When you choose the Chatterleaf folder in Settings, they join it, matched by name."))
+                            .font(.footnote).foregroundStyle(Theme.inkMuted)
+                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    } header: {
+                        Text("Folders")
                     }
                 }
                 let unfiled = newestFirst(vault.meetings(in: nil))
@@ -706,9 +749,9 @@ struct MeetingsView: View {
                 Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet, found: true) } }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.paper)
-        .navigationTitle("Meetings")
+        .listStyle(.plain)
+        .paperPage()
+        .paperTitle("Meetings")
         .searchable(text: $query, prompt: "Search meetings")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -842,7 +885,7 @@ struct MeetingRow: View {
             MoveMenu(meeting: meeting)
         }
         .deleteMeeting($deleting)
-        .listRowBackground(Theme.surface)
+        .paperRow()
     }
 }
 
@@ -854,9 +897,9 @@ struct MeetingList: View {
     @Environment(ContinueRequest.self) private var request
     var body: some View {
         List(meetings) { MeetingRow(meeting: $0) }
-        .scrollContentBackground(.hidden)
-        .background(Theme.paper)
-        .navigationTitle(title)
+        .listStyle(.plain)
+        .paperPage()
+        .paperTitle(title)
         .toolbar {
             if let folderID {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -1233,7 +1276,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             SettingsForm()
-                .navigationTitle("Settings")
+                .paperTitle("Settings")
         }
     }
 }
@@ -1341,10 +1384,12 @@ struct SettingsForm: View {
                 }
                 if shows(.privacy) { AboutSection() }
             }
-            .listRowBackground(Theme.surface)
+            // Plain rows on paper, no boxes (plan PAD5)
+            .paperRow()
         }
         .scrollDismissesKeyboard(.immediately)
-        .scrollContentBackground(.hidden).background(Theme.paper)
+        // On the iPad the form sits under the Settings tabs, which carry the strip
+        .paperPage(strip: group == nil)
         .alert("Use a Chatterleaf folder?", isPresented: $showDisclosure) {
             Button("Cancel", role: .cancel) {}
             Button("Choose the folder") { picking = true }
