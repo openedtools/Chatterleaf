@@ -5,6 +5,7 @@ pub mod edits;
 pub mod library;
 pub mod providers;
 pub mod recording;
+pub mod folders;
 pub mod retention;
 pub mod schema;
 pub mod settings;
@@ -162,6 +163,10 @@ pub fn run() {
             summary::commands::summary_write,
             summary::commands::summary_cancel,
             summary::commands::transcript_edit_line,
+            folders::folder_create,
+            folders::folder_rename,
+            folders::folder_delete,
+            folders::meeting_move,
             summary::commands::transcript_undo_line,
             summary::commands::transcript_fix,
             summary::commands::transcript_replace_lines,

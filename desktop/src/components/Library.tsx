@@ -4,7 +4,7 @@
 // in the sidebar, and whether the reading view is on.
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { libraryStatus, listMeetings } from '@/lib/api';
+import { libraryStatus, listMeetings, moveMeeting } from '@/lib/api';
 import type { LibraryStatus, Listing } from '@/lib/types';
 
 type Library = {
@@ -19,7 +19,15 @@ type Library = {
   renameMeeting: (id: string, title: string) => void;
   /** Reads the meeting list again (after a recording starts or is saved) */
   reload: () => Promise<void>;
+  /** Files a meeting in a folder (null: in no folder); the list follows at once. Throws why not. */
+  fileMeeting: (meetingId: string, folderId: string | null) => Promise<void>;
 };
+
+/** Folder leaf colours, taking turns by the order folders were made in; no folder is the app's own */
+const LEAF_TOKENS = ['--speaker-3', '--speaker-2', '--speaker-4', '--speaker-8'];
+export function leafColour(leaf: number | null | undefined): string {
+  return leaf == null ? 'rgb(var(--accent))' : `rgb(var(${LEAF_TOKENS[leaf % LEAF_TOKENS.length]}))`;
+}
 
 const Context = createContext<Library | null>(null);
 
@@ -57,7 +65,13 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const renameMeeting = useCallback((id: string, title: string) => {
     setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === id ? { ...m, title } : m)) } : l));
   }, []);
-  return <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting, reload }}>{children}</Context.Provider>;
+  const fileMeeting = useCallback(async (meetingId: string, folderId: string | null) => {
+    await moveMeeting(meetingId, folderId);
+    setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === meetingId ? { ...m, folder_id: folderId } : m)) } : l));
+  }, []);
+  return (
+    <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting, reload, fileMeeting }}>{children}</Context.Provider>
+  );
 }
 
 export function useLibrary(): Library {

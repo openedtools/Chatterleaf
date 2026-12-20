@@ -5,11 +5,12 @@
 // The reading view folds the sidebar away and puts everything in one centred column.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLibrary } from './Library';
+import { leafColour, useLibrary } from './Library';
+import { Menu } from './Menu';
 import { useSummaryWriter, type Writer } from './SummaryWriter';
 import { AskBox } from './AskBox';
 import { isSlot, Transcript } from './Transcript';
-import { listPeople, nameSpeaker } from '@/lib/api';
+import { listPeople, nameSpeaker, problemText } from '@/lib/api';
 import { Blocks, type OnTime } from './Markdown';
 import { CalendarIcon, ClockIcon, ColumnsIcon, FolderIcon, ReadIcon } from './Icons';
 import { LeafMark, Torn } from './Paper';
@@ -283,7 +284,11 @@ function Timeline({
 }
 
 export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: number | null }) {
-  const { reading, setReading, renameMeeting } = useLibrary();
+  const { reading, setReading, renameMeeting, listing, fileMeeting } = useLibrary();
+  // The folder as the list knows it, so a drag in the sidebar shows here at once
+  const row = listing?.meetings.find((m) => m.id === loaded.id);
+  const folder = row ? (listing?.folders.find((f) => f.id === row.folder_id) ?? null) : loaded.folder;
+  const [moveProblem, setMoveProblem] = useState<string | null>(null);
   // The lines change as they are edited and their speakers named
   const [segments, setSegments] = useState(loaded.segments);
   const meeting = useMemo(() => ({ ...loaded, segments }), [loaded, segments]);
@@ -331,13 +336,45 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
               {facts[1]}
             </span>
           )}
-          {meeting.folder && (
-            <span>
-              <FolderIcon />
-              {meeting.folder.name}
-              <LeafMark size={14} colour="rgb(var(--sage-leaf))" vein={false} />
-            </span>
-          )}
+          <span>
+            <FolderIcon />
+            <Menu
+              label="Move to folder"
+              className="quiet-button folder-chip"
+              button={
+                <>
+                  {folder ? folder.name : 'No folder'}
+                  {folder && <LeafMark size={14} colour={leafColour(folder.leaf)} vein={false} />}
+                </>
+              }
+              items={[
+                ...(listing?.folders ?? []).map((f) => ({
+                  key: f.id,
+                  label: f.name,
+                  icon: <LeafMark size={14} colour={leafColour(f.leaf)} vein={false} />,
+                  current: folder?.id === f.id,
+                  onChoose: () => {
+                    setMoveProblem(null);
+                    fileMeeting(meeting.id, f.id).catch((e) => setMoveProblem(problemText(e)));
+                  },
+                })),
+                {
+                  key: 'none',
+                  label: 'No folder',
+                  current: !folder,
+                  onChoose: () => {
+                    setMoveProblem(null);
+                    fileMeeting(meeting.id, null).catch((e) => setMoveProblem(problemText(e)));
+                  },
+                },
+              ]}
+            />
+            {moveProblem && (
+              <span className="side-problem" role="alert">
+                {moveProblem}
+              </span>
+            )}
+          </span>
           {meeting.kind === 'thoughts' && <span>My thoughts</span>}
           <button type="button" className="quiet-button" style={{ marginLeft: 'auto' }} onClick={() => setReading(!reading)} aria-pressed={reading}>
             {reading ? <ColumnsIcon /> : <ReadIcon />}

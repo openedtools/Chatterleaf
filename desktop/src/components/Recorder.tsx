@@ -6,7 +6,7 @@
 // only the line, not the page.
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { inApp } from '@/lib/api';
+import { inApp, moveMeeting } from '@/lib/api';
 import * as rec from '@/lib/recording';
 
 type Recorder = {
@@ -17,7 +17,8 @@ type Recorder = {
   /** Why the last action failed, in words for the person */
   problem: string | null;
   busy: boolean;
-  start: () => Promise<boolean>;
+  /** Starts a recording, filed in `folder` when one is given */
+  start: (folder?: string | null) => Promise<boolean>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
   stop: () => Promise<rec.Stopped | null>;
@@ -116,10 +117,13 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
     problem,
     busy,
     refresh,
-    start: async () => {
+    start: async (folder?: string | null) => {
       setSaved(null);
       const s = await act(() => rec.startRecording());
       if (s) setLive(s);
+      // Filed once it exists; the recording goes on if filing fails, and says so
+      if (s && folder)
+        await moveMeeting(s.meeting_id, folder).catch((e) => setProblem(`The recording goes on, but it could not be put in its folder: ${words(e)}`));
       return Boolean(s);
     },
     pause: async () => {

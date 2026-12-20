@@ -3,14 +3,17 @@
     "folders": [
       {
         "id": "folder-garden-club",
+        "leaf": 0,
         "name": "Garden Club"
       },
       {
         "id": "folder-neighbourhood",
+        "leaf": 1,
         "name": "Neighbourhood"
       },
       {
         "id": "folder-pond-watch",
+        "leaf": 2,
         "name": "Pond Watch"
       }
     ],
@@ -89,6 +92,7 @@
       "elsewhere": false,
       "folder": {
         "id": "folder-pond-watch",
+        "leaf": 2,
         "name": "Pond Watch"
       },
       "id": "meeting-lily-pads",
@@ -117,6 +121,7 @@
       "elsewhere": false,
       "folder": {
         "id": "folder-garden-club",
+        "leaf": 0,
         "name": "Garden Club"
       },
       "id": "meeting-planting-plan",
@@ -163,6 +168,7 @@
       "elsewhere": false,
       "folder": {
         "id": "folder-garden-club",
+        "leaf": 0,
         "name": "Garden Club"
       },
       "id": "meeting-pond-committee",
@@ -281,6 +287,7 @@
       "elsewhere": false,
       "folder": {
         "id": "folder-garden-club",
+        "leaf": 0,
         "name": "Garden Club"
       },
       "id": "meeting-show-prep",

@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
+import type { Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
 
 /** True inside the app's window; false in a plain browser */
 export function inApp(): boolean {
@@ -213,4 +213,17 @@ export async function retentionTrustClock(): Promise<RetentionView> {
 
 export async function onRetention(handler: () => void): Promise<() => void> {
   return listen('retention', () => handler());
+}
+
+// ===== Folders (AE5) =====
+
+export const createFolder = (name: string) => invoke<Folder>('folder_create', { name });
+export const renameFolder = (folderId: string, name: string) => invoke<Folder>('folder_rename', { folderId, name });
+export const deleteFolder = (folderId: string) => invoke<FolderChange>('folder_delete', { folderId });
+/** Files a meeting in a folder; null takes it out of every folder */
+export const moveMeeting = (meetingId: string, folderId: string | null) => invoke<Folder | null>('meeting_move', { meetingId, folderId });
+
+/** What went wrong, in the words the core gave */
+export function problemText(e: unknown): string {
+  return typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
 }

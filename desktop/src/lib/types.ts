@@ -1,6 +1,9 @@
 // The shapes the app's core returns (desktop/src-tauri/src/library.rs)
 
-export type Folder = { id: string; name: string };
+/** A folder; `leaf` (0 to 3) is its leaf colour, by the order folders were made in */
+export type Folder = { id: string; name: string; leaf: number };
+
+export type FolderChange = { folder: Folder | null; unfiled: number };
 
 export type MeetingRow = {
   id: string;

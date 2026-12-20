@@ -2220,3 +2220,231 @@ a {
     transition: none;
   }
 }
+
+/* ===== Folders in the sidebar (AE5) ===== */
+
+.side-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+}
+
+.folder-row {
+  position: relative;
+  border-radius: 6px;
+}
+
+.folder-row .row {
+  padding-right: 8px;
+}
+
+.folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-actions {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  display: none;
+  align-items: center;
+  gap: 1px;
+  padding-left: 6px;
+  background: inherit;
+}
+
+.folder-row:hover .folder-actions,
+.folder-row:focus-within .folder-actions {
+  display: inline-flex;
+}
+
+.folder-row:hover .row .count,
+.folder-row:focus-within .row .count {
+  visibility: hidden;
+}
+
+.folder-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: rgb(var(--ink-muted));
+  cursor: pointer;
+}
+
+.folder-action:hover,
+.folder-action[aria-expanded='true'] {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--ink));
+}
+
+/* A dragged meeting over a folder: the folder lights up */
+.sidebar[data-dragging] {
+  cursor: grabbing;
+}
+
+.sidebar[data-dragging] .folder-actions {
+  display: none;
+}
+
+.folder-row[data-over] {
+  background: rgb(var(--accent-tint));
+  box-shadow: inset 0 0 0 1.5px rgb(var(--accent) / 0.7);
+}
+
+.folder-row[data-over] .row {
+  background: transparent;
+}
+
+.meeting-row {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.meeting-row[data-dragged] {
+  opacity: 0.45;
+}
+
+.drag-slip {
+  position: fixed;
+  z-index: 50;
+  max-width: 220px;
+  padding: 5px 10px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgb(var(--sheet));
+  box-shadow: 0 3px 10px rgb(var(--shadow) / 0.18);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.folder-name-form {
+  padding: 2px 4px 4px;
+}
+
+.folder-name-form input {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid rgb(var(--accent) / 0.6);
+  border-radius: 5px;
+  background: rgb(var(--paper));
+  font: inherit;
+  font-size: 13.5px;
+  color: rgb(var(--ink));
+  outline: none;
+}
+
+.side-problem {
+  margin: 4px 4px 0;
+  font-size: 12.5px;
+  color: rgb(var(--warning));
+}
+
+.side-ask {
+  margin: 2px 4px 6px;
+  padding: 8px 10px;
+  border-left: 2px solid rgb(var(--accent) / 0.6);
+  background: rgb(var(--accent-tint) / 0.6);
+  font-size: 12.5px;
+}
+
+.side-ask p {
+  margin: 0 0 6px;
+}
+
+.side-ask .buttons {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.side-said {
+  min-height: 0;
+  margin: 4px 8px 0;
+  font-size: 12px;
+  color: rgb(var(--ink-muted));
+}
+
+.side-said:empty {
+  display: none;
+}
+
+/* A small menu under its button */
+.menu-holder {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 170px;
+  max-height: 320px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid rgb(var(--line));
+  border-radius: 6px;
+  background: rgb(var(--paper));
+  box-shadow: 0 6px 18px rgb(var(--shadow) / 0.14);
+}
+
+.menu-left {
+  left: 0;
+}
+
+.menu-right {
+  right: 0;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 400;
+  text-align: left;
+  color: rgb(var(--ink));
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: rgb(var(--surface-hover));
+  outline: none;
+}
+
+.menu-item[aria-checked='true'] {
+  font-weight: 600;
+}
+
+.folder-chip {
+  text-decoration: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+.home-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 14px;
+}
