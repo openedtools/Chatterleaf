@@ -80,6 +80,7 @@ fn check_engine(engine: EngineKind) {
         let mut model = super::load(&store, spec).unwrap_or_else(|e| panic!("{} did not load: {e:#}", spec.id));
         // Longer than one piece: refused, not cut silently
         assert!(model.transcribe(&vec![0.0; 31 * super::audio::SAMPLE_RATE as usize], None).is_err());
+        let mut first_pass = Vec::new();
         for name in FIXTURES {
             let audio = super::audio::read_file(&fixtures().join(name)).unwrap();
             let started = std::time::Instant::now();
@@ -93,6 +94,12 @@ fn check_engine(engine: EngineKind) {
             let length = audio.len() as f32 / super::audio::SAMPLE_RATE as f32;
             assert!(got.pieces.windows(2).all(|w| w[0].start_s <= w[1].start_s));
             assert!(got.pieces.iter().all(|p| p.start_s <= p.end_s && p.end_s <= length.max(30.0) + 0.5));
+            first_pass.push((name, audio, got.text));
+        }
+        // A piece's words never depend on the pieces before it: the same again, in the other order
+        for (name, audio, text) in first_pass.iter().rev() {
+            let again = model.transcribe(audio, None).unwrap();
+            assert_eq!(&again.text, text, "{} on {name} changed when transcribed again", spec.id);
         }
     }
     if ran == 0 {
