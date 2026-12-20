@@ -244,7 +244,6 @@ impl Session {
                 mode: Some("audio".into()),
                 bookmarks: Vec::new(),
                 losses: Vec::new(),
-                from_disk: Vec::new(),
                 writer: Some(WRITER.into()),
                 extra: Default::default(),
             };
@@ -292,6 +291,7 @@ impl Session {
         let transcriber = Transcriber::start(
             loader,
             plan.language.clone(),
+            Some(folder.clone()),
             line_writer(
                 library.clone(),
                 rt.clone(),
@@ -649,7 +649,8 @@ impl Mixing {
                 }
                 self.taps.push(TapState {
                     resampler: Resampler::new(tap.rate, MIX_RATE),
-                    overruns_seen: tap.stats.overruns.load(Ordering::Relaxed),
+                    // A new ring: anything it could not hold, even before this, was lost
+                    overruns_seen: 0,
                     opened_ms: now_ms(),
                     tap,
                 });
@@ -866,8 +867,9 @@ impl Mixing {
     fn send(&mut self, pieces: impl IntoIterator<Item = AudioPiece>) {
         for piece in pieces {
             let side = self.side_of(&piece);
-            if let Some(t) = &self.transcriber {
-                t.send(QueuedPiece { piece, side });
+            let behind = self.transcriber.as_ref().is_some_and(|t| t.send(QueuedPiece { piece, side }));
+            if behind {
+                self.problem(BEHIND);
             }
         }
     }
@@ -1042,6 +1044,7 @@ impl Mixing {
     }
 }
 
+const BEHIND: &str = "Transcription has fallen behind the recording. Nothing is lost: the rest is transcribed from the saved audio, and the lines arrive later.";
 const DISK_FULL: &str = "The disk is full, so the audio is not being saved just now. Free some space and saving carries on by itself; the missing stretch is kept as silence so the transcript's times stay right. The transcript goes on.";
 const DISK_BACK: &str = "The disk takes the audio again. The stretch that was missed is kept as silence and noted in the meeting.";
 const TOO_BUSY: &str =

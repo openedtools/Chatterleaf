@@ -9,9 +9,14 @@
 //!   meeting only at stop). The pieces are joined as it would join them, and a meeting is made
 //!   from its `transcripts.json`.
 //!
-//! A folder is left alone while a recording is alive in it: this app's lock is held, or the
-//! earlier app wrote to it in the last few minutes. Nothing is deleted except the pieces, and
-//! those only once the joined audio is checked.
+//! Words a crash left untranscribed are not lost: the saved audio after the last piece the
+//! transcription finished (this app's `.transcribed` note, or the earlier app's last line) is
+//! transcribed before the pieces are joined, when a speech model is ready.
+//!
+//! A folder is left alone while a recording may be alive in it: this app's lock is held, or, for
+//! the earlier app's folders, the earlier app is running at all or wrote to the folder in the
+//! last few minutes. Nothing is deleted except the pieces that were joined, and those only once
+//! the joined audio is checked.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -23,11 +28,96 @@ use super::checkpoint::{self, CHECKPOINT_DIR};
 use super::db::{self, NewLine};
 use super::files::{self, Metadata, TranscriptFile};
 use super::join;
+use super::queue::Loader;
+use super::saved;
 use super::session::{self, WRITER};
 use crate::library::Library;
+use crate::speech::Engine;
 
 /// The earlier app writes a piece every 30 s; a folder it touched more recently may be recording
 const OLD_APP_QUIET: Duration = Duration::from_secs(180);
+
+/// The earlier app's program, as the system lists it
+const EARLIER_APP: &str = if cfg!(windows) { "quire.exe" } else { "quire" };
+
+/// True when the earlier app is running (or when that cannot be told: then its folders wait)
+pub fn earlier_app_running() -> bool {
+    let out = if cfg!(windows) {
+        let mut cmd = std::process::Command::new("tasklist");
+        cmd.args(["/FI", &format!("IMAGENAME eq {EARLIER_APP}"), "/NH"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(EARLIER_APP))
+    } else {
+        // Exits 0 when a process has exactly this name, 1 when none does
+        std::process::Command::new("/usr/bin/pgrep")
+            .args(["-x", EARLIER_APP])
+            .output()
+            .and_then(|o| match o.status.code() {
+                Some(0) => Ok(true),
+                Some(1) => Ok(false),
+                _ => Err(std::io::Error::other("pgrep failed")),
+            })
+    };
+    out.unwrap_or_else(|e| {
+        eprintln!("recording: could not tell whether the earlier app is running ({e}); its folders wait");
+        true
+    })
+}
+
+/// A speech model, loaded only when some recording needs words transcribed
+pub struct LazyEngine {
+    loader: Option<Loader>,
+    engine: Option<Box<dyn Engine>>,
+    pub language: Option<String>,
+}
+
+impl LazyEngine {
+    pub fn new(loader: Option<Loader>, language: Option<String>) -> Self {
+        Self {
+            loader,
+            engine: None,
+            language,
+        }
+    }
+
+    /// Loads it the first time (blocking)
+    fn get(&mut self) -> Option<&mut Box<dyn Engine>> {
+        if self.engine.is_none() {
+            if let Some(load) = self.loader.take() {
+                match load() {
+                    Ok(e) => self.engine = Some(e),
+                    Err(e) => eprintln!("recording: the speech model did not load for recovery: {e:#}"),
+                }
+            }
+        }
+        self.engine.as_mut()
+    }
+}
+
+/// What recovery needs besides the library
+pub struct Recovery<'a> {
+    pub ffmpeg: Option<&'a Path>,
+    pub now: SystemTime,
+    pub earlier_app_running: bool,
+    /// None: no model to transcribe what a crash left
+    pub engine: Option<LazyEngine>,
+}
+
+impl<'a> Recovery<'a> {
+    pub fn new(ffmpeg: Option<&'a Path>, now: SystemTime) -> Self {
+        Self {
+            ffmpeg,
+            now,
+            earlier_app_running: false,
+            engine: None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Recovered {
@@ -70,7 +160,7 @@ fn same_folder(a: &str, b: &Path) -> bool {
 }
 
 /// Finds and finishes every unfinished recording in the given recordings folders
-pub async fn recover_all(library: &Library, roots: &[PathBuf], ffmpeg: Option<&Path>, now: SystemTime) -> Vec<Recovered> {
+pub async fn recover_all(library: &Library, roots: &[PathBuf], how: &mut Recovery<'_>) -> Vec<Recovered> {
     let mut out = Vec::new();
     let mut seen: Vec<PathBuf> = Vec::new();
     for root in roots {
@@ -83,7 +173,7 @@ pub async fn recover_all(library: &Library, roots: &[PathBuf], ffmpeg: Option<&P
                 continue;
             }
             seen.push(key);
-            match recover_one(library, &folder, ffmpeg, now).await {
+            match recover_one(library, &folder, how).await {
                 Ok(Some(r)) => out.push(r),
                 Ok(None) => {}
                 Err(e) => eprintln!("recording: a recording could not be recovered: {e:#}"),
@@ -94,7 +184,8 @@ pub async fn recover_all(library: &Library, roots: &[PathBuf], ffmpeg: Option<&P
 }
 
 /// Finishes one folder's recording if it did not finish; None when there was nothing to do
-pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>, now: SystemTime) -> Result<Option<Recovered>> {
+pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_>) -> Result<Option<Recovered>> {
+    let (ffmpeg, now) = (how.ffmpeg, how.now);
     let metadata = Metadata::read(folder);
     if !unfinished(folder, metadata.as_ref()) {
         return Ok(None);
@@ -104,10 +195,11 @@ pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>
         if session::is_live(folder) {
             return Ok(None);
         }
-    } else if newest_change(folder).is_some_and(|t| now.duration_since(t).unwrap_or_default() < OLD_APP_QUIET) {
+    } else if how.earlier_app_running || newest_change(folder).is_some_and(|t| now.duration_since(t).unwrap_or_default() < OLD_APP_QUIET) {
+        // The earlier app may still be recording into it
         return Ok(None);
     }
-    let lines_file = TranscriptFile::read(folder).unwrap_or_default();
+    let mut lines_file = TranscriptFile::read(folder).unwrap_or_default();
     let mut metadata = metadata.unwrap_or_else(|| Metadata {
         version: "1.0".into(),
         meeting_id: None,
@@ -123,7 +215,6 @@ pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>
         mode: None,
         bookmarks: Vec::new(),
         losses: Vec::new(),
-        from_disk: Vec::new(),
         writer: None,
         extra: Default::default(),
     });
@@ -185,13 +276,74 @@ pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>
             .await?;
         added += 1;
     }
+    // Words the transcription had not reached when it stopped, from the saved audio
+    let mut problem = None;
+    if add_lines && has_pieces(folder) {
+        let last_line = lines_file.segments.iter().map(|s| s.audio_end_time).fold(0.0, f64::max);
+        let from = if ours { saved::progress(folder).max(last_line) } else { last_line };
+        let left = join::checkpoint_seconds(&folder.join(CHECKPOINT_DIR)) - from;
+        if left > 0.5 {
+            match transcribe_rest(folder, from, &mut how.engine).await {
+                Some(heard) => {
+                    let mut next = lines_file.segments.iter().map(|s| s.sequence_id + 1).max().unwrap_or(0);
+                    let have = library.recording_line_starts(&meeting_id).await?;
+                    for h in heard {
+                        // A line already there (heard before the crash) is not added twice
+                        if have.iter().any(|(start, _)| (start - h.start).abs() < 0.01)
+                            || lines_file
+                                .segments
+                                .iter()
+                                .any(|s| h.start < s.audio_end_time - 0.05 && h.end > s.audio_start_time + 0.05)
+                        {
+                            continue;
+                        }
+                        let clock = chrono::Local::now().format("%H:%M:%S").to_string();
+                        library
+                            .recording_add_line(
+                                &meeting_id,
+                                &NewLine {
+                                    id: db::new_line_id(),
+                                    text: h.text.clone(),
+                                    clock: clock.clone(),
+                                    start: h.start,
+                                    end: h.end,
+                                },
+                            )
+                            .await?;
+                        let seg = files::SegmentFile {
+                            id: format!("seg_{next}"),
+                            text: h.text,
+                            audio_start_time: h.start,
+                            audio_end_time: h.end,
+                            duration: h.end - h.start,
+                            display_time: clock,
+                            confidence: 1.0,
+                            sequence_id: next,
+                            speaker: None,
+                        };
+                        next += 1;
+                        if let Err(e) = lines_file.put(folder, seg) {
+                            eprintln!("recording: a recovered line was not written to transcripts.json: {e:#}");
+                        }
+                        added += 1;
+                    }
+                }
+                None => {
+                    problem = Some(format!(
+                        "Its last {} s were not transcribed: no speech model was ready. The audio is kept.",
+                        left.round()
+                    ))
+                }
+            }
+        }
+    }
     if !metadata.bookmarks.is_empty() || !metadata.losses.is_empty() {
         library.recording_notes(&meeting_id, &metadata.bookmarks, &metadata.losses).await?;
     }
     let folder_owned = folder.to_path_buf();
     let ffmpeg_owned = ffmpeg.map(Path::to_path_buf);
     let joined = tokio::task::spawn_blocking(move || join::join(&folder_owned, ffmpeg_owned.as_deref())).await?;
-    let (joined, problem) = match joined {
+    let (joined, join_problem) = match joined {
         Ok(j) => (j, None),
         Err(e) => {
             eprintln!("recording: recovered audio not joined: {e:#}");
@@ -200,7 +352,7 @@ pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>
     };
     let audio_there = joined.is_some() || folder.join(join::AUDIO_FILE).is_file();
     library.recording_finish(&meeting_id, audio_there, None).await?;
-    if problem.is_none() {
+    if join_problem.is_none() {
         let last_line = lines_file.segments.iter().map(|s| s.audio_end_time).fold(0.0, f64::max);
         metadata.status = files::STATUS_COMPLETED.into();
         metadata.meeting_id = Some(meeting_id.clone());
@@ -211,7 +363,9 @@ pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>
         }
         metadata.write(folder)?;
         let _ = std::fs::remove_file(folder.join(session::LOCK_FILE));
+        let _ = std::fs::remove_file(folder.join(saved::PROGRESS_FILE));
     }
+    let problem = join_problem.or(problem);
     let lines = if ours { have.len() + added } else { added };
     Ok(Some(Recovered {
         meeting_id,
@@ -221,6 +375,28 @@ pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>
         from_earlier_app: !ours,
         problem,
     }))
+}
+
+/// Transcribes the saved audio after `from` seconds, loading the model if this is the first
+/// recording that needs it. None when no model can transcribe.
+async fn transcribe_rest(folder: &Path, from: f64, engine: &mut Option<LazyEngine>) -> Option<Vec<saved::Heard>> {
+    let mut lazy = engine.take()?;
+    let folder = folder.to_path_buf();
+    let (lazy, heard) = tokio::task::spawn_blocking(move || {
+        let language = lazy.language.clone();
+        let heard = lazy.get().map(|e| {
+            let mut heard = Vec::new();
+            if let Err(e) = saved::transcribe(&folder, from, None, e.as_mut(), language.as_deref(), |h| heard.push(h)) {
+                eprintln!("recording: saved audio not transcribed at recovery: {e:#}");
+            }
+            heard
+        });
+        (lazy, heard)
+    })
+    .await
+    .ok()?;
+    *engine = Some(lazy);
+    heard
 }
 
 impl Library {

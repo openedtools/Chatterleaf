@@ -181,10 +181,6 @@ pub struct Metadata {
     /// Stretches of silence where sound was lost (this app's; the earlier app ignores it)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub losses: Vec<Loss>,
-    /// Stretches sent to be transcribed from the saved audio rather than from memory, because
-    /// the transcription fell far behind (this app's)
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub from_disk: Vec<(f64, f64)>,
     /// Which app is recording into the folder (this app's; the earlier app ignores it)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer: Option<String>,

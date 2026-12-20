@@ -70,7 +70,18 @@ pub fn recover_at_start(app: tauri::AppHandle, library: Arc<crate::library::Libr
     tauri::async_runtime::spawn(async move {
         let roots = recorder.roots();
         let ffmpeg = super::join::find_ffmpeg();
-        let found = recover::recover_all(&library, &roots, ffmpeg.as_deref(), std::time::SystemTime::now()).await;
+        let speech = app.state::<Arc<Speech>>().inner().clone();
+        let loader: Option<super::queue::Loader> = speech.settings().ready_model(speech.store()).ok().map(|spec| {
+            let store = speech.store().clone();
+            Box::new(move || crate::speech::load(&store, spec)) as super::queue::Loader
+        });
+        let earlier = tauri::async_runtime::spawn_blocking(recover::earlier_app_running)
+            .await
+            .unwrap_or(true);
+        let mut how = recover::Recovery::new(ffmpeg.as_deref(), std::time::SystemTime::now());
+        how.earlier_app_running = earlier;
+        how.engine = Some(recover::LazyEngine::new(loader, None));
+        let found = recover::recover_all(&library, &roots, &mut how).await;
         if !found.is_empty() {
             eprintln!("recording: {} unfinished recording(s) recovered", found.len());
             *recorder.recovered.lock().unwrap_or_else(|p| p.into_inner()) = found.clone();
