@@ -1,6 +1,7 @@
 'use client';
 
-// The plainer settings sections: Recording, Transcription, Library, Connections and About.
+// The plainer settings sections: Recording, Transcription, Library and About. Connections has
+// its own file (Connections.tsx).
 
 import { useEffect, useState } from 'react';
 import { checkForUpdate, showFolder } from '@/lib/api';
@@ -100,14 +101,6 @@ export function LibrarySection({ prefs }: { prefs: Preferences | null }) {
   );
 }
 
-export function ConnectionsSection() {
-  return (
-    <Setting id="claude-connector" label="Let Claude read my meetings" hint="Claude Desktop will be able to search and read your meetings, never change them. This arrives in a later step of the new app.">
-      <Switch on={false} disabled onChange={() => {}} labelledBy="claude-connector-label" />
-    </Setting>
-  );
-}
-
 export function AboutSection({ prefs }: { prefs: Preferences | null }) {
   const [checking, setChecking] = useState(false);
   const [answer, setAnswer] = useState<UpdateCheck | null>(null);
@@ -136,6 +129,11 @@ export function AboutSection({ prefs }: { prefs: Preferences | null }) {
         <span className="value" role="status">
           {answer && (answer.available ? `Chatterleaf ${answer.available} is out. Installing it from here comes in a later step.` : 'You have the latest version.')}
         </span>
+        {answer?.available && answer.notes && (
+          <div className="release-notes" tabIndex={0} role="region" aria-label={`What is new in ${answer.available}`} data-testid="release-notes">
+            {answer.notes}
+          </div>
+        )}
       </Setting>
       <Problem text={problem} />
       <Setting id="licence" label="Licence" hint="Free software: you may read, change and share it.">

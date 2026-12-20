@@ -8,6 +8,7 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { LEAF, WAVE } from '@/lib/mark.generated';
 import { PaperLeaf } from './PaperLeaf';
+import { stillWanted } from '@/lib/look';
 
 const useBeforePaint = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
@@ -33,7 +34,7 @@ function useStopMotion() {
   const [t, setT] = useState(0);
   useBeforePaint(() => {
     const late = performance.now() - opened > 3000;
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const still = stillWanted();
     if (late || still || navigator.webdriver) {
       setT(100);
       return;

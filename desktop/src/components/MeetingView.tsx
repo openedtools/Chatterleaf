@@ -21,6 +21,7 @@ import { LeafMark, Torn } from './Paper';
 import { clock, dayDate, length, lineAt, speakerColour, speakerLabel, stretches } from '@/lib/format';
 import { parseBlocks, sectionKind, sections, type Section } from '@/lib/markdown';
 import type { DecisionTime, Meeting, Person, Segment } from '@/lib/types';
+import { RecordedOn } from './RecordedOn';
 
 const speakerFill = (n: number, share = 0.5) => `color-mix(in srgb, rgb(var(--speaker-${n})) ${Math.round(share * 100)}%, rgb(var(--paper)))`;
 
@@ -395,6 +396,7 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
             )}
           </span>
           {meeting.kind === 'thoughts' && <span>My thoughts</span>}
+          <RecordedOn meetingId={meeting.id} elsewhere={meeting.elsewhere} />
           <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 16 }}>
             <CopyPanel meeting={meeting} />
             <MeetingMore meeting={meeting} extra={meetingItems(meeting)} />

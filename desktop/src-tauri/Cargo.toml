@@ -34,11 +34,19 @@ name = "transcribe"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 # "Check for updates" in Settings (the earlier app's channel and key); installing comes with AE6
 tauri-plugin-updater = "2"
 # AE5c: the folder chooser for sync and the Markdown export
 tauri-plugin-dialog = "2"
+# AE5c: vault text is NFC on every device (sync-format.md section 3)
+unicode-normalization = "0.1"
+# AE5c: checks that a Markdown export holds nothing live before it is written
+pulldown-cmark = { version = "0.12", default-features = false }
+# AE5c: where Claude Desktop keeps its settings, and the data folder for `--mcp`
+dirs = "6"
+# AE5c: opening the app again brings the open window forward
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }

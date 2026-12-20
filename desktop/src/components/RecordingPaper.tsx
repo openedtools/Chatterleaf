@@ -12,6 +12,7 @@ import { VoiceGate } from '@/lib/voiceGate';
 import { clock } from '@/lib/recording';
 import { hash } from './Paper';
 import { useRecorder } from './Recorder';
+import { stillWanted } from '@/lib/look';
 
 const useBeforePaint = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 const FRAME = 1000 / 12;
@@ -22,10 +23,14 @@ export function useReducedMotion() {
   useEffect(() => {
     const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (!query) return;
-    setReduce(query.matches);
-    const change = () => setReduce(query.matches);
+    const change = () => setReduce(stillWanted());
+    change();
     query.addEventListener?.('change', change);
-    return () => query.removeEventListener?.('change', change);
+    window.addEventListener('look-changed', change);
+    return () => {
+      query.removeEventListener?.('change', change);
+      window.removeEventListener('look-changed', change);
+    };
   }, []);
   return reduce;
 }

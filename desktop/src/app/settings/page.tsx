@@ -11,11 +11,13 @@ import { isFindKey } from '@/lib/keys';
 import { aiSettings, inApp, onRetention, preferences, retentionView, setAutoName, setReminder } from '@/lib/api';
 import { SECTIONS, searchSettings, sectionsWith, SETTINGS, type SectionId } from '@/lib/settings';
 import type { AiView, Preferences, RetentionView } from '@/lib/types';
-import { InfoIcon, LinesIcon, LinkIcon, ListIcon, LockIcon, FolderIcon, MicIcon, SearchIcon } from '@/components/Icons';
+import { GearIcon, InfoIcon, LinesIcon, LinkIcon, ListIcon, LockIcon, FolderIcon, MicIcon, SearchIcon } from '@/components/Icons';
 import { Problem, Sheet } from '@/components/settings/parts';
 import { PrivacySection, PrivacySentence } from '@/components/settings/Privacy';
 import { SummariesSection } from '@/components/settings/Summaries';
-import { AboutSection, ConnectionsSection, LibrarySection, RecordingSection, TranscriptionSection } from '@/components/settings/Sections';
+import { AboutSection, LibrarySection, RecordingSection, TranscriptionSection } from '@/components/settings/Sections';
+import { ConnectionsSection } from '@/components/settings/Connections';
+import { GeneralSection } from '@/components/settings/General';
 
 const ICONS: Record<SectionId, () => ReactNode> = {
   recording: MicIcon,
@@ -24,6 +26,7 @@ const ICONS: Record<SectionId, () => ReactNode> = {
   library: FolderIcon,
   privacy: LockIcon,
   connections: LinkIcon,
+  general: GearIcon,
   about: InfoIcon,
 };
 
@@ -240,6 +243,7 @@ function SettingsPage() {
               />
             )}
             {section === 'connections' && <ConnectionsSection />}
+            {section === 'general' && <GeneralSection />}
             {section === 'about' && <AboutSection prefs={prefs} />}
           </Sheet>
         )}

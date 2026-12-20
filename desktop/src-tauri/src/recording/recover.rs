@@ -37,33 +37,10 @@ use crate::speech::Engine;
 /// The earlier app writes a piece every 30 s; a folder it touched more recently may be recording
 const OLD_APP_QUIET: Duration = Duration::from_secs(180);
 
-/// The earlier app's program, as the system lists it
-const EARLIER_APP: &str = if cfg!(windows) { "quire.exe" } else { "quire" };
-
-/// True when the earlier app is running (or when that cannot be told: then its folders wait)
+/// True when the earlier app is running (or when that cannot be told: then its folders wait).
+/// Its Claude connector alone does not count.
 pub fn earlier_app_running() -> bool {
-    let out = if cfg!(windows) {
-        let mut cmd = std::process::Command::new("tasklist");
-        cmd.args(["/FI", &format!("IMAGENAME eq {EARLIER_APP}"), "/NH"]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        cmd.output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(EARLIER_APP))
-    } else {
-        // Exits 0 when a process has exactly this name, 1 when none does
-        std::process::Command::new("/usr/bin/pgrep")
-            .args(["-x", EARLIER_APP])
-            .output()
-            .and_then(|o| match o.status.code() {
-                Some(0) => Ok(true),
-                Some(1) => Ok(false),
-                _ => Err(std::io::Error::other("pgrep failed")),
-            })
-    };
-    out.unwrap_or_else(|e| {
+    crate::earlier_app::running(crate::earlier_app::EARLIER_APP).unwrap_or_else(|e| {
         eprintln!("recording: could not tell whether the earlier app is running ({e}); its folders wait");
         true
     })

@@ -95,6 +95,24 @@
     "allow-person-notes",
     "allow-person-page",
     "allow-person-forget-voice",
-    "allow-people-folders"
+    "allow-people-folders",
+    "allow-sync-status",
+    "allow-sync-preview",
+    "allow-sync-turn-on",
+    "allow-sync-turn-off",
+    "allow-sync-now",
+    "allow-sync-anyway",
+    "allow-sync-remove-files",
+    "allow-sync-recorded-on",
+    "allow-choose-folder",
+    "allow-markdown-status",
+    "allow-markdown-turn-on",
+    "allow-markdown-turn-off",
+    "allow-markdown-export-all",
+    "allow-markdown-replace",
+    "allow-connector-status",
+    "allow-connector-add",
+    "allow-connector-remove",
+    "allow-connector-test"
   ]
 }

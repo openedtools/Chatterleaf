@@ -85,10 +85,10 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
     }
     let roots = app.state::<Arc<Recorder>>().roots();
     let now = chrono::Utc::now();
-    let earlier = !crate::earlier_app::held()
-        || tauri::async_runtime::spawn_blocking(crate::recording::recover::earlier_app_running)
-            .await
-            .unwrap_or(true);
+    // Open, or not known to be closed: no audio is deleted
+    let earlier = tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() != crate::earlier_app::Presence::Closed)
+        .await
+        .unwrap_or(true);
     sweeper.earlier_app_open.store(earlier, Ordering::SeqCst);
     let guards = Guards {
         clock_jumped: sweeper.check_clock(now, steady_now()),

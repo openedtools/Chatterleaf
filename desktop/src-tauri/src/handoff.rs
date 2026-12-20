@@ -107,15 +107,12 @@ pub fn outside_vault(place: &Path, vault: Option<&Path>) -> std::result::Result<
 }
 
 impl crate::library::Library {
-    /// The vault folder the earlier app syncs meetings into, when one is set (`vault_settings`).
-    /// AE5c's sync settings may take this over; the refusal stays the same.
+    /// The sync folder (the earlier app's and this app's vault), when one is set, on or off:
+    /// copies and exports never go inside it
     pub async fn vault_folder(&self) -> Option<PathBuf> {
         let pool = self.writer().await.ok()?;
-        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT folder FROM vault_settings WHERE id = 1")
-            .fetch_optional(pool)
-            .await
-            .ok()?;
-        row.and_then(|r| r.0).filter(|f| !f.trim().is_empty()).map(PathBuf::from)
+        let settings = crate::vault::db::settings(pool).await.ok()?;
+        settings.folder.filter(|f| !f.trim().is_empty()).map(PathBuf::from)
     }
 }
 

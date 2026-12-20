@@ -220,32 +220,32 @@ An item passes when the carried-over test passes in the new app, or, where there
 
 ## Sync with the iPhone, iPad and other computers (vault)
 
-- [ ] **Sync your devices.** Choose a library folder (iCloud Drive offered), with the iCloud disclosure before anything is written (source: VaultSettings.tsx, F-SYNC-1, F-SYNC-2; test: vault.ui.ts)
-- [ ] **Join a library already there.** Found in iCloud Drive, says how many meetings are added and folders combined before anything changes (source: VaultSettings.tsx, lib/joinLibrary.ts, F-SYNC-11; test: vault.ui.ts)
-- [ ] **Every device's meetings, folders and people show here**, read from the vault in the `sync-format.md` format version 1 (source: vault/import.rs, F-SYNC-5; test: none)
-- [ ] **Writes only its own meetings**, plus shared folders, filing and device names, in the same format; never audio, voiceprints, keys, models or settings (source: vault/export.rs, F-SYNC-10, sync-format.md sections 9a, 9b, 14; test: none)
-- [ ] **When it runs.** Launch, window focus, every 5 minutes and after a change; never during a recording (source: vault/mod.rs, plan F4; test: none)
-- [ ] **Status line.** Says how sync is doing and what was left alone (source: VaultSettings.tsx; test: vault.ui.ts)
-- [ ] **Change folder** says other devices stop following (source: VaultSettings.tsx; test: vault.ui.ts)
-- [ ] **Turn sync off** keeps the files; **Remove this computer** removes the app's files after a confirmation (source: VaultSettings.tsx, F-SYNC-9; test: vault.ui.ts)
-- [ ] **Vault content is untrusted** and checked before it reaches the window (source: F-SYNC-7, sync-format.md section 14; test: none)
+- [x] **Sync your devices.** Choose a library folder (iCloud Drive offered), with the iCloud disclosure before anything is written (source: VaultSettings.tsx, F-SYNC-1, F-SYNC-2; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts, vault tests in `desktop/src-tauri/src/vault/tests.rs`.
+- [x] **Join a library already there.** Found in iCloud Drive, says how many meetings are added and folders combined before anything changes (source: VaultSettings.tsx, lib/joinLibrary.ts, F-SYNC-11; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts, vault tests.
+- [x] **Every device's meetings, folders and people show here**, read from the vault in the `sync-format.md` format version 1 (source: vault/import.rs, F-SYNC-5; test: none) New app, 2026-12-20: vault tests against the iOS fixtures and the earlier app's vault.
+- [x] **Writes only its own meetings**, plus shared folders, filing and device names, in the same format; never audio, voiceprints, keys, models or settings (source: vault/export.rs, F-SYNC-10, sync-format.md sections 9a, 9b, 14; test: none) New app, 2026-12-20: vault tests (byte for byte with the earlier app).
+- [ ] **When it runs.** Launch, window focus, every 5 minutes and after a change; never during a recording (source: vault/mod.rs, plan F4; test: none) Built in AE5c (launch, focus, every 5 minutes, 5 s after a change, never while recording); to check by hand.
+- [x] **Status line.** Says how sync is doing and what was left alone (source: VaultSettings.tsx; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts.
+- [x] **Change folder** says other devices stop following (source: VaultSettings.tsx; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts.
+- [x] **Turn sync off** keeps the files; **Remove this computer** removes the app's files after a confirmation (source: VaultSettings.tsx, F-SYNC-9; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts, vault tests.
+- [x] **Vault content is untrusted** and checked before it reaches the window (source: F-SYNC-7, sync-format.md section 14; test: none) New app, 2026-12-20: vault tests (invalid files skipped, sizes capped, no links followed).
 - [ ] **Edits to another device's meeting are refused** by the database itself (source: plan Phase F, triggers; test: none)
-- [ ] **Deletion only by tombstone.** Missing files never delete a meeting (source: sync-format.md section 12; test: none)
+- [x] **Deletion only by tombstone.** Missing files never delete a meeting (source: sync-format.md section 12; test: none) New app, 2026-12-20: vault tests.
 
 ## Markdown export (Obsidian)
 
-- [ ] **Turn on with a folder.** Nothing written until a folder is chosen and confirmed (source: MarkdownExportSettings.tsx, F-MD-1; test: markdown-export.ui.ts)
-- [ ] **One readable file per meeting.** Named by date and title, notes then summary then transcript, Obsidian properties, folders as subfolders (source: markdown_export/, F-MD-2 to 4; test: none)
-- [ ] **When it exports.** After save, after a summary, 5 s after notes stop changing; "Export all now" (source: F-MD-5; test: none)
-- [ ] **Never overwrite outside edits.** Files changed in another app are listed with "Replace" after a second click (source: F-MD-6; test: markdown-export.ui.ts)
-- [ ] **Safe paths and content.** Cleaned names, no links followed, atomic writes, remote content as plain text (source: F-MD-7, F-MD-8; test: none)
+- [x] **Turn on with a folder.** Nothing written until a folder is chosen and confirmed (source: MarkdownExportSettings.tsx, F-MD-1; test: markdown-export.ui.ts) New app, 2026-12-20: connections.spec.ts.
+- [x] **One readable file per meeting.** Named by date and title, notes then summary then transcript, Obsidian properties, folders as subfolders (source: markdown_export/, F-MD-2 to 4; test: none) New app, 2026-12-20: markdown tests (byte for byte with the earlier app).
+- [ ] **When it exports.** After save, after a summary, 5 s after notes stop changing; "Export all now" (source: F-MD-5; test: none) Built in AE5c, running after each sync run rather than its own 5 s timer (plan.md, AE5c); to check by hand.
+- [x] **Never overwrite outside edits.** Files changed in another app are listed with "Replace" after a second click (source: F-MD-6; test: markdown-export.ui.ts) New app, 2026-12-20: connections.spec.ts, markdown tests.
+- [x] **Safe paths and content.** Cleaned names, no links followed, atomic writes, remote content as plain text (source: F-MD-7, F-MD-8; test: none) New app, 2026-12-20: markdown tests.
 
 ## Claude connector
 
-- [ ] **`--mcp` connector.** The app started with `--mcp` answers four read-only tools (folders, recent meetings, search, one meeting in full as Markdown), with the app open or closed, nothing written, no meeting being deleted listed (source: src-tauri/src/mcp/, F-MCP-1, F-MCP-3; test: none in bun or Playwright, Rust tests in mcp/)
-- [ ] **Connect to Claude in Settings.** "Add to Claude Desktop" adds one entry and keeps all others; Remove takes only ours; all Windows Claude settings folders kept in step; partial state offers both; an unreadable file is left alone and named; a missing Claude Desktop is mentioned (source: ClaudeConnectorSettings.tsx, mcp/claude_desktop.rs, F-MCP-2; test: claude-connector.ui.ts)
-- [ ] **Command for other assistants** shown to copy (source: ClaudeConnectorSettings.tsx; test: claude-connector.ui.ts)
-- [ ] **Entry repaired at start-up** when the copy it names is gone (source: `mcp::commands::repair_connection` in lib.rs; test: none)
+- [x] **`--mcp` connector.** The app started with `--mcp` answers four read-only tools (folders, recent meetings, search, one meeting in full as Markdown), with the app open or closed, nothing written, no meeting being deleted listed (source: src-tauri/src/mcp/, F-MCP-1, F-MCP-3; test: none in bun or Playwright, Rust tests in mcp/) New app, 2026-12-20: connector tests and `desktop/src-tauri/tests/connector.rs` (the built program on the sample library).
+- [x] **Connect to Claude in Settings.** "Add to Claude Desktop" adds one entry and keeps all others; Remove takes only ours; all Windows Claude settings folders kept in step; partial state offers both; an unreadable file is left alone and named; a missing Claude Desktop is mentioned (source: ClaudeConnectorSettings.tsx, mcp/claude_desktop.rs, F-MCP-2; test: claude-connector.ui.ts) New app, 2026-12-20: connections.spec.ts, `connector/claude_desktop.rs` tests.
+- [x] **Command for other assistants** shown to copy (source: ClaudeConnectorSettings.tsx; test: claude-connector.ui.ts) New app, 2026-12-20: connections.spec.ts.
+- [x] **Entry repaired at start-up** when the copy it names is gone (source: `mcp::commands::repair_connection` in lib.rs; test: none) New app, 2026-12-20: `connector/claude_desktop.rs` tests.
 - [ ] **The connector keeps working across the switch.** The entry the old app wrote still starts the new app (same program name and switch), or the new app rewrites it on first launch (source: AE6; test: none)
 
 ## Settings, General
@@ -253,7 +253,7 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Settings tabs.** General, Recordings, Models, Sync, Privacy, Beta, on the pale torn strip with a Back button; a tab can be opened by link (source: settings/page.tsx, PAD7; test: screens.ui.ts, keyboard.ui.ts)
 - [ ] **Data storage locations.** Open the database, recordings and models folders (source: PreferenceSettings.tsx, `open_database_folder`, `open_recordings_folder`, `open_models_folder`; test: none)
 - [ ] **Notifications switch.** A system notification when a recording starts and ends (source: PreferenceSettings.tsx, notifications/; test: none)
-- [ ] **Appearance.** System, Light or Dark, applied before the first paint (source: ThemeSettings.tsx, F-UI-2; test: theme.test.ts)
+- [x] **Appearance.** System, Light or Dark, applied before the first paint (source: ThemeSettings.tsx, F-UI-2; test: theme.test.ts) New app, 2026-12-20: look.test.ts, connections.spec.ts.
 - [ ] **Meeting names.** "Name meetings automatically" from the transcript; a name format from `{date}`, `{time}`, `{topic}`, `{folder}`, `{short date}` with a live preview; a typed name is never replaced (source: NamingSettings.tsx, PL1, PL2, PAA1; test: naming.test.ts)
 - [ ] **Beta: Import audio and retranscribe** switch, on by default, which shows or hides Import and Enhance (source: BetaSettings.tsx, types/betaFeatures.ts; test: none)
 - [ ] **More about this.** Longer explanations folded away under each setting (source: MoreAbout.tsx, PN5; test: none)
@@ -267,22 +267,22 @@ An item passes when the carried-over test passes in the new app, or, where there
 ## Updates and About
 
 - [ ] **About.** Name, version, what runs locally, licence (AGPL 3) and third-party notices including the upstream MIT notice (source: About.tsx, F-ID-5, F-ID-6; test: screens.ui.ts, lint licence.test.ts)
-- [ ] **Check for updates.** Nothing is asked until the button is pressed; the automatic daily check is off by default and remembered (source: UpdateSection.tsx, lib/updater.ts, F-UP-1; test: updater.ui.ts, updater.test.ts)
+- [ ] **Check for updates.** Nothing is asked until the button is pressed; the automatic daily check is off by default and remembered (source: UpdateSection.tsx, lib/updater.ts, F-UP-1; test: updater.ui.ts, updater.test.ts) AE5c shows a newer version's notes in About.
 - [ ] **Install and restart.** Shows the notes; Not now does nothing; refused during a recording, and a recording that starts mid-download stops the install until it ends (source: AutoUpdateCheck.tsx, `update_install_blocked`; test: updater.ui.ts, updater-install.test.ts)
 - [ ] **Signed updates from the same channel.** The new app takes over the old app's update channel and key so installed copies update to it (source: F-UP-1, AE intro; test: latest-json.test.ts)
 
 ## Tray, window and background
 
-- [ ] **Tray icon menu.** Start Recording, Pause, Resume, Stop with in-between states, "Downloading transcription model...", Open Main Window, Settings, Quit (source: tray.rs; test: none)
-- [ ] **Closing the window hides it to the tray**; recording goes on (source: lib.rs `CloseRequested`; test: none)
-- [ ] **One copy at a time.** Opening the app again focuses the open window (source: lib.rs single-instance plugin; test: none)
-- [ ] **Clear start-up errors.** A database that cannot be opened shows a dialog and changes nothing (source: startup_dialog.rs; test: none)
+- [ ] **Tray icon menu.** Start Recording, Pause, Resume, Stop with in-between states, "Downloading transcription model...", Open Main Window, Settings, Quit (source: tray.rs; test: none) Built in AE5c without the model download state; to check by hand on the Mac and Windows.
+- [ ] **Closing the window hides it to the tray**; recording goes on (source: lib.rs `CloseRequested`; test: none) Built in AE5c; to check by hand.
+- [ ] **One copy at a time.** Opening the app again focuses the open window (source: lib.rs single-instance plugin; test: none) Built in AE5c; to check by hand.
+- [ ] **Clear start-up errors.** A database that cannot be opened shows a dialog and changes nothing (source: startup_dialog.rs; test: none) Built in AE5c for the data folder checks; a library that cannot be opened is said in the window. To check by hand.
 
 ## Look, keyboard and accessibility
 
 - [ ] **Paper look in light and dark.** Tokens only, contrast AA, no raw colours (source: F-UI-1 to 3, PAD7; test: look.ui.ts, screens.ui.ts, lint colors.test.ts, contrast.test.ts)
 - [ ] **Every page usable from the keyboard**, with visible focus and no page errors (source: F-UI-8, NF-2; test: keyboard.ui.ts, screens.ui.ts)
-- [ ] **Reduced motion respected** everywhere (source: F-UI-8; test: drawn.ui.ts)
+- [ ] **Reduced motion respected** everywhere (source: F-UI-8; test: drawn.ui.ts) AE5c adds a Less motion setting on top of the system's; drawn.ui.ts not carried over yet.
 - [ ] **Empty pages show a still paper scrap.** (source: HomePaper.tsx PaperScrap, PAD7; test: none)
 
 ## Data safety and identity
