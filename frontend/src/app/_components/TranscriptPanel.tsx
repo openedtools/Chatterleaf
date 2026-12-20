@@ -11,6 +11,7 @@ import { ModalType } from '@/hooks/useModalState';
 import { useIsLinux } from '@/hooks/usePlatform';
 import { useEffect, useMemo } from 'react';
 import { useLivePreview } from '@/lib/livePreview';
+import { SPEECH_MODEL_LOADING_NOTE, useSpeechModelLoading } from '@/lib/speechModelLoading';
 import { RecordingStatusBar } from '@/components/RecordingStatusBar';
 import { HideTranscriptButton } from '@/components/MeetingDetails/useSplitLayout';
 
@@ -44,6 +45,7 @@ export function TranscriptPanel({
   const { checkPermissions, isChecking, hasSystemAudio, hasMicrophone } = usePermissionCheck();
   const isLinux = useIsLinux();
   const livePreview = useLivePreview(isRecording);
+  const modelLoading = useSpeechModelLoading(isRecording);
 
   // While recording, keep the newest words in view above the floating controls. The transcript
   // grows as lines arrive and as the last line is typed, so follow the bottom whenever the person
@@ -134,6 +136,12 @@ export function TranscriptPanel({
           </div>
         </div>
         {isRecording && <RecordingStatusBar isPaused={isPaused} leafLine />}
+        {/* The first recording after an update starts at once while the speech model loads */}
+        {isRecording && modelLoading && (
+          <p role="status" data-speech-model-loading className="mx-auto max-w-md px-4 pb-3 text-center text-xs text-ink-muted">
+            {SPEECH_MODEL_LOADING_NOTE}
+          </p>
+        )}
       </div>
 
       {/* Permission Warning - Not needed on Linux */}

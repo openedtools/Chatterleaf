@@ -6,6 +6,7 @@
 //! model is ready. Soniox (cloud) is still checked before the start, as before.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Ready now, or loading alongside the recording.
 pub enum ModelReadiness {
@@ -13,27 +14,57 @@ pub enum ModelReadiness {
     Loading(tokio::task::JoinHandle<Result<(), String>>),
 }
 
-/// Whether this engine's model loads alongside the recording instead of before it.
-pub fn loads_alongside_recording(_provider: &str) -> bool {
-    false
+/// How long a model may take before the person is told it is getting ready.
+const NOTE_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Whether this engine's model loads alongside the recording instead of before it. Only the
+/// local engines: Soniox and anything unknown are checked before the start, as before.
+pub fn loads_alongside_recording(provider: &str) -> bool {
+    matches!(provider, "parakeet" | "localWhisper")
 }
 
-/// Readies the model for a recording: first (`alongside` false), or in the background.
-pub async fn prepare_model<F>(_alongside: bool, load: F) -> Result<ModelReadiness, String>
+/// Readies the model for a recording: first (`alongside` false, an error stops the start), or in
+/// the background (`alongside` true, an error comes from `wait_for_model`).
+pub async fn prepare_model<F>(alongside: bool, load: F) -> Result<ModelReadiness, String>
 where
     F: Future<Output = Result<(), String>> + Send + 'static,
 {
+    if alongside {
+        return Ok(ModelReadiness::Loading(tokio::spawn(load)));
+    }
     load.await?;
     Ok(ModelReadiness::Ready)
 }
 
 /// Waits until the model is ready. `on_slow` runs once if that takes more than a moment, so the
 /// person sees a note only when there is something to wait for.
-pub async fn wait_for_model(readiness: ModelReadiness, _on_slow: impl FnOnce()) -> Result<(), String> {
-    match readiness {
-        ModelReadiness::Ready => Ok(()),
-        ModelReadiness::Loading(handle) => handle.await.map_err(|e| e.to_string())?,
-    }
+pub async fn wait_for_model(readiness: ModelReadiness, on_slow: impl FnOnce()) -> Result<(), String> {
+    let mut handle = match readiness {
+        ModelReadiness::Ready => return Ok(()),
+        ModelReadiness::Loading(handle) => handle,
+    };
+    let joined = match tokio::time::timeout(NOTE_AFTER, &mut handle).await {
+        Ok(joined) => joined,
+        Err(_) => {
+            on_slow();
+            handle.await
+        }
+    };
+    joined.map_err(|e| format!("The speech model could not be loaded: {}", e))?
+}
+
+/// True while the recording's model is still loading, so a screen opened late can show the note.
+static LOADING: AtomicBool = AtomicBool::new(false);
+
+/// Marks the model as loading or not; returns whether it was loading.
+pub fn set_loading(on: bool) -> bool {
+    LOADING.swap(on, Ordering::SeqCst)
+}
+
+/// Whether the recording's speech model is still getting ready.
+#[tauri::command]
+pub async fn api_speech_model_loading() -> bool {
+    LOADING.load(Ordering::SeqCst)
 }
 
 #[cfg(test)]
