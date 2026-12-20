@@ -111,7 +111,7 @@ impl crate::library::Library {
     /// AE5c's sync settings may take this over; the refusal stays the same.
     pub async fn vault_folder(&self) -> Option<PathBuf> {
         let pool = self.writer().await.ok()?;
-        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT folder FROM vault_settings WHERE id = 1")
+        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT folder FROM vault_settings WHERE id = 1 AND enabled = 1")
             .fetch_optional(pool)
             .await
             .ok()?;
@@ -234,6 +234,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(library.vault_folder().await, Some(PathBuf::from("/fictional/Vault")));
+        // Sync turned off: the folder is only a remembered choice
+        sqlx::query("UPDATE vault_settings SET enabled = 0").execute(&pool).await.unwrap();
+        assert_eq!(library.vault_folder().await, None);
     }
 
     #[test]

@@ -255,7 +255,7 @@ impl Library {
         check(from)?;
         check(into)?;
         if from == into {
-            return Err(anyhow!("Choose two different speakers to merge."));
+            return Err(anyhow!("Pick another speaker to put these lines with."));
         }
         let mut tx = self.change(meeting_id).await?;
         for key in [from, into] {
@@ -350,9 +350,9 @@ impl Library {
         Ok((new_key, moved as usize))
     }
 
-    /// Who the unnamed speakers of a meeting sound like, from the voices remembered for named
-    /// people in other meetings. A person's score is their closest remembered voice; each person
-    /// is the first suggestion for one speaker at most.
+    /// Guesses for this meeting's nameless speakers. Each named person is scored by the best match
+    /// among all the voices kept for them elsewhere (rooms and microphones differ, so one good
+    /// match counts more than an average), and no person leads the list for two speakers.
     pub async fn speaker_suggestions(&self, meeting_id: &str) -> Result<Vec<Suggestion>> {
         let slots: Vec<(String, Vec<u8>)> = sqlx::query_as(
             "SELECT speaker_key, voiceprint FROM meeting_speakers WHERE meeting_id = ? AND person_id IS NULL AND voiceprint IS NOT NULL",
@@ -447,19 +447,39 @@ impl Library {
     /// Merges person `from` into `into`: their meetings, their notes, and "This is me"
     pub async fn people_merge(&self, from: &str, into: &str) -> Result<()> {
         if from == into {
-            return Err(anyhow!("Choose two different people to merge."));
+            return Err(anyhow!("Pick someone else: a person cannot be merged with themselves."));
         }
         let mut tx = self.person_change().await?;
         let (from_name, from_notes, from_me) = Self::own_person(&mut tx, from).await?;
         let (_, into_notes, _) = Self::own_person(&mut tx, into).await?;
-        // Both people named in one meeting: their slots stay apart, both now this person
+        // Their name in a meeting recorded on another device changes there, not here
+        let (elsewhere,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM meeting_speakers s JOIN meetings m ON m.id = s.meeting_id
+             WHERE s.person_id = ? AND m.origin_device IS NOT NULL",
+        )
+        .bind(from)
+        .fetch_one(&mut *tx)
+        .await?;
+        if elsewhere > 0 {
+            return Err(anyhow!(
+                "{from_name} is named in meetings recorded on another device, so they can only be merged there."
+            ));
+        }
+        // The meetings that change: their time moves (the earlier app syncs and exports by it)
+        sqlx::query("UPDATE meetings SET updated_at = ? WHERE id IN (SELECT meeting_id FROM meeting_speakers WHERE person_id = ?)")
+            .bind(now_text())
+            .bind(from)
+            .execute(&mut *tx)
+            .await?;
+        // Every slot that named the one going now names the one kept; two slots of one meeting may
+        // then name the same person, which is allowed
         sqlx::query("UPDATE meeting_speakers SET person_id = ? WHERE person_id = ?")
             .bind(into)
             .bind(from)
             .execute(&mut *tx)
             .await?;
         let notes = match (into_notes, from_notes) {
-            (Some(a), Some(b)) if a != b => Some(format!("{a}\n\n(From {from_name}) {b}")),
+            (Some(a), Some(b)) if a != b => Some(format!("{a}\n\nNotes kept for {from_name}: {b}")),
             (Some(a), _) => Some(a),
             (None, b) => b,
         };
@@ -481,6 +501,13 @@ impl Library {
         let mut tx = self.person_change().await?;
         if let Some(id) = id {
             Self::own_person(&mut tx, id).await?;
+        }
+        // Someone from another device marked as you stays so: that is changed there
+        let (other,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM people WHERE is_me = 1 AND origin_device IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+        if other > 0 {
+            return Err(anyhow!("Another device marks someone else as you. Change it on that device."));
         }
         sqlx::query("UPDATE people SET is_me = 0 WHERE is_me = 1").execute(&mut *tx).await?;
         if let Some(id) = id {
