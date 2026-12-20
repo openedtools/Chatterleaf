@@ -255,6 +255,23 @@ pub async fn recording_start(
             ),
             None => None,
         };
+        // AE6: the first recording of a meeting made with notes only, under its own name
+        let into = match options.into.as_deref() {
+            Some(_) if continues.is_some() => return Err("Choose either Record more or Record, not both.".into()),
+            Some(id) => Some((
+                id.to_string(),
+                rt.block_on(library.record_into_prepare(id))
+                    .map_err(|e| {
+                        eprintln!("recording: the meeting to record into could not be read: {e:#}");
+                        "The meeting could not be read.".to_string()
+                    })??,
+            )),
+            None => None,
+        };
+        let title = match &into {
+            Some((_, name)) => Some(name.clone()),
+            None => title,
+        };
         // A part follows its meeting: audio when the meeting keeps audio, none when it is
         // transcript only, whatever the transcript-only choice says
         let keep_audio = match &continues {
@@ -300,9 +317,10 @@ pub async fn recording_start(
             ffmpeg: super::join::find_ffmpeg(),
             language: options.language(),
             keep_audio,
-            kind: if continues.is_some() { None } else { options.kind() },
+            kind: if continues.is_some() || into.is_some() { None } else { options.kind() },
             continues,
             live_preview: prefs::live_preview_on(&p, whisper_on_processor(spec)),
+            into: into.map(|(id, _)| id),
         };
         let store = speech.store().clone();
         let loader: super::queue::Loader = match loaded {

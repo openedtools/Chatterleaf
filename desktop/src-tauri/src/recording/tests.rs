@@ -39,6 +39,7 @@ pub(crate) fn recovery(ffmpeg: Option<&Path>) -> recover::Recovery<'_> {
 
 pub(crate) fn plan(root: &Path, with_system: bool) -> Plan {
     Plan {
+        into: None,
         root: root.to_path_buf(),
         title: String::new(),
         devices: super::files::Devices {

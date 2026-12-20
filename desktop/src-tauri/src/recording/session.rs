@@ -165,6 +165,8 @@ pub struct Plan {
     pub continues: Option<super::continuing::Continues>,
     /// Words shown as they are spoken, before each line is final (AE5b)
     pub live_preview: bool,
+    /// AE6: the meeting made with notes only that this recording goes into
+    pub into: Option<String>,
 }
 
 /// How a recording ended
@@ -273,7 +275,11 @@ impl Session {
         let folder = files::make_meeting_folder(&plan.root, &folder_name, now)?;
         let made = (|| -> Result<(File, String, Metadata)> {
             let lock = lock(&folder)?;
-            let meeting_id = continues.as_ref().map_or_else(db::new_meeting_id, |c| c.meeting_id.clone());
+            let meeting_id = match (&continues, &plan.into) {
+                (Some(c), _) => c.meeting_id.clone(),
+                (None, Some(into)) => into.clone(),
+                (None, None) => db::new_meeting_id(),
+            };
             let mut metadata = Metadata {
                 version: "1.0".into(),
                 meeting_id: Some(meeting_id.clone()),
@@ -309,6 +315,12 @@ impl Session {
                 // A part of a meeting already there: its row says where the part is
                 rt.block_on(library.continue_begin(c, &folder, &created))
                     .context("the new part could not be noted in the meeting")?;
+            } else if plan.into.is_some() {
+                // AE6: a notes-first meeting gets its recording folder
+                rt.block_on(library.recording_adopt(&meeting_id, &folder.to_string_lossy()))
+                    .context("the meeting to record into could not be given its folder")?;
+                rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, None))
+                    .context("the meeting's kind could not be noted")?;
             } else {
                 rt.block_on(library.recording_create(&meeting_id, &title, &created, Some(&folder.to_string_lossy())))
                     .context("the meeting could not be added to the library")?;

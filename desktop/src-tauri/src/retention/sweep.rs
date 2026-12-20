@@ -210,7 +210,7 @@ impl Library {
         Ok(rows.into_iter().map(to_audio).collect())
     }
 
-    async fn shared(pool: &SqlitePool, id: &str, folder: &str) -> Result<bool> {
+    pub(crate) async fn shared(pool: &SqlitePool, id: &str, folder: &str) -> Result<bool> {
         let others: Vec<(String,)> =
             sqlx::query_as("SELECT folder_path FROM meetings WHERE id <> ? AND folder_path IS NOT NULL AND folder_path <> ''")
                 .bind(id)

@@ -110,6 +110,49 @@ impl Library {
         Ok(())
     }
 
+    /// AE6: whether a meeting made with notes only can take its first recording; its title, or in
+    /// plain words why not
+    pub async fn record_into_prepare(&self, id: &str) -> Result<std::result::Result<String, String>> {
+        let pool = self.writer().await?;
+        let row: Option<(String, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT title, folder_path, origin_device FROM meetings WHERE id = ? AND delete_requested_at IS NULL")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?;
+        let Some((title, folder, origin)) = row else {
+            return Ok(Err("This meeting is not in the library any more.".into()));
+        };
+        if origin.is_some_and(|o| !o.trim().is_empty()) {
+            return Ok(Err("This meeting was recorded on another device, so it can only be recorded into there.".into()));
+        }
+        let (lines,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+        if folder.is_some_and(|f| !f.trim().is_empty()) || lines > 0 {
+            return Ok(Err("This meeting already has a recording. Record more adds to it.".into()));
+        }
+        Ok(Ok(title))
+    }
+
+    /// AE6: gives a notes-first meeting the folder of its first recording, only while it has none
+    pub async fn recording_adopt(&self, id: &str, folder_path: &str) -> Result<()> {
+        let pool = self.writer().await?;
+        let done = sqlx::query(
+            "UPDATE meetings SET folder_path = ?, updated_at = ? WHERE id = ? AND COALESCE(TRIM(folder_path), '') = ''
+               AND COALESCE(TRIM(origin_device), '') = '' AND delete_requested_at IS NULL",
+        )
+        .bind(folder_path)
+        .bind(now_text())
+        .bind(id)
+        .execute(pool)
+        .await?;
+        if done.rows_affected() == 0 {
+            anyhow::bail!("the meeting already has a recording or is gone");
+        }
+        Ok(())
+    }
+
     /// True when the meeting is in the library (and not waiting to be deleted)
     pub async fn meeting_exists(&self, id: &str) -> Result<bool> {
         let pool = self.writer().await?;

@@ -114,6 +114,17 @@
     "allow-connector-status",
     "allow-connector-add",
     "allow-connector-remove",
-    "allow-connector-test"
+    "allow-connector-test",
+    "allow-meeting-create",
+    "allow-meeting-rename",
+    "allow-meeting-discard-empty",
+    "allow-meeting-delete",
+    "allow-meeting-open",
+    "allow-meeting-lines",
+    "allow-meeting-audio",
+    "allow-meeting-keep-audio",
+    "allow-meeting-delete-audio",
+    "allow-meeting-show-folder",
+    "allow-summary-save"
   ]
 }
