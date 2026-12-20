@@ -257,6 +257,11 @@ pub async fn retention_apply(
     if earlier_app_not_closed().await {
         return Err("Not while the earlier Chatterleaf app is open: it may be using these recordings. Close it, then apply.".into());
     }
+    // Not while speakers are being detected: the sweep below would be put off, and what was agreed
+    // to here would later go for good instead of to the Bin. Held to the end, so a detection
+    // starting meanwhile waits.
+    use crate::who_spoke::commands::{AudioDelete, DETECTING_NOW};
+    let _busy = AudioDelete::begin().ok_or_else(|| DETECTING_NOW.to_string())?;
     let done = library
         .retention_apply(setting, chrono::Utc::now(), true, include_kept.unwrap_or(false))
         .await

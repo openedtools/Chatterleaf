@@ -117,8 +117,8 @@ pub fn repoint_at_start() {
 mod tests {
     use super::*;
 
-    const HERE: &str = r"C:\Users\Sam\AppData\Local\Chatterleaf\quire.exe";
-    const OLD: &str = r"C:\Users\Sam\AppData\Local\Quire\quire.exe";
+    const HERE: &str = r"C:\Users\Example\AppData\Local\Chatterleaf\quire.exe";
+    const OLD: &str = r"C:\Users\Example\AppData\Local\Quire\quire.exe";
 
     #[test]
     fn the_name_is_the_earlier_apps_for_the_account() {

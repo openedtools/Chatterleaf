@@ -64,6 +64,7 @@ pub(crate) const MODEL_DIR_VAR: &str = "CHATTERLEAF_TEST_SPEAKER_MODEL_DIR";
 
 /// Said when a real-model test cannot run
 pub(crate) fn skipped() {
+    // log-ok: a test-only message; it names the variable to set and the public model, no folder
     eprintln!(
         "skipped: the speaker model is not on this computer. To run this test, set {MODEL_DIR_VAR} to a folder holding the \
          WeSpeaker ResNet34 model (26,534,365 bytes, the SHA-256 in speaker-models.json); nothing is downloaded."

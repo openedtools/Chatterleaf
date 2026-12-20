@@ -224,9 +224,6 @@ mod tests {
         assert_eq!(audio_state(dir.path()).await, "present");
     }
 
-    /// The closed-app sweep uses the open app's detection-aware stamping: a recording whose
-    /// detection on save was cut short is left unstamped, audio and all, for the open app (which
-    /// runs detection again, or keeps the audio and says why); one detection finished on goes
     async fn audio_state_of(dir: &Path, id: &str) -> (Option<String>, String) {
         let mut conn = sqlx::SqliteConnection::connect(&db(dir)).await.unwrap();
         let row: (Option<String>, String) = sqlx::query_as("SELECT audio_retention, audio_state FROM meetings WHERE id = ?")
@@ -238,6 +235,9 @@ mod tests {
         row
     }
 
+    /// The closed-app sweep uses the open app's detection-aware stamping: a recording whose
+    /// detection on save was cut short is left unstamped, audio and all, for the open app (which
+    /// runs detection again, or keeps the audio and says why); one detection finished on goes
     #[tokio::test]
     async fn detection_cut_short_is_left_for_the_open_app() {
         let dir = tempfile::tempdir().unwrap();

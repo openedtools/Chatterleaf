@@ -178,8 +178,7 @@ impl Library {
         })
     }
 
-    /// Saves the setting for recordings made from now on; `detect_on_save` stays as it is
-    /// Saves the setting for recordings made from now on. Leaving Keep marks the recordings that
+    /// Saves the setting for recordings made from now on; `detect_on_save` stays as it is. Leaving Keep marks the recordings that
     /// still carry an older deadline as kept, so none falls due by surprise: changing those is
     /// what "apply to the recordings I have" is for, with its count first.
     pub async fn set_retention(&self, retention: Retention) -> Result<()> {
