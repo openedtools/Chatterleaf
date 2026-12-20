@@ -33,7 +33,7 @@ export default function RecordPage() {
   useEffect(() => {
     const el = list.current;
     if (el && following) el.scrollTop = el.scrollHeight;
-  }, [lines.length, following]);
+  }, [lines.length, live?.preview?.text, following]);
 
   useEffect(() => {
     if (!marked) return;
@@ -143,6 +143,12 @@ export default function RecordPage() {
                 <p>{l.text}</p>
               </div>
             ),
+          )}
+          {live.preview && (
+            <div className="live-preview" data-live-preview aria-hidden="true">
+              <span className="line-time">{clock(live.preview.start)}</span>
+              <p>{live.preview.text}</p>
+            </div>
           )}
           {note && (
             <div className="ready-note" data-ready-note>

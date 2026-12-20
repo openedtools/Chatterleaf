@@ -72,3 +72,21 @@ test('silence and broken readings never move the line', () => {
   const gate = new VoiceGate();
   for (const p of [0, 0, Number.NaN, -1, 0]) expect(gate.hear(p)).toBe(0);
 });
+
+test('a preview of words still spoken is replaced by their line, and a late one is left out', () => {
+  let s = apply(start, { kind: 'preview', start: 4, text: 'The pond needs' })!;
+  expect(s.preview).toEqual({ start: 4, text: 'The pond needs' });
+  s = apply(s, { kind: 'preview', start: 4, text: 'The pond needs a pump' })!;
+  expect(s.preview?.text).toBe('The pond needs a pump');
+  s = apply(s, { kind: 'line', line: { id: 't1', text: 'The pond needs a pump.', start: 4, end: 6, side: null } })!;
+  expect(s.preview).toBeNull();
+  // Made before the line came, heard after it
+  s = apply(s, { kind: 'preview', start: 4, text: 'The pond needs a pump' })!;
+  expect(s.preview).toBeNull();
+  // The next words keep their preview when the line before them comes
+  s = apply(s, { kind: 'preview', start: 7, text: 'And the gate' })!;
+  s = apply(s, { kind: 'line', line: { id: 't0', text: 'Late.', start: 6, end: 6.5, side: null } })!;
+  expect(s.preview?.text).toBe('And the gate');
+  s = apply(s, { kind: 'state', phase: 'paused', seconds: 8, meeting_id: start.meeting_id })!;
+  expect(s.preview).toBeNull();
+});

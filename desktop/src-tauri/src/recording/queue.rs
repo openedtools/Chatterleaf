@@ -46,6 +46,11 @@ pub enum WorkerEvent {
         start: f64,
         end: f64,
     },
+    /// The words of speech not cut into a piece yet, shown until its line comes (AE5b)
+    Preview {
+        start: f64,
+        text: String,
+    },
 }
 
 /// What became of a piece sent to the worker
@@ -66,6 +71,8 @@ pub const MAX_WAITING: f64 = 300.0;
 
 enum Job {
     Piece(QueuedPiece),
+    /// Speech still going: its words so far, for the screen only
+    Preview(AudioPiece),
     /// A stretch of the recording to transcribe from the saved audio
     Saved {
         start: f64,
@@ -83,6 +90,8 @@ pub struct Transcriber {
     limit: f64,
     /// The meeting folder, where the saved audio and the progress note are (None: memory only)
     folder: Option<PathBuf>,
+    /// A preview is waiting or being made: no second one is sent
+    previewing: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Transcriber {
@@ -98,6 +107,8 @@ impl Transcriber {
         let (tx, rx) = channel::<Job>();
         let waiting_ms = Arc::new(AtomicU64::new(0));
         let waiting = waiting_ms.clone();
+        let previewing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let previewing_worker = previewing.clone();
         let handle = std::thread::Builder::new()
             .name("recording-transcribe".into())
             .spawn(move || {
@@ -122,6 +133,19 @@ impl Transcriber {
                 let mut stuck: Option<f64> = None;
                 for job in rx {
                     let done = match job {
+                        Job::Preview(piece) => {
+                            // Once, no second try, and nothing noted: the line itself follows
+                            if let Some(engine) = engine.as_mut() {
+                                if let Ok(t) = engine.transcribe(&piece.samples, language.as_deref()) {
+                                    let text = t.text.trim().to_string();
+                                    if !text.is_empty() {
+                                        report(WorkerEvent::Preview { start: piece.start, text });
+                                    }
+                                }
+                            }
+                            previewing_worker.store(false, Ordering::SeqCst);
+                            continue;
+                        }
                         Job::Piece(q) => {
                             let ms = (q.piece.end() - q.piece.start).max(0.0) * 1000.0;
                             if let Some(engine) = engine.as_mut() {
@@ -196,6 +220,22 @@ impl Transcriber {
             held: Mutex::new(None),
             limit: MAX_WAITING,
             folder,
+            previewing,
+        }
+    }
+
+    /// Asks for the words of speech still going, when the worker has nothing else to do and no
+    /// preview is waiting. True when it was sent.
+    pub fn preview(&self, piece: AudioPiece) -> bool {
+        if self.waiting_seconds() > 0.0 || self.previewing.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        match &self.tx {
+            Some(tx) if tx.send(Job::Preview(piece)).is_ok() => true,
+            _ => {
+                self.previewing.store(false, Ordering::SeqCst);
+                false
+            }
         }
     }
 
@@ -360,6 +400,46 @@ pub(crate) mod tests {
             },
             side: None,
         }
+    }
+
+    #[test]
+    fn a_preview_is_made_only_when_nothing_waits_and_one_at_a_time() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let t = Transcriber::start(
+            Box::new(|| {
+                Ok(Box::new(Counting {
+                    delay: Duration::from_millis(100),
+                }) as Box<dyn Engine>)
+            }),
+            None,
+            None,
+            move |e| seen.lock().unwrap().push(e),
+        );
+        let speech = |n| AudioPiece {
+            start: 3.0,
+            samples: vec![0.2; n],
+        };
+        // Model still loading would hold it; wait for it
+        while !events.lock().unwrap().contains(&WorkerEvent::Ready) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(t.preview(speech(8_000)));
+        assert!(!t.preview(speech(9_000)), "one is already being made");
+        std::thread::sleep(Duration::from_millis(250));
+        t.send(piece(0.0, 16_000));
+        assert!(!t.preview(speech(10_000)), "a line waits: it comes first");
+        t.finish();
+        let events = events.lock().unwrap();
+        let said: Vec<String> = events[2..]
+            .iter()
+            .map(|e| match e {
+                WorkerEvent::Preview { start, text } => format!("preview {start} {text}"),
+                WorkerEvent::Line { text, .. } => text.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(said, vec!["preview 3 8000 samples", "16000 samples"]);
     }
 
     #[test]

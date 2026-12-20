@@ -51,6 +51,7 @@ pub(crate) fn plan(root: &Path, with_system: bool) -> Plan {
         keep_audio: true,
         kind: None,
         continues: None,
+        live_preview: false,
     }
 }
 
@@ -932,4 +933,50 @@ async fn a_transcript_only_recording_cut_off_by_a_crash_says_some_words_may_be_m
         notes,
         "- Some words may be missing after 1:05: Chatterleaf stopped before it had transcribed them"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_still_being_spoken_are_previewed_when_asked_for_and_never_saved() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let events: Events = Arc::new(Mutex::new(Vec::new()));
+    let seen = events.clone();
+    let stopped = tokio::task::spawn_blocking(move || {
+        let mut p = plan(&root, false);
+        p.live_preview = true;
+        let (tx, rx) = sync_channel(session::FEED_SLOTS);
+        let session = Session::start(
+            p,
+            library,
+            tokio::runtime::Handle::current(),
+            counting(),
+            Arc::new(move |e| seen.lock().unwrap().push(e)),
+            (tx.clone(), rx),
+        )
+        .unwrap();
+        // The model first, then a long stretch of speech fed at about the speed it is spoken
+        std::thread::sleep(Duration::from_millis(400));
+        talk(&tx, Source::Microphone, &[(1.0, false)]);
+        for _ in 0..10 {
+            talk(&tx, Source::Microphone, &[(0.5, true)]);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        talk(&tx, Source::Microphone, &[(1.0, false)]);
+        session.stop()
+    })
+    .await
+    .unwrap();
+    assert!(stopped.problem.is_none());
+    let events = events.lock().unwrap().clone();
+    let previews = events.iter().filter(|e| matches!(e, RecEvent::Preview { .. })).count();
+    assert!(previews >= 1, "no preview while speech went on");
+    // Only final lines reach the library
+    let (_, lines, _) = as_the_earlier_app_reads(&path, &stopped.meeting_id).await;
+    assert_eq!(lines.len(), stopped.lines);
+    assert_eq!(lines.len(), lines_of_events(&events));
+}
+
+fn lines_of_events(events: &[RecEvent]) -> usize {
+    events.iter().filter(|e| matches!(e, RecEvent::Line { .. })).count()
 }

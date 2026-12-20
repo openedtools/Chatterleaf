@@ -2997,3 +2997,16 @@ a {
   margin-top: 32px;
   font-size: 14px;
 }
+
+/* ===== AE5b: words shown as they are spoken ===== */
+.live-preview {
+  margin: 0 0 10px;
+  padding: 0 14px;
+  color: rgb(var(--ink-muted));
+  opacity: 0.7;
+  font-style: italic;
+}
+
+.live-preview p {
+  margin: 0;
+}

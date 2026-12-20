@@ -23,6 +23,8 @@ export type Snapshot = {
   bookmarks: number[];
   waiting_seconds: number;
   problems: string[];
+  /** Words still being spoken, shown lighter until their line comes (window only, AE5b) */
+  preview?: { start: number; text: string } | null;
 };
 
 export type Recovered = { meeting_id: string; title: string; lines: number; audio_file: string | null; from_earlier_app: boolean; problem: string | null };
@@ -55,6 +57,7 @@ export type RecEvent =
   | { kind: 'state'; phase: Phase; seconds: number; meeting_id: string }
   | { kind: 'level'; peak: number; seconds: number }
   | { kind: 'line'; line: LiveLine }
+  | { kind: 'preview'; start: number; text: string }
   | { kind: 'model'; state: string; message: string | null }
   | { kind: 'problem'; message: string }
   | { kind: 'saved'; meeting_id: string; audio_file: string | null; problem: string | null }
@@ -94,19 +97,26 @@ export function apply(live: Snapshot | null, e: RecEvent): Snapshot | null {
   if (!live) return live;
   switch (e.kind) {
     case 'state':
-      return { ...live, phase: e.phase, seconds: Math.max(live.seconds, e.seconds) };
+      return { ...live, phase: e.phase, seconds: Math.max(live.seconds, e.seconds), preview: e.phase === 'recording' ? live.preview : null };
     case 'level':
       // Seconds only move forward, and only while recording
       return live.phase === 'recording' && e.seconds > live.seconds ? { ...live, seconds: e.seconds } : live;
-    case 'line':
+    case 'line': {
       if (live.lines.some((l) => l.id === e.line.id)) return live;
-      return { ...live, lines: [...live.lines, e.line] };
+      // The final line takes the place of the preview of the same words
+      const preview = live.preview && live.preview.start >= e.line.end - 0.05 ? live.preview : null;
+      return { ...live, lines: [...live.lines, e.line], preview };
+    }
+    case 'preview':
+      // A late preview of words whose line is already there is left out
+      if (live.phase !== 'recording' || live.lines.some((l) => l.end > e.start + 0.05)) return live;
+      return { ...live, preview: { start: e.start, text: e.text } };
     case 'model':
       return { ...live, model: e.state, model_message: e.message };
     case 'problem':
       return live.problems.includes(e.message) ? live : { ...live, problems: [...live.problems, e.message] };
     case 'saved':
-      return { ...live, phase: 'saved', problems: e.problem ? [...live.problems, e.problem] : live.problems };
+      return { ...live, phase: 'saved', preview: null, problems: e.problem ? [...live.problems, e.problem] : live.problems };
   }
 }
 

@@ -106,6 +106,11 @@ pub enum RecEvent {
     Line {
         line: LiveLine,
     },
+    /// The words of speech still going, lighter on screen until its line replaces them (AE5b)
+    Preview {
+        start: f64,
+        text: String,
+    },
     /// The speech model: "loading", "ready" or "failed"
     Model {
         state: String,
@@ -158,6 +163,8 @@ pub struct Plan {
     pub kind: Option<String>,
     /// More recorded into this meeting, as a new part (AE5b)
     pub continues: Option<super::continuing::Continues>,
+    /// Words shown as they are spoken, before each line is final (AE5b)
+    pub live_preview: bool,
 }
 
 /// How a recording ended
@@ -408,6 +415,8 @@ impl Session {
             lock: Some(lock),
             meeting_id: meeting_id.clone(),
             continues,
+            live_preview: plan.live_preview,
+            previewed_at: 0.0,
         };
         let thread = std::thread::Builder::new().name("recording-mix".into()).spawn(move || mix.run())?;
         Ok(Session {
@@ -513,12 +522,13 @@ fn line_writer(
             }
             emit(RecEvent::Problem { message });
         }
+        WorkerEvent::Preview { start, text } => emit(RecEvent::Preview { start, text }),
         WorkerEvent::Loading | WorkerEvent::Ready | WorkerEvent::Failed(_) => {
             let (state, message) = match event {
                 WorkerEvent::Loading => ("loading", None),
                 WorkerEvent::Ready => ("ready", None),
                 WorkerEvent::Failed(m) => ("failed", Some(m)),
-                WorkerEvent::Line { .. } | WorkerEvent::Untranscribed { .. } => unreachable!(),
+                WorkerEvent::Line { .. } | WorkerEvent::Untranscribed { .. } | WorkerEvent::Preview { .. } => unreachable!(),
             };
             if let Ok(mut s) = snapshot.lock() {
                 s.model = state.into();
@@ -644,6 +654,9 @@ struct Mixing {
     meeting_id: String,
     /// The meeting this recording adds a part to
     continues: Option<super::continuing::Continues>,
+    live_preview: bool,
+    /// When the last preview was asked for, in seconds of the recording
+    previewed_at: f64,
 }
 
 fn resampled(slot: &mut Option<(u32, Resampler)>, rate: u32, samples: &[f32]) -> Vec<f32> {
@@ -965,6 +978,14 @@ impl Mixing {
         let low = self.to16.push(&mixed.samples);
         let pieces = self.segmenter.push(&low);
         self.send(pieces);
+        // About once a second, the words of speech still going
+        if self.live_preview && self.seconds() - self.previewed_at >= PREVIEW_EVERY {
+            if let (Some(t), Some(piece)) = (self.transcriber.as_ref(), self.segmenter.unfinished()) {
+                if piece.samples.len() >= SAMPLE_RATE as usize / 2 && t.preview(piece) {
+                    self.previewed_at = self.seconds();
+                }
+            }
+        }
     }
 
     fn send(&mut self, pieces: impl IntoIterator<Item = AudioPiece>) {
@@ -1224,6 +1245,8 @@ impl Mixing {
     }
 }
 
+/// Seconds of recording between previews
+const PREVIEW_EVERY: f64 = 1.0;
 const BEHIND: &str = "Transcription has fallen behind the recording. Nothing is lost: the rest is transcribed from the saved audio, and the lines arrive later.";
 const SKIPPING: &str = "Transcription has fallen too far behind. With transcript only there is no audio to go back to, so some words are being skipped; the meeting's notes say where.";
 const DISK_FULL: &str = "The disk is full, so the audio is not being saved just now. Free some space and saving carries on by itself; the missing stretch is kept as silence so the transcript's times stay right. The transcript goes on.";

@@ -291,6 +291,7 @@ pub async fn recording_start(
             keep_audio,
             kind: if continues.is_some() { None } else { options.kind() },
             continues,
+            live_preview: p.live_preview,
         };
         let store = speech.store().clone();
         let loader: super::queue::Loader = match loaded {
