@@ -1,0 +1,118 @@
+//! Recording choices, kept where the earlier app keeps them: `recording_preferences.json` in the
+//! data folder, under `preferences`. This app reads `save_folder` (where recordings go) and reads
+//! and writes `preferred_mic_device` ("Name (input)", the earlier app's form), and adds
+//! `record_system_audio`. Every other key is kept as it is.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use serde_json::{Map, Value};
+
+pub const PREFS_FILE: &str = "recording_preferences.json";
+/// The recordings folder when none was chosen
+pub const DEFAULT_FOLDER: &str = "recordings";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordingPrefs {
+    pub save_folder: Option<PathBuf>,
+    /// The microphone's name, without the earlier app's " (input)"
+    pub microphone: Option<String>,
+    pub system_audio: bool,
+}
+
+fn read_all(data_dir: &Path) -> Map<String, Value> {
+    std::fs::read_to_string(data_dir.join(PREFS_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+pub fn read(data_dir: &Path) -> RecordingPrefs {
+    let all = read_all(data_dir);
+    let prefs = all.get("preferences").and_then(Value::as_object);
+    let text = |key: &str| {
+        prefs
+            .and_then(|p| p.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    RecordingPrefs {
+        save_folder: text("save_folder").map(PathBuf::from),
+        microphone: text("preferred_mic_device").map(|d| d.strip_suffix(" (input)").unwrap_or(&d).to_string()),
+        system_audio: prefs
+            .and_then(|p| p.get("record_system_audio"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    }
+}
+
+/// Changes one key under `preferences`, keeping the rest
+fn set(data_dir: &Path, key: &str, value: Value) -> Result<()> {
+    let mut all = read_all(data_dir);
+    let prefs = all.entry("preferences").or_insert_with(|| Value::Object(Map::new()));
+    if !prefs.is_object() {
+        *prefs = Value::Object(Map::new());
+    }
+    prefs.as_object_mut().expect("an object").insert(key.to_string(), value);
+    super::files::write_atomic(&data_dir.join(PREFS_FILE), &serde_json::to_vec_pretty(&Value::Object(all))?)
+}
+
+pub fn remember_microphone(data_dir: &Path, name: Option<&str>) -> Result<()> {
+    set(
+        data_dir,
+        "preferred_mic_device",
+        name.map_or(Value::Null, |n| Value::String(format!("{n} (input)"))),
+    )
+}
+
+pub fn remember_system_audio(data_dir: &Path, on: bool) -> Result<()> {
+    set(data_dir, "record_system_audio", Value::Bool(on))
+}
+
+/// Where recordings go. A development build always uses `recordings` in its own (test) data
+/// folder, whatever the file says, so it can never write into a real recordings folder.
+pub fn recordings_root(data_dir: &Path, prefs: &RecordingPrefs, development: bool) -> PathBuf {
+    match &prefs.save_folder {
+        Some(chosen) if !development && chosen.is_absolute() => chosen.clone(),
+        _ => data_dir.join(DEFAULT_FOLDER),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_are_read_and_written_beside_the_earlier_apps() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            read(dir.path()),
+            RecordingPrefs {
+                save_folder: None,
+                microphone: None,
+                system_audio: true
+            }
+        );
+        std::fs::write(
+            dir.path().join(PREFS_FILE),
+            r#"{"preferences":{"save_folder":"/Volumes/Made Up/recordings","auto_save":true,"preferred_mic_device":"Desk Mic (input)"}}"#,
+        )
+        .unwrap();
+        let p = read(dir.path());
+        assert_eq!(p.microphone.as_deref(), Some("Desk Mic"));
+        remember_microphone(dir.path(), Some("Studio Mic")).unwrap();
+        remember_system_audio(dir.path(), false).unwrap();
+        let p = read(dir.path());
+        assert_eq!(p.microphone.as_deref(), Some("Studio Mic"));
+        assert!(!p.system_audio);
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join(PREFS_FILE)).unwrap()).unwrap();
+        assert_eq!(raw["preferences"]["auto_save"], true);
+        assert_eq!(raw["preferences"]["preferred_mic_device"], "Studio Mic (input)");
+        // Development never follows the saved folder
+        assert_eq!(recordings_root(dir.path(), &p, true), dir.path().join("recordings"));
+        assert_eq!(recordings_root(dir.path(), &p, false), PathBuf::from("/Volumes/Made Up/recordings"));
+    }
+}

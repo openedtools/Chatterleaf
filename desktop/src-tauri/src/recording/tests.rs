@@ -1,0 +1,508 @@
+//! Whole recordings, start to saved, with stand-in audio: a made-up voice, the repository's
+//! fixture recording played as a microphone, a crash (a child process killed mid-recording),
+//! and the earlier app's unfinished recordings.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use super::checkpoint::CHECKPOINT_DIR;
+use super::db::tests::{as_the_earlier_app_reads, sample_library};
+use super::files::{Metadata, TranscriptFile, STATUS_COMPLETED, STATUS_RECORDING};
+use super::join::{self, tests::ffmpeg_for_tests, AUDIO_FILE};
+use super::queue::tests::Counting;
+use super::queue::Loader;
+use super::recover;
+use super::segmenter::tests::{hum, voice};
+use super::session::{self, Feed, Phase, Plan, RecEvent, Session, Source};
+use crate::library::Library;
+use crate::speech::audio::SAMPLE_RATE;
+use crate::speech::Engine;
+
+fn counting() -> Loader {
+    Box::new(|| {
+        // A model that takes a moment to load, as a real one does
+        std::thread::sleep(Duration::from_millis(200));
+        Ok(Box::new(Counting {
+            delay: Duration::from_millis(2),
+        }) as Box<dyn Engine>)
+    })
+}
+
+fn plan(root: &Path, with_system: bool) -> Plan {
+    Plan {
+        root: root.to_path_buf(),
+        title: String::new(),
+        devices: super::files::Devices {
+            microphone: Some("Test microphone".into()),
+            system_audio: with_system.then(|| "Test output".into()),
+        },
+        with_system,
+        ffmpeg: join::find_ffmpeg(),
+        language: None,
+    }
+}
+
+type Events = Arc<Mutex<Vec<RecEvent>>>;
+
+fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) -> (Session, Sender<Feed>, Events) {
+    let events: Events = Arc::new(Mutex::new(Vec::new()));
+    let seen = events.clone();
+    let (tx, rx) = channel();
+    let session = Session::start(
+        plan(root, with_system),
+        library,
+        tokio::runtime::Handle::current(),
+        loader,
+        Arc::new(move |e| seen.lock().unwrap().push(e)),
+        (tx.clone(), rx),
+    )
+    .unwrap();
+    (session, tx, events)
+}
+
+/// Speech and pauses, as a microphone at 16 kHz would send them in 10 ms blocks
+fn talk(feed: &Sender<Feed>, source: Source, parts: &[(f64, bool)]) {
+    for (secs, speaking) in parts {
+        let audio = if *speaking { voice(*secs, 0.3) } else { hum(*secs, 0.001) };
+        for block in audio.chunks(SAMPLE_RATE as usize / 100) {
+            feed.send(Feed::Audio {
+                source,
+                rate: SAMPLE_RATE,
+                samples: block.to_vec(),
+            })
+            .unwrap();
+        }
+    }
+}
+
+fn lines_of(events: &Events) -> Vec<String> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            RecEvent::Line { line } => Some(line.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn open(path: &Path) -> Arc<Library> {
+    Arc::new(Library::open(path).await.unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_is_saved_whole_in_the_library_and_its_folder() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let r = root.clone();
+    let (stopped, events, folder) = tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start(lib, &r, false, counting());
+        let folder = session.folder.clone();
+        // Live while it records: recovery must leave it alone
+        assert!(session::is_live(&folder));
+        talk(
+            &feed,
+            Source::Microphone,
+            &[(0.5, false), (3.0, true), (1.0, false), (5.0, true), (1.0, false)],
+        );
+        let at = session.bookmark().unwrap();
+        assert!(at > 0.0);
+        (session.stop(), events, folder)
+    })
+    .await
+    .unwrap();
+    assert!(stopped.problem.is_none(), "{:?}", stopped.problem);
+    assert!((stopped.seconds - 10.5).abs() < 0.1, "{}", stopped.seconds);
+    assert_eq!(stopped.lines, 2);
+    let events = events.lock().unwrap().clone();
+    assert!(matches!(
+        events.first(),
+        Some(RecEvent::State {
+            phase: Phase::Recording,
+            ..
+        })
+    ));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, RecEvent::Model { state, .. } if state == "loading")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, RecEvent::Model { state, .. } if state == "ready")));
+    let levels = events.iter().filter(|e| matches!(e, RecEvent::Level { .. })).count();
+    assert!((120..=130).contains(&levels), "{levels} level readings for 10.5 s");
+    assert!(matches!(events.last(), Some(RecEvent::Saved { problem: None, .. })));
+    // The library, as both apps read it
+    let (title, lines, state) = as_the_earlier_app_reads(&path, &stopped.meeting_id).await;
+    assert!(title.starts_with("Meeting, "));
+    assert_eq!(lines.len(), 2);
+    let m = library.meeting(&stopped.meeting_id).await.unwrap().unwrap();
+    assert!(m.notes_markdown.unwrap().starts_with("- Bookmark at 0:"));
+    // The folder, as the earlier app reads it
+    let meta = Metadata::read(&folder).unwrap();
+    assert_eq!(meta.status, STATUS_COMPLETED);
+    assert_eq!(meta.meeting_id.as_deref(), Some(stopped.meeting_id.as_str()));
+    assert_eq!(meta.bookmarks.len(), 1);
+    assert_eq!(TranscriptFile::read(&folder).unwrap().segments.len(), 2);
+    assert!(!session::is_live(&folder));
+    assert!(!folder.join(session::LOCK_FILE).exists());
+    assert!(!folder.join(CHECKPOINT_DIR).exists());
+    if ffmpeg_for_tests().is_some() {
+        assert_eq!(state, "present");
+        assert_eq!(meta.audio_file, AUDIO_FILE);
+        let secs = join::media_seconds(&folder.join(AUDIO_FILE)).unwrap();
+        assert!((secs - 10.5).abs() < 0.2, "{secs}");
+    } else {
+        assert_eq!(meta.audio_file, join::WAV_AUDIO_FILE);
+    }
+    // Nothing left to recover
+    assert!(recover::recover_all(&library, &[root], None, SystemTime::now()).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paused_time_is_left_out_and_speech_before_the_pause_is_not_held_back() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let (stopped, events) = tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start(library, &root, false, counting());
+        talk(&feed, Source::Microphone, &[(2.0, true)]);
+        std::thread::sleep(Duration::from_millis(300));
+        session.pause();
+        std::thread::sleep(Duration::from_millis(300));
+        // Heard while paused: not recorded
+        talk(&feed, Source::Microphone, &[(4.0, true)]);
+        std::thread::sleep(Duration::from_millis(300));
+        session.resume();
+        std::thread::sleep(Duration::from_millis(100));
+        talk(&feed, Source::Microphone, &[(1.0, false)]);
+        (session.stop(), events)
+    })
+    .await
+    .unwrap();
+    assert!((stopped.seconds - 3.0).abs() < 0.1, "{}", stopped.seconds);
+    // The two seconds before the pause made a line at the pause, not at the end
+    let texts = lines_of(&events);
+    let starts: Vec<(f64, f64)> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            RecEvent::Line { line } => Some((line.start, line.end)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 1, "{texts:?} {starts:?}");
+    let phases: Vec<Phase> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            RecEvent::State { phase, .. } => Some(*phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(phases, vec![Phase::Recording, Phase::Paused, Phase::Recording, Phase::Saving]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_louder_side_is_kept_for_each_line_when_both_are_recorded() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let (stopped, events) = tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start(library, &root, true, counting());
+        // The person speaks, then the call's other side; both devices send all the time
+        let track = |parts: &[(f64, bool)]| -> Vec<f32> {
+            parts
+                .iter()
+                .flat_map(|(secs, on)| if *on { voice(*secs, 0.3) } else { hum(*secs, 0.001) })
+                .collect()
+        };
+        let mic = track(&[(3.0, true), (5.5, false)]);
+        let system = track(&[(4.0, false), (3.5, true), (1.0, false)]);
+        let block = SAMPLE_RATE as usize / 100;
+        for (m, y) in mic.chunks(block).zip(system.chunks(block)) {
+            feed.send(Feed::Audio {
+                source: Source::Microphone,
+                rate: SAMPLE_RATE,
+                samples: m.to_vec(),
+            })
+            .unwrap();
+            feed.send(Feed::Audio {
+                source: Source::System,
+                rate: SAMPLE_RATE,
+                samples: y.to_vec(),
+            })
+            .unwrap();
+        }
+        (session.stop(), events)
+    })
+    .await
+    .unwrap();
+    assert!((stopped.seconds - 8.5).abs() < 0.3, "{}", stopped.seconds);
+    let sides: Vec<Option<String>> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            RecEvent::Line { line } => Some(line.side.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sides, vec![Some("mic".to_string()), Some("system".to_string())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fixture_recording_played_as_a_microphone_is_transcribed_by_a_real_model() {
+    use crate::speech::{catalog, store::ModelStore};
+    let spec = catalog::find(crate::speech::catalog::DEFAULT_PARAKEET).unwrap();
+    let models = tempfile::tempdir().unwrap();
+    let Some(store) = crate::speech::parity::copy_model(spec, models.path()) else {
+        eprintln!("No Parakeet model on this computer: the real-model recording test is skipped");
+        return;
+    };
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let fixture = crate::speech::parity::fixtures().join("garden-club-monologue.m4a");
+    let store: ModelStore = store;
+    let (stopped, events) = tokio::task::spawn_blocking(move || {
+        let loader: Loader = Box::new(move || crate::speech::load(&store, spec));
+        let (session, feed, events) = start(library, &root, false, loader);
+        // As fast as it can be read: the queue holds what the model has not reached yet
+        super::capture::play_file(&fixture, Source::Microphone, 0.0, feed)
+            .unwrap()
+            .join()
+            .unwrap();
+        (session.stop(), events)
+    })
+    .await
+    .unwrap();
+    assert!(stopped.lines >= 2, "{} lines", stopped.lines);
+    let text = lines_of(&events).join(" ").to_lowercase();
+    // The monologue is about a garden club; its words come through the whole pipeline
+    assert!(text.contains("garden"), "the words did not come through");
+    assert!(stopped.problem.is_none());
+}
+
+// A crash: a child process records and is killed mid-recording, then the parent recovers.
+
+const CRASH_LIBRARY: &str = "CHATTERLEAF_TEST_CRASH_LIBRARY";
+const CRASH_ROOT: &str = "CHATTERLEAF_TEST_CRASH_ROOT";
+
+/// Runs only as the child of the crash test: records until it is killed
+#[tokio::test(flavor = "multi_thread")]
+async fn crash_child() {
+    let (Some(library_path), Some(root)) = (std::env::var_os(CRASH_LIBRARY), std::env::var_os(CRASH_ROOT)) else {
+        return;
+    };
+    let library = open(Path::new(&library_path)).await;
+    let root = PathBuf::from(root);
+    tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start(library, &root, false, counting());
+        session.bookmark();
+        talk(&feed, Source::Microphone, &[(3.0, true), (1.0, false), (3.0, true), (1.0, false)]);
+        // Until two lines are written and the audio has been handed to the system
+        while lines_of(&events).len() < 2 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        std::fs::write(root.join("ready"), b"").unwrap();
+        std::thread::sleep(Duration::from_secs(600));
+        drop(session);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_killed_midway_is_recovered_with_its_lines_and_all_but_a_second_of_audio() {
+    let (dir, path) = sample_library().await;
+    let root = dir.path().join("recordings");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "recording::tests::crash_child", "--nocapture", "--test-threads=1"])
+        .env(CRASH_LIBRARY, &path)
+        .env(CRASH_ROOT, &root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let ready = root.join("ready");
+    let began = std::time::Instant::now();
+    while !ready.exists() {
+        assert!(began.elapsed() < Duration::from_secs(60), "the child never got going");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Killed without warning, as a crash or a power cut of the app
+    child.kill().unwrap();
+    child.wait().unwrap();
+    std::fs::remove_file(&ready).unwrap();
+    let folder = std::fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    assert_eq!(Metadata::read(&folder).unwrap().status, STATUS_RECORDING);
+    assert!(folder.join(CHECKPOINT_DIR).exists());
+
+    let library = open(&path).await;
+    let ffmpeg = ffmpeg_for_tests();
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), ffmpeg.as_deref(), SystemTime::now()).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    let r = &found[0];
+    assert!(!r.from_earlier_app);
+    assert_eq!(r.lines, 2);
+    assert!(r.problem.is_none());
+    let meta = Metadata::read(&folder).unwrap();
+    assert_eq!(meta.status, STATUS_COMPLETED);
+    // Eight seconds were sent; a crash loses a second at most
+    let secs = meta.duration_seconds.unwrap();
+    assert!((7.0..=8.1).contains(&secs), "{secs}");
+    let (_, lines, state) = as_the_earlier_app_reads(&path, &r.meeting_id).await;
+    assert_eq!(lines.len(), 2);
+    assert_eq!(state, "present");
+    let m = library.meeting(&r.meeting_id).await.unwrap().unwrap();
+    assert!(m.notes_markdown.unwrap().contains("Bookmark at 0:00"));
+    // Done once: a second look finds nothing
+    assert!(recover::recover_all(&library, &[root], ffmpeg.as_deref(), SystemTime::now())
+        .await
+        .is_empty());
+}
+
+// The earlier app's unfinished recordings
+
+/// The earlier app's folder as it leaves it mid-recording: metadata.json still "recording" with
+/// no meeting id, transcripts.json with the lines so far, AAC pieces in .checkpoints
+fn old_app_folder(root: &Path, ffmpeg: Option<&Path>) -> PathBuf {
+    let folder = root.join("Meeting, 14 Dec 2026 07_59_2026-12-14_13-59-24_47fdcb");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("metadata.json"),
+        r#"{"version":"1.0","meeting_id":null,"meeting_name":"Heron watch planning","created_at":"2026-12-14T13:59:24.000Z","completed_at":null,"duration_seconds":null,"devices":{"microphone":"Desk mic","system_audio":"Speakers"},"audio_file":"audio.mp4","transcript_file":"transcripts.json","sample_rate":48000,"status":"recording","mode":"audio"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("transcripts.json"),
+        r#"{"version":"1.0","segments":[{"id":"seg_0","text":"Welcome to the pond committee.","audio_start_time":0.5,"audio_end_time":2.5,"duration":2.0,"display_time":"13:59:25","confidence":0.9,"sequence_id":0},{"id":"seg_1","text":"First, the heron problem.","audio_start_time":31.0,"audio_end_time":33.0,"duration":2.0,"display_time":"13:59:55","confidence":0.9,"sequence_id":1}],"last_updated":"2026-12-14T14:00:30.000Z","total_segments":2}"#,
+    )
+    .unwrap();
+    if let Some(ffmpeg) = ffmpeg {
+        join::tests::old_app_pieces(&folder, ffmpeg, &[30, 30, 7]);
+    } else {
+        std::fs::create_dir_all(folder.join(CHECKPOINT_DIR)).unwrap();
+    }
+    folder
+}
+
+/// Makes every file in a folder look as old as `age`
+fn age_files(folder: &Path, age: Duration) {
+    let when = SystemTime::now() - age;
+    for dir in [folder.to_path_buf(), folder.join(CHECKPOINT_DIR)] {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_file() {
+                std::fs::File::options()
+                    .write(true)
+                    .open(e.path())
+                    .unwrap()
+                    .set_modified(when)
+                    .unwrap();
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_earlier_apps_unfinished_recording_becomes_a_meeting() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let ffmpeg = ffmpeg_for_tests();
+    let folder = old_app_folder(&root, ffmpeg.as_deref());
+    // Touched a moment ago: the earlier app may still be recording, so it is left alone
+    assert!(
+        recover::recover_all(&library, std::slice::from_ref(&root), ffmpeg.as_deref(), SystemTime::now())
+            .await
+            .is_empty()
+    );
+    age_files(&folder, Duration::from_secs(600));
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), ffmpeg.as_deref(), SystemTime::now()).await;
+    assert_eq!(found.len(), 1);
+    let r = &found[0];
+    assert!(r.from_earlier_app);
+    assert_eq!(r.title, "Heron watch planning");
+    assert_eq!(r.lines, 2);
+    let (title, lines, state) = as_the_earlier_app_reads(&path, &r.meeting_id).await;
+    assert_eq!(title, "Heron watch planning");
+    assert_eq!(lines[0].0, "Welcome to the pond committee.");
+    assert_eq!(lines[1].1, "13:59:55");
+    let m = library.meeting(&r.meeting_id).await.unwrap().unwrap();
+    assert_eq!(m.created_at.as_deref(), Some("2026-12-14T13:59:24.000Z"));
+    let meta = Metadata::read(&folder).unwrap();
+    assert_eq!(meta.status, STATUS_COMPLETED);
+    assert_eq!(meta.meeting_id.as_deref(), Some(r.meeting_id.as_str()));
+    assert_eq!(meta.devices.microphone.as_deref(), Some("Desk mic"));
+    if ffmpeg.is_some() {
+        assert_eq!(state, "present");
+        assert_eq!(r.audio_file.as_deref(), Some(AUDIO_FILE));
+        assert!((meta.duration_seconds.unwrap() - 67.0).abs() < 1.0);
+        assert!(!folder.join(CHECKPOINT_DIR).exists());
+    }
+    // Recovered once, never twice
+    assert!(recover::recover_all(&library, &[root], ffmpeg.as_deref(), SystemTime::now())
+        .await
+        .is_empty());
+    assert_eq!(
+        library
+            .listing()
+            .await
+            .unwrap()
+            .meetings
+            .iter()
+            .filter(|row| row.title == "Heron watch planning")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_app_recording_it_already_saved_is_not_made_twice() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let ffmpeg = ffmpeg_for_tests();
+    let folder = old_app_folder(&root, ffmpeg.as_deref());
+    age_files(&folder, Duration::from_secs(600));
+    // The earlier app saved the meeting (and a line edited there) but left its metadata behind
+    let id = super::db::new_meeting_id();
+    library
+        .recording_create(
+            &id,
+            "Heron watch planning",
+            &crate::writes::now_text(),
+            Some(&folder.to_string_lossy()),
+        )
+        .await
+        .unwrap();
+    let found = recover::recover_all(&library, &[root], ffmpeg.as_deref(), SystemTime::now()).await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].meeting_id, id);
+    assert_eq!(found[0].lines, 0, "its lines are left as the earlier app saved them");
+    assert_eq!(
+        library
+            .listing()
+            .await
+            .unwrap()
+            .meetings
+            .iter()
+            .filter(|row| row.title == "Heron watch planning")
+            .count(),
+        1
+    );
+}

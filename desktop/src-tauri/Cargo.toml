@@ -58,12 +58,20 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 symphonia = { version = "0.6", default-features = false, features = ["aac", "isomp4", "wav", "pcm", "mp3", "flac"] }
 
+# Recording (plan AE4): the microphone and the computer's sound (a Core Audio process tap on the
+# Mac, WASAPI loopback on Windows)
+cpal = "0.18"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
+# The microphone permission: read it and ask for it
+objc2 = "0.6"
+block2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 whisper-rs = "0.16"
 
 [dev-dependencies]
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "chrono"] }
 tempfile = "3"

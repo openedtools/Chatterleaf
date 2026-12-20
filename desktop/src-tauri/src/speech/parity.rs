@@ -15,7 +15,7 @@ use super::store::ModelStore;
 
 const FIXTURES: [&str; 2] = ["garden-club-monologue.m4a", "he_aac_48k_5s.m4a"];
 
-fn fixtures() -> PathBuf {
+pub(crate) fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/tests/fixtures")
 }
 
@@ -44,7 +44,7 @@ fn model_sources() -> Vec<PathBuf> {
 }
 
 /// Copies a model found on this computer into `into`, or `None` when no complete copy exists.
-fn copy_model(spec: &ModelSpec, into: &Path) -> Option<ModelStore> {
+pub(crate) fn copy_model(spec: &ModelSpec, into: &Path) -> Option<ModelStore> {
     let target = ModelStore::new(into);
     for source in model_sources().into_iter().map(ModelStore::new) {
         let complete = spec

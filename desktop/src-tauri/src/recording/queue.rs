@@ -1,0 +1,257 @@
+//! One worker that turns pieces of speech into lines, one at a time, in the order they were
+//! spoken. The model loads on the worker while the recording has already started (a first load
+//! can take seconds), so pieces wait in the queue meanwhile and nothing is lost. If the model
+//! cannot load, the pieces are dropped with one message; the audio is still saved.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use anyhow::Result;
+
+use super::segmenter::AudioPiece;
+use crate::speech::Engine;
+
+/// A piece and which side was louder in it ("mic" or "system"; None with the microphone alone)
+#[derive(Debug, Clone)]
+pub struct QueuedPiece {
+    pub piece: AudioPiece,
+    pub side: Option<String>,
+}
+
+/// What the worker reports
+#[derive(Debug, Clone, PartialEq)]
+pub enum WorkerEvent {
+    Loading,
+    Ready,
+    /// The model could not load: why, in words for the person
+    Failed(String),
+    /// A line was heard. `sequence` counts every piece, so numbers may skip a silent one.
+    Line {
+        sequence: u64,
+        start: f64,
+        end: f64,
+        text: String,
+        side: Option<String>,
+    },
+}
+
+pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Engine>> + Send>;
+
+enum Job {
+    Piece(QueuedPiece),
+}
+
+pub struct Transcriber {
+    tx: Option<Sender<Job>>,
+    handle: Option<JoinHandle<()>>,
+    /// Seconds of speech waiting, in thousandths
+    waiting_ms: Arc<AtomicU64>,
+}
+
+impl Transcriber {
+    /// Starts the worker; `report` is called on the worker's thread
+    pub fn start(load: Loader, language: Option<String>, mut report: impl FnMut(WorkerEvent) + Send + 'static) -> Self {
+        let (tx, rx) = channel::<Job>();
+        let waiting_ms = Arc::new(AtomicU64::new(0));
+        let waiting = waiting_ms.clone();
+        let handle = std::thread::Builder::new()
+            .name("recording-transcribe".into())
+            .spawn(move || {
+                report(WorkerEvent::Loading);
+                let mut engine = match load() {
+                    Ok(engine) => {
+                        report(WorkerEvent::Ready);
+                        Some(engine)
+                    }
+                    Err(e) => {
+                        eprintln!("recording: the speech model did not load: {e:#}");
+                        report(WorkerEvent::Failed(
+                            "The speech model could not be loaded, so this recording is not being transcribed. Its audio is still being saved.".into(),
+                        ));
+                        None
+                    }
+                };
+                for (sequence, job) in (0u64..).zip(rx) {
+                    let Job::Piece(q) = job;
+                    let ms = (q.piece.end() - q.piece.start).max(0.0) * 1000.0;
+                    if let Some(engine) = engine.as_mut() {
+                        match engine.transcribe(&q.piece.samples, language.as_deref()) {
+                            Ok(t) => {
+                                let text = t.text.trim().to_string();
+                                if !text.is_empty() {
+                                    report(WorkerEvent::Line {
+                                        sequence,
+                                        start: q.piece.start,
+                                        end: q.piece.end(),
+                                        text,
+                                        side: q.side.clone(),
+                                    });
+                                }
+                            }
+                            // One piece failing is logged without its words, and the rest go on
+                            Err(e) => eprintln!("recording: a piece at {:.1} s was not transcribed: {e:#}", q.piece.start),
+                        }
+                    }
+                    waiting.fetch_sub((ms as u64).min(waiting.load(Ordering::Relaxed)), Ordering::Relaxed);
+                }
+            })
+            .expect("start the transcription worker");
+        Self {
+            tx: Some(tx),
+            handle: Some(handle),
+            waiting_ms,
+        }
+    }
+
+    pub fn send(&self, piece: QueuedPiece) {
+        let ms = ((piece.piece.end() - piece.piece.start).max(0.0) * 1000.0) as u64;
+        self.waiting_ms.fetch_add(ms, Ordering::Relaxed);
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Job::Piece(piece));
+        }
+    }
+
+    /// Seconds of speech still waiting to be transcribed
+    pub fn waiting_seconds(&self) -> f64 {
+        self.waiting_ms.load(Ordering::Relaxed) as f64 / 1000.0
+    }
+
+    /// Waits until every piece sent is transcribed and reported
+    pub fn finish(mut self) {
+        self.tx.take();
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Transcriber {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::speech::Transcript;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// A stand-in engine: says how long each piece was, after a pause like a real model's
+    pub(crate) struct Counting {
+        pub delay: Duration,
+    }
+
+    impl Engine for Counting {
+        fn model_id(&self) -> &str {
+            "counting"
+        }
+        fn transcribe(&mut self, audio: &[f32], _language: Option<&str>) -> Result<Transcript> {
+            crate::speech::check_piece(audio)?;
+            std::thread::sleep(self.delay);
+            let loud = audio.iter().any(|s| s.abs() > 0.01);
+            Ok(Transcript {
+                text: if loud { format!("{} samples", audio.len()) } else { String::new() },
+                pieces: vec![],
+            })
+        }
+    }
+
+    fn piece(start: f64, n: usize) -> QueuedPiece {
+        QueuedPiece {
+            piece: AudioPiece {
+                start,
+                samples: vec![0.2; n],
+            },
+            side: None,
+        }
+    }
+
+    #[test]
+    fn pieces_sent_while_the_model_loads_wait_and_come_out_in_order() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let t = Transcriber::start(
+            Box::new(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                Ok(Box::new(Counting {
+                    delay: Duration::from_millis(5),
+                }) as Box<dyn Engine>)
+            }),
+            None,
+            move |e| seen.lock().unwrap().push(e),
+        );
+        for i in 0..5 {
+            t.send(piece(i as f64, 16_000 + i));
+        }
+        assert!(t.waiting_seconds() > 4.9);
+        t.finish();
+        let events = events.lock().unwrap();
+        assert_eq!(events[0], WorkerEvent::Loading);
+        assert_eq!(events[1], WorkerEvent::Ready);
+        let texts: Vec<String> = events[2..]
+            .iter()
+            .map(|e| match e {
+                WorkerEvent::Line { text, .. } => text.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["16000 samples", "16001 samples", "16002 samples", "16003 samples", "16004 samples"]
+        );
+    }
+
+    #[test]
+    fn a_model_that_fails_to_load_says_so_once_and_drops_the_pieces() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let t = Transcriber::start(Box::new(|| Err(anyhow::anyhow!("no such file"))), None, move |e| {
+            seen.lock().unwrap().push(e)
+        });
+        t.send(piece(0.0, 100));
+        t.send(piece(1.0, 100));
+        t.finish();
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[1], WorkerEvent::Failed(m) if m.contains("still being saved")));
+    }
+
+    #[test]
+    fn silent_and_failing_pieces_make_no_line_and_the_rest_go_on() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let t = Transcriber::start(
+            Box::new(|| Ok(Box::new(Counting { delay: Duration::ZERO }) as Box<dyn Engine>)),
+            None,
+            move |e| seen.lock().unwrap().push(e),
+        );
+        t.send(QueuedPiece {
+            piece: AudioPiece {
+                start: 0.0,
+                samples: vec![0.0; 100],
+            },
+            side: None,
+        });
+        // Longer than an engine takes
+        t.send(piece(1.0, 31 * 16_000));
+        t.send(piece(40.0, 200));
+        t.finish();
+        let lines: Vec<u64> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                WorkerEvent::Line { sequence, .. } => Some(*sequence),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, vec![2]);
+    }
+}
