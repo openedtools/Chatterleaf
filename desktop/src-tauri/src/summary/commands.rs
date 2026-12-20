@@ -360,13 +360,17 @@ pub async fn summary_write(app: tauri::AppHandle, state: tauri::State<'_, crate:
     Ok(())
 }
 
-/// Stops a summary being written; the earlier one stays
+/// Stops a summary being written; the earlier one stays. False when none was being written here
+/// (a row left "being written" by a closed app is then simply shown as it is).
 #[tauri::command]
-pub fn summary_cancel(ai: tauri::State<'_, Arc<Ai>>, meeting_id: String) {
-    if let Ok(jobs) = ai.jobs.lock() {
-        if let Some(cancel) = jobs.get(&meeting_id) {
+pub fn summary_cancel(ai: tauri::State<'_, Arc<Ai>>, meeting_id: String) -> bool {
+    let Ok(jobs) = ai.jobs.lock() else { return false };
+    match jobs.get(&meeting_id) {
+        Some(cancel) => {
             cancel.cancel();
+            true
         }
+        None => false,
     }
 }
 

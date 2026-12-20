@@ -1,6 +1,7 @@
 // Stands in for the app's core in a browser: answers the commands from the fixtures, keeps the
-// speech models' state in memory, and lets a test send download events
-// (`window.__speech.emit(event)`) as the core would.
+// speech models' and the AI choice's state in memory, and lets a test send download events
+// (`window.__speech.emit(event)`) and summary events (`window.__summary.emit(event)`) as the core
+// would. `window.__summary.calls` lists the summaries asked for.
 
 import type { Page } from '@playwright/test';
 import library from '../fixtures/library.json' with { type: 'json' };
@@ -12,7 +13,7 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
       type Row = (typeof models.models)[number] & { bytes?: number };
       const view = structuredClone(models) as typeof models & { models: Row[] };
       const callbacks = new Map<number, (e: unknown) => void>();
-      const listeners: { event: string; handler: number }[] = [];
+      const listeners: { event: string; handler: number; id: number }[] = [];
       let next = 1;
       const row = (id?: string) => {
         const m = view.models.find((r) => r.id === id);
@@ -34,6 +35,43 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
         emit('speech-download', { message: null, ...e });
       };
       (window as unknown as { __speech: unknown }).__speech = { emit: speechEmit };
+      const summaryCalls: unknown[] = [];
+      const running = new Set<string>();
+      const summaryEmit = (e: { meeting_id: string; state: string }) => {
+        if (['done', 'failed', 'cancelled'].includes(e.state)) running.delete(e.meeting_id);
+        emit('summary', e);
+      };
+      (window as unknown as { __summary: unknown }).__summary = { emit: summaryEmit, calls: summaryCalls };
+
+      // The AI choice: nothing chosen yet, cloud off, the earlier app's built-in model on disk
+      const ai = {
+        provider: null as string | null,
+        model: '',
+        ollama_endpoint: 'http://localhost:11434',
+        custom: null as unknown,
+        allow_cloud: false,
+        providers: [
+          { id: 'builtin-ai', label: 'Built-in model', kind: 'built_in', cloud: false, needs_key: false, has_key: false },
+          { id: 'ollama', label: 'Ollama', kind: 'open_ai', cloud: false, needs_key: false, has_key: false },
+          { id: 'custom-openai', label: 'LM Studio or another server', kind: 'open_ai', cloud: false, needs_key: false, has_key: false },
+          { id: 'claude', label: 'Claude', kind: 'claude', cloud: true, needs_key: true, has_key: false },
+          { id: 'openai', label: 'OpenAI', kind: 'open_ai', cloud: true, needs_key: true, has_key: false },
+          { id: 'gemini', label: 'Gemini', kind: 'open_ai', cloud: true, needs_key: true, has_key: false },
+          { id: 'groq', label: 'Groq', kind: 'open_ai', cloud: true, needs_key: true, has_key: false },
+          { id: 'openrouter', label: 'OpenRouter', kind: 'open_ai', cloud: true, needs_key: true, has_key: false },
+        ],
+        built_in: [
+          { id: 'qwen3.5:2b', label: 'Qwen 3.5 2B, balanced', size_mb: 1221, downloaded: false },
+          { id: 'qwen3.5:4b', label: 'Qwen 3.5 4B, best quality', size_mb: 2614, downloaded: true },
+          { id: 'gemma3:4b', label: 'Gemma 3 4B, balanced', size_mb: 2374, downloaded: false },
+          { id: 'gemma3:1b', label: 'Gemma 3 1B, fastest', size_mb: 1019, downloaded: false },
+        ],
+        helper_found: true,
+        claude_models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
+      };
+      const keys = new Map<string, string>();
+      const aiView = () => structuredClone({ ...ai, providers: ai.providers.map((p) => ({ ...p, has_key: keys.has(p.id) })) });
+      (window as unknown as { __keys: unknown }).__keys = keys;
 
       const answer = (cmd: string, args: Record<string, unknown>) => {
         switch (cmd) {
@@ -69,11 +107,57 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
             view.engine = m.engine;
             return structuredClone(view);
           }
-          case 'plugin:event|listen':
-            listeners.push({ event: args.event as string, handler: args.handler as number });
-            return listeners.length;
-          case 'plugin:event|unlisten':
+          case 'summary_templates':
+            return [
+              { id: 'standard_meeting', name: 'Standard meeting', description: 'For most meetings.' },
+              { id: 'daily_standup', name: 'Daily standup', description: 'Done, next, in the way.' },
+              { id: 'thought_prompt', name: 'Prompt from my thoughts', description: 'One clear prompt.' },
+            ];
+          case 'summary_write': {
+            const id = args.meetingId as string;
+            if (running.has(id)) throw new Error('A summary for this meeting is already being written.');
+            running.add(id);
+            summaryCalls.push({ meetingId: id, templateId: args.templateId });
             return null;
+          }
+          case 'summary_cancel': {
+            const id = args.meetingId as string;
+            const was = running.has(id);
+            if (was) setTimeout(() => summaryEmit({ meeting_id: id, state: 'cancelled' }), 10);
+            return was;
+          }
+          case 'ai_settings':
+            return aiView();
+          case 'ai_choose': {
+            const c = args.choice as { provider: string; model?: string; endpoint?: string | null };
+            const p = ai.providers.find((r) => r.id === c.provider);
+            if (!p) throw new Error('That provider is not one this app knows.');
+            ai.provider = c.provider;
+            ai.model = c.model || (c.provider === 'claude' ? 'claude-sonnet-5-5' : c.provider === 'builtin-ai' ? 'qwen3.5:2b' : '');
+            if (c.provider === 'ollama' && c.endpoint) ai.ollama_endpoint = c.endpoint;
+            return aiView();
+          }
+          case 'ai_set_key': {
+            const key = String(args.key ?? '').trim();
+            if (key) keys.set(args.provider as string, key);
+            else keys.delete(args.provider as string);
+            return aiView();
+          }
+          case 'ai_set_cloud':
+            ai.allow_cloud = Boolean(args.allow);
+            return aiView();
+          case 'ai_models':
+            if (args.provider === 'claude') return ai.claude_models;
+            if (args.provider === 'ollama') return ['llama3.2', 'qwen2.5'];
+            throw new Error('The server could not be reached. Check the address and that it is running, or the internet connection.');
+          case 'plugin:event|listen':
+            listeners.push({ event: args.event as string, handler: args.handler as number, id: next });
+            return next++;
+          case 'plugin:event|unlisten': {
+            const at = listeners.findIndex((l) => l.id === args.eventId);
+            if (at >= 0) listeners.splice(at, 1);
+            return null;
+          }
           default:
             throw new Error(`no such command: ${cmd}`);
         }

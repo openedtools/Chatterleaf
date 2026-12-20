@@ -34,6 +34,12 @@ export type Meeting = {
   summary_markdown: string | null;
   notes_markdown: string | null;
   segments: Segment[];
+  /** Recorded on another device: read only here */
+  elsewhere: boolean;
+  /** "completed", "pending", "failed", "cancelled"; null when none was asked for */
+  summary_status: string | null;
+  summary_error: string | null;
+  decision_times: DecisionTime[];
 };
 
 export type LibraryStatus = { ready: boolean; problem: string | null };
@@ -67,3 +73,43 @@ export type DownloadEvent = {
   total: number;
   message: string | null;
 };
+
+// Summaries and AI (desktop/src-tauri/src/summary, providers)
+
+export type DecisionTime = { text: string; at: number };
+
+export type TemplateInfo = { id: string; name: string; description: string };
+
+export type SummaryEvent = {
+  meeting_id: string;
+  state: 'reading' | 'writing' | 'text' | 'done' | 'failed' | 'cancelled' | 'renamed';
+  part?: number;
+  parts?: number;
+  /** A piece while writing; the whole summary when done */
+  text?: string;
+  message?: string;
+  decision_times?: DecisionTime[];
+  title?: string;
+};
+
+export type ProviderKind = 'built_in' | 'open_ai' | 'claude';
+
+export type ProviderRow = { id: string; label: string; kind: ProviderKind; cloud: boolean; needs_key: boolean; has_key: boolean };
+
+export type BuiltInRow = { id: string; label: string; size_mb: number; downloaded: boolean };
+
+export type CustomServer = { endpoint: string; model: string; maxTokens?: number; temperature?: number; topP?: number; contextSize?: number };
+
+export type AiView = {
+  provider: string | null;
+  model: string;
+  ollama_endpoint: string;
+  custom: CustomServer | null;
+  allow_cloud: boolean;
+  providers: ProviderRow[];
+  built_in: BuiltInRow[];
+  helper_found: boolean;
+  claude_models: string[];
+};
+
+export type ChoiceForm = { provider: string; model?: string; endpoint?: string | null; context_size?: number | null };

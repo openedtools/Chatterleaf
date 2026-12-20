@@ -857,3 +857,174 @@ a {
     transition: none;
   }
 }
+
+/* ===== Writing a summary (AE3) ===== */
+
+.summary-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.summary-head .section-title {
+  margin-right: auto;
+}
+
+.summary-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.summary-step {
+  color: rgb(var(--sage));
+  font-style: italic;
+}
+
+.template-pick select {
+  max-width: 190px;
+  padding: 3px 6px;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--line-strong) / 0.5);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
+.template-pick select:hover {
+  color: rgb(var(--ink));
+}
+
+.summary-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.summary-problem {
+  margin: 4px 0 8px;
+  font-size: 13.5px;
+  color: rgb(var(--warning));
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Leaf marks above the band where decisions were made */
+.decision-marks {
+  position: relative;
+  height: 16px;
+  margin-top: 6px;
+}
+
+.decision-mark {
+  position: absolute;
+  bottom: -4px;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  transform: translateX(-50%) rotate(-20deg);
+  filter: drop-shadow(0 1px 1px rgb(var(--shadow) / 0.25));
+  cursor: pointer;
+}
+
+.decision-mark:hover,
+.decision-mark:focus-visible {
+  transform: translateX(-50%) rotate(-20deg) scale(1.25);
+}
+
+/* ===== Summaries and names on the Models page ===== */
+
+.ai-detail {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 14px;
+  margin: 0;
+  padding: 12px 10px 14px 24px;
+  border-bottom: 1px solid rgb(var(--line));
+  font-size: 13.5px;
+}
+
+.ai-detail label {
+  color: rgb(var(--ink-muted));
+}
+
+.ai-detail .field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ai-detail input,
+.ai-detail select {
+  min-width: 0;
+  width: min(320px, 100%);
+  padding: 4px 7px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 3px;
+  background: rgb(var(--paper));
+  font: inherit;
+  font-size: 13.5px;
+  color: rgb(var(--ink));
+}
+
+.ai-detail .hint {
+  grid-column: 2;
+  margin: -4px 0 0;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.cloud-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 14px;
+}
+
+.cloud-switch input {
+  margin-top: 3px;
+  accent-color: rgb(var(--accent));
+}
+
+.cloud-switch .about {
+  margin: 2px 0 0;
+}
+
+.cloud-ask {
+  margin: 8px 0 0 24px;
+  padding: 10px 12px;
+  border-left: 2px solid rgb(var(--accent) / 0.6);
+  background: rgb(var(--accent-tint) / 0.6);
+  font-size: 13.5px;
+}
+
+.cloud-ask p {
+  margin: 0 0 8px;
+}
+
+.cloud-ask .buttons {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .decision-mark:hover,
+  .decision-mark:focus-visible {
+    transform: translateX(-50%) rotate(-20deg);
+  }
+}

@@ -12,8 +12,8 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await mockCore(page);
     await page.goto('/');
-    await page.getByRole('navigation', { name: 'Library' }).getByRole('link', { name: 'Speech models' }).click();
-    await expect(page.getByRole('heading', { level: 1, name: 'Speech models' })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Library' }).getByRole('link', { name: 'Models' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
 
     const parakeet = page.getByRole('region', { name: 'Parakeet' });
     const v3 = parakeet.getByRole('listitem', { name: 'Parakeet v3' });

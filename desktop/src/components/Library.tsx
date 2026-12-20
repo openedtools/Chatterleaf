@@ -3,7 +3,7 @@
 // The library as the whole window sees it: whether it opened, the meeting list, the folder chosen
 // in the sidebar, and whether the reading view is on.
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { libraryStatus, listMeetings } from '@/lib/api';
 import type { LibraryStatus, Listing } from '@/lib/types';
 
@@ -15,6 +15,8 @@ type Library = {
   setFolder: (id: string | null) => void;
   reading: boolean;
   setReading: (on: boolean) => void;
+  /** Shows a meeting's new name in the list (after an automatic name) */
+  renameMeeting: (id: string, title: string) => void;
 };
 
 const Context = createContext<Library | null>(null);
@@ -43,7 +45,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       live = false;
     };
   }, []);
-  return <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading }}>{children}</Context.Provider>;
+  const renameMeeting = useCallback((id: string, title: string) => {
+    setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === id ? { ...m, title } : m)) } : l));
+  }, []);
+  return <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting }}>{children}</Context.Provider>;
 }
 
 export function useLibrary(): Library {

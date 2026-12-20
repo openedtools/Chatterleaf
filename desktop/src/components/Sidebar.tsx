@@ -37,7 +37,7 @@ export function Sidebar() {
         </Link>
         <Link href="/models/" className="row" aria-current={path.startsWith('/models') ? 'page' : undefined}>
           <WaveIcon />
-          Speech models
+          Models
         </Link>
 
         <h2 className="side-heading">Folders</h2>
