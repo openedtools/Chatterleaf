@@ -37,8 +37,8 @@ pub const LOCK_FILE: &str = ".recording.lock";
 
 /// AE6: a recording into a notes-first meeting that could not start: the meeting loses the
 /// folder it was given, and the files made for it go (the folder too, if that empties it)
-pub(crate) fn undo_into(library: &Library, rt: &Handle, folder: &Path, meeting_id: &str) {
-    if let Err(e) = rt.block_on(library.recording_unadopt(meeting_id, &folder.to_string_lossy())) {
+pub(crate) fn undo_into(library: &Library, rt: &Handle, folder: &Path, meeting_id: &str, before: &super::db::Adopted) {
+    if let Err(e) = rt.block_on(library.recording_unadopt(meeting_id, &folder.to_string_lossy(), before)) {
         eprintln!("recording: a meeting to record into could not be given back its Record: {e:#}");
     }
     for name in [LOCK_FILE, files::METADATA_FILE, files::TRANSCRIPT_FILE] {
@@ -289,7 +289,7 @@ impl Session {
         };
         let folder_name = continues.as_ref().map_or_else(|| title.clone(), super::continuing::part_title);
         let folder = files::make_meeting_folder(&plan.root, &folder_name, now)?;
-        let made = (|| -> Result<(File, String, Metadata)> {
+        let made = (|| -> Result<(File, String, Metadata, Option<super::db::Adopted>)> {
             let lock = lock(&folder)?;
             let meeting_id = match (&continues, &plan.into) {
                 (Some(c), _) => c.meeting_id.clone(),
@@ -327,28 +327,32 @@ impl Session {
             metadata.write(&folder)?;
             TranscriptFile::new().write(&folder)?;
             let created = crate::writes::now_text();
-            if let Some(c) = &continues {
+            let adopted = if let Some(c) = &continues {
                 // A part of a meeting already there: its row says where the part is
                 rt.block_on(library.continue_begin(c, &folder, &created))
                     .context("the new part could not be noted in the meeting")?;
+                None
             } else if plan.into.is_some() {
                 // AE6: a notes-first meeting gets its recording folder
-                rt.block_on(library.recording_adopt(&meeting_id, &folder.to_string_lossy()))
+                let before = rt
+                    .block_on(library.recording_adopt(&meeting_id, &folder.to_string_lossy()))
                     .context("the meeting to record into could not be given its folder")?;
                 if let Err(e) = rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, None)) {
                     // The meeting goes back to notes only, so Record is offered again
-                    let _ = rt.block_on(library.recording_unadopt(&meeting_id, &folder.to_string_lossy()));
+                    let _ = rt.block_on(library.recording_unadopt(&meeting_id, &folder.to_string_lossy(), &before));
                     return Err(e.context("the meeting's kind could not be noted"));
                 }
+                Some(before)
             } else {
                 rt.block_on(library.recording_create(&meeting_id, &title, &created, Some(&folder.to_string_lossy())))
                     .context("the meeting could not be added to the library")?;
                 rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, plan.kind.as_deref()))
                     .context("the meeting's kind could not be noted")?;
-            }
-            Ok((lock, meeting_id, metadata))
+                None
+            };
+            Ok((lock, meeting_id, metadata, adopted))
         })();
-        let (lock, meeting_id, metadata) = match made {
+        let (lock, meeting_id, metadata, adopted) = match made {
             Ok(made) => made,
             Err(e) => {
                 // Nothing was recorded yet: the files made here go, and the folder if that
@@ -362,7 +366,7 @@ impl Session {
         };
         // AE6: a notes-first meeting that got its folder goes back to notes only if anything
         // below fails, so Record is offered again and no lock is left behind
-        let undo = plan.into.is_some().then(|| (library.clone(), rt.clone(), folder.clone(), meeting_id.clone()));
+        let undo = adopted.map(|before| (library.clone(), rt.clone(), folder.clone(), meeting_id.clone(), before));
         let started = (move || -> Result<Session> {
             // Fresh in the library from now until the save is done, so the earlier app never takes it
             // for a recording left unfinished
@@ -464,8 +468,8 @@ impl Session {
                 folder,
             })
         })();
-        if let (Err(_), Some((library, rt, folder, id))) = (&started, undo) {
-            undo_into(&library, &rt, &folder, &id);
+        if let (Err(_), Some((library, rt, folder, id, before))) = (&started, undo) {
+            undo_into(&library, &rt, &folder, &id, &before);
         }
         started
     }
@@ -1121,9 +1125,10 @@ impl Mixing {
     /// ones, moved onto the meeting's timeline
     fn write_notes(&self) -> anyhow::Result<bool> {
         match &self.continues {
-            None => self
-                .rt
-                .block_on(self.library.recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses)),
+            None => self.rt.block_on(
+                self.library
+                    .recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses),
+            ),
             Some(c) => {
                 let marks: Vec<f64> = self.metadata.bookmarks.iter().map(|m| m + c.offset).collect();
                 let losses: Vec<Loss> = self

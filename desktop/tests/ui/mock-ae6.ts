@@ -17,7 +17,7 @@ export type Ae6Options = {
   /** Lines of one speaker close together, to read as a paragraph */
   paragraphs?: boolean;
   /** How Delete answers: gone, or waiting while a file is in use */
-  deleteAnswer?: 'gone' | 'waiting';
+  deleteAnswer?: 'gone' | 'waiting' | { kept: string[] };
   /** What Delete audio now finds */
   audioDelete?: 'deleted' | 'waiting' | 'shared' | 'outside';
   /** Each page of lines takes this long (ms), so a fast switch can be tried */

@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Found, Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
-import type { AudioDone, AudioView, LineCursor, LinePage, Made, Opened } from './types';
+import type { AudioDone, MeetingDeleted, AudioView, LineCursor, LinePage, Made, Opened } from './types';
 
 /** True inside the app's window; false in a plain browser */
 export function inApp(): boolean {
@@ -244,7 +244,7 @@ export const renameMeeting = (meetingId: string, title: string) => invoke<string
 /** Takes a new meeting away again if nothing was put in it; true when it went */
 export const discardEmptyMeeting = (meetingId: string, title: string) => invoke<boolean>('meeting_discard_empty', { meetingId, title });
 /** "gone", or "waiting" while a file is in use (the meeting is hidden and tried again later) */
-export const deleteMeeting = (meetingId: string) => invoke<'gone' | 'waiting'>('meeting_delete', { meetingId });
+export const deleteMeeting = (meetingId: string) => invoke<MeetingDeleted>('meeting_delete', { meetingId });
 export const openMeeting = (meetingId: string, first?: number) => invoke<Opened | null>('meeting_open', { meetingId, first: first ?? null });
 export const meetingLines = (meetingId: string, after: LineCursor, limit: number) => invoke<LinePage>('meeting_lines', { meetingId, after, limit });
 export const meetingAudio = (meetingId: string) => invoke<AudioView | null>('meeting_audio', { meetingId });

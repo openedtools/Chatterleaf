@@ -117,6 +117,17 @@ pub fn check(folder: &Path, roots: &[PathBuf], shared: bool) -> Result<(), Refus
     Ok(())
 }
 
+/// AE6: a folder whose files this app may remove when its meeting is deleted: a real folder right
+/// inside a recordings folder, with no link on the way down to it
+pub fn contained(folder: &Path, roots: &[PathBuf]) -> bool {
+    if is_link(folder) || !folder.is_dir() {
+        return false;
+    }
+    let parent = folder.parent().and_then(|p| dunce::canonicalize(p).ok());
+    let inside = parent.is_some_and(|p| roots.iter().filter_map(|r| dunce::canonicalize(r).ok()).any(|r| r == p));
+    inside && !through_link(folder, roots)
+}
+
 /// True when the path passes through a link below its recordings folder (as written: the
 /// recordings folder itself may be reached through one, as /var is on a Mac)
 fn through_link(folder: &Path, roots: &[PathBuf]) -> bool {

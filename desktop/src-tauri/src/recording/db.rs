@@ -123,7 +123,9 @@ impl Library {
             return Ok(Err("This meeting is not in the library any more.".into()));
         };
         if origin.is_some_and(|o| !o.trim().is_empty()) {
-            return Ok(Err("This meeting was recorded on another device, so it can only be recorded into there.".into()));
+            return Ok(Err(
+                "This meeting was recorded on another device, so it can only be recorded into there.".into(),
+            ));
         }
         let (lines,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
             .bind(id)
@@ -136,8 +138,13 @@ impl Library {
     }
 
     /// AE6: gives a notes-first meeting the folder of its first recording, only while it has none
-    pub async fn recording_adopt(&self, id: &str, folder_path: &str) -> Result<()> {
+    pub async fn recording_adopt(&self, id: &str, folder_path: &str) -> Result<Adopted> {
         let pool = self.writer().await?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let before: Option<(Option<String>, Option<String>)> = sqlx::query_as("SELECT mode, kind FROM meetings WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
         let done = sqlx::query(
             "UPDATE meetings SET folder_path = ?, updated_at = ? WHERE id = ? AND COALESCE(TRIM(folder_path), '') = ''
                AND COALESCE(TRIM(origin_device), '') = '' AND delete_requested_at IS NULL",
@@ -145,18 +152,23 @@ impl Library {
         .bind(folder_path)
         .bind(now_text())
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
         if done.rows_affected() == 0 {
             anyhow::bail!("the meeting already has a recording or is gone");
         }
-        Ok(())
+        tx.commit().await?;
+        let (mode, kind) = before.unwrap_or_default();
+        Ok(Adopted { mode, kind })
     }
 
-    /// AE6: undoes `recording_adopt` when the recording could not start after all
-    pub async fn recording_unadopt(&self, id: &str, folder_path: &str) -> Result<()> {
+    /// AE6: undoes `recording_adopt` (and the `recording_mark` after it) when the recording could
+    /// not start after all: the meeting gets back the mode and kind it had before
+    pub async fn recording_unadopt(&self, id: &str, folder_path: &str, before: &Adopted) -> Result<()> {
         let pool = self.writer().await?;
-        sqlx::query("UPDATE meetings SET folder_path = NULL WHERE id = ? AND folder_path = ?")
+        sqlx::query("UPDATE meetings SET folder_path = NULL, mode = ?, kind = ? WHERE id = ? AND folder_path = ?")
+            .bind(&before.mode)
+            .bind(&before.kind)
             .bind(id)
             .bind(folder_path)
             .execute(pool)
@@ -392,7 +404,8 @@ pub(crate) mod tests {
         assert_eq!(blocks[1]["content"][0]["text"], "Bookmark at 1:02:05");
         pool.close().await;
         // The person types: what they wrote stays as it is, and a later bookmark goes after it
-        let typed = "Bring the net\n- Bookmark at 1:05\n- Bookmark at 1:02:05\n- Lost 2 s of audio at 4:10 (the disk would not take it)\nAsk Sam";
+        let typed =
+            "Bring the net\n- Bookmark at 1:05\n- Bookmark at 1:02:05\n- Lost 2 s of audio at 4:10 (the disk would not take it)\nAsk Sam";
         library.save_notes(&id, typed, None).await.unwrap();
         assert!(library.recording_notes(&id, &[65.2, 3725.0, 90.0], &[]).await.unwrap());
         assert!(!library.recording_notes(&id, &[65.2, 90.0], &[]).await.unwrap(), "nothing new");
@@ -400,4 +413,12 @@ pub(crate) mod tests {
         assert_eq!(notes.markdown, format!("{typed}\n- Bookmark at 1:30"));
         assert!(notes.editable);
     }
+}
+
+/// AE6: what a notes-first meeting had before a recording was started into it, so a start that
+/// fails can put it back
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Adopted {
+    pub mode: Option<String>,
+    pub kind: Option<String>,
 }

@@ -232,11 +232,26 @@ async fn a_recording_that_cannot_start_gives_the_notes_meeting_back_its_record()
     std::fs::create_dir_all(folder.join(crate::recording::checkpoint::CHECKPOINT_DIR)).unwrap();
     std::fs::write(folder.join(crate::recording::session::LOCK_FILE), b"").unwrap();
     std::fs::write(folder.join("metadata.json"), b"{}").unwrap();
-    lib.library.recording_adopt(&id, &folder.to_string_lossy()).await.unwrap();
+    exec(
+        &lib,
+        &format!("UPDATE meetings SET mode = 'notes', kind = 'one_on_one' WHERE id = '{id}'"),
+    )
+    .await;
+    let before = lib.library.recording_adopt(&id, &folder.to_string_lossy()).await.unwrap();
+    lib.library.recording_mark(&id, true, None).await.unwrap();
     let rt = tokio::runtime::Handle::current();
-    tokio::task::block_in_place(|| crate::recording::session::undo_into(&lib.library, &rt, &folder, &id));
+    tokio::task::block_in_place(|| crate::recording::session::undo_into(&lib.library, &rt, &folder, &id, &before));
     assert!(!folder.exists());
     assert!(lib.library.record_into_prepare(&id).await.unwrap().is_ok());
+    // The kind and mode the start changed are put back too
+    let pool = lib.library.writer().await.unwrap();
+    let (mode, kind): (Option<String>, Option<String>) = sqlx::query_as("SELECT mode, kind FROM meetings WHERE id = ?")
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(mode.as_deref(), Some("notes"));
+    assert_eq!(kind.as_deref(), Some("one_on_one"));
 }
 
 #[tokio::test]
@@ -255,7 +270,10 @@ async fn deleting_removes_every_row_and_only_the_recordings_own_files() {
         .execute(lib.library.writer().await.unwrap())
         .await
         .unwrap();
-    assert_eq!(lib.library.meeting_delete(sample::POND_MEETING).await.unwrap(), Deleted::Gone);
+    assert_eq!(
+        lib.library.meeting_delete(sample::POND_MEETING, &lib.roots).await.unwrap(),
+        Deleted::Gone
+    );
     for table in [
         "meetings",
         "transcripts",
@@ -287,14 +305,17 @@ async fn deleting_leaves_a_shared_or_unmarked_folder_alone() {
     let shared = recording_folder(&lib.roots[0], "Shared");
     give_folder(&lib, sample::HERON, &shared).await;
     give_folder(&lib, sample::LILY_PADS, &shared).await;
-    assert_eq!(lib.library.meeting_delete(sample::HERON).await.unwrap(), Deleted::Gone);
+    assert_eq!(lib.library.meeting_delete(sample::HERON, &lib.roots).await.unwrap(), Deleted::Gone);
     assert!(shared.join("audio.mp4").exists());
 
     let plain = lib.roots[0].join("Not ours");
     std::fs::create_dir_all(&plain).unwrap();
     std::fs::write(plain.join("audio.mp4"), b"someone else's").unwrap();
     give_folder(&lib, sample::PLANTING, &plain).await;
-    assert_eq!(lib.library.meeting_delete(sample::PLANTING).await.unwrap(), Deleted::Gone);
+    assert_eq!(
+        lib.library.meeting_delete(sample::PLANTING, &lib.roots).await.unwrap(),
+        Deleted::Gone
+    );
     assert!(plain.join("audio.mp4").exists());
 }
 
@@ -303,13 +324,20 @@ async fn another_devices_meeting_and_one_being_recorded_are_refused_before_anyth
     let lib = lib().await;
     exec(&lib, "UPDATE meetings SET origin_device = 'dev-other' WHERE id = 'meeting-heron'").await;
     assert_eq!(
-        lib.library.meeting_delete(sample::HERON).await.unwrap_err().to_string(),
+        lib.library.meeting_delete(sample::HERON, &lib.roots).await.unwrap_err().to_string(),
         ELSEWHERE_DELETE
     );
     let folder = recording_folder(&lib.roots[0], "Going");
     std::fs::write(folder.join(crate::recording::session::LOCK_FILE), b"").unwrap();
     give_folder(&lib, sample::LILY_PADS, &folder).await;
-    assert_eq!(lib.library.meeting_delete(sample::LILY_PADS).await.unwrap_err().to_string(), BUSY);
+    assert_eq!(
+        lib.library
+            .meeting_delete(sample::LILY_PADS, &lib.roots)
+            .await
+            .unwrap_err()
+            .to_string(),
+        BUSY
+    );
     let (marked,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM meetings WHERE delete_requested_at IS NOT NULL AND id IN ('meeting-heron', 'meeting-lily-pads')",
     )
@@ -318,7 +346,7 @@ async fn another_devices_meeting_and_one_being_recorded_are_refused_before_anyth
     .unwrap();
     assert_eq!(marked, 0);
     assert!(folder.join("audio.mp4").exists());
-    assert!(lib.library.meeting_delete("meeting-none").await.is_err());
+    assert!(lib.library.meeting_delete("meeting-none", &lib.roots).await.is_err());
 }
 
 #[cfg(unix)]
@@ -330,7 +358,10 @@ async fn a_file_in_use_leaves_the_meeting_being_deleted_and_hidden_until_tried_a
     give_folder(&lib, sample::SHOW_PREP, &folder).await;
     // A folder whose files cannot be removed stands in for a file held open on Windows
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-    assert_eq!(lib.library.meeting_delete(sample::SHOW_PREP).await.unwrap(), Deleted::Waiting);
+    assert_eq!(
+        lib.library.meeting_delete(sample::SHOW_PREP, &lib.roots).await.unwrap(),
+        Deleted::Waiting
+    );
     assert_eq!(count(&lib, "meetings", sample::SHOW_PREP).await, 1);
     // The audio and the markers that say the folder is ours are both still there for the retry
     assert!(folder.join("audio.mp4").exists() && folder.join("metadata.json").exists());
@@ -345,7 +376,7 @@ async fn a_file_in_use_leaves_the_meeting_being_deleted_and_hidden_until_tried_a
     assert_eq!(lib.library.meeting(sample::SHOW_PREP).await.unwrap(), None);
     // Free again: the retry finishes it, and the sample's own waiting meeting too
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(lib.library.retry_deletes().await.unwrap(), 2);
+    assert_eq!(lib.library.retry_deletes(&lib.roots).await.unwrap(), 2);
     assert_eq!(count(&lib, "meetings", sample::SHOW_PREP).await, 0);
     assert_eq!(count(&lib, "meetings", sample::BEING_DELETED).await, 0);
     assert!(!folder.exists());
@@ -356,7 +387,10 @@ async fn a_folder_that_cannot_be_reached_waits() {
     let lib = lib().await;
     let away = lib.dir.path().join("Not attached").join("Rec");
     give_folder(&lib, sample::HERON, &away).await;
-    assert_eq!(lib.library.meeting_delete(sample::HERON).await.unwrap(), Deleted::Waiting);
+    assert_eq!(
+        lib.library.meeting_delete(sample::HERON, &lib.roots).await.unwrap(),
+        Deleted::Waiting
+    );
     assert_eq!(count(&lib, "transcripts", sample::HERON).await, 1);
 }
 
@@ -731,4 +765,85 @@ async fn a_notes_first_meeting_takes_its_first_recording_once() {
         .unwrap()
         .unwrap_err()
         .contains("another device"));
+}
+
+#[tokio::test]
+async fn a_recording_outside_the_recordings_folder_is_left_and_the_person_told_where() {
+    let lib = lib().await;
+    let away = lib.dir.path().join("Elsewhere");
+    let folder = recording_folder(&away, "Heron count");
+    give_folder(&lib, sample::HERON, &folder).await;
+    let result = lib.library.meeting_delete(sample::HERON, &lib.roots).await.unwrap();
+    assert_eq!(result, Deleted::Kept(vec![folder.to_string_lossy().into_owned()]));
+    assert_eq!(count(&lib, "meetings", sample::HERON).await, 0);
+    for f in ["audio.mp4", "metadata.json", "transcripts.json", ".checkpoints/chunk_00000.wav"] {
+        assert!(folder.join(f).exists(), "{f}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recording_reached_through_a_link_in_the_recordings_folder_is_left() {
+    let lib = lib().await;
+    let away = lib.dir.path().join("Elsewhere");
+    // The meeting's folder is itself a link to a marked folder with audio
+    let real = recording_folder(&away, "Real");
+    let linked = lib.roots[0].join("Linked");
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    give_folder(&lib, sample::HERON, &linked).await;
+    assert!(matches!(
+        lib.library.meeting_delete(sample::HERON, &lib.roots).await.unwrap(),
+        Deleted::Kept(_)
+    ));
+    // A folder below a link inside the recordings folder
+    let deep = recording_folder(&away.join("Deep"), "Rec");
+    std::os::unix::fs::symlink(away.join("Deep"), lib.roots[0].join("Through")).unwrap();
+    give_folder(&lib, sample::PLANTING, &lib.roots[0].join("Through").join("Rec")).await;
+    assert!(matches!(
+        lib.library.meeting_delete(sample::PLANTING, &lib.roots).await.unwrap(),
+        Deleted::Kept(_)
+    ));
+    for folder in [&real, &deep] {
+        assert!(folder.join("audio.mp4").exists() && folder.join("metadata.json").exists());
+        assert!(folder.join(".checkpoints/chunk_00000.wav").exists());
+    }
+}
+
+#[tokio::test]
+async fn deleting_waits_for_the_earlier_app_to_close() {
+    use crate::earlier_app::Presence;
+    let lib = lib().await;
+    let folder = recording_folder(&lib.roots[0], "Heron count");
+    give_folder(&lib, sample::HERON, &folder).await;
+    // A notes-only meeting is refused too: the earlier app may hold its row
+    let notes = lib
+        .library
+        .meeting_create("Meeting, 20 Dec 2026 10:00", None)
+        .await
+        .unwrap()
+        .meeting
+        .id;
+    for presence in [Presence::Open, Presence::Unknown("made up".into())] {
+        assert_eq!(delete_gate(&presence).unwrap_err(), EARLIER_OPEN);
+        for id in [sample::HERON, notes.as_str()] {
+            let e = lib.library.meeting_delete_when(&presence, id, &lib.roots).await.unwrap_err();
+            assert_eq!(e.to_string(), EARLIER_OPEN);
+            let (marked,): (Option<String>,) = sqlx::query_as("SELECT CAST(delete_requested_at AS TEXT) FROM meetings WHERE id = ?")
+                .bind(id)
+                .fetch_one(lib.library.writer().await.unwrap())
+                .await
+                .unwrap();
+            assert_eq!(marked, None);
+        }
+        assert!(folder.join("audio.mp4").exists());
+    }
+    assert_eq!(delete_gate(&Presence::Closed), Ok(()));
+    assert_eq!(
+        lib.library
+            .meeting_delete_when(&Presence::Closed, sample::HERON, &lib.roots)
+            .await
+            .unwrap(),
+        Deleted::Gone
+    );
+    assert!(!folder.exists());
 }

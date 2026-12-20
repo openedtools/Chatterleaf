@@ -62,13 +62,27 @@ pub struct Made {
     pub problem: Option<String>,
 }
 
-/// How a delete ended: gone, or waiting for a file to be free
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+/// How a delete ended: gone, waiting for a file to be free, or gone with its recording left
+/// where it is (outside the recordings folder, or reached through a link): the folders it is in
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Deleted {
     Gone,
     Waiting,
+    Kept(Vec<String>),
 }
+
+/// AE6: deleting (a meeting or its audio) waits until the earlier app is closed: it may be
+/// using the recording, or hold the meeting's row. Also when that cannot be told.
+pub fn delete_gate(presence: &crate::earlier_app::Presence) -> Result<(), String> {
+    if *presence == crate::earlier_app::Presence::Closed {
+        Ok(())
+    } else {
+        Err(EARLIER_OPEN.into())
+    }
+}
+
+pub const EARLIER_OPEN: &str = "Not while the earlier Chatterleaf app is open: it may be using this recording. Close it, then try again.";
 
 /// One continued part of a meeting (the first part has none)
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -315,7 +329,13 @@ impl Library {
 
     /// Deletes a meeting, files first, rows last (see the module notes). `roots` are not needed
     /// to delete a whole recording (the earlier app removes one wherever it is, by its markers).
-    pub async fn meeting_delete(&self, id: &str) -> Result<Deleted> {
+    /// Deletes a meeting once `delete_gate` lets it: nothing changes otherwise
+    pub async fn meeting_delete_when(&self, presence: &crate::earlier_app::Presence, id: &str, roots: &[PathBuf]) -> Result<Deleted> {
+        delete_gate(presence).map_err(|e| anyhow!(e))?;
+        self.meeting_delete(id, roots).await
+    }
+
+    pub async fn meeting_delete(&self, id: &str, roots: &[PathBuf]) -> Result<Deleted> {
         let pool = self.writer().await?;
         let row: Option<Place> = sqlx::query_as("SELECT folder_path, origin_device FROM meetings WHERE id = ?")
             .bind(id)
@@ -366,6 +386,7 @@ impl Library {
         .fetch_all(pool)
         .await?;
         folders.extend(apart.into_iter().map(|(f,)| f));
+        let mut kept = Vec::new();
         for folder in folders {
             let path = PathBuf::from(&folder);
             let reach = on_disk(move || files::reach(&path), Reach::Unreachable).await;
@@ -378,6 +399,13 @@ impl Library {
                 Reach::Here => {}
             }
             if Self::shared(pool, id, &folder).await? {
+                continue;
+            }
+            // Files are removed only inside a recordings folder, never through a link: anything
+            // else stays where it is, and the person is told where
+            let (path, held) = (PathBuf::from(&folder), roots.to_vec());
+            if !on_disk(move || files::contained(&path, &held), false).await {
+                kept.push(folder);
                 continue;
             }
             let path = PathBuf::from(&folder);
@@ -407,20 +435,28 @@ impl Library {
         // The rest (parts, topics, the earlier notes table) follows by the schema's cascade
         sqlx::query("DELETE FROM meetings WHERE id = ?").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
-        eprintln!("meetings: deleted {id}");
-        Ok(Deleted::Gone)
+        if kept.is_empty() {
+            eprintln!("meetings: deleted {id}");
+            Ok(Deleted::Gone)
+        } else {
+            eprintln!(
+                "meetings: deleted {id}; {} recording folder(s) outside the recordings folder left as they are",
+                kept.len()
+            );
+            Ok(Deleted::Kept(kept))
+        }
     }
 
     /// Tries again every delete left waiting (this app's or the earlier app's); how many finished
-    pub async fn retry_deletes(&self) -> Result<usize> {
+    pub async fn retry_deletes(&self, roots: &[PathBuf]) -> Result<usize> {
         let waiting: Vec<(String,)> =
             sqlx::query_as("SELECT id FROM meetings WHERE delete_requested_at IS NOT NULL AND COALESCE(TRIM(origin_device), '') = ''")
                 .fetch_all(&self.pool)
                 .await?;
         let mut finished = 0;
         for (id,) in waiting {
-            match self.meeting_delete(&id).await {
-                Ok(Deleted::Gone) => finished += 1,
+            match self.meeting_delete(&id, roots).await {
+                Ok(Deleted::Gone | Deleted::Kept(_)) => finished += 1,
                 Ok(Deleted::Waiting) => {}
                 Err(e) => eprintln!("meetings: deleting {id} again did not finish: {e:#}"),
             }
@@ -733,17 +769,24 @@ impl Library {
     }
 }
 
+/// Whether the earlier app is open, asked off the async threads (unknown if that fails)
+async fn presence() -> crate::earlier_app::Presence {
+    tauri::async_runtime::spawn_blocking(crate::earlier_app::presence)
+        .await
+        .unwrap_or_else(|_| crate::earlier_app::Presence::Unknown("the check did not finish".into()))
+}
+
 /// Tries the deletes left waiting at start and every hour, never while the earlier app is open
 /// (it may hold those files itself)
-pub fn start(library: Arc<Library>) {
+pub fn start(app: tauri::AppHandle, library: Arc<Library>) {
+    use tauri::Manager;
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(20)).await;
         loop {
-            let closed = tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() == crate::earlier_app::Presence::Closed)
-                .await
-                .unwrap_or(false);
-            if closed {
-                match library.retry_deletes().await {
+            if delete_gate(&presence().await).is_ok() {
+                // The recordings folders the sweep uses, read fresh each time
+                let roots = app.state::<Arc<crate::recording::commands::Recorder>>().roots();
+                match library.retry_deletes(&roots).await {
                     Ok(0) => {}
                     Ok(n) => eprintln!("meetings: {n} delete(s) left waiting finished"),
                     Err(e) => eprintln!("meetings: deletes left waiting were not tried: {e:#}"),
@@ -800,23 +843,13 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub async fn meeting_delete(state: Lib<'_>, meeting_id: String) -> Result<Deleted, String> {
+    pub async fn meeting_delete(state: Lib<'_>, recorder: tauri::State<'_, Arc<Recorder>>, meeting_id: String) -> Result<Deleted, String> {
         let library = library(&state)?;
         // As Delete audio now and the retry: the earlier app may hold this recording's files
-        earlier_app_closed().await?;
-        library.meeting_delete(&meeting_id).await.map_err(|e| plain(e, "deleted"))
-    }
-
-    /// Refused while the earlier app is open, or when that cannot be told
-    async fn earlier_app_closed() -> Result<(), String> {
-        let closed = tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() == crate::earlier_app::Presence::Closed)
+        library
+            .meeting_delete_when(&presence().await, &meeting_id, &recorder.roots())
             .await
-            .unwrap_or(false);
-        if closed {
-            Ok(())
-        } else {
-            Err("Not while the earlier Chatterleaf app is open: it may be using this recording. Close it, then try again.".into())
-        }
+            .map_err(|e| plain(e, "deleted"))
     }
 
     #[tauri::command]
@@ -870,7 +903,7 @@ pub mod commands {
     ) -> Result<AudioDone, String> {
         let library = library(&state)?;
         // As the sweep: the earlier app may be using this audio to find speakers or transcribe
-        earlier_app_closed().await?;
+        delete_gate(&presence().await)?;
         let result = library
             .meeting_delete_audio(&meeting_id, &recorder.roots())
             .await

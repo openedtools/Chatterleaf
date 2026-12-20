@@ -192,6 +192,16 @@ test('a meeting with a file in use is being deleted, and says so', async ({ page
   await expect(row(page, 'Heron sighting follow-up')).toHaveCount(0);
 });
 
+test('a meeting whose recording is outside the recordings folder is deleted, and says where the recording is', async ({ page }) => {
+  await open(page, '/', { deleteAnswer: { kept: ['/Volumes/Made Up/Heron sighting follow-up'] } });
+  await row(page, 'Heron sighting follow-up').hover();
+  await side(page).getByRole('button', { name: 'More for Heron sighting follow-up' }).click();
+  await side(page).getByRole('menuitem', { name: 'Delete' }).click();
+  await side(page).getByRole('button', { name: 'Delete meeting' }).click();
+  await expect(side(page).getByRole('status').first()).toContainText('outside your recordings folder, so it was left where it is: /Volumes/Made Up/Heron sighting follow-up');
+  await expect(row(page, 'Heron sighting follow-up')).toHaveCount(0);
+});
+
 test('the sidebar’s width: dragged, by the keys, put back by a double click, remembered', async ({ page }) => {
   await open(page, '/');
   const edge = side(page).getByRole('separator', { name: 'Resize sidebar' });
@@ -333,6 +343,24 @@ test('a link to a moment far into a long transcript reads the pages up to it and
   await expect(page.locator('.line[data-lit="true"]')).toBeInViewport();
   // The last page is still on its way: the transcript says so, with a real ellipsis
   await expect(transcript(page).getByRole('status')).toHaveText('Loading 100 more lines\u2026');
+});
+
+test('a second link to a moment in the meeting already open goes there too', async ({ page }) => {
+  await open(page, '/meeting/?id=meeting-pond-committee');
+  const field = side(page).getByRole('searchbox', { name: 'Search meetings' });
+  const results = side(page).getByRole('region', { name: 'Search results' });
+  const lit = page.locator('.line[data-lit="true"]');
+  await field.fill('seed swap');
+  await results.getByRole('link').filter({ hasText: 'Pond committee' }).click();
+  await expect(page).toHaveURL(/t=1211/);
+  await expect(lit).toContainText('And the seed swap');
+  await expect(lit).toBeInViewport();
+  // Another moment in the same meeting, so the page stays as it is
+  await field.fill('benches then');
+  await results.getByRole('link').filter({ hasText: 'Pond committee' }).click();
+  await expect(page).toHaveURL(/t=337/);
+  await expect(lit).toContainText('go with two benches then');
+  await expect(lit).toBeInViewport();
 });
 
 test('the audio in words, Keep this one, Delete audio now, and the recording folder', async ({ page }) => {

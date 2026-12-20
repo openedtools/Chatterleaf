@@ -293,7 +293,13 @@ const LINE_COLUMNS: &str = "SELECT t.id, t.transcript, t.audio_start_time, t.aud
 /// Rows as lines, with the cursor after the last when `limit` rows came (there may be more)
 fn line_page(rows: Vec<LineRow>, limit: i64) -> LinePage {
     let next = (limit > 0 && rows.len() as i64 >= limit)
-        .then(|| rows.last().map(|r| LineCursor { start: r.7, at: r.8.clone(), id: r.0.clone() }))
+        .then(|| {
+            rows.last().map(|r| LineCursor {
+                start: r.7,
+                at: r.8.clone(),
+                id: r.0.clone(),
+            })
+        })
         .flatten();
     let lines = rows
         .into_iter()

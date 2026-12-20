@@ -188,7 +188,7 @@ pub fn run() {
                 // Sync with the other devices: at launch, on focus, every few minutes, after changes
                 vault::start(app.handle().clone(), library.clone());
                 // AE6: deletes left waiting on a file in use are tried again
-                meetings::start(library.clone());
+                meetings::start(app.handle().clone(), library.clone());
                 // Summaries this app was writing when it last closed: marked failed, the
                 // earlier one back. Only its own rows, and only when clearly abandoned.
                 let library = library.clone();

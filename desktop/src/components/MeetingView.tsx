@@ -396,13 +396,14 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
     if (line) pick(line);
   };
   const goTo = meeting.segments.length ? { go: (seconds: number | null) => seconds != null && goToTime(seconds) } : undefined;
-  // Opened at a moment (from an answer across meetings): once the pages reach that moment
-  const went = useRef(false);
+  // Opened at a moment (a search hit, a person's line, an answer's source): once the pages reach
+  // that moment. The last moment gone to is kept, so a later link into this same meeting goes too.
+  const went = useRef<number | null>(null);
   useEffect(() => {
-    if (at == null || went.current) return;
+    if (at == null || went.current === at) return;
     const last = segments[segments.length - 1]?.start ?? 0;
     if (next && last < at) return;
-    went.current = true;
+    went.current = at;
     window.setTimeout(() => goToTime(at), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at, segments, next]);

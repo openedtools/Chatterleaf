@@ -996,7 +996,8 @@ async fn a_bookmark_made_after_typing_in_my_notes_goes_after_the_typing() {
         let id = session.meeting_id.clone();
         let rt = tokio::runtime::Handle::current();
         let was = rt.block_on(lib.notes(&id)).unwrap().markdown;
-        rt.block_on(lib.save_notes(&id, &format!("Agenda\n{was}\nBenches first"), Some(&was))).unwrap();
+        rt.block_on(lib.save_notes(&id, &format!("Agenda\n{was}\nBenches first"), Some(&was)))
+            .unwrap();
         talk(&feed, Source::Microphone, &[(1.0, true), (0.5, false)]);
         session.bookmark().unwrap();
         session.stop()
@@ -1009,6 +1010,10 @@ async fn a_bookmark_made_after_typing_in_my_notes_goes_after_the_typing() {
     assert_eq!(lines[0], "Agenda");
     assert!(lines[1].starts_with("- Bookmark at 0:0"));
     assert_eq!(lines[2], "Benches first");
-    assert!(lines[3].starts_with("- Bookmark at 0:0") && lines[3] != lines[1], "{}", notes.markdown);
+    assert!(
+        lines[3].starts_with("- Bookmark at 0:0") && lines[3] != lines[1],
+        "{}",
+        notes.markdown
+    );
     assert!(notes.editable);
 }

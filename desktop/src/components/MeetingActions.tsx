@@ -138,7 +138,9 @@ export function MeetingListItem({ row, open, link, onSaid }: { row: MeetingRow; 
       onSaid(
         how === 'gone'
           ? `Deleted \u201c${row.title}\u201d: its notes, transcript, summary and recording.`
-          : `\u201c${row.title}\u201d is being deleted. A recording file is in use; it goes once the file is free, at the latest the next time the app starts.`,
+          : how === 'waiting'
+            ? `\u201c${row.title}\u201d is being deleted. A recording file is in use; it goes once the file is free, at the latest the next time the app starts.`
+            : `Deleted \u201c${row.title}\u201d. Its recording is outside your recordings folder, so it was left where it is: ${how.kept.join(', ')}`,
       );
     } catch (e) {
       setProblem(problemText(e));
