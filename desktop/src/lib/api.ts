@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { AskEvent, CheckEvent, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
+import type { AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
 
 /** True inside the app's window; false in a plain browser */
 export function inApp(): boolean {
@@ -104,14 +104,24 @@ export async function undoLine(meetingId: string, lineId: string): Promise<strin
   return invoke<string>('transcript_undo_line', { meetingId, lineId });
 }
 
-/** One accepted fix; returns the line's new text */
-export async function fixLine(meetingId: string, lineId: string, find: string, replace: string): Promise<string> {
-  return invoke<string>('transcript_fix', { meetingId, lineId, find, replace });
+/** One accepted fix at its own place in the line; returns the line's new text */
+export async function fixLine(meetingId: string, lineId: string, find: string, replace: string, at: number | null): Promise<string> {
+  return invoke<string>('transcript_fix', { meetingId, lineId, find, replace, at });
 }
 
-/** Every whole-word `find` becomes `replace`; returns the lines changed */
-export async function replaceEverywhere(meetingId: string, find: string, replace: string): Promise<string[]> {
-  return invoke<string[]>('transcript_replace_everywhere', { meetingId, find, replace });
+/** The same fix in the given lines; returns what changed, for undoing it at once */
+export async function replaceInLines(meetingId: string, find: string, replace: string, lineIds: string[]): Promise<LineChange[]> {
+  return invoke<LineChange[]>('transcript_replace_lines', { meetingId, find, replace, lineIds });
+}
+
+/** Undoes a batch from `replaceInLines`; returns the lines put back */
+export async function restoreLines(meetingId: string, batch: LineChange[]): Promise<string[]> {
+  return invoke<string[]>('transcript_restore_lines', { meetingId, batch });
+}
+
+/** Gives one line to another numbered speaker; returns that speaker's name */
+export async function lineSpeaker(meetingId: string, lineId: string, speakerKey: string): Promise<string | null> {
+  return invoke<string | null>('line_speaker', { meetingId, lineId, speakerKey });
 }
 
 /** Names a speaker (null clears it); returns the name as kept */

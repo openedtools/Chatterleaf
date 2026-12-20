@@ -58,6 +58,8 @@ export function AskBox({ meetingId, segments, onLine }: Props) {
     return () => {
       live = false;
       stop?.();
+      // Leaving the page or closing the box ends the answer in the core too
+      if (current.current) void cancelAsk(current.current);
     };
   }, []);
 
@@ -90,7 +92,8 @@ export function AskBox({ meetingId, segments, onLine }: Props) {
         go: (at) => at != null && onLine?.(at),
       }
     : {
-        can: (_at, source) => sources.some((s) => s.n === source),
+        // A meeting it was given, at a moment one of its lines starts (or the meeting as a whole)
+        can: (at, source) => sources.some((s) => s.n === source && (at == null || s.starts.includes(at))),
         go: (at, source) => {
           const s = sources.find((x) => x.n === source);
           if (s) router.push(`/meeting/?id=${encodeURIComponent(s.meeting_id)}${at != null ? `&t=${at}` : ''}`);
@@ -142,7 +145,15 @@ export function AskBox({ meetingId, segments, onLine }: Props) {
               Ask
             </button>
           )}
-          <button type="button" className="quiet-button" onClick={() => setOpen(false)} aria-label="Close Ask">
+          <button
+            type="button"
+            className="quiet-button"
+            onClick={() => {
+              if (busy) stop();
+              setOpen(false);
+            }}
+            aria-label="Close Ask"
+          >
             Close
           </button>
         </div>

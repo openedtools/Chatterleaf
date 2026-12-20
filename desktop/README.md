@@ -8,7 +8,7 @@ AE2: speech to text behind one interface (`src-tauri/src/speech`), with two engi
 
 AE3a: one connection to AI (`src-tauri/src/providers`): the built-in model (the earlier app's helper process), any OpenAI-compatible service (OpenAI, Groq, OpenRouter, Gemini, Ollama, LM Studio or a custom address) and Claude, with streaming, Stop and model lists. Summaries (`src-tauri/src/summary`) are written from the transcript with a template, in parts for long meetings, stream into the meeting page, and are saved so the earlier app shows them; decisions get leaf marks on the who-spoke-when band, and meetings with a default title get a name. The Models page has a plain section to choose the model, enter a key and allow cloud services.
 
-AE3b: Ask about one meeting or across meetings, with cited times that open the right line; the transcript check (likely mistakes, accepted one at a time or all of a kind); editing a line with Undo; naming speakers; and a People page. Edits go into the same columns and tables the earlier app uses.
+AE3b: Ask about one meeting or across meetings, with cited times that open the right line; the transcript check (likely mistakes, accepted at their own place, changed first, or all of a kind with one Undo); editing a line with Undo; naming speakers and moving a line to another speaker; and a People page. Edits go into the same columns and tables the earlier app uses.
 
 AE4: recording (`src-tauri/src/recording`). The leaf on Home starts it: the microphone (the choice is remembered) and, on macOS 14.6 or later, the computer's sound, mixed at 48 kHz. Speech is cut at pauses against the room's own noise and transcribed one piece at a time while the model loads; lines are written into the library and `transcripts.json` as they are heard. The recording screen and a small floating recorder that stays on top have Pause, Bookmark and Stop.
 
@@ -65,6 +65,7 @@ To try a copy of a real library, copy `meeting_minutes.sqlite` to a new folder a
 - `bun run build` (the static export in `out/`) and `cargo build`.
 - `bun run mark` writes `src/lib/mark.generated.ts` from `brand/source/mark.svg`; a unit test fails when it is out of date.
 - The repository lint (`cd frontend && pnpm lint`) checks `desktop/` too: no em dashes, no personal data, no trace of the inherited project's name, and no code taken from `frontend/src` or `frontend/src-tauri/src`.
+- Where the code comes from: inherited code is never copied. Chatterleaf's own earlier code (in `frontend/`) is rewritten rather than copied, in this app's own structure and words, so the old folder can be deleted cleanly. The old app is read only to learn facts: what the library stores and how a feature behaves.
 
 ## Windows
 

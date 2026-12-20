@@ -33,6 +33,20 @@ fn speaker(segment: &Segment) -> Option<String> {
     }
 }
 
+/// Text placed inside a tag, with anything that could close the tag broken up
+pub fn fenced(text: &str, tag: &str) -> String {
+    let close = format!("</{tag}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.to_ascii_lowercase().find(&close) {
+        out.push_str(&rest[..i]);
+        out.push_str("< /");
+        rest = &rest[i + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The transcript as lines with times and speakers
 pub fn transcript_lines(segments: &[Segment]) -> Vec<String> {
     segments

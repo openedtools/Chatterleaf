@@ -1323,6 +1323,42 @@ a {
   text-underline-offset: 3px;
 }
 
+.who-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.who-button:hover {
+  color: rgb(var(--accent-strong));
+}
+
+.line-speaker,
+.fix-input {
+  font: inherit;
+  font-size: 13px;
+  color: rgb(var(--ink));
+  background: rgb(var(--paper));
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 3px;
+}
+
+.fix-input {
+  width: 14em;
+  padding: 1px 6px;
+}
+
+.check-batch {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
 /* ===== Recording (AE4) ===== */
 
 .leaf-button {

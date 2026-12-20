@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLibrary } from './Library';
 import { useSummaryWriter, type Writer } from './SummaryWriter';
 import { AskBox } from './AskBox';
-import { Transcript } from './Transcript';
+import { isSlot, Transcript } from './Transcript';
 import { listPeople, nameSpeaker } from '@/lib/api';
 import { Blocks, type OnTime } from './Markdown';
 import { CalendarIcon, ClockIcon, ColumnsIcon, FolderIcon, ReadIcon } from './Icons';
@@ -205,7 +205,7 @@ function Timeline({
         {open && (
           <span className="legend">
             {legend.map(([key, { label, colour }]) =>
-              meeting.elsewhere ? (
+              meeting.elsewhere || !isSlot(key) ? (
                 <span key={key}>
                   <i style={{ background: speakerFill(colour) }} />
                   {label}

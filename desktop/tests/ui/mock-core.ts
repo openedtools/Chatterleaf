@@ -103,7 +103,8 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
       const checkCalls: unknown[] = [];
       const askCalls: unknown[] = [];
       (window as unknown as { __check: unknown }).__check = { emit: (e: unknown) => emit('check', e), calls: checkCalls };
-      (window as unknown as { __ask: unknown }).__ask = { emit: (e: unknown) => emit('ask', e), calls: askCalls };
+      const askCancelled: unknown[] = [];
+      (window as unknown as { __ask: unknown }).__ask = { emit: (e: unknown) => emit('ask', e), calls: askCalls, cancelled: askCancelled };
       // The recorder: a test drives it with `window.__rec.emit(event)` as the core would, and
       // `window.__rec.calls` lists the commands it was sent
       const recCalls: { cmd: string; args: unknown }[] = [];
@@ -244,23 +245,51 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
           }
           case 'transcript_fix': {
             const l = lineOf(args.meetingId as string, args.lineId as string);
-            if (!l.text.includes(args.find as string)) throw new Error('Those words are no longer in the line.');
-            setText(l, l.text.replace(args.find as string, args.replace as string));
+            const find = args.find as string;
+            const at = args.at as number | null;
+            // The page sends UTF-8 byte places from the core; the fixtures are plain ASCII here
+            const spot = at != null && l.text.slice(at, at + find.length) === find ? at : l.text.indexOf(find);
+            if (spot < 0) throw new Error('The line no longer has those words, so it was left as it is.');
+            setText(l, l.text.slice(0, spot) + String(args.replace) + l.text.slice(spot + find.length));
             return l.text;
           }
-          case 'transcript_replace_everywhere': {
+          case 'transcript_replace_lines': {
             const m = meetings[args.meetingId as string];
             const word = new RegExp(`\\b${String(args.find).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
-            const changed: string[] = [];
-            for (const l of m.segments) {
-              if (!word.test(l.text)) continue;
-              word.lastIndex = 0;
+            const changes: unknown[] = [];
+            for (const id of args.lineIds as string[]) {
+              const l = m.segments.find((x) => x.id === id);
+              if (!l || !l.text.match(word)) continue;
+              const was = l.text;
+              const wasFirst = l.edited_from ?? null;
               setText(l, l.text.replace(word, args.replace as string));
-              changed.push(l.id);
+              changes.push({ line_id: id, was, was_first: wasFirst, now: l.text });
             }
-            return changed;
+            return changes;
+          }
+          case 'transcript_restore_lines': {
+            const m = meetings[args.meetingId as string];
+            const back: string[] = [];
+            for (const c of args.batch as { line_id: string; was: string; was_first: string | null; now: string }[]) {
+              const l = m.segments.find((x) => x.id === c.line_id);
+              if (!l || l.text !== c.now) continue;
+              l.text = c.was;
+              l.edited_from = c.was_first;
+              back.push(c.line_id);
+            }
+            return back;
+          }
+          case 'line_speaker': {
+            const l = lineOf(args.meetingId as string, args.lineId as string);
+            const key = args.speakerKey as string;
+            if (!/^S[1-9]\d*$/.test(key)) throw new Error('Lines can only be given to numbered speakers.');
+            const m = meetings[args.meetingId as string];
+            l.speaker_key = key;
+            l.speaker_name = m.segments.find((x) => x.speaker_key === key && x !== l)?.speaker_name ?? null;
+            return l.speaker_name;
           }
           case 'speaker_name': {
+            if (!/^S[1-9]\d*$/.test(args.speakerKey as string)) throw new Error('Only numbered speakers can be named.');
             const m = meetings[args.meetingId as string];
             const name = (args.name as string | null)?.trim() || null;
             let kept = name;
@@ -286,6 +315,7 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             askCalls.push({ askId: args.askId, question: args.question, meetingId: args.meetingId });
             return null;
           case 'ask_cancel':
+            askCancelled.push(args.askId);
             setTimeout(() => emit('ask', { ask_id: args.askId, state: 'cancelled' }), 10);
             return true;
           case 'recorder_overview':

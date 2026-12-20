@@ -118,7 +118,10 @@ export type ChoiceForm = { provider: string; model?: string; endpoint?: string |
 
 // Transcript check, Ask and people (AE3b)
 
-export type Suggestion = { line_id: string; start: number | null; line_text: string; find: string; replace: string; reason: string };
+export type Suggestion = { line_id: string; start: number | null; line_text: string; lead: string; at: number; find: string; replace: string; reason: string };
+
+/** A line changed by "accept all", kept so the batch can be undone at once */
+export type LineChange = { line_id: string; was: string; was_first: string | null; now: string };
 
 export type CheckEvent = {
   meeting_id: string;
@@ -129,7 +132,7 @@ export type CheckEvent = {
   suggestions?: Suggestion[];
 };
 
-export type AskSource = { n: number; meeting_id: string; title: string; created_at: string | null };
+export type AskSource = { n: number; meeting_id: string; title: string; created_at: string | null; starts: number[] };
 
 export type AskEvent = { ask_id: string; state: 'text' | 'done' | 'failed' | 'cancelled'; text?: string; message?: string; sources?: AskSource[] };
 
