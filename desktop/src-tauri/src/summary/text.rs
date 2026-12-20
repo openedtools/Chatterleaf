@@ -174,15 +174,28 @@ fn plain(line: &str) -> String {
     t.replace("**", "").trim().to_string()
 }
 
-/// The decisions in a summary that say when they were made: the list items under a heading about
-/// decisions that end with a time no later than the meeting's end
-pub fn decision_times(markdown: &str, length: Option<f64>) -> Vec<DecisionTime> {
+/// The decisions in a summary that say when they were made: the list items under the decisions
+/// heading that end with a time no later than the meeting's end. The heading is found by its
+/// words when it has them; a summary in another language may have translated them, so otherwise
+/// it is the template's decisions section by position (`decisions_at`, counting level-two
+/// headings from 0, as the template asks for them in order).
+pub fn decision_times(markdown: &str, length: Option<f64>, decisions_at: Option<usize>) -> Vec<DecisionTime> {
+    let level_two = |t: &str| t.starts_with("## ") || (t.starts_with("##") && !t.starts_with("###"));
+    let by_words = markdown.lines().map(str::trim_start).any(|t| t.starts_with('#') && super::is_decisions(t.trim_start_matches('#')));
     let mut out = Vec::new();
     let mut inside = false;
+    let mut heading = 0usize;
     for line in markdown.lines() {
         let t = line.trim_start();
         if t.starts_with('#') {
-            inside = super::is_decisions(t.trim_start_matches('#'));
+            inside = if by_words {
+                super::is_decisions(t.trim_start_matches('#'))
+            } else if level_two(t) {
+                heading += 1;
+                decisions_at == Some(heading - 1)
+            } else {
+                inside // a smaller heading inside a section belongs to it
+            };
             continue;
         }
         if !inside || !(t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") || t.chars().next().is_some_and(|c| c.is_ascii_digit())) {
@@ -296,7 +309,7 @@ mod tests {
     #[test]
     fn reads_decision_times_from_the_decisions_section_only() {
         let md = "## Summary\nBenches [0:10]\n\n## Key Decisions\n- **Two benches** by the pond [4:05]\n- A tap (12:30).\n1. Seed swap in May [at 1:02:03]\n- Undated decision\n- Too late [9:59:59]\n\n## Action Items\n- [ ] Sam buys paint [5:00]";
-        let times = decision_times(md, Some(4000.0));
+        let times = decision_times(md, Some(4000.0), Some(0));
         assert_eq!(
             times,
             [
@@ -305,6 +318,22 @@ mod tests {
                 DecisionTime { text: "Seed swap in May".into(), at: 3723.0 },
             ]
         );
+    }
+
+    #[test]
+    fn finds_the_decisions_of_a_summary_in_another_language_by_the_template_s_order() {
+        // A Japanese summary: the headings were translated, so the words do not match; the
+        // template's decisions section is the second
+        let md = "## 概要\nベンチ [0:10]\n\n## 主な決定事項\n- ベンチを二つ置く [7:10]\n### 補足\n- 蛇口を直す [15:03]\n\n## アクション\n- [ ] サムがベンチを注文 [5:00]";
+        let times = decision_times(md, Some(2000.0), Some(1));
+        assert_eq!(
+            times,
+            [DecisionTime { text: "ベンチを二つ置く".into(), at: 430.0 }, DecisionTime { text: "蛇口を直す".into(), at: 903.0 }]
+        );
+        assert!(decision_times(md, Some(2000.0), None).is_empty());
+        // A heading with the word wins over the position
+        let german = "## Zusammenfassung\nx\n\n## Aktionen\n- y [1:00]\n\n## Entscheidungen\n- Zwei Bänke [2:00]";
+        assert_eq!(decision_times(german, None, Some(1)), [DecisionTime { text: "Zwei Bänke".into(), at: 120.0 }]);
     }
 
     #[test]

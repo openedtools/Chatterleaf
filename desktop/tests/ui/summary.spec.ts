@@ -66,6 +66,11 @@ for (const scheme of ['light', 'dark'] as const) {
 
     await marks.nth(1).click();
     await expect(page.locator('.line[data-lit="true"]')).toContainText('could you arrange the repair');
+
+    // The times in the summary are quiet links to the same lines, not bracketed text
+    await expect(summary).not.toContainText('[7:10]');
+    await summary.getByRole('button', { name: 'Go to 7:10 in the transcript' }).click();
+    await expect(page.locator('.line[data-lit="true"]')).toContainText('decision made: two benches');
   });
 }
 

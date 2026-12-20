@@ -17,15 +17,22 @@ pub struct Reply {
     pub pieces: Vec<String>,
     /// After the pieces, wait this long before closing (a server that goes quiet)
     pub wait: Option<Duration>,
+    /// Sent as a `location` header (a redirect)
+    pub location: Option<String>,
 }
 
 impl Reply {
     pub fn events(status: u16, pieces: Vec<String>) -> Reply {
-        Reply { status, content_type: "text/event-stream", pieces, wait: None }
+        Reply { status, content_type: "text/event-stream", pieces, wait: None, location: None }
     }
 
     pub fn json(status: u16, body: &str) -> Reply {
-        Reply { status, content_type: "application/json", pieces: vec![body.to_string()], wait: None }
+        Reply { status, content_type: "application/json", pieces: vec![body.to_string()], wait: None, location: None }
+    }
+
+    /// A redirect to `to`
+    pub fn redirect(to: &str) -> Reply {
+        Reply { status: 307, content_type: "text/plain", pieces: Vec::new(), wait: None, location: Some(to.to_string()) }
     }
 
     pub fn then_wait(mut self, wait: Duration) -> Reply {
@@ -120,8 +127,9 @@ async fn serve(mut socket: TcpStream, reply: Reply, log: Arc<Mutex<Vec<Sent>>>) 
     let body = String::from_utf8_lossy(&buffer[head_end..]).to_string();
     log.lock().await.push(Sent { method, path, headers, body });
 
+    let location = reply.location.as_deref().map(|l| format!("location: {l}\r\n")).unwrap_or_default();
     let head = format!(
-        "HTTP/1.1 {} X\r\ncontent-type: {}\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {} X\r\ncontent-type: {}\r\n{location}transfer-encoding: chunked\r\nconnection: close\r\n\r\n",
         reply.status, reply.content_type
     );
     socket.write_all(head.as_bytes()).await?;

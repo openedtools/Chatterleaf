@@ -209,6 +209,8 @@ pub enum AiError {
     BuiltIn(String),
     /// The answer was empty
     Empty(String),
+    /// The answer stopped before it was finished (too long, or the stream broke off)
+    Cut(String),
     /// Anything else, said as it is
     Other(String),
 }
@@ -233,12 +235,42 @@ impl std::fmt::Display for AiError {
             AiError::Unreachable(p) => write!(f, "{p} could not be reached. Check the address and that it is running, or the internet connection."),
             AiError::BuiltIn(m) => write!(f, "The built-in model could not run: {m}"),
             AiError::Empty(p) => write!(f, "{p} gave an empty answer. Try again, or try another model."),
+            AiError::Cut(p) => write!(f, "{p} stopped before the summary was finished, so the earlier one was kept. Try again, or try another model."),
             AiError::Other(m) => write!(f, "{m}"),
         }
     }
 }
 
 impl std::error::Error for AiError {}
+
+impl AiError {
+    /// A short name for the log: no provider message, no text of the meeting
+    pub fn kind(&self) -> &'static str {
+        match self {
+            AiError::Cancelled => "stopped",
+            AiError::NoKey(_) => "no key",
+            AiError::CloudOff(_) => "cloud off",
+            AiError::NoModel(_) => "no model",
+            AiError::Refused { .. } => "refused",
+            AiError::Timeout(_) => "timeout",
+            AiError::Unreachable(_) => "unreachable",
+            AiError::BuiltIn(_) => "built-in model failed",
+            AiError::Empty(_) => "empty answer",
+            AiError::Cut(_) => "answer cut off",
+            AiError::Other(_) => "other",
+        }
+    }
+}
+
+/// A client for one provider: timeouts, and no redirects, so a server cannot send the
+/// transcript on to another address
+pub(crate) fn client(timeouts: &Timeouts) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(timeouts.connect)
+        .read_timeout(timeouts.idle)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
 
 /// Turns a failed HTTP call into an error that names the provider and never the request
 pub(crate) fn http_error(provider: &str, e: &reqwest::Error) -> AiError {
@@ -304,6 +336,11 @@ pub trait Model: Send + Sync {
 
     /// Transcript tokens per request
     fn budget(&self) -> usize;
+
+    /// The longest answer this model may be asked for, thinking included
+    fn answer_tokens(&self) -> u32 {
+        4_096
+    }
 }
 
 impl Model for Connection {
@@ -321,6 +358,14 @@ impl Model for Connection {
 
     fn budget(&self) -> usize {
         self.chunk_tokens()
+    }
+
+    fn answer_tokens(&self) -> u32 {
+        match self {
+            Connection::BuiltIn(_) => builtin::ANSWER_TOKENS,
+            Connection::OpenAi(c) => c.answer_tokens,
+            Connection::Claude(_) => claude::ANSWER_TOKENS,
+        }
     }
 }
 

@@ -54,7 +54,7 @@ function SummaryControls({ writer, has, elsewhere }: { writer: Writer; has: bool
   );
 }
 
-function Summary({ text, writer, elsewhere }: { text: string | null; writer: Writer; elsewhere: boolean }) {
+function Summary({ text, writer, elsewhere, onTime }: { text: string | null; writer: Writer; elsewhere: boolean; onTime?: (at: number) => void }) {
   const parts = useMemo(() => (text ? sections(parseBlocks(text)) : []), [text]);
   const intro = parts.filter((p) => p.title === null);
   const titled = parts.filter((p) => p.title !== null);
@@ -66,7 +66,7 @@ function Summary({ text, writer, elsewhere }: { text: string | null; writer: Wri
   const part = (p: Section) => (
     <div key={`${parts.indexOf(p)}-${p.title}`}>
       <h3 className="part-title">{p.title}</h3>
-      <Blocks blocks={p.blocks} style={sectionKind(p.title) === 'decisions' ? 'dots' : sectionKind(p.title) === 'actions' ? 'tasks' : 'plain'} />
+      <Blocks blocks={p.blocks} onTime={onTime} style={sectionKind(p.title) === 'decisions' ? 'dots' : sectionKind(p.title) === 'actions' ? 'tasks' : 'plain'} />
     </div>
   );
   return (
@@ -82,7 +82,7 @@ function Summary({ text, writer, elsewhere }: { text: string | null; writer: Wri
       )}
       {!text && writer.phase !== 'writing' && <p className="empty">No summary yet.</p>}
       {intro.map((p, i) => (
-        <Blocks key={i} blocks={p.blocks} />
+        <Blocks key={i} blocks={p.blocks} onTime={onTime} />
       ))}
       {pair.length > 0 && <div className="summary-parts pair">{pair.map(part)}</div>}
       {rest.length > 0 && <div className="summary-parts">{rest.map(part)}</div>}
@@ -219,6 +219,13 @@ export function MeetingView({ meeting }: { meeting: Meeting }) {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setLit(null), 1800);
   };
+  // A time in the summary: the line spoken then (the last one started by that moment)
+  const goTo = meeting.segments.length
+    ? (at: number) => {
+        const line = lineAt(meeting.segments, 1, Math.max(0, at));
+        if (line) pick(line);
+      }
+    : undefined;
 
   return (
     <article className="meeting" data-reading={reading}>
@@ -254,7 +261,7 @@ export function MeetingView({ meeting }: { meeting: Meeting }) {
       <Timeline meeting={meeting} decisions={writer.decisionTimes} onPick={pick} />
       <div className="columns">
         <div className="middle">
-          <Summary text={writer.text} writer={writer} elsewhere={meeting.elsewhere} />
+          <Summary text={writer.text} writer={writer} elsewhere={meeting.elsewhere} onTime={goTo} />
           <Notes text={meeting.notes_markdown} />
         </div>
         <Transcript segments={meeting.segments} lit={lit} />

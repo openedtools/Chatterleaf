@@ -27,17 +27,15 @@ pub struct OpenAiConnection {
     /// OpenAI's own service wants `max_completion_tokens`; the others take `max_tokens`
     pub completion_tokens_field: bool,
     pub chunk_tokens: usize,
+    /// The longest answer to ask for (services refuse more than their models allow)
+    pub answer_tokens: u32,
     pub timeouts: Timeouts,
     client: reqwest::Client,
 }
 
 impl OpenAiConnection {
     pub fn new(label: &str, base: &str, key: Option<String>, model: &str, timeouts: Timeouts) -> Result<Self, AiError> {
-        let client = reqwest::Client::builder()
-            .connect_timeout(timeouts.connect)
-            .read_timeout(timeouts.idle)
-            .build()
-            .map_err(|_| AiError::Unreachable(label.to_string()))?;
+        let client = super::client(&timeouts).map_err(|_| AiError::Unreachable(label.to_string()))?;
         Ok(OpenAiConnection {
             label: label.to_string(),
             base: base.trim().trim_end_matches('/').to_string(),
@@ -46,6 +44,7 @@ impl OpenAiConnection {
             tuning: Tuning::default(),
             completion_tokens_field: false,
             chunk_tokens: 6_000,
+            answer_tokens: 4_096,
             timeouts,
             client,
         })
@@ -98,9 +97,14 @@ impl OpenAiConnection {
             });
         }
         let mut answer = String::new();
+        // How the answer ended: "stop" is whole; "length" ran out of room. No ending at all
+        // means the stream broke off.
+        let mut finish: Option<String> = None;
+        let mut done = false;
         sse::read_events(response, &self.label, self.timeouts.idle, cancel, |event| {
             let data = event.data.trim();
             if data == "[DONE]" {
+                done = true;
                 return Ok(false);
             }
             let Ok(value) = serde_json::from_str::<Value>(data) else {
@@ -119,10 +123,19 @@ impl OpenAiConnection {
                     on_text(piece);
                 }
             }
+            if let Some(reason) = value.pointer("/choices/0/finish_reason").and_then(Value::as_str) {
+                finish = Some(reason.to_string());
+            }
             Ok(true)
         })
         .await?;
-        Ok(answer)
+        // A cut-off answer must never be saved as the summary
+        match finish.as_deref() {
+            Some("length") => Err(AiError::Cut(self.label.clone())),
+            Some(_) => Ok(answer),
+            None if done => Ok(answer),
+            None => Err(AiError::Cut(self.label.clone())),
+        }
     }
 
     /// The models the service offers, sorted
@@ -207,6 +220,45 @@ mod tests {
         assert_eq!(body["max_tokens"], 500);
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["messages"][1]["content"], "Sam: two benches.");
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_off_for_length_is_a_failure_not_a_summary() {
+        let server = MockServer::start(vec![Reply::events(200, vec![
+            piece("## Summary\nTwo ben"),
+            format!("data: {}\n\n", json!({ "choices": [{ "delta": {}, "finish_reason": "length" }] })),
+            "data: [DONE]\n\n".into(),
+        ])])
+        .await;
+        let err = connection(&server, None).complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+        assert_eq!(err, AiError::Cut("Test server".into()));
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_breaks_off_without_done_is_a_failure() {
+        let server = MockServer::start(vec![Reply::events(200, vec![piece("## Summary\nTwo ben")])]).await;
+        let err = connection(&server, None).complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+        assert_eq!(err, AiError::Cut("Test server".into()));
+    }
+
+    #[tokio::test]
+    async fn a_finished_answer_counts_even_when_the_server_sends_no_done() {
+        let server = MockServer::start(vec![Reply::events(200, vec![
+            piece("Two benches."),
+            format!("data: {}\n\n", json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] })),
+        ])])
+        .await;
+        let answer = connection(&server, None).complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap();
+        assert_eq!(answer, "Two benches.");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_address_is_never_followed() {
+        let elsewhere = MockServer::start(vec![Reply::events(200, vec![piece("x"), "data: [DONE]\n\n".into()])]).await;
+        let server = MockServer::start(vec![Reply::redirect(&format!("{}/v1/chat/completions", elsewhere.address()))]).await;
+        let err = connection(&server, None).complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+        assert!(matches!(err, AiError::Refused { status: 307, .. }), "{err:?}");
+        assert!(elsewhere.requests().await.is_empty(), "the transcript went on to another address");
     }
 
     #[tokio::test]

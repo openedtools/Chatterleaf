@@ -26,14 +26,19 @@ pub const DECISION_TIMES_KEY: &str = "decision_times";
 /// Lines repeated at the start of the next part of a long meeting
 const OVERLAP_LINES: usize = 2;
 /// The longest answer for notes on one part, and for the summary
-const NOTES_TOKENS: u32 = 1_500;
-const SUMMARY_TOKENS: u32 = 4_096;
+/// For each, at most what the model can give (`Model::answer_tokens`); thinking counts too
+const NOTES_TOKENS: u32 = 8_000;
+const SUMMARY_TOKENS: u32 = 32_000;
+const NAME_TOKENS: u32 = 2_000;
 /// Rounds of condensing notes before giving up on fitting them
 const CONDENSE_ROUNDS: usize = 3;
 
-/// True for a heading about decisions
+/// True for a heading about decisions, in English and the commonest languages of a template
+/// someone wrote themselves; a translated heading in another language is found by position
 pub fn is_decisions(title: &str) -> bool {
-    title.to_ascii_lowercase().contains("decision")
+    const WORDS: &[&str] = &["decision", "décision", "decisión", "decisione", "decisão", "entscheid", "beschluss", "besluit", "beslut", "päätö", "decyzj", "rozhodnut", "решени"];
+    let lower = title.to_lowercase();
+    WORDS.iter().any(|w| lower.contains(w))
 }
 
 const SYSTEM: &str = "You write clear, faithful meeting summaries in Markdown. Use only what the transcript and the \
@@ -104,7 +109,7 @@ pub async fn write<M: Model>(model: &M, input: &Input<'_>, cancel: &Cancellation
             let request = Request {
                 system: PART_SYSTEM.into(),
                 user: format!("Part {} of {} of the meeting.\n\n<transcript>\n{piece}\n</transcript>", i + 1, total),
-                max_tokens: NOTES_TOKENS,
+                max_tokens: NOTES_TOKENS.min(model.answer_tokens()),
             };
             let answer = model.complete(&request, cancel, &mut |_| {}).await?;
             part_notes.push(format!("Notes on part {} of {}:\n{}", i + 1, total, text::clean(&answer)));
@@ -119,7 +124,7 @@ pub async fn write<M: Model>(model: &M, input: &Input<'_>, cancel: &Cancellation
                 let request = Request {
                     system: PART_SYSTEM.into(),
                     user: format!("Shorten these notes on a meeting, keeping every decision with its time, every task and every figure.\n\n<notes>\n{group}\n</notes>"),
-                    max_tokens: NOTES_TOKENS,
+                    max_tokens: NOTES_TOKENS.min(model.answer_tokens()),
                 };
                 shorter.push(text::clean(&model.complete(&request, cancel, &mut |_| {}).await?));
             }
@@ -140,13 +145,13 @@ pub async fn write<M: Model>(model: &M, input: &Input<'_>, cancel: &Cancellation
     if !material.trim().is_empty() {
         user.push_str(&format!("\n\n<{label}>\n{material}\n</{label}>"));
     }
-    let request = Request { system: SYSTEM.into(), user, max_tokens: SUMMARY_TOKENS };
+    let request = Request { system: SYSTEM.into(), user, max_tokens: SUMMARY_TOKENS.min(model.answer_tokens()) };
     let answer = model.complete(&request, cancel, &mut |piece| progress(Progress::Text(piece.to_string()))).await?;
     let markdown = text::clean(&answer);
     if markdown.is_empty() {
         return Err(AiError::Other("The model's answer held no summary. Try again, or try another model.".into()));
     }
-    let decision_times = if timed { text::decision_times(&markdown, input.meeting.length_s) } else { Vec::new() };
+    let decision_times = if timed { text::decision_times(&markdown, input.meeting.length_s, input.template.sections.iter().position(|s| is_decisions(&s.title))) } else { Vec::new() };
     Ok(Written { markdown, decision_times, parts })
 }
 
@@ -247,8 +252,13 @@ pub async fn run<M: Model>(
                 Ok(false) => {} // a newer request took over; it reports for itself
                 Err(e) => {
                     eprintln!("summary: saving failed: {e:#}");
+                    let message = "The summary was written but could not be saved. Try again.";
+                    // Never leave the row "being written": the earlier summary comes back
+                    if let Err(e) = library.summary_failed(id, started, message).await {
+                        eprintln!("summary: recording the failure failed too: {e:#}");
+                    }
                     let mut ev = SummaryEvent::new(id, "failed");
-                    ev.message = Some("The summary was written but could not be saved.".into());
+                    ev.message = Some(message.into());
                     emit(ev);
                 }
             }
@@ -288,9 +298,17 @@ pub async fn name_if_default<M: Model>(library: &Library, model: &M, meeting: &M
     let request = Request {
         system: naming::TITLE_SYSTEM.into(),
         user: naming::title_prompt(&transcript, meeting.notes_markdown.as_deref()),
-        max_tokens: 60,
+        // Room for a little thinking before the few words of the name
+        max_tokens: NAME_TOKENS.min(model.answer_tokens()),
     };
-    let answer = model.complete(&request, cancel, &mut |_| {}).await.ok()?;
+    let answer = match model.complete(&request, cancel, &mut |_| {}).await {
+        Ok(answer) => answer,
+        Err(AiError::Cancelled) => return None,
+        Err(e) => {
+            eprintln!("summary: automatic name failed: {}", e.kind());
+            return None;
+        }
+    };
     let topic = naming::clean_topic(&answer)?;
     let source = library.meeting_source(&meeting.id).await.ok().flatten()?;
     let local = source.created_at.map(|t| t.with_timezone(&Local)).unwrap_or_else(Local::now);
@@ -445,6 +463,44 @@ mod tests {
         assert_eq!(saved.title, "Benches and a tap");
         assert_eq!(saved.summary_status.as_deref(), Some("completed"));
         assert_eq!(saved.decision_times.len(), 1);
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_summary_that_cannot_be_saved_is_marked_failed_never_left_being_written() {
+        let (_dir, library) = sample_library().await;
+        let before = library.meeting(sample::POND_MEETING).await.unwrap().unwrap().summary_markdown;
+        // The library refuses the save (as a full disk or a lock would)
+        let raw = sqlx::SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&library.path)).await.unwrap();
+        sqlx::query("CREATE TRIGGER test_refuse BEFORE UPDATE OF status ON summary_processes WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'refused'); END")
+            .execute(&raw)
+            .await
+            .unwrap();
+        raw.close().await;
+        let meeting = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
+        let started = library.summary_begin(sample::POND_MEETING).await.unwrap();
+        let origin = Origin { template_id: "standard_meeting".into(), provider: "claude".into(), model: "claude-sonnet-5-5".into() };
+        let events = Mutex::new(Vec::new());
+        run(&library, &Scripted::new(SUMMARY), &meeting, &standard(), &origin, &started, &CancellationToken::new(), &|e| events.lock().unwrap().push(e)).await;
+        let last = events.lock().unwrap().pop().unwrap();
+        assert_eq!(last.state, "failed");
+        let m = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
+        assert_eq!(m.summary_status.as_deref(), Some("failed"));
+        assert_eq!(m.summary_markdown, before);
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_name_is_asked_for_with_room_to_think() {
+        let (_dir, library) = sample_library().await;
+        assert!(library.rename_if_unchanged(sample::HERON, "Heron sighting follow-up", "Meeting, 5 Aug 2026 16:30").await.unwrap());
+        let meeting = library.meeting(sample::HERON).await.unwrap().unwrap();
+        let model = Scripted::new(SUMMARY);
+        assert!(name_if_default(&library, &model, &meeting, &CancellationToken::new()).await.is_some());
+        let first = model.asked.lock().unwrap()[0].max_tokens;
+        // Thinking counts toward the limit, so a few dozen tokens would leave no room for the name
+        assert_eq!(first, NAME_TOKENS.min(model.answer_tokens()));
+        assert_eq!(first, 2_000);
         library.close().await;
     }
 

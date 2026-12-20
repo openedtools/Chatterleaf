@@ -18,6 +18,24 @@ pub const KNOWN_MODELS: &[&str] = &["claude-sonnet-5-5", "claude-opus-5-5", "cla
 
 const LABEL: &str = "Claude";
 
+/// The longest answer asked for, thinking included (current models allow far more; streaming
+/// keeps long answers safe from timeouts)
+pub const ANSWER_TOKENS: u32 = 32_000;
+
+/// Summaries and names are plain work: low effort keeps thinking short and the answer quick.
+/// Thinking stays adaptive (Opus 5.5 refuses it switched off).
+const EFFORT: &str = "low";
+
+/// Models that take `output_config.effort` (Anthropic's effort page, December 2026). Others,
+/// such as an older model typed by hand, get the request without it.
+fn takes_effort(model: &str) -> bool {
+    const FAMILIES: &[&str] = &[
+        "claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable-", "claude-mythos-",
+        "claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6",
+    ];
+    FAMILIES.iter().any(|f| model.starts_with(f))
+}
+
 pub struct ClaudeConnection {
     pub base: String,
     key: String,
@@ -31,11 +49,7 @@ impl ClaudeConnection {
         if key.trim().is_empty() {
             return Err(AiError::NoKey(LABEL.into()));
         }
-        let client = reqwest::Client::builder()
-            .connect_timeout(timeouts.connect)
-            .read_timeout(timeouts.idle)
-            .build()
-            .map_err(|_| AiError::Unreachable(LABEL.into()))?;
+        let client = super::client(&timeouts).map_err(|_| AiError::Unreachable(LABEL.into()))?;
         let model = model.trim();
         Ok(ClaudeConnection {
             base: base.trim().trim_end_matches('/').to_string(),
@@ -51,13 +65,17 @@ impl ClaudeConnection {
     }
 
     pub fn body(&self, request: &Request) -> Value {
-        json!({
+        let mut body = json!({
             "model": self.model,
             "max_tokens": request.max_tokens,
             "system": request.system,
             "messages": [{ "role": "user", "content": request.user }],
             "stream": true,
-        })
+        });
+        if takes_effort(&self.model) {
+            body["output_config"] = json!({ "effort": EFFORT });
+        }
+        body
     }
 
     pub async fn complete(&self, request: &Request, cancel: &CancellationToken, on_text: &mut (dyn FnMut(&str) + Send)) -> Result<String, AiError> {
@@ -76,6 +94,7 @@ impl ClaudeConnection {
         }
         let mut answer = String::new();
         let mut stop_reason: Option<String> = None;
+        let mut finished = false;
         sse::read_events(response, LABEL, self.timeouts.idle, cancel, |event| {
             let Ok(value) = serde_json::from_str::<Value>(&event.data) else {
                 return Ok(true);
@@ -96,7 +115,10 @@ impl ClaudeConnection {
                     }
                     Ok(true)
                 }
-                "message_stop" => Ok(false),
+                "message_stop" => {
+                    finished = true;
+                    Ok(false)
+                }
                 "error" => {
                     let kind = value.pointer("/error/type").and_then(Value::as_str).unwrap_or_default();
                     let status = match kind {
@@ -111,6 +133,10 @@ impl ClaudeConnection {
             }
         })
         .await?;
+        // A cut-off answer must never be saved as the summary
+        if !finished || stop_reason.as_deref() == Some("max_tokens") {
+            return Err(AiError::Cut(LABEL.into()));
+        }
         if answer.trim().is_empty() && stop_reason.as_deref() == Some("refusal") {
             return Err(AiError::Refused {
                 provider: LABEL.into(),
@@ -190,6 +216,52 @@ mod tests {
         assert_eq!(body["system"], "You summarise.");
         assert_eq!(body["max_tokens"], 4000);
         assert!(body.get("temperature").is_none() && body.get("top_p").is_none());
+    }
+
+    fn text(t: &str) -> String {
+        event("content_block_delta", json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":t}}))
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_off_at_max_tokens_is_a_failure_not_a_summary() {
+        let server = MockServer::start(vec![Reply::events(200, vec![
+            text("## Summary\nTwo ben"),
+            event("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}})),
+            event("message_stop", json!({"type":"message_stop"})),
+        ])])
+        .await;
+        let err = connection(&server).complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+        assert_eq!(err, AiError::Cut("Claude".into()));
+        assert!(err.to_string().contains("earlier one was kept"));
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_breaks_off_before_message_stop_is_a_failure() {
+        let server = MockServer::start(vec![Reply::events(200, vec![text("## Summary\nTwo ben")])]).await;
+        let err = connection(&server).complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+        assert_eq!(err, AiError::Cut("Claude".into()));
+    }
+
+    #[test]
+    fn current_models_are_asked_for_low_effort_and_older_ones_are_not() {
+        let mut c = ClaudeConnection::new("http://127.0.0.1:9", "test-key-not-real".into(), "", Timeouts::default()).unwrap();
+        for model in KNOWN_MODELS {
+            c.model = model.to_string();
+            let body = c.body(&request());
+            assert_eq!(body["output_config"]["effort"], "low", "{model}");
+            assert!(body.get("thinking").is_none(), "{model}: thinking stays adaptive");
+        }
+        c.model = "claude-3-5-haiku-20241022".into();
+        assert!(c.body(&request()).get("output_config").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_never_followed() {
+        let elsewhere = MockServer::start(vec![Reply::events(200, vec![text("x"), event("message_stop", json!({"type":"message_stop"}))])]).await;
+        let server = MockServer::start(vec![Reply::redirect(&format!("{}/v1/messages", elsewhere.address()))]).await;
+        let err = connection(&server).complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+        assert!(matches!(err, AiError::Refused { status: 307, .. }), "{err:?}");
+        assert!(elsewhere.requests().await.is_empty(), "the transcript went on to another address");
     }
 
     #[tokio::test]

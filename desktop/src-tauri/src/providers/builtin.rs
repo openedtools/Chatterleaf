@@ -29,6 +29,8 @@ use super::{AiError, Request};
 
 /// Transcript tokens per request to the built-in model
 pub const CHUNK_TOKENS: usize = 6_000;
+/// The longest answer asked of the helper (its context holds the part and the answer)
+pub const ANSWER_TOKENS: u32 = 4_096;
 /// The window the program is asked to open: the chunk, the prompts around it and the answer
 pub const CONTEXT_TOKENS: u32 = 12_288;
 /// The longest a single answer may take
@@ -235,7 +237,12 @@ impl Helper {
                     return Err(AiError::BuiltIn("its helper program stopped.".into()));
                 }
                 Some(Ok(Reply::Text(text))) => return Ok(text),
-                Some(Ok(Reply::Failed(message))) => return Err(AiError::BuiltIn(message)),
+                Some(Ok(Reply::Failed(detail))) => {
+                    // The helper's own words can name files in the person's home folder: the
+                    // log gets them without paths, the library a plain sentence
+                    eprintln!("built-in model: the helper reported: {}", without_paths(&detail)); // log-ok: paths removed
+                    return Err(AiError::BuiltIn(plain_failure(&detail).into()));
+                }
             }
         }
         Err(AiError::BuiltIn("its helper program stopped.".into()))
@@ -335,6 +342,41 @@ impl BuiltInConnection {
     }
 }
 
+/// A plain sentence for a helper failure, never its own words (they can hold file paths)
+fn plain_failure(detail: &str) -> &'static str {
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("load") && lower.contains("model") {
+        "the model file could not be loaded. Download it again, or choose another model."
+    } else if lower.contains("context") || lower.contains("too long") || lower.contains("tokens") {
+        "the meeting part was too long for it. Try another model."
+    } else {
+        "its helper program reported an error. Try again, or choose another model."
+    }
+}
+
+/// The helper's words with anything that looks like a file path taken out
+pub fn without_paths(detail: &str) -> String {
+    detail
+        .split_whitespace()
+        .map(|word| if word.contains('/') || word.contains('\\') { "<path>" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::*;
+
+    #[test]
+    fn helper_words_lose_their_paths_and_the_library_gets_a_plain_sentence() {
+        let detail = "Failed to load model: /opt/fixtures/models/summary/x.gguf (bad magic)";
+        assert_eq!(without_paths(detail), "Failed to load model: <path> (bad magic)");
+        assert!(!plain_failure(detail).contains('/'));
+        assert_eq!(without_paths(r"cannot open D:\fixtures\x.gguf"), "cannot open <path>");
+        assert!(plain_failure("something odd").contains("reported an error"));
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -404,7 +446,7 @@ mod tests {
         let helper = fake_helper(dir.path(), "while read line; do echo '{\"type\":\"response\",\"text\":\"\",\"error\":\"Failed to load model: bad file\"}'; done");
         let c = BuiltInConnection::new("qwen3.5:2b", &models_dir(dir.path()), Arc::new(Helper::new(Some(helper)))).unwrap();
         let err = c.complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
-        assert_eq!(err, AiError::BuiltIn("Failed to load model: bad file".into()));
+        assert_eq!(err, AiError::BuiltIn("the model file could not be loaded. Download it again, or choose another model.".into()));
     }
 
     #[tokio::test]

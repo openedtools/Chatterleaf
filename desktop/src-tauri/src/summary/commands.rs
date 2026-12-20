@@ -74,6 +74,7 @@ impl Ai {
                 let base = if trimmed.ends_with("/v1") { trimmed.to_string() } else { format!("{trimmed}/v1") };
                 let mut c = OpenAiConnection::new("Ollama", &base, self.key("ollama").await?, &choice.model, timeouts)?;
                 c.chunk_tokens = info.chunk_tokens;
+                c.answer_tokens = answer_tokens(info.id);
                 Ok(Connection::OpenAi(c))
             }
             "custom-openai" => {
@@ -89,6 +90,10 @@ impl Ai {
                     top_p: custom.top_p,
                 };
                 c.chunk_tokens = custom_chunk_tokens(custom.context_size, c.tuning.max_tokens);
+                c.answer_tokens = c.tuning.max_tokens.unwrap_or_else(|| {
+                    let window = custom.context_size.filter(|n| *n > 0).unwrap_or(providers::CUSTOM_CONTEXT_DEFAULT);
+                    (window / 2).min(4_096)
+                });
                 Ok(Connection::OpenAi(c))
             }
             "claude" => {
@@ -100,9 +105,20 @@ impl Ai {
                 let mut c = OpenAiConnection::new(info.label, info.base.unwrap_or_default(), Some(key), &choice.model, timeouts)?;
                 c.completion_tokens_field = info.id == "openai";
                 c.chunk_tokens = info.chunk_tokens;
+                c.answer_tokens = answer_tokens(info.id);
                 Ok(Connection::OpenAi(c))
             }
         }
+    }
+}
+
+/// The longest answer to ask each service for. Services refuse a request for more than their
+/// models give, so this stays within what their usual models allow (Groq's are the smallest).
+pub fn answer_tokens(provider: &str) -> u32 {
+    match provider {
+        "groq" => 8_192,
+        "ollama" => 8_192,
+        _ => 16_000,
     }
 }
 

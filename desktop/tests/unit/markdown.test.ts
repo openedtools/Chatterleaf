@@ -42,3 +42,15 @@ describe('markdown', () => {
     expect(sectionKind('Next steps')).toBe('actions');
   });
 });
+
+test('times in brackets become moments of the meeting; a link in brackets stays a link', () => {
+  expect(parseInline('Two benches [7:10] and [at 1:02:03]')).toEqual([
+    { kind: 'text', text: 'Two benches ' },
+    { kind: 'time', text: '7:10', at: 430 },
+    { kind: 'text', text: ' and ' },
+    { kind: 'time', text: '1:02:03', at: 3723 },
+  ]);
+  expect(parseInline('[7:10](https://example.com)')).toEqual([{ kind: 'text', text: '7:10' }]);
+  expect(sectionKind('Entscheidungen')).toBe('decisions');
+});
+

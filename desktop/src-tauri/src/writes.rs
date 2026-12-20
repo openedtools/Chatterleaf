@@ -74,6 +74,11 @@ pub struct MeetingSource {
     pub folder_path: Option<PathBuf>,
 }
 
+/// How this app signs the summary rows it starts (in `summary_processes.metadata`)
+pub const WRITER: &str = "chatterleaf-desktop";
+/// Said on a summary that was being written when the app closed
+pub const STALE_MESSAGE: &str = "The app closed before the summary was finished. Write it again.";
+
 impl Library {
     /// The write connection, opened the first time it is needed
     async fn writer(&self) -> Result<&SqlitePool> {
@@ -99,9 +104,11 @@ impl Library {
     /// library would refuse it too).
     pub async fn summary_begin(&self, meeting_id: &str) -> Result<String> {
         let pool = self.writer().await?;
+        // One write transaction from the check to the mark, so nothing changes in between
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let elsewhere: Option<(bool,)> = sqlx::query_as("SELECT origin_device IS NOT NULL FROM meetings WHERE id = ? AND delete_requested_at IS NULL")
             .bind(meeting_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
         match elsewhere {
             None => return Err(anyhow!("The meeting was not found.")),
@@ -109,22 +116,61 @@ impl Library {
             Some((false,)) => {}
         }
         let started = now_text();
+        // `metadata` (never written by the earlier app) records that this app started the row and
+        // when, so a clean-up after a crash can tell its own rows from the earlier app's
+        let mark = serde_json::json!({ "writer": WRITER, "start_time": started }).to_string();
         sqlx::query(
-            "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, start_time, result, error)
-             VALUES (?1, 'PENDING', ?2, ?2, ?2, NULL, NULL)
+            "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, start_time, result, error, metadata)
+             VALUES (?1, 'PENDING', ?2, ?2, ?2, NULL, NULL, ?3)
              ON CONFLICT(meeting_id) DO UPDATE SET
                 status = 'PENDING',
                 updated_at = excluded.updated_at,
                 start_time = excluded.start_time,
                 result_backup = result,
                 result_backup_timestamp = excluded.updated_at,
-                error = NULL",
+                error = NULL,
+                metadata = excluded.metadata",
         )
         .bind(meeting_id)
         .bind(&started)
-        .execute(pool)
+        .bind(&mark)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(started)
+    }
+
+    /// After a crash or a quit mid-summary: this app's own rows still "being written" that were
+    /// started before `cutoff` are marked failed, with the earlier summary put back. A row the
+    /// earlier app started (or started again) is never touched: its start time no longer matches
+    /// the one this app recorded. Returns how many were cleaned.
+    pub async fn summary_clean_stale(&self, cutoff: chrono::DateTime<Utc>) -> Result<u64> {
+        const STALE: &str = "LOWER(status) = 'pending' AND json_valid(metadata) AND json_extract(metadata, '$.writer') = ?1
+             AND json_extract(metadata, '$.start_time') = start_time AND start_time < ?2";
+        let cutoff = cutoff.to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+        // Read first, so a library with nothing to clean is never opened for writing
+        let (count,): (i64,) = sqlx::query_as(&format!("SELECT COUNT(*) FROM summary_processes WHERE {STALE}"))
+            .bind(WRITER)
+            .bind(&cutoff)
+            .fetch_one(&self.pool)
+            .await?;
+        if count == 0 {
+            return Ok(0);
+        }
+        let now = now_text();
+        Ok(sqlx::query(&format!(
+            "UPDATE summary_processes
+             SET status = 'failed', error = ?3, updated_at = ?4, end_time = ?4,
+                 result = COALESCE(result_backup, result), result_backup = NULL, result_backup_timestamp = NULL
+             WHERE {STALE}"
+        ))
+        .bind(WRITER)
+        .bind(&cutoff)
+        .bind(STALE_MESSAGE)
+        .bind(&now)
+        .execute(self.writer().await?)
+        .await?
+        .rows_affected())
     }
 
     /// Saves a finished summary. False when a newer request took over meanwhile (nothing saved).
@@ -382,6 +428,46 @@ mod tests {
         let (status, shown, _) = as_the_earlier_app_reads(&path, sample::POND_MEETING).await;
         assert_eq!(status, "cancelled");
         assert_eq!(shown["markdown"].as_str(), before.as_deref());
+    }
+
+    #[tokio::test]
+    async fn a_summary_left_being_written_by_a_closed_app_is_cleaned_only_when_it_is_this_app_s() {
+        let (_dir, path) = sample_library().await;
+        let library = Library::open(&path).await.unwrap();
+        let before = library.meeting(sample::POND_MEETING).await.unwrap().unwrap().summary_markdown;
+        // Ours, left being written (the app quit), and one the earlier app started meanwhile
+        library.summary_begin(sample::POND_MEETING).await.unwrap();
+        library.summary_begin(sample::HERON).await.unwrap();
+        library.close().await;
+        let pool = raw(&path).await;
+        // The earlier app starts the heron summary again: its upsert keeps `metadata` but moves the start
+        sqlx::query("UPDATE summary_processes SET start_time = '2026-12-19T09:00:00.000000+00:00' WHERE meeting_id = ?")
+            .bind(sample::HERON)
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let library = Library::open(&path).await.unwrap();
+        // Too recent: nothing is cleaned
+        assert_eq!(library.summary_clean_stale(Utc::now() - chrono::Duration::minutes(30)).await.unwrap(), 0);
+        // Old enough: only ours is cleaned, with the earlier summary back
+        assert_eq!(library.summary_clean_stale(Utc::now() + chrono::Duration::minutes(1)).await.unwrap(), 1);
+        let m = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
+        assert_eq!(m.summary_status.as_deref(), Some("failed"));
+        assert_eq!(m.summary_markdown, before);
+        assert_eq!(m.summary_error.as_deref(), Some(STALE_MESSAGE));
+        assert_eq!(library.meeting(sample::HERON).await.unwrap().unwrap().summary_status.as_deref(), Some("pending"));
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn nothing_to_clean_never_opens_the_library_for_writing() {
+        let (_dir, path) = sample_library().await;
+        let library = Library::open(&path).await.unwrap();
+        assert_eq!(library.summary_clean_stale(Utc::now()).await.unwrap(), 0);
+        assert!(library.writer.get().is_none());
+        library.close().await;
     }
 
     #[tokio::test]

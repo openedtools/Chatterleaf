@@ -6,7 +6,9 @@ export type Inline =
   | { kind: 'text'; text: string }
   | { kind: 'strong'; children: Inline[] }
   | { kind: 'em'; children: Inline[] }
-  | { kind: 'code'; text: string };
+  | { kind: 'code'; text: string }
+  /** A moment in the meeting, written "[7:10]" (seconds from the start in `at`) */
+  | { kind: 'time'; text: string; at: number };
 
 export type ListItem = { task: boolean; done: boolean; children: Inline[] };
 
@@ -129,6 +131,13 @@ export function parseInline(text: string): Inline[] {
       i += em[0].length;
       continue;
     }
+    const time = /^\[(?:at )?((?:\d{1,2}:)?\d{1,2}:\d{2})\](?!\()/.exec(rest);
+    if (time) {
+      const parts = time[1].split(':').map(Number);
+      push({ kind: 'time', text: time[1], at: parts.reduce((sum, n) => sum * 60 + n, 0) });
+      i += time[0].length;
+      continue;
+    }
     const link = /^\[([^\]]+)\]\([^)\s]*\)/.exec(rest);
     if (link) {
       push(...parseInline(link[1]));
@@ -146,7 +155,7 @@ export function parseInline(text: string): Inline[] {
 export type Section = { title: string | null; blocks: Block[] };
 
 export function plainText(nodes: Inline[]): string {
-  return nodes.map((n) => (n.kind === 'text' || n.kind === 'code' ? n.text : plainText(n.children))).join('');
+  return nodes.map((n) => (n.kind === 'text' || n.kind === 'code' || n.kind === 'time' ? n.text : plainText(n.children))).join('');
 }
 
 export function sections(blocks: Block[]): Section[] {
@@ -161,7 +170,7 @@ export function sections(blocks: Block[]): Section[] {
 /** The kind of part a summary heading names, for how it is drawn */
 export function sectionKind(title: string | null): 'decisions' | 'actions' | 'other' {
   if (!title) return 'other';
-  if (/decision/i.test(title)) return 'decisions';
+  if (/decision|décision|decisión|decisione|decisão|entscheid|beschluss|besluit|beslut|päätö|decyzj|rozhodnut|решени/i.test(title)) return 'decisions';
   if (/action|next step|to.?do|task/i.test(title)) return 'actions';
   return 'other';
 }

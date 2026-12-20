@@ -1028,3 +1028,27 @@ a {
     transform: translateX(-50%) rotate(-20deg);
   }
 }
+
+/* A time in the summary ("7:10"): small, quiet, goes to that line of the transcript */
+.time-link {
+  display: inline;
+  margin-left: 2px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  font-size: 0.82em;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--ink-muted));
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--line-strong) / 0.4);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.time-link:hover,
+.time-link:focus-visible {
+  color: rgb(var(--accent-strong));
+  text-decoration-color: rgb(var(--accent-strong));
+}

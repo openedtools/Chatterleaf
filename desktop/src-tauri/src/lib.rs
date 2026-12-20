@@ -17,6 +17,9 @@ use speech::commands::Speech;
 use std::sync::Arc;
 use tauri::Manager;
 
+/// A summary this app started that is still "being written" this long after is abandoned
+const STALE_SUMMARY_MINUTES: i64 = 30;
+
 /// The open library, or why it could not be opened
 pub struct State(pub Result<Arc<Library>, String>);
 
@@ -99,6 +102,19 @@ pub fn run() {
             let opened = tauri::async_runtime::block_on(Library::open(&path)).map(Arc::new).map_err(|e| format!("{e:#}"));
             if let Err(problem) = &opened {
                 eprintln!("library: not opened: {problem}");
+            }
+            if let Ok(library) = &opened {
+                // Summaries this app was writing when it last closed: marked failed, the
+                // earlier one back. Only its own rows, and only when clearly abandoned.
+                let library = library.clone();
+                tauri::async_runtime::spawn(async move {
+                    let cutoff = chrono::Utc::now() - chrono::Duration::minutes(STALE_SUMMARY_MINUTES);
+                    match library.summary_clean_stale(cutoff).await {
+                        Ok(0) => {}
+                        Ok(n) => eprintln!("summary: {n} left unfinished by an earlier run marked failed"),
+                        Err(e) => eprintln!("summary: clean-up failed: {e:#}"),
+                    }
+                });
             }
             app.manage(State(opened));
             Ok(())
