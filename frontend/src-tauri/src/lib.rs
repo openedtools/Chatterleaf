@@ -895,6 +895,7 @@ pub fn run() {
             gemini::gemini::get_gemini_models,
             audio::transcription::soniox::api_soniox_key_saved,
             audio::transcription::soniox::api_soniox_save_key,
+            audio::transcription::model_start::api_speech_model_loading,
             audio::transcription::soniox::api_soniox_remove_key,
             audio::recording_preferences::get_recording_preferences,
             audio::recording_preferences::set_recording_preferences,

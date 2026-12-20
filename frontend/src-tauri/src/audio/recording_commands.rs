@@ -332,23 +332,25 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         ));
     }
 
-    // Validate that transcription models are available before starting recording
-    info!("🔍 Validating transcription model availability before starting recording...");
-    if let Err(validation_error) = transcription::validate_transcription_model_ready(&app).await {
-        error!("Model validation failed: {}", validation_error);
+    // A local speech model loads alongside the recording, so the microphone starts at once; Soniox
+    // is still checked before the start (owner report 2026-12-19, see transcription::model_start)
+    let model_readiness = match transcription::engine::ready_model_for_recording(&app).await {
+        Ok(readiness) => readiness,
+        Err(validation_error) => {
+            error!("Model validation failed: {}", validation_error);
 
-        // Emit error event for frontend - actionable: false to show toast instead of modal
-        // (download progress is already shown in top-right toast)
-        let _ = app.emit("transcription-error", serde_json::json!({
-            "error": validation_error,
-            "userMessage": format!("Recording cannot start: {}", validation_error),
-            "actionable": false,
-            "phase": "startup"
-        }));
+            // Emit error event for frontend - actionable: false to show toast instead of modal
+            // (download progress is already shown in top-right toast)
+            let _ = app.emit("transcription-error", serde_json::json!({
+                "error": validation_error,
+                "userMessage": format!("Recording cannot start: {}", validation_error),
+                "actionable": false,
+                "phase": "startup"
+            }));
 
-        return Err(validation_error);
-    }
-    info!("✅ Transcription model validation passed");
+            return Err(validation_error);
+        }
+    };
 
     // Notify frontend that startup has begun (surfaces STARTING state)
     app.emit("recording-starting", serde_json::json!({
@@ -447,7 +449,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     drop(engine_lifecycle_guard);
 
     // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver, model_readiness);
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
@@ -535,23 +537,25 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         ));
     }
 
-    // Validate that transcription models are available before starting recording
-    info!("🔍 Validating transcription model availability before starting recording...");
-    if let Err(validation_error) = transcription::validate_transcription_model_ready(&app).await {
-        error!("Model validation failed: {}", validation_error);
+    // A local speech model loads alongside the recording, so the microphone starts at once; Soniox
+    // is still checked before the start (owner report 2026-12-19, see transcription::model_start)
+    let model_readiness = match transcription::engine::ready_model_for_recording(&app).await {
+        Ok(readiness) => readiness,
+        Err(validation_error) => {
+            error!("Model validation failed: {}", validation_error);
 
-        // Emit error event for frontend - actionable: false to show toast instead of modal
-        // (download progress is already shown in top-right toast)
-        let _ = app.emit("transcription-error", serde_json::json!({
-            "error": validation_error,
-            "userMessage": format!("Recording cannot start: {}", validation_error),
-            "actionable": false,
-            "phase": "startup"
-        }));
+            // Emit error event for frontend - actionable: false to show toast instead of modal
+            // (download progress is already shown in top-right toast)
+            let _ = app.emit("transcription-error", serde_json::json!({
+                "error": validation_error,
+                "userMessage": format!("Recording cannot start: {}", validation_error),
+                "actionable": false,
+                "phase": "startup"
+            }));
 
-        return Err(validation_error);
-    }
-    info!("✅ Transcription model validation passed");
+            return Err(validation_error);
+        }
+    };
 
     // Notify frontend that startup has begun (surfaces STARTING state)
     app.emit("recording-starting", serde_json::json!({
@@ -648,7 +652,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     drop(engine_lifecycle_guard);
 
     // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver, model_readiness);
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
@@ -703,6 +707,24 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     info!("✅ Recording started with custom devices using async-first approach");
 
     Ok(())
+}
+
+/// Stops a recording whose speech model could not be loaded alongside it, the way the tray's Stop
+/// does, so the audio recorded so far is saved with the meeting. Nothing to do when a stop has
+/// already begun: that stop saves the meeting.
+pub fn stop_after_failed_model<R: Runtime>(app: AppHandle<R>) {
+    tauri::async_runtime::spawn(async move {
+        if !recording_live() {
+            return;
+        }
+        match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
+            Ok(()) => {
+                let _ = app.emit("recording-stop-complete", true);
+            }
+            Err(e) => error!("Could not stop the recording after the speech model failed: {}", e),
+        }
+        crate::tray::update_tray_menu(&app);
+    });
 }
 
 /// Stop recording with optimized graceful shutdown ensuring NO transcript chunks are lost

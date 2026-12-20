@@ -51,6 +51,7 @@ pub struct TranscriptUpdate {
 pub fn start_transcription_task<R: Runtime>(
     app: AppHandle<R>,
     transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<AudioChunk>,
+    model_readiness: super::model_start::ModelReadiness,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         info!("🚀 Starting optimized parallel transcription task - guaranteeing zero chunk loss");
@@ -64,6 +65,33 @@ pub fn start_transcription_task<R: Runtime>(
                 .map(|p| p.live_preview)
                 .unwrap_or(true),
         );
+
+        // A local model may still be loading alongside the recording (owner report 2026-12-19).
+        // The audio is already being captured and saved; speech waits in `transcription_receiver`
+        // and is transcribed once the model is ready, so no words are lost.
+        let note_app = app.clone();
+        let ready = super::model_start::wait_for_model(model_readiness, move || {
+            info!("Speech model still loading; the recording goes on and speech waits for it");
+            super::model_start::set_loading(true);
+            let _ = note_app.emit("speech-model-loading", ());
+        })
+        .await;
+        if super::model_start::set_loading(false) {
+            let _ = app.emit("speech-model-ready", ());
+        }
+        if let Err(e) = ready {
+            // The model cannot be loaded at all (damaged or removed). Stop, as the check before
+            // the start used to refuse, and keep the audio recorded so far with the meeting.
+            error!("Speech model could not be loaded for this recording: {}", e);
+            let _ = app.emit("transcription-error", serde_json::json!({
+                "error": e,
+                "userMessage": format!("Recording stopped: {}", e),
+                "actionable": false,
+                "phase": "startup"
+            }));
+            crate::audio::recording_commands::stop_after_failed_model(app.clone());
+            return;
+        }
 
         // Initialize transcription engine (Whisper or Parakeet based on config)
         let transcription_engine = match super::engine::get_or_init_transcription_engine(&app).await {
