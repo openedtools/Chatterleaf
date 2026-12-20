@@ -219,14 +219,14 @@ impl std::fmt::Display for AiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AiError::Cancelled => write!(f, "Stopped."),
-            AiError::NoKey(p) => write!(f, "{p} needs an API key. Add one on the Models page."),
+            AiError::NoKey(p) => write!(f, "{p} needs an API key. Add one in Settings, Summaries."),
             AiError::CloudOff(p) => write!(
                 f,
-                "{p} runs on a company's servers, and sending to cloud services is switched off. Turn it on on the Models page, or choose a model on this computer."
+                "{p} runs on a company's servers, and sending to cloud services is switched off. Turn it on in Settings, Privacy, or choose a model on this computer."
             ),
-            AiError::NoModel(p) => write!(f, "Choose a model for {p} on the Models page."),
+            AiError::NoModel(p) => write!(f, "Choose a model for {p} in Settings, Summaries."),
             AiError::Refused { provider, status, message } => match status {
-                401 | 403 => write!(f, "{provider} did not accept the API key ({status}). Check it on the Models page."),
+                401 | 403 => write!(f, "{provider} did not accept the API key ({status}). Check it in Settings, Summaries."),
                 404 => write!(f, "{provider} does not know that model or address ({status}). {message}"),
                 429 => write!(f, "{provider} says too many requests or no credit left ({status}). Wait a minute, or check the account. {message}"),
                 _ => write!(f, "{provider} answered with an error ({status}). {message}"),

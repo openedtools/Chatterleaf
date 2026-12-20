@@ -160,6 +160,17 @@ impl Library {
         Ok(true)
     }
 
+    /// Marks a meeting as changed just now (while it is recorded or saved, see `heartbeat`)
+    pub async fn touch_meeting(&self, meeting_id: &str) -> Result<()> {
+        let pool = self.writer().await?;
+        sqlx::query("UPDATE meetings SET updated_at = ? WHERE id = ? AND delete_requested_at IS NULL")
+            .bind(now_text())
+            .bind(meeting_id)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
     /// Marks a recording finished: whether its audio file is there
     pub async fn recording_finish(&self, meeting_id: &str, audio_present: bool, folder_path: Option<&str>) -> Result<()> {
         let pool = self.writer().await?;

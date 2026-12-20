@@ -728,7 +728,7 @@ a {
   }
 }
 
-/* ===== Speech models (a plain page until Settings arrives in AE5) ===== */
+/* ===== Speech models (in Settings, Transcription) ===== */
 
 .models {
   position: relative;
@@ -943,7 +943,7 @@ a {
   transform: translateX(-50%) rotate(-20deg) scale(1.25);
 }
 
-/* ===== Summaries and names on the Models page ===== */
+/* ===== The summary model's details (in Settings, Summaries) ===== */
 
 .ai-detail {
   display: grid;
@@ -1750,6 +1750,791 @@ a {
 
 .float-hide:hover {
   background: rgb(var(--surface));
+}
+
+/* ===== Settings (AE5, concept C): a quiet list of sections, one sheet open ===== */
+
+.settings {
+  position: relative;
+  z-index: 1;
+  max-width: 1080px;
+  padding: 22px 30px 56px;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 20px;
+}
+
+.settings-head h1 {
+  font-size: 30px;
+  line-height: 1.15;
+}
+
+.settings-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(300px, 45%);
+  padding: 6px 10px;
+  border: 1px solid rgb(var(--line-strong) / 0.45);
+  border-radius: 6px;
+  background: rgb(var(--paper));
+  color: rgb(var(--ink-muted));
+}
+
+.settings-search:focus-within {
+  border-color: rgb(var(--accent));
+}
+
+.settings-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  color: rgb(var(--ink));
+}
+
+.settings-body {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.settings-nav {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  text-align: left;
+  color: rgb(var(--ink));
+  cursor: pointer;
+}
+
+.settings-nav-row svg {
+  width: 17px;
+  height: 17px;
+  color: rgb(var(--ink-muted));
+}
+
+.settings-nav-row:hover {
+  background: rgb(var(--surface-hover));
+}
+
+.settings-nav-row[aria-current='page'] {
+  background: rgb(var(--accent-tint));
+  color: rgb(var(--accent-strong));
+}
+
+.settings-nav-row[aria-current='page'] svg {
+  color: rgb(var(--accent-strong));
+}
+
+.settings-nav-row[data-dim] {
+  opacity: 0.45;
+}
+
+/* The open section: one sheet with one torn edge, along its top */
+.settings-sheet {
+  position: relative;
+  margin-top: 7px;
+  border-radius: 0 0 3px 3px;
+  background: rgb(var(--sheet));
+  box-shadow:
+    0 1px 2px rgb(var(--shadow) / 0.07),
+    0 8px 22px rgb(var(--shadow) / 0.06);
+}
+
+.settings-tear {
+  position: absolute;
+  top: -6px;
+  left: 0;
+  width: 100%;
+  height: 7px;
+  fill: rgb(var(--sheet));
+}
+
+.settings-sheet-body {
+  padding: 24px 32px 30px;
+}
+
+.settings-sheet h2 {
+  font-size: 26px;
+  line-height: 1.2;
+}
+
+.settings-lede {
+  margin: 4px 0 16px;
+  font-size: 14px;
+  color: rgb(var(--ink-muted));
+}
+
+.settings-wait {
+  font-size: 14px;
+  color: rgb(var(--ink-muted));
+}
+
+.setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+  gap: 3px 32px;
+  align-items: center;
+  padding: 15px 8px;
+  margin: 0 -8px;
+  border-top: 1px solid rgb(var(--line));
+  border-radius: 3px;
+  transition: background-color 400ms ease-out;
+}
+
+/* The name with its grey line under it on the left, the control beside them */
+.setting-label {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: end;
+}
+
+.setting-hint {
+  grid-column: 1;
+  grid-row: 2;
+  align-self: start;
+}
+
+.setting-control {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+/* A long control (a list of choices or models) goes under its name, full width */
+.setting.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.setting.wide .setting-control {
+  grid-column: 1;
+  grid-row: 3;
+  margin-top: 10px;
+}
+
+.setting.lit {
+  background: rgb(var(--accent-tint) / 0.75);
+}
+
+.setting-label {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.setting-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.setting-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: rgb(var(--ink-muted));
+}
+
+.setting-control select {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 4px;
+  background: rgb(var(--paper));
+  font: inherit;
+  font-size: 14px;
+  color: rgb(var(--ink));
+}
+
+.setting .value {
+  font-size: 14px;
+}
+
+.setting .path {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A plain switch */
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: rgb(var(--line-strong) / 0.45);
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.switch .knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgb(var(--paper));
+  box-shadow: 0 1px 2px rgb(var(--shadow) / 0.25);
+  transition: left 120ms ease-out;
+}
+
+.switch[aria-checked='true'] {
+  background: rgb(var(--sage-leaf));
+}
+
+.switch[aria-checked='true'] .knob {
+  left: 19px;
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14.5px;
+}
+
+.choice input {
+  margin: 3px 0 0;
+  accent-color: rgb(var(--sage-leaf));
+}
+
+.choice-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.choice-hint {
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.choice[data-disabled] {
+  opacity: 0.55;
+}
+
+.settings-button {
+  padding: 4px 12px;
+  border: 1px solid rgb(var(--line-strong) / 0.6);
+  border-radius: 4px;
+  background: rgb(var(--paper));
+  font: inherit;
+  font-size: 13px;
+  color: rgb(var(--ink));
+  cursor: pointer;
+}
+
+.settings-button:hover {
+  border-color: rgb(var(--accent-strong));
+  color: rgb(var(--accent-strong));
+}
+
+/* Privacy's sentence, each part a way to the setting behind it */
+.privacy-sentence {
+  margin: 0 0 22px;
+  padding: 14px 18px;
+  border-radius: 3px;
+  background: rgb(var(--sage-tint));
+  font-family: var(--font-serif);
+  font-size: 17px;
+  line-height: 1.55;
+}
+
+.sentence-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: rgb(var(--accent-strong));
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--accent) / 0.45);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.settings-ask {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-left: 2px solid rgb(var(--accent) / 0.6);
+  background: rgb(var(--accent-tint) / 0.6);
+  font-size: 13.5px;
+}
+
+.setting .settings-ask {
+  margin: 4px 0 0;
+}
+
+.settings-ask p {
+  margin: 0 0 8px;
+}
+
+.settings-ask .settings-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: rgb(var(--ink-muted));
+}
+
+.settings-ask .settings-check input {
+  margin-top: 3px;
+  accent-color: rgb(var(--accent));
+}
+
+.settings-note {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
+.settings-ask .buttons {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.retention-more {
+  margin-top: 4px;
+  font-size: 13.5px;
+}
+
+.settings-problem {
+  margin: 6px 0;
+  font-size: 13.5px;
+  color: rgb(var(--warning));
+}
+
+.settings-results {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid rgb(var(--line));
+}
+
+.settings-results button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 11px 8px;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--line));
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: rgb(var(--ink));
+  cursor: pointer;
+}
+
+.settings-results button:hover {
+  background: rgb(var(--surface-hover));
+}
+
+.result-name {
+  font-weight: 600;
+}
+
+.result-where {
+  font-size: 12.5px;
+  color: rgb(var(--accent-strong));
+}
+
+.result-hint {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
+/* Speech models and the summary model's details, inside a setting */
+.settings .models {
+  max-width: none;
+  padding: 0;
+}
+
+.settings .models .engine + .engine {
+  margin-top: 16px;
+}
+
+.engine-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.settings .models .about {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
+.settings .ai-detail {
+  margin: 0 0 4px 26px;
+  padding: 2px 0 16px;
+  border-bottom: 0;
+}
+
+@media (max-width: 860px) {
+  .setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setting .setting-control {
+    grid-column: 1;
+    grid-row: 3;
+    margin-top: 8px;
+  }
+
+  .settings-ask,
+  .settings .ai-detail {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setting,
+  .switch,
+  .switch .knob {
+    transition: none;
+  }
+}
+
+/* ===== Folders in the sidebar (AE5) ===== */
+
+.side-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+}
+
+.folder-row {
+  position: relative;
+  border-radius: 6px;
+}
+
+.folder-row .row {
+  padding-right: 60px;
+}
+
+.folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A folder's "+" is always there, quietly; its "..." shows on hover or focus */
+.folder-actions {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.folder-new {
+  opacity: 0.6;
+}
+
+.folder-row:hover .folder-new,
+.folder-new:focus-visible {
+  opacity: 1;
+}
+
+.folder-more {
+  visibility: hidden;
+}
+
+.folder-row:hover .folder-more,
+.folder-row:focus-within .folder-more,
+.folder-more[aria-expanded='true'] {
+  visibility: visible;
+}
+
+.folder-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: rgb(var(--ink-muted));
+  cursor: pointer;
+}
+
+.folder-action:hover,
+.folder-action[aria-expanded='true'] {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--ink));
+}
+
+/* A dragged meeting over a folder: the folder lights up */
+.sidebar[data-dragging] {
+  cursor: grabbing;
+}
+
+.sidebar[data-dragging] .folder-actions {
+  display: none;
+}
+
+.folder-row[data-over] {
+  background: rgb(var(--accent-tint));
+  box-shadow: inset 0 0 0 1.5px rgb(var(--accent) / 0.7);
+}
+
+.folder-row[data-over] .row {
+  background: transparent;
+}
+
+.meeting-row {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.meeting-row[data-dragged] {
+  opacity: 0.45;
+}
+
+.drag-slip {
+  position: fixed;
+  z-index: 50;
+  max-width: 220px;
+  padding: 5px 10px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgb(var(--sheet));
+  box-shadow: 0 3px 10px rgb(var(--shadow) / 0.18);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.folder-name-form {
+  padding: 2px 4px 4px;
+}
+
+.folder-name-form input {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid rgb(var(--accent) / 0.6);
+  border-radius: 5px;
+  background: rgb(var(--paper));
+  font: inherit;
+  font-size: 13.5px;
+  color: rgb(var(--ink));
+  outline: none;
+}
+
+.side-problem {
+  margin: 4px 4px 0;
+  font-size: 12.5px;
+  color: rgb(var(--warning));
+}
+
+.side-ask {
+  margin: 2px 4px 6px;
+  padding: 8px 10px;
+  border-left: 2px solid rgb(var(--accent) / 0.6);
+  background: rgb(var(--accent-tint) / 0.6);
+  font-size: 12.5px;
+}
+
+.side-ask p {
+  margin: 0 0 6px;
+}
+
+.side-ask .buttons {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.side-said {
+  min-height: 0;
+  margin: 4px 8px 0;
+  font-size: 12px;
+  color: rgb(var(--ink-muted));
+}
+
+.side-said:empty {
+  display: none;
+}
+
+/* The sidebar's search, and what it found */
+.side-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 2px 10px;
+  padding: 5px 9px;
+  border: 1px solid rgb(var(--line-strong) / 0.35);
+  border-radius: 6px;
+  background: rgb(var(--paper) / 0.7);
+  color: rgb(var(--ink-muted));
+}
+
+.side-search:focus-within {
+  border-color: rgb(var(--accent));
+}
+
+.side-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  color: rgb(var(--ink));
+}
+
+.found-row .when {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.found-line {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: rgb(var(--ink-muted));
+}
+
+.side-search input::-webkit-search-cancel-button,
+.settings-search input::-webkit-search-cancel-button {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+.found-row mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: rgb(var(--peach));
+  color: rgb(var(--ink));
+}
+
+.side-heading[data-over] {
+  border-radius: 4px;
+  background: rgb(var(--accent-tint));
+  box-shadow: 0 0 0 4px rgb(var(--accent-tint)), 0 0 0 5.5px rgb(var(--accent) / 0.7);
+}
+
+/* A small menu under its button */
+.menu-holder {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 170px;
+  max-height: 320px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid rgb(var(--line));
+  border-radius: 6px;
+  background: rgb(var(--paper));
+  box-shadow: 0 6px 18px rgb(var(--shadow) / 0.14);
+}
+
+.menu-left {
+  left: 0;
+}
+
+.menu-right {
+  right: 0;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 400;
+  text-align: left;
+  color: rgb(var(--ink));
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: rgb(var(--surface-hover));
+  outline: none;
+}
+
+.menu-item[aria-checked='true'] {
+  font-weight: 600;
+}
+
+.folder-chip {
+  text-decoration: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+.home-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 14px;
 }
 
 /* Asked before quitting while recording */

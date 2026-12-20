@@ -754,11 +754,23 @@ async fn sound_lost_to_a_busy_computer_or_a_quiet_device_is_told_kept_as_silence
         let stats = tap.stats.clone();
         feed.send(Feed::Tap(tap)).unwrap();
         fill(&mut mic, &stats, 0.2, 16_000);
+        // Waits on what the session did, never on how long a busy computer takes to do it
+        let until = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !done() {
+                assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // The whole second is read before the loss is counted, so the loss comes after it
+        until("the second to be read", &|| mic.slots() == mic.buffer().capacity());
         // A tenth of a second that found the ring full
         stats.overruns.fetch_add(1600, std::sync::atomic::Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(100));
-        // Then the microphone sends nothing at all for a while
-        std::thread::sleep(Duration::from_millis(3500));
+        // Then the microphone sends nothing at all for a while: the time goes on as silence
+        until("three seconds of silence", &|| session.snapshot().seconds > 4.2);
+        until("the quiet to be told", &|| {
+            problems(&events).iter().any(|p| p.contains("No sound is reaching Chatterleaf from the microphone"))
+        });
         let seconds = session.snapshot().seconds;
         let folder = session.folder.clone();
         let stopped = session.stop();

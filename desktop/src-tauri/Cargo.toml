@@ -35,6 +35,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# "Check for updates" in Settings (the earlier app's channel and key); installing comes with AE6
+tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
@@ -62,6 +64,8 @@ symphonia = { version = "0.6", default-features = false, features = ["aac", "iso
 # Mac, WASAPI loopback on Windows)
 cpal = "0.18"
 rtrb = "0.3"
+trash = "5"
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }

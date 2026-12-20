@@ -5,7 +5,12 @@ pub mod edits;
 pub mod library;
 pub mod providers;
 pub mod recording;
+pub mod folders;
+pub mod earlier_app;
+pub mod retention;
+pub mod search;
 pub mod schema;
+pub mod settings;
 pub mod speech;
 pub mod summary;
 pub mod writes;
@@ -68,6 +73,12 @@ async fn get_meeting(state: tauri::State<'_, State>, id: String) -> Result<Optio
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
+                retention::commands::on_focus(window.app_handle());
+            }
+        })
         .setup(|app| {
             // Every build is guarded until the switch (AE6) turns on the `shipped` feature
             let development = !cfg!(feature = "shipped");
@@ -81,6 +92,10 @@ pub fn run() {
                     std::process::exit(2);
                 }
             };
+            if let Err(message) = data_dir::check_recordings(&dir, development) {
+                eprintln!("Chatterleaf: {message}");
+                std::process::exit(2);
+            }
             let models_env = std::env::var(data_dir::MODELS_DIR_VAR).ok();
             let models = match data_dir::choose_models(models_env.as_deref(), &dir, development, app_data.as_deref()) {
                 Ok(models) => models,
@@ -107,6 +122,11 @@ pub fn run() {
                 Arc::new(providers::builtin::Helper::new(helper)),
             )));
             app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
+            app.manage(Arc::new(retention::commands::Sweeper::default()));
+            app.manage(settings::DataDir(dir.clone()));
+            // The earlier app's lock, held while this app runs, so its daily check never sweeps
+            // under a recording this app is making
+            earlier_app::hold(dir.clone());
             let path = dir.join(data_dir::DATABASE_FILE);
             let opened = tauri::async_runtime::block_on(Library::open(&path))
                 .map(Arc::new)
@@ -117,6 +137,8 @@ pub fn run() {
             if let Ok(library) = &opened {
                 // Recordings that did not finish (this app's or the earlier app's) are finished
                 recording::commands::recover_at_start(app.handle().clone(), library.clone());
+                // Audio past its time is deleted now and every hour, by the earlier app's rules
+                retention::commands::start(app.handle().clone(), library.clone());
                 // Summaries this app was writing when it last closed: marked failed, the
                 // earlier one back. Only its own rows, and only when clearly abandoned.
                 let library = library.clone();
@@ -150,6 +172,11 @@ pub fn run() {
             summary::commands::summary_write,
             summary::commands::summary_cancel,
             summary::commands::transcript_edit_line,
+            folders::folder_create,
+            folders::folder_rename,
+            folders::folder_delete,
+            folders::meeting_move,
+            search::search_meetings,
             summary::commands::transcript_undo_line,
             summary::commands::transcript_fix,
             summary::commands::transcript_replace_lines,
@@ -174,6 +201,18 @@ pub fn run() {
             recording::commands::recorder_float,
             recording::commands::show_main_window,
             recording::commands::recording_stop_and_quit,
+            retention::commands::retention_view,
+            retention::commands::retention_set,
+            retention::commands::retention_preview,
+            retention::commands::retention_apply,
+            retention::commands::retention_confirm,
+            retention::commands::retention_trust_clock,
+            retention::commands::retention_keep_held,
+            settings::preferences,
+            settings::set_reminder_on,
+            settings::set_auto_name,
+            settings::show_folder,
+            settings::check_for_update,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

@@ -92,7 +92,7 @@ for (const scheme of ['light', 'dark'] as const) {
 }
 
 test('without a speech model the leaf says why and nothing starts', async ({ page }) => {
-  await mockCore(page, { recorder: { modelProblem: 'Parakeet v3 is not downloaded yet. Download it on the Models page.' } });
+  await mockCore(page, { recorder: { modelProblem: 'Parakeet v3 is not downloaded yet. Download it in Settings, Transcription.' } });
   await page.goto('/');
   await expect(page.getByText('Parakeet v3 is not downloaded yet.').first()).toBeVisible();
   await page.getByRole('button', { name: 'Record' }).click();

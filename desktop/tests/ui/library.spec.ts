@@ -42,7 +42,7 @@ test('folders narrow the list', async ({ page }) => {
   await mockCore(page);
   await page.goto('/');
   const sidebar = page.getByRole('navigation', { name: 'Library' });
-  await sidebar.getByRole('button', { name: /Pond Watch/ }).click();
+  await sidebar.getByRole('button', { name: /^Pond Watch/ }).click();
   await expect(sidebar.locator('.meeting-row .title')).toHaveText(['Lily pad survey']);
   await expect(sidebar.getByRole('heading', { name: 'Pond Watch' })).toBeVisible();
   await sidebar.getByRole('button', { name: /All meetings/ }).click();

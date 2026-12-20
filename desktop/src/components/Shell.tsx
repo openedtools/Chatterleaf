@@ -11,6 +11,8 @@ import { Sidebar } from './Sidebar';
 
 function Frame({ children }: { children: ReactNode }) {
   const { reading } = useLibrary();
+  // Settings stays plain: no art in the corner
+  const plain = usePathname().startsWith('/settings');
   return (
     <div className="shell" data-reading={reading}>
       <Suspense fallback={<nav className="sidebar" />}>
@@ -18,7 +20,7 @@ function Frame({ children }: { children: ReactNode }) {
       </Suspense>
       <main className="page">
         <div className="grain" aria-hidden="true" style={{ position: 'fixed' }} />
-        <Corner />
+        {!plain && <Corner />}
         {children}
       </main>
     </div>

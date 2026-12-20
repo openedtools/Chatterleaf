@@ -84,7 +84,7 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
 
       // The meetings as edits leave them
       type Line = { id: string; text: string; start: number | null; speaker_key: string | null; speaker_name: string | null; edited_from?: string | null };
-      type M = { id: string; elsewhere: boolean; segments: Line[] };
+      type M = { id: string; elsewhere: boolean; segments: Line[]; folder?: { id: string; name: string; leaf: number } | null };
       const meetings = structuredClone(library.meetings) as unknown as Record<string, M>;
       const people = structuredClone(library.people);
       const lineOf = (meetingId: string, lineId: string) => {
@@ -151,6 +151,38 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
         emit('recording', e);
       };
       (window as unknown as { __rec: unknown }).__rec = { emit: recEmit, calls: recCalls };
+      // Settings: the smaller choices and retention; `window.__settings` lets a test hold
+      // recordings back, set the clock back, or see what was asked
+      const settingsCalls: { cmd: string; args: unknown }[] = [];
+      const prefs = {
+        reminder: true,
+        auto_name: true,
+        version: '0.1.0',
+        recordings_folder: '/Made Up/Chatterleaf/recordings',
+        models_folder: '/Made Up/Chatterleaf/models',
+        library_file: '/Made Up/Chatterleaf/meeting_minutes.sqlite',
+      };
+      const retention = { setting: 'd7', held: [] as [string, string][], clock_went_back: false, clock_jumped: false, earlier_app_open: false };
+      (window as unknown as { __settings: unknown }).__settings = {
+        calls: settingsCalls,
+        hold: (held: [string, string][]) => {
+          retention.held = held;
+          emit('retention', { held: held.map(([id]) => id) });
+        },
+        clockBack: () => {
+          retention.clock_went_back = true;
+          emit('retention', { clock_went_back: true });
+        },
+        update: null as null | { available: string | null; notes: string | null },
+      };
+      const settingsState = (window as unknown as { __settings: { update: null | { available: string | null; notes: string | null } } }).__settings;
+      // Folders change an in-memory copy of the list; `window.__folders.calls` lists the changes
+      type Listing = { folders: { id: string; name: string; leaf: number }[]; meetings: { id: string; folder_id: string | null }[] };
+      const listing = structuredClone(library.listing) as unknown as Listing;
+      const folderCalls: { cmd: string; args: unknown }[] = [];
+      const searchCalls: string[] = [];
+      (window as unknown as { __search: unknown }).__search = { calls: searchCalls };
+      (window as unknown as { __folders: unknown }).__folders = { calls: folderCalls };
       const aiView = () => structuredClone({ ...ai, providers: ai.providers.map((p) => ({ ...p, has_key: keys.has(p.id) })) });
       (window as unknown as { __keys: unknown }).__keys = keys;
 
@@ -159,7 +191,78 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
           case 'library_status':
             return problem ? { ready: false, problem } : { ready: true, problem: null };
           case 'list_meetings':
-            return library.listing;
+            return structuredClone(listing);
+          case 'search_meetings': {
+            // As the core finds them: titles and lines, case ignored, newest first
+            const words = String(args.query).trim().replace(/\s+/g, ' ').toLowerCase();
+            searchCalls.push(words);
+            if (!words) return [];
+            const rows = (library.listing.meetings as { id: string; title: string; created_at: string | null }[]).map((r) => ({
+              ...r,
+              folder_id: listing.meetings.find((m) => m.id === r.id)?.folder_id ?? null,
+            }));
+            return rows
+              .map((r) => {
+                const lines = (meetings[r.id]?.segments ?? []).filter((l) => l.text.toLowerCase().includes(words));
+                const first = lines[0];
+                const at = first ? first.text.toLowerCase().indexOf(words) : -1;
+                return {
+                  id: r.id,
+                  title: r.title,
+                  created_at: r.created_at,
+                  folder_id: r.folder_id,
+                  in_title: r.title.toLowerCase().includes(words),
+                  snippet: first ? { text: first.text, at, len: words.length, start: first.start } : null,
+                  lines: lines.length,
+                };
+              })
+              .filter((f) => f.in_title || f.lines > 0);
+          }
+          case 'folder_create': {
+            folderCalls.push({ cmd, args });
+            const name = String(args.name).trim().replace(/\s+/g, ' ');
+            if (!name) throw new Error('Type a name for the folder.');
+            const clash = listing.folders.find((f) => f.name.toLowerCase() === name.toLowerCase());
+            if (clash) throw new Error(`There is already a folder called \u201c${clash.name}\u201d.`);
+            const folder = { id: `folder-made-${listing.folders.length + 1}`, name, leaf: listing.folders.length % 4 };
+            listing.folders.push(folder);
+            listing.folders.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+            return structuredClone(folder);
+          }
+          case 'folder_rename': {
+            folderCalls.push({ cmd, args });
+            const name = String(args.name).trim().replace(/\s+/g, ' ');
+            if (!name) throw new Error('Type a name for the folder.');
+            const clash = listing.folders.find((f) => f.name.toLowerCase() === name.toLowerCase() && f.id !== args.folderId);
+            if (clash) throw new Error(`There is already a folder called \u201c${clash.name}\u201d.`);
+            const folder = listing.folders.find((f) => f.id === args.folderId)!;
+            folder.name = name;
+            for (const m of Object.values(meetings)) if (m && m.folder?.id === folder.id) m.folder = { ...folder };
+            return structuredClone(folder);
+          }
+          case 'folder_delete': {
+            folderCalls.push({ cmd, args });
+            listing.folders = listing.folders.filter((f) => f.id !== args.folderId);
+            let unfiled = 0;
+            for (const m of listing.meetings)
+              if (m.folder_id === args.folderId) {
+                m.folder_id = null;
+                unfiled++;
+              }
+            for (const m of Object.values(meetings)) if (m && m.folder?.id === args.folderId) m.folder = null;
+            return { folder: null, unfiled };
+          }
+          case 'meeting_move': {
+            folderCalls.push({ cmd, args });
+            const target = (args.folderId as string | null) ?? null;
+            const folder = target ? listing.folders.find((f) => f.id === target) : null;
+            if (target && !folder) throw new Error('That folder is no longer in the library.');
+            const row = listing.meetings.find((m) => m.id === args.meetingId);
+            if (row) row.folder_id = target;
+            const m = meetings[args.meetingId as string];
+            if (m) m.folder = folder ? { ...folder } : null;
+            return folder ? structuredClone(folder) : null;
+          }
           case 'get_meeting':
             return structuredClone(meetings[(args.id as string) ?? ''] ?? null);
           case 'speech_models':
@@ -364,6 +467,53 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
           case 'plugin:window|set_size':
             recCalls.push({ cmd, args });
             return null;
+          case 'preferences':
+            return structuredClone(prefs);
+          case 'set_reminder_on':
+            settingsCalls.push({ cmd, args });
+            prefs.reminder = Boolean(args.on);
+            return null;
+          case 'set_auto_name':
+            settingsCalls.push({ cmd, args });
+            prefs.auto_name = Boolean(args.on);
+            return null;
+          case 'show_folder':
+            settingsCalls.push({ cmd, args });
+            return null;
+          case 'check_for_update':
+            settingsCalls.push({ cmd, args });
+            return { current: '0.1.0', available: settingsState.update?.available ?? null, notes: settingsState.update?.notes ?? null };
+          case 'retention_view':
+            return structuredClone(retention);
+          case 'retention_set':
+            settingsCalls.push({ cmd, args });
+            retention.setting = args.setting as string;
+            if (retention.setting === 'keep') retention.held = [];
+            return structuredClone(retention);
+          case 'retention_preview':
+            settingsCalls.push({ cmd, args });
+            {
+              const kept = args.includeKept ? 1 : 0;
+              const due: [string, string][] = args.setting === 'h24' ? [['meeting-a', 'Seed swap'], ['meeting-b', 'Pond committee']] : [];
+              if (kept && args.setting === 'h24') due.push(['meeting-c', 'Heron count']);
+              return { recordings: 3 + kept, bytes: 180_000_000, due_now: due.length, due, kept: 1 };
+            }
+          case 'retention_apply':
+            settingsCalls.push({ cmd, args });
+            retention.setting = args.setting as string;
+            return structuredClone(retention);
+          case 'retention_confirm':
+            settingsCalls.push({ cmd, args });
+            retention.held = [];
+            return structuredClone(retention);
+          case 'retention_keep_held':
+            settingsCalls.push({ cmd, args });
+            retention.held = [];
+            return structuredClone(retention);
+          case 'retention_trust_clock':
+            settingsCalls.push({ cmd, args });
+            retention.clock_went_back = false;
+            return structuredClone(retention);
           case 'plugin:event|listen':
             listeners.push({ event: args.event as string, handler: args.handler as number, id: next });
             return next++;

@@ -1,6 +1,9 @@
 // The shapes the app's core returns (desktop/src-tauri/src/library.rs)
 
-export type Folder = { id: string; name: string };
+/** A folder; `leaf` (0 to 3) is its leaf colour, by the order folders were made in */
+export type Folder = { id: string; name: string; leaf: number };
+
+export type FolderChange = { folder: Folder | null; unfiled: number };
 
 export type MeetingRow = {
   id: string;
@@ -139,3 +142,42 @@ export type AskEvent = { ask_id: string; state: 'text' | 'done' | 'failed' | 'ca
 export type Person = { id: string; name: string; meetings: number; last_met: string | null; is_me: boolean };
 
 export type PersonMeeting = { id: string; title: string; created_at: string | null };
+
+// Settings (desktop/src-tauri/src/settings.rs, retention)
+
+export type Preferences = {
+  reminder: boolean;
+  auto_name: boolean;
+  version: string;
+  recordings_folder: string;
+  models_folder: string;
+  library_file: string;
+};
+
+export type RetentionChoice = 'off' | 'h24' | 'd7' | 'd14' | 'd30' | 'keep';
+
+export type RetentionView = {
+  setting: RetentionChoice;
+  /** Recordings due at once, waiting for a yes: [meeting id, title] */
+  held: [string, string][];
+  clock_went_back: boolean;
+  clock_jumped: boolean;
+  earlier_app_open: boolean;
+};
+
+/** What applying a setting to the recordings already kept would do; `due` names (id, title) those going at once, to the Bin */
+export type ApplyPreview = { recordings: number; bytes: number; due_now: number; due: [string, string][]; kept: number };
+
+export type UpdateCheck = { current: string; available: string | null; notes: string | null };
+
+/** A meeting a sidebar search found (desktop/src-tauri/src/search.rs) */
+export type Snippet = { text: string; at: number; len: number; start: number | null };
+export type Found = {
+  id: string;
+  title: string;
+  created_at: string | null;
+  folder_id: string | null;
+  in_title: boolean;
+  snippet: Snippet | null;
+  lines: number;
+};

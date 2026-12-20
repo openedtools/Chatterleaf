@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockCore } from './mock-core';
 
-// Writing summaries on the meeting page, and the summary model on the Models page (plan AE3).
+// Writing summaries on the meeting page, and the summary model in Settings (plans AE3, AE5).
 // The core is stood in by mock-core; summary events are sent as the core would send them.
 
 const SHOTS = process.env.SHOTS_DIR;
@@ -116,54 +116,65 @@ test('an automatic name shows in the title and the list', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Heron visits at dawn' })).toBeVisible();
 });
 
-for (const scheme of ['light', 'dark'] as const) {
-  test(`chooses the summary model: cloud asks first, keys go in and never come out (${scheme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme });
-    await mockCore(page);
-    await page.goto('/models/');
-    const ai = page.getByRole('region', { name: 'Summaries and names' });
-    await expect(ai).toBeVisible();
-    const claude = ai.getByRole('group', { name: 'Claude' });
-    await expect(claude).toContainText('Cloud: the transcript and notes go to Claude');
-    await expect(claude.getByRole('button', { name: 'Use' })).toBeDisabled();
+test('chooses the summary model in Settings: cloud asks first, keys go in and never come out', async ({ page }) => {
+  await mockCore(page);
+  await page.goto('/settings/?section=summaries');
+  const sheet = page.getByRole('region', { name: 'Summaries' });
+  const who = sheet.getByRole('radiogroup', { name: 'Who writes summaries' });
+  await expect(who).toBeVisible();
+  // On this computer first; cloud models wait for cloud services
+  await expect(who.getByRole('radio').first()).toHaveAccessibleName(/Built-in model/);
+  await expect(who.getByRole('radio', { name: /Claude/ })).toBeDisabled();
+  await expect(sheet.getByRole('group', { name: 'Who writes summaries' })).toContainText('Needs cloud services allowed.');
 
-    // The built-in model, with the one the earlier app downloaded
-    await ai.getByRole('group', { name: 'Built-in model' }).getByRole('button', { name: 'Use' }).click();
-    await expect(ai.getByRole('group', { name: 'Built-in model' }).getByRole('status')).toHaveText('In use');
+  await who.getByRole('radio', { name: /Built-in model/ }).check();
+  await expect(who.getByRole('radio', { name: /Built-in model/ })).toBeChecked();
+  await expect(sheet.getByRole('combobox', { name: 'Model' })).toHaveValue('qwen3.5:4b');
 
-    await ai.getByRole('checkbox', { name: /Allow cloud services/ }).click();
-    const ask = ai.getByRole('dialog', { name: 'Allow cloud services?' });
-    await expect(ask).toContainText('transcript and your notes are sent');
-    await ask.getByRole('button', { name: 'Turn on' }).click();
-    await expect(ai.getByRole('checkbox', { name: /Allow cloud services/ })).toBeChecked();
+  // Turning cloud on asks first, right there, not in a pop-up
+  await sheet.getByRole('button', { name: 'cloud services allowed' }).click();
+  const privacy = page.getByRole('region', { name: 'Privacy' });
+  const cloud = privacy.getByRole('switch', { name: 'Send to cloud services' });
+  await expect(cloud).toBeFocused();
+  await cloud.click();
+  const ask = privacy.getByRole('group', { name: 'Allow cloud services?' });
+  await expect(ask).toContainText('transcript and your notes go to that company');
+  await expect(cloud).toHaveAttribute('aria-checked', 'false');
+  await ask.getByRole('button', { name: 'Allow' }).click();
+  await expect(cloud).toHaveAttribute('aria-checked', 'true');
 
-    await claude.getByRole('button', { name: 'Use' }).click();
-    await expect(claude.getByRole('status')).toHaveText('In use, needs an API key');
-    await expect(ai.getByRole('combobox', { name: 'Model' })).toHaveValue('claude-sonnet-5-5');
-    const key = ai.getByLabel('API key');
-    await key.fill('test-key-not-real');
-    await ai.getByRole('button', { name: 'Save key' }).click();
-    await expect(key).toHaveValue('');
-    await expect(key).toHaveAttribute('placeholder', 'Saved. Type to replace it.');
-    await expect(claude.getByRole('status')).toHaveText('In use');
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae3-models-${scheme}.png`, fullPage: true });
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Summaries' }).click();
+  await who.getByRole('radio', { name: /Claude/ }).check();
+  await expect(sheet.getByRole('group', { name: 'Who writes summaries' })).toContainText('Needs an API key.');
+  await expect(sheet.getByRole('combobox', { name: 'Model' })).toHaveValue('claude-sonnet-5-5');
+  const key = sheet.getByRole('textbox', { name: 'API key' });
+  await key.fill('test-key-not-real');
+  await sheet.getByRole('button', { name: 'Save key' }).click();
+  await expect(key).toHaveValue('');
+  await expect(key).toHaveAttribute('placeholder', 'Saved. Type to replace it.');
+  await expect(sheet.getByRole('group', { name: 'Who writes summaries' })).not.toContainText('Needs an API key.');
 
-    await ai.getByRole('button', { name: 'Remove key' }).click();
-    await expect(claude.getByRole('status')).toHaveText('In use, needs an API key');
-  });
-}
+  await sheet.getByRole('button', { name: 'Remove key' }).click();
+  await expect(sheet.getByRole('group', { name: 'Who writes summaries' })).toContainText('Needs an API key.');
+
+  // Turning cloud off needs no question
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Privacy' }).click();
+  await privacy.getByRole('switch', { name: 'Send to cloud services' }).click();
+  await expect(privacy.getByRole('switch', { name: 'Send to cloud services' })).toHaveAttribute('aria-checked', 'false');
+  await expect(privacy.getByRole('group', { name: 'Allow cloud services?' })).toHaveCount(0);
+});
 
 test('lists a local server’s models, and says plainly when it cannot be reached', async ({ page }) => {
   await mockCore(page);
-  await page.goto('/models/');
-  const ai = page.getByRole('region', { name: 'Summaries and names' });
-  await ai.getByRole('group', { name: 'Ollama' }).getByRole('button', { name: 'Use' }).click();
-  await expect(ai.getByLabel('Address')).toHaveValue('http://localhost:11434');
-  await ai.getByRole('button', { name: 'List models' }).click();
-  await ai.getByRole('combobox', { name: 'Model' }).selectOption('qwen2.5');
-  await expect(ai.getByRole('combobox', { name: 'Model' })).toHaveValue('qwen2.5');
+  await page.goto('/settings/?section=summaries');
+  const sheet = page.getByRole('region', { name: 'Summaries' });
+  await sheet.getByRole('radio', { name: /Ollama/ }).check();
+  await expect(sheet.getByLabel('Address')).toHaveValue('http://localhost:11434');
+  await sheet.getByRole('button', { name: 'List models' }).click();
+  await sheet.getByRole('combobox', { name: 'Model' }).selectOption('qwen2.5');
+  await expect(sheet.getByRole('combobox', { name: 'Model' })).toHaveValue('qwen2.5');
 
-  await ai.getByRole('group', { name: 'LM Studio or another server' }).getByRole('button', { name: 'Use' }).click();
-  await ai.getByRole('button', { name: 'List models' }).click();
-  await expect(ai).toContainText('could not be reached');
+  await sheet.getByRole('radio', { name: /LM Studio or another server/ }).check();
+  await sheet.getByRole('button', { name: 'List models' }).click();
+  await expect(sheet).toContainText('could not be reached');
 });

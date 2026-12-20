@@ -21,6 +21,8 @@ use crate::schema;
 pub struct Folder {
     pub id: String,
     pub name: String,
+    /// Its leaf colour, 0 to 3, by the order folders were made in (see `folders`)
+    pub leaf: u8,
 }
 
 /// One meeting in the list
@@ -144,9 +146,7 @@ impl Library {
 
     /// Folders by name, and the meetings to show, newest first
     pub async fn listing(&self) -> Result<Listing> {
-        let folders: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM folders ORDER BY name COLLATE NOCASE, id")
-            .fetch_all(&self.pool)
-            .await?;
+        let folders = self.folders().await?;
         type Row = (String, String, String, Option<String>, Option<String>, Option<f64>);
         let rows: Vec<Row> = sqlx::query_as(&format!(
             "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.folder_id, m.kind, {LENGTH} FROM meetings m WHERE {SHOWN}"
@@ -173,7 +173,7 @@ impl Library {
         // Newest first; unreadable times last
         meetings.sort_by(|(a, ra), (b, rb)| b.cmp(a).then_with(|| ra.id.cmp(&rb.id)));
         Ok(Listing {
-            folders: folders.into_iter().map(|(id, name)| Folder { id, name }).collect(),
+            folders,
             meetings: meetings.into_iter().map(|(_, row)| row).collect(),
         })
     }
@@ -198,8 +198,12 @@ impl Library {
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
-        let Some((id, title, created, kind, length_s, folder_id, folder_name, elsewhere)) = row else {
+        let Some((id, title, created, kind, length_s, folder_id, _folder_name, elsewhere)) = row else {
             return Ok(None);
+        };
+        let folder = match folder_id {
+            Some(folder_id) => self.folders().await?.into_iter().find(|f| f.id == folder_id),
+            None => None,
         };
 
         // While a new summary is being made, or after one failed, the earlier summary waits in the
@@ -263,7 +267,7 @@ impl Library {
             id,
             title,
             created_at: parse_time(&created).map(format_time),
-            folder: folder_id.zip(folder_name).map(|(id, name)| Folder { id, name }),
+            folder,
             kind,
             length_s,
             summary_markdown,
@@ -411,7 +415,8 @@ mod tests {
             m.folder,
             Some(Folder {
                 id: sample::GARDEN.into(),
-                name: "Garden Club".into()
+                name: "Garden Club".into(),
+                leaf: 0
             })
         );
         assert_eq!(m.length_s, Some(1920.0));

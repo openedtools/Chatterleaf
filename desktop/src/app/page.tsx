@@ -1,22 +1,34 @@
 'use client';
 
 // Home: the title, today's date, the paper scene with the leaf as the record button, the
-// microphone, and Ask across meetings. While a recording goes on, the leaf opens it.
+// microphone, and Ask across meetings. While a recording goes on, the leaf opens it. Opened from a
+// folder's "+" (/?folder=<id>), the new meeting goes into that folder, shown above the leaf.
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { useLibrary } from '@/components/Library';
-import { PaperBand } from '@/components/Paper';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { leafColour, useLibrary } from '@/components/Library';
+import { LeafMark, PaperBand } from '@/components/Paper';
 import { AskBox } from '@/components/AskBox';
 import { useRecorder } from '@/components/Recorder';
 import { MicrophoneChoice, RecordingNote, SystemAudioChoice } from '@/components/RecordingOptions';
 import { clock } from '@/lib/recording';
 
 export default function Home() {
-  const { status, reload } = useLibrary();
+  return (
+    <Suspense fallback={null}>
+      <HomePage />
+    </Suspense>
+  );
+}
+
+function HomePage() {
+  const { status, reload, listing } = useLibrary();
   const r = useRecorder();
   const router = useRouter();
+  const path = usePathname();
+  const asked = useSearchParams().get('folder');
+  const into = listing?.folders.find((f) => f.id === asked) ?? null;
   const [band, setBand] = useState(320);
   const [today, setToday] = useState('');
   useEffect(() => {
@@ -32,7 +44,7 @@ export default function Home() {
       router.push('/record/');
       return;
     }
-    if (await r.start()) {
+    if (await r.start(into?.id ?? null)) {
       void reload();
       router.push('/record/');
     }
@@ -46,6 +58,15 @@ export default function Home() {
       </div>
       {status?.ready && (
         <>
+          {into && !recording && (
+            <p className="home-folder" role="status">
+              <LeafMark size={14} colour={leafColour(into.leaf)} vein={false} />
+              New meeting in {into.name}
+              <button type="button" className="quiet-button" aria-label={`Not in ${into.name}`} onClick={() => router.replace(path)}>
+                Not in a folder
+              </button>
+            </p>
+          )}
           {recording ? (
             <p className="home-hint">
               <Link href="/record/">Recording now, {clock(r.live?.seconds ?? 0)}. Open it</Link>
