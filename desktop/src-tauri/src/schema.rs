@@ -1,5 +1,6 @@
-//! The library's schema versions this app understands. The app never changes the schema: it only
-//! checks that a library is at a version it knows before opening it.
+//! The library's schema versions this app understands. Opening checks that a library is at a
+//! version it knows; an older library is first brought up to date by `upgrade` (AE6), after a
+//! copy, with the earlier app's own schema files. A newer or unfinished one is never touched.
 
 /// Every schema change the library can carry, oldest first: the version sqlx records in
 /// `_sqlx_migrations` and its description. A library with a version not in this list was changed

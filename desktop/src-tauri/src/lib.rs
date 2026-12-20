@@ -29,6 +29,12 @@ pub mod connector;
 pub mod fence;
 pub mod tray;
 
+// AE6: the release build, updates, the log file and bringing an older library up to date
+pub mod release;
+pub mod upgrade;
+pub mod log_file;
+pub mod updates;
+
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
 
@@ -95,6 +101,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // AE6: what the update check found, until it is installed
+        .manage(updates::Updates::default())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 retention::commands::on_focus(window.app_handle());
@@ -117,6 +125,8 @@ pub fn run() {
                     return Ok(());
                 }
             };
+            // AE6: from here on the error stream also goes to the log file
+            log_file::start(development, &dir, &app.package_info().version.to_string());
             if development {
                 if let Err(message) = tray::hold_instance(&dir) {
                     tray::startup_problem(app, message);
@@ -166,13 +176,27 @@ pub fn run() {
             if let Err(e) = tray::start(app.handle()) {
                 eprintln!("tray: not shown: {e}");
             }
+            let path = dir.join(data_dir::DATABASE_FILE);
+            // AE6: an older library is brought up to date (a copy first), and a shipped build
+            // with none makes an empty one, before the earlier app's lock is taken below
+            let prepared = tauri::async_runtime::block_on(upgrade::bring_up_to_date(&path, !development, chrono::Utc::now(), || {
+                match earlier_app::lock_state(&dir) {
+                    earlier_app::LockState::Held => anyhow::bail!("This library is from an older version of Chatterleaf and needs bringing up to date, but the earlier Chatterleaf has it open. Quit it, then open this one again."),
+                    _ => Ok(()),
+                }
+            }));
+            match &prepared {
+                Ok(upgrade::Outcome::Upgraded { applied, .. }) => eprintln!("library: brought up to date ({} schema change(s)), after a copy in backups/", applied.len()),
+                Ok(upgrade::Outcome::Created) => eprintln!("library: none was found, so an empty one was made"),
+                _ => {}
+            }
             // The earlier app's lock, held while this app runs, so its daily check never sweeps
             // under a recording this app is making
             earlier_app::hold(dir.clone());
-            let path = dir.join(data_dir::DATABASE_FILE);
-            let opened = tauri::async_runtime::block_on(Library::open(&path))
-                .map(Arc::new)
-                .map_err(|e| format!("{e:#}"));
+            let opened = match prepared {
+                Ok(_) => tauri::async_runtime::block_on(Library::open(&path)).map(Arc::new).map_err(|e| format!("{e:#}")),
+                Err(e) => Err(format!("{e:#}")),
+            };
             if let Err(problem) = &opened {
                 eprintln!("library: not opened: {problem}");
             }
@@ -309,6 +333,10 @@ pub fn run() {
             connector::commands::connector_add,
             connector::commands::connector_remove,
             connector::commands::connector_test,
+            // ===== AE6 =====
+            updates::update_install,
+            updates::update_blocked,
+            release::about_texts,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

@@ -116,7 +116,8 @@ pub fn presence() -> Presence {
 }
 
 /// Whether a program of this name runs, leaving out the earlier app's Claude connector
-/// (`quire --mcp`), which Claude Desktop keeps running whether the app is open or not
+/// (`quire --mcp`), which Claude Desktop keeps running whether the app is open or not, and this
+/// very process: a shipped build of this app has the earlier app's program name (AE6)
 pub fn running(program: &str) -> std::io::Result<bool> {
     let lines = command_lines(program)?;
     Ok(lines.iter().any(|args| !args.split_whitespace().any(|a| a == "--mcp")))
@@ -133,7 +134,8 @@ fn command_lines(program: &str) -> std::io::Result<Vec<String>> {
         _ => return Err(std::io::Error::other("pgrep failed")),
     }
     let mut lines = Vec::new();
-    for pid in String::from_utf8_lossy(&found.stdout).split_whitespace() {
+    let me = std::process::id().to_string();
+    for pid in String::from_utf8_lossy(&found.stdout).split_whitespace().filter(|pid| *pid != me) {
         let args = std::process::Command::new("/bin/ps").args(["-o", "args=", "-p", pid]).output()?;
         let text = String::from_utf8_lossy(&args.stdout).trim().to_string();
         // Gone in between: nothing to count
@@ -148,7 +150,9 @@ fn command_lines(program: &str) -> std::io::Result<Vec<String>> {
 fn command_lines(program: &str) -> std::io::Result<Vec<String>> {
     use std::os::windows::process::CommandExt;
     // One bracketed line per process, so one whose command line cannot be read still counts
-    let script = format!("Get-CimInstance Win32_Process -Filter \"Name='{program}'\" | ForEach-Object {{ '[' + $_.CommandLine + ']' }}");
+    // This process left out: a shipped build of this app has the earlier app's program name (AE6)
+    let me = std::process::id();
+    let script = format!("Get-CimInstance Win32_Process -Filter \"Name='{program}' AND ProcessId <> {me}\" | ForEach-Object {{ '[' + $_.CommandLine + ']' }}");
     let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(0x0800_0000).output()?;
     if !out.status.success() {
         return Err(std::io::Error::other("the process list could not be read"));
@@ -179,6 +183,22 @@ mod tests {
         let _ = app.kill();
         let _ = connector.kill();
         let _ = (app.wait(), connector.wait());
+    }
+
+    /// A shipped build is itself named `quire`: it must never count itself as the earlier app
+    #[cfg(unix)]
+    #[test]
+    fn this_process_is_never_the_earlier_app() {
+        let me = std::process::id().to_string();
+        let exe = std::env::current_exe().unwrap();
+        let full = exe.file_name().unwrap().to_string_lossy().into_owned();
+        // The name the system lists this process under (it may be cut short); `-a` lists the
+        // asking process's ancestors too, which pgrep otherwise leaves out
+        let listed = (1..=full.len()).rev().map(|n| full[..n].to_string()).find(|name| {
+            std::process::Command::new("/usr/bin/pgrep").args(["-a", "-x", name]).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().any(|p| p == me))
+        });
+        let name = listed.expect("pgrep lists this test process");
+        assert!(command_lines(&name).unwrap().iter().all(|l| !l.contains(&full)), "this process was counted");
     }
 
     #[test]

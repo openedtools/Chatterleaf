@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 // @ts-ignore plain ES module without types
-import { findPersonalData, inScope, isStandardLicence, loadDenyList } from '../../scripts/lint/privacy.mjs';
+import { findPersonalData, inScope, isStandardLicence, loadDenyList, MIGRATION } from '../../scripts/lint/privacy.mjs';
 
 // Real-looking samples are built from parts, so this file never trips the check it tests.
 const AT = '@';
@@ -30,6 +30,10 @@ describe('findPersonalData', () => {
     const deny = [/\bSecret Project\b/];
     expect(kinds('notes about Secret Project here', deny)).toEqual(['private term']);
     expect(kinds('-- Secret Project', deny, { migration: true })).toEqual([]);
+    // The new desktop app's byte-for-byte copies of the same files count as applied migrations
+    expect(MIGRATION.test('frontend/src-tauri/migrations/20261027000000_add_speakers_and_people.sql')).toBe(true);
+    expect(MIGRATION.test('desktop/src-tauri/migrations/20261027000000_add_speakers_and_people.sql')).toBe(true);
+    expect(MIGRATION.test('desktop/src-tauri/src/upgrade.rs')).toBe(false);
     // The report never repeats the term itself
     expect(JSON.stringify(findPersonalData('Secret Project', deny))).not.toContain('Secret');
   });

@@ -1,0 +1,517 @@
+//! Bringing a library up to date (plan AE6). A library made or last opened by an older version of
+//! the earlier app lacks some of its schema changes; the new app replaces the earlier one through
+//! an ordinary update, so it has to apply them itself, the way the earlier app would have.
+//!
+//! * The schema changes are the earlier app's own files, kept byte for byte in `migrations/` as
+//!   data (a test checks them against the earlier app's while it is in the repository). They are
+//!   applied as the earlier app's database library applies them: each in its own transaction,
+//!   recorded in `_sqlx_migrations` with the same checksum, so the earlier app still accepts the
+//!   library. Windows builds of the earlier app embedded the files with CRLF line endings and Mac
+//!   builds with LF, so the checksum follows the system (plan PK2).
+//! * Before any change, a copy of the whole library is made with `VACUUM INTO` (a consistent
+//!   snapshot, even of rows still in the write-ahead log) beside it in `backups/`, named and kept as
+//!   the earlier app names and keeps them (`meeting_minutes.pre-<newest change>.<UTC time>.bak`, the
+//!   three newest). The copy is checked before anything is changed; without a good copy, nothing
+//!   is.
+//! * A library with a change this app does not know, or one that did not finish, is never touched
+//!   (`schema::check` refuses it as before).
+//! * A shipped build with no library yet (a first start on a new computer) makes an empty one from
+//!   the same files, as the earlier app did. A development build never makes one.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Context, Result};
+use chrono::{DateTime, Utc};
+use sha2::{Digest, Sha384};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{Connection, SqliteConnection};
+
+use crate::schema::{self, SchemaProblem};
+
+/// Every schema change, oldest first: version, description and the file's text
+pub const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (20250916100000, "initial_schema", include_str!("../migrations/20250916100000_initial_schema.sql")),
+    (20250920155811, "add_openrouter_api_key", include_str!("../migrations/20250920155811_add_openrouter_api_key.sql")),
+    (20251006000000, "add_audio_sync_fields", include_str!("../migrations/20251006000000_add_audio_sync_fields.sql")),
+    (20251010153942, "add_ollama_endpoint", include_str!("../migrations/20251010153942_add_ollama_endpoint.sql")),
+    (20251101000000, "add_summary_backup", include_str!("../migrations/20251101000000_add_summary_backup.sql")),
+    (20251105120000, "add_pro_license_custom_openai", include_str!("../migrations/20251105120000_add_pro_license_custom_openai.sql")),
+    (20251110000000, "add_grace_period_to_licensing", include_str!("../migrations/20251110000000_add_grace_period_to_licensing.sql")),
+    (20251110000001, "add_speaker_field", include_str!("../migrations/20251110000001_add_speaker_field.sql")),
+    (20251223000000, "add_meeting_notes", include_str!("../migrations/20251223000000_add_meeting_notes.sql")),
+    (20251229000000, "add_gemini_api_key", include_str!("../migrations/20251229000000_add_gemini_api_key.sql")),
+    (20261027000000, "add_speakers_and_people", include_str!("../migrations/20261027000000_add_speakers_and_people.sql")),
+    (20261028000000, "add_folders", include_str!("../migrations/20261028000000_add_folders.sql")),
+    (20261031000000, "add_person_notes", include_str!("../migrations/20261031000000_add_person_notes.sql")),
+    (20261101000000, "add_voiceprints", include_str!("../migrations/20261101000000_add_voiceprints.sql")),
+    (20261102000000, "drop_unused_tables", include_str!("../migrations/20261102000000_drop_unused_tables.sql")),
+    (20261103000000, "add_meeting_user_notes", include_str!("../migrations/20261103000000_add_meeting_user_notes.sql")),
+    (20261104000000, "add_markdown_export", include_str!("../migrations/20261104000000_add_markdown_export.sql")),
+    (20261105000000, "add_audio_retention", include_str!("../migrations/20261105000000_add_audio_retention.sql")),
+    (20261106000000, "add_retention_settings", include_str!("../migrations/20261106000000_add_retention_settings.sql")),
+    (20261107000000, "add_cloud_switch", include_str!("../migrations/20261107000000_add_cloud_switch.sql")),
+    (20261108000000, "add_vault", include_str!("../migrations/20261108000000_add_vault.sql")),
+    (20261109000000, "add_meeting_names", include_str!("../migrations/20261109000000_add_meeting_names.sql")),
+    (20261110000000, "add_transcript_edits", include_str!("../migrations/20261110000000_add_transcript_edits.sql")),
+    (20261111000000, "add_meeting_kind", include_str!("../migrations/20261111000000_add_meeting_kind.sql")),
+    (20261130000000, "add_person_is_me", include_str!("../migrations/20261130000000_add_person_is_me.sql")),
+    (20261130000001, "add_meeting_topics", include_str!("../migrations/20261130000001_add_meeting_topics.sql")),
+    (20261201000000, "add_meeting_parts", include_str!("../migrations/20261201000000_add_meeting_parts.sql")),
+    (20261215000000, "add_synced_meetings", include_str!("../migrations/20261215000000_add_synced_meetings.sql")),
+    (20261217000000, "add_speaker_by_hand", include_str!("../migrations/20261217000000_add_speaker_by_hand.sql")),
+    (20261218000000, "shorter_meeting_names", include_str!("../migrations/20261218000000_shorter_meeting_names.sql")),];
+
+/// How many copies made before a schema change are kept (the earlier app's number)
+pub const KEEP_BACKUPS: usize = 3;
+const PREFIX: &str = "meeting_minutes.pre-";
+const SUFFIX: &str = ".bak";
+
+/// What was done to the library before it was opened
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// It already had every change
+    UpToDate,
+    /// The changes it lacked were applied, after a copy was made
+    Upgraded { applied: Vec<i64>, backup: PathBuf },
+    /// There was none, and an empty one was made
+    Created,
+}
+
+/// The folder beside the library that holds the copies
+pub fn backups_dir(library: &Path) -> PathBuf {
+    library.parent().unwrap_or_else(|| Path::new(".")).join("backups")
+}
+
+/// `meeting_minutes.pre-<newest change>.<UTC time>.bak`, as the earlier app names them
+pub fn backup_name(newest: i64, now: DateTime<Utc>) -> String {
+    format!("{PREFIX}{newest}.{}{SUFFIX}", now.format("%Y%m%dT%H%M%SZ"))
+}
+
+/// A schema file's text as the earlier app embedded it on this system: LF on a Mac, CRLF on
+/// Windows, whatever the checkout's line endings are
+fn as_embedded(text: &str, windows: bool) -> String {
+    let lf = text.replace("\r\n", "\n");
+    if windows {
+        lf.replace('\n', "\r\n")
+    } else {
+        lf
+    }
+}
+
+/// The checksum the earlier app's database library records for a schema file: SHA-384 of its text
+pub fn checksum(text: &str, windows: bool) -> Vec<u8> {
+    Sha384::digest(as_embedded(text, windows).as_bytes()).to_vec()
+}
+
+/// The table the earlier app's database library keeps its record in, created as it creates it
+const RECORD_TABLE: &str = "CREATE TABLE IF NOT EXISTS _sqlx_migrations (
+    version BIGINT PRIMARY KEY,
+    description TEXT NOT NULL,
+    installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    success BOOLEAN NOT NULL,
+    checksum BLOB NOT NULL,
+    execution_time BIGINT NOT NULL
+);";
+
+async fn connect(path: &Path, create: bool) -> Result<SqliteConnection> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(create)
+        .busy_timeout(Duration::from_secs(10))
+        // As the earlier app opens it
+        .foreign_keys(true)
+        .pragma("secure_delete", "ON");
+    SqliteConnection::connect_with(&options).await.context("The library could not be opened.")
+}
+
+/// The changes a library records, as (version, finished); None when it has no record at all
+async fn recorded(conn: &mut SqliteConnection) -> Result<Option<Vec<(i64, bool)>>> {
+    let has: Option<(String,)> = sqlx::query_as("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'")
+        .fetch_optional(&mut *conn)
+        .await?;
+    if has.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(sqlx::query_as("SELECT version, success FROM _sqlx_migrations").fetch_all(&mut *conn).await?))
+}
+
+/// Brings the library at `path` up to date, or makes one when `create` allows and there is none.
+/// Refuses (and changes nothing in) a library that is not one, is newer, or has an unfinished
+/// change. `may_change` is asked just before an existing library would be changed (the app says
+/// no while the earlier app has it open).
+pub async fn bring_up_to_date(path: &Path, create: bool, now: DateTime<Utc>, may_change: impl FnOnce() -> Result<()>) -> Result<Outcome> {
+    bring_up_to_date_on(path, create, now, cfg!(windows), may_change).await
+}
+
+async fn bring_up_to_date_on(path: &Path, create: bool, now: DateTime<Utc>, windows: bool, may_change: impl FnOnce() -> Result<()>) -> Result<Outcome> {
+    if !path.exists() {
+        if !create {
+            bail!("No library was found at {}.", path.display());
+        }
+        return make_new(path, windows).await;
+    }
+    let mut conn = connect(path, false).await?;
+    let Some(applied) = recorded(&mut conn).await? else {
+        conn.close().await.ok();
+        bail!("{}", SchemaProblem::NotALibrary);
+    };
+    let missing = match schema::check(&applied) {
+        Ok(()) => {
+            conn.close().await.ok();
+            return Ok(Outcome::UpToDate);
+        }
+        Err(SchemaProblem::Older(_)) => MIGRATIONS.iter().filter(|(v, _, _)| !applied.iter().any(|(a, _)| a == v)).collect::<Vec<_>>(),
+        Err(problem) => {
+            conn.close().await.ok();
+            bail!("{problem}");
+        }
+    };
+    if let Err(e) = may_change() {
+        conn.close().await.ok();
+        return Err(e);
+    }
+    let newest = MIGRATIONS.last().map(|(v, _, _)| *v).unwrap_or_default();
+    let backup = match back_up(&mut conn, path, newest, now).await {
+        Ok(backup) => backup,
+        Err(e) => {
+            conn.close().await.ok();
+            return Err(e.context("This library is from an older version of Chatterleaf and needs bringing up to date, but a copy of it could not be made first, so it was left untouched."));
+        }
+    };
+    let mut done = Vec::new();
+    for (version, description, text) in missing {
+        if let Err(e) = apply(&mut conn, *version, description, text, windows).await {
+            conn.close().await.ok();
+            return Err(e.context(format!(
+                "Bringing the library up to date stopped at schema change {version}. The changes before it were kept, and a copy from before any change is in {}.",
+                backup.display()
+            )));
+        }
+        done.push(*version);
+    }
+    conn.close().await.ok();
+    Ok(Outcome::Upgraded { applied: done, backup })
+}
+
+/// One schema change in its own transaction, recorded as the earlier app's library records it
+async fn apply(conn: &mut SqliteConnection, version: i64, description: &str, text: &str, windows: bool) -> Result<()> {
+    let sql = as_embedded(text, windows);
+    let started = Instant::now();
+    let mut tx = conn.begin().await?;
+    sqlx::raw_sql(&sql).execute(&mut *tx).await.with_context(|| format!("schema change {version} ({description})"))?;
+    sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?1, ?2, TRUE, ?3, ?4)")
+        .bind(version)
+        // Named as the earlier app's library names it, from the file name
+        .bind(description.replace('_', " "))
+        .bind(checksum(text, windows))
+        .bind(i64::try_from(started.elapsed().as_nanos()).unwrap_or(i64::MAX))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// An empty library, every change applied, written under a temporary name and moved into place
+/// only when complete
+async fn make_new(path: &Path, windows: bool) -> Result<Outcome> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).context("The app's data folder could not be made.")?;
+    }
+    let part = path.with_extension("sqlite.part");
+    let _ = std::fs::remove_file(&part);
+    let mut conn = connect(&part, true).await?;
+    let made = async {
+        sqlx::raw_sql(RECORD_TABLE).execute(&mut conn).await?;
+        for (version, description, text) in MIGRATIONS {
+            apply(&mut conn, *version, description, text, windows).await?;
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    conn.close().await.ok();
+    if let Err(e) = made {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.context("A new library could not be made."));
+    }
+    if path.exists() {
+        // Someone made one meanwhile: theirs is kept
+        let _ = std::fs::remove_file(&part);
+        return Ok(Outcome::UpToDate);
+    }
+    std::fs::rename(&part, path).context("A new library could not be put in place.")?;
+    Ok(Outcome::Created)
+}
+
+/// Copies the library into `backups/`, checks the copy opens and holds the same record of
+/// changes, and keeps only the newest copies
+async fn back_up(conn: &mut SqliteConnection, library: &Path, newest: i64, now: DateTime<Utc>) -> Result<PathBuf> {
+    let dir = backups_dir(library);
+    std::fs::create_dir_all(&dir).context("The backups folder could not be made.")?;
+    let done = dir.join(backup_name(newest, now));
+    let part = done.with_extension("part");
+    let _ = std::fs::remove_file(&part);
+    sqlx::query("VACUUM INTO ?").bind(part.to_string_lossy().into_owned()).execute(&mut *conn).await.context("The copy could not be written.")?;
+    let check = async {
+        let mut copy = connect(&part, false).await?;
+        let ok: String = sqlx::query_scalar("PRAGMA quick_check").fetch_one(&mut copy).await?;
+        let theirs = recorded(&mut copy).await?;
+        copy.close().await.ok();
+        let ours = recorded(conn).await?;
+        if ok != "ok" || theirs.map(|mut v| { v.sort(); v }) != ours.map(|mut v| { v.sort(); v }) {
+            return Err(anyhow!("the copy does not match the library"));
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(e) = check {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.context("The copy could not be checked."));
+    }
+    std::fs::rename(&part, &done).context("The copy could not be named.")?;
+    prune(&dir, &done);
+    Ok(done)
+}
+
+/// Keeps the newest copies made before a schema change; other files in the folder stay
+fn prune(dir: &Path, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut copies: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // Ordered by the time in the name, which follows the version
+            let stamp = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?.rsplit('.').next()?.to_string();
+            Some((stamp, e.path()))
+        })
+        .collect();
+    copies.sort();
+    let excess = copies.len().saturating_sub(KEEP_BACKUPS);
+    for (_, path) in copies.into_iter().take(excess) {
+        if path != keep {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::migrate::{Migration, MigrationType, Migrator};
+    use sqlx::sqlite::SqlitePoolOptions;
+    use std::borrow::Cow;
+
+    fn earlier_files() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/migrations")
+    }
+
+    fn allow() -> Result<()> {
+        Ok(())
+    }
+
+    fn refuse() -> Result<()> {
+        Err(anyhow!("refused"))
+    }
+
+    fn at(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    /// The earlier app's own way of applying the first `n` changes (its database library, sqlx)
+    async fn earlier_app_library(path: &Path, n: usize, windows: bool) {
+        let migrations: Vec<Migration> = MIGRATIONS
+            .iter()
+            .take(n)
+            .map(|(v, d, t)| Migration::new(*v, Cow::Owned(d.replace('_', " ")), MigrationType::Simple, Cow::Owned(as_embedded(t, windows)), false))
+            .collect();
+        let mut migrator = Migrator::DEFAULT;
+        migrator.migrations = Cow::Owned(migrations);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(path).create_if_missing(true).foreign_keys(true))
+            .await
+            .unwrap();
+        migrator.run(&pool).await.unwrap();
+        pool.close().await;
+    }
+
+    /// Every table, index and trigger as SQLite records it, and the record of changes
+    async fn shape(path: &Path) -> (Vec<(String, Option<String>)>, Vec<(i64, String, bool, Vec<u8>)>) {
+        let mut conn = connect(path, false).await.unwrap();
+        let tables = sqlx::query_as("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetch_all(&mut conn).await.unwrap();
+        let record = sqlx::query_as("SELECT version, description, success, checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+        (tables, record)
+    }
+
+    #[test]
+    fn the_schema_files_are_the_earlier_apps_byte_for_byte_and_the_known_list() {
+        let known: Vec<(i64, &str)> = schema::KNOWN.to_vec();
+        let ours: Vec<(i64, &str)> = MIGRATIONS.iter().map(|(v, d, _)| (*v, *d)).collect();
+        assert_eq!(ours, known);
+        let Ok(_) = std::fs::read_dir(earlier_files()) else {
+            // The earlier app is deleted in the last phase; then these copies are the record
+            return;
+        };
+        for (version, description, text) in MIGRATIONS {
+            let theirs = std::fs::read_to_string(earlier_files().join(format!("{version}_{description}.sql"))).unwrap();
+            assert_eq!(theirs.replace("\r\n", "\n"), text.replace("\r\n", "\n"), "{version} differs from the earlier app's file");
+        }
+    }
+
+    #[test]
+    fn checksums_follow_the_systems_line_endings() {
+        assert_eq!(checksum("a\r\nb\n", false), checksum("a\nb\n", false));
+        assert_eq!(checksum("a\nb\n", true), Sha384::digest(b"a\r\nb\r\n").to_vec());
+        assert_ne!(checksum("a\nb\n", true), checksum("a\nb\n", false));
+    }
+
+    /// An older library brought up to date is the same as one the earlier app brought up to date,
+    /// row for row in the record and statement for statement in the schema, and the earlier app's
+    /// own database library still accepts it
+    async fn upgrade_matches_the_earlier_app(windows: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let older = dir.path().join("older/meeting_minutes.sqlite");
+        let reference = dir.path().join("reference/meeting_minutes.sqlite");
+        std::fs::create_dir_all(older.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(reference.parent().unwrap()).unwrap();
+        earlier_app_library(&older, 20, windows).await;
+        earlier_app_library(&reference, MIGRATIONS.len(), windows).await;
+
+        let outcome = bring_up_to_date_on(&older, false, at("2026-12-20T10:00:00Z"), windows, allow).await.unwrap();
+        let Outcome::Upgraded { applied, backup } = outcome else { panic!("not upgraded: {outcome:?}") };
+        assert_eq!(applied, MIGRATIONS[20..].iter().map(|(v, _, _)| *v).collect::<Vec<_>>());
+        assert_eq!(backup.file_name().unwrap().to_string_lossy(), format!("meeting_minutes.pre-{}.20261220T100000Z.bak", MIGRATIONS.last().unwrap().0));
+        assert_eq!(shape(&older).await, shape(&reference).await);
+        // The copy is the library as it was
+        assert_eq!(shape(&backup).await.1.len(), 20);
+
+        // The earlier app (all its changes, same line endings) opens it without complaint
+        earlier_app_library(&older, MIGRATIONS.len(), windows).await;
+        // And it is up to date for this app
+        assert_eq!(bring_up_to_date_on(&older, false, at("2026-12-20T11:00:00Z"), windows, refuse).await.unwrap(), Outcome::UpToDate);
+        crate::library::Library::open(&older).await.unwrap().close().await;
+    }
+
+    #[tokio::test]
+    async fn an_older_library_is_brought_up_to_date_as_the_earlier_app_would_on_a_mac() {
+        upgrade_matches_the_earlier_app(false).await;
+    }
+
+    #[tokio::test]
+    async fn an_older_library_is_brought_up_to_date_as_the_earlier_app_would_on_windows() {
+        upgrade_matches_the_earlier_app(true).await;
+    }
+
+    #[tokio::test]
+    async fn the_rows_survive_and_the_copy_holds_them_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meeting_minutes.sqlite");
+        earlier_app_library(&path, 25, false).await;
+        let mut conn = connect(&path, false).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('meeting-seed-swap', 'Seed swap', '2026-03-01T10:00:00Z', '2026-03-01T10:00:00Z')")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+        let Outcome::Upgraded { backup, .. } = bring_up_to_date(&path, false, at("2026-12-20T10:00:00Z"), allow).await.unwrap() else { panic!() };
+        for file in [&path, &backup] {
+            let mut conn = connect(file, false).await.unwrap();
+            let title: String = sqlx::query_scalar("SELECT title FROM meetings WHERE id = 'meeting-seed-swap'").fetch_one(&mut conn).await.unwrap();
+            assert_eq!(title, "Seed swap");
+            conn.close().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn newer_unfinished_and_foreign_files_are_never_touched() {
+        let dir = tempfile::tempdir().unwrap();
+        // A newer app's change
+        let newer = dir.path().join("newer.sqlite");
+        earlier_app_library(&newer, MIGRATIONS.len(), false).await;
+        let mut conn = connect(&newer, false).await.unwrap();
+        sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (20991231000000, 'later', TRUE, x'00', 0)").execute(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+        // An older library whose last change did not finish
+        let unfinished = dir.path().join("unfinished.sqlite");
+        earlier_app_library(&unfinished, 10, false).await;
+        let mut conn = connect(&unfinished, false).await.unwrap();
+        sqlx::query("UPDATE _sqlx_migrations SET success = FALSE WHERE version = (SELECT MAX(version) FROM _sqlx_migrations)").execute(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+        // Not a library
+        let foreign = dir.path().join("foreign.sqlite");
+        let mut conn = connect(&foreign, true).await.unwrap();
+        sqlx::query("CREATE TABLE notes (x TEXT)").execute(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+
+        for (file, says) in [(&newer, "newer version"), (&unfinished, "did not finish"), (&foreign, "not a Chatterleaf library")] {
+            let before = std::fs::read(file).unwrap();
+            let e = bring_up_to_date(file, true, Utc::now(), allow).await.unwrap_err();
+            assert!(format!("{e:#}").contains(says), "{e:#}");
+            assert_eq!(std::fs::read(file).unwrap(), before, "{} changed", file.display());
+        }
+        assert!(!backups_dir(&newer).exists(), "no copies were made");
+    }
+
+    #[tokio::test]
+    async fn without_a_good_copy_nothing_is_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meeting_minutes.sqlite");
+        earlier_app_library(&path, 20, false).await;
+        // A file where the backups folder should be: no copy can be made
+        std::fs::write(backups_dir(&path), "in the way").unwrap();
+        let before = shape(&path).await;
+        let e = bring_up_to_date(&path, false, Utc::now(), allow).await.unwrap_err();
+        assert!(format!("{e:#}").contains("left untouched"), "{e:#}");
+        assert_eq!(shape(&path).await, before);
+    }
+
+    #[tokio::test]
+    async fn an_older_library_is_not_changed_while_the_app_says_no() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meeting_minutes.sqlite");
+        earlier_app_library(&path, 20, false).await;
+        let before = shape(&path).await;
+        let e = bring_up_to_date(&path, false, Utc::now(), || Err(anyhow!("Close the earlier Chatterleaf first."))).await.unwrap_err();
+        assert!(format!("{e:#}").contains("earlier Chatterleaf"));
+        assert_eq!(shape(&path).await, before);
+        assert!(!backups_dir(&path).exists());
+    }
+
+    #[tokio::test]
+    async fn a_missing_library_is_made_only_when_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data/meeting_minutes.sqlite");
+        assert!(bring_up_to_date(&path, false, Utc::now(), allow).await.is_err());
+        assert!(!path.exists());
+        assert_eq!(bring_up_to_date(&path, true, Utc::now(), refuse).await.unwrap(), Outcome::Created);
+        let reference = dir.path().join("reference.sqlite");
+        earlier_app_library(&reference, MIGRATIONS.len(), cfg!(windows)).await;
+        assert_eq!(shape(&path).await, shape(&reference).await);
+        assert!(!path.with_extension("sqlite.part").exists());
+        crate::library::Library::open(&path).await.unwrap().close().await;
+    }
+
+    #[test]
+    fn only_the_three_newest_copies_are_kept_and_other_files_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "meeting_minutes.pre-20261111000000.20261101T090000Z.bak",
+            "meeting_minutes.pre-20261201000000.20261202T090000Z.bak",
+            "meeting_minutes.pre-20261215000000.20261216T090000Z.bak",
+            "meeting_minutes.pre-20261218000000.20261219T090000Z.bak",
+            "meeting_minutes.before-sync.20261201T090000000Z.bak",
+            "notes.txt",
+        ];
+        for n in names {
+            std::fs::write(dir.path().join(n), "x").unwrap();
+        }
+        let newest = dir.path().join(names[3]);
+        prune(dir.path(), &newest);
+        let mut left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let mut want: Vec<String> = names[1..].iter().map(|s| s.to_string()).collect();
+        want.sort();
+        assert_eq!(left, want, "the oldest copy went; the sync copy and other files stayed");
+    }
+}

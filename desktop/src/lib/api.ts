@@ -186,6 +186,25 @@ export async function checkForUpdate(): Promise<UpdateCheck> {
   return invoke<UpdateCheck>('check_for_update');
 }
 
+// ===== AE6: installing updates, and About's texts =====
+
+/** Downloads the update the last check found, installs it and restarts; refused while recording */
+export async function updateInstall(): Promise<void> {
+  return invoke('update_install');
+}
+
+/** Why installing would be refused now (a recording, an import), or null */
+export async function updateBlocked(): Promise<string | null> {
+  return invoke<string | null>('update_blocked');
+}
+
+export type AboutTexts = { licence: string; notices: string };
+
+/** The licence and the third-party notices */
+export async function aboutTexts(): Promise<AboutTexts> {
+  return invoke<AboutTexts>('about_texts');
+}
+
 export async function retentionView(): Promise<RetentionView> {
   return invoke<RetentionView>('retention_view');
 }

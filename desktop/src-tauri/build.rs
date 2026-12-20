@@ -110,6 +110,10 @@ const COMMANDS: &[&str] = &[
     "connector_add",
     "connector_remove",
     "connector_test",
+    // AE6
+    "update_install",
+    "update_blocked",
+    "about_texts",
 ];
 
 fn main() {

@@ -23,6 +23,7 @@ import { folderItems } from './Handoff';
 import { SearchField, SearchResults, useSidebarSearch } from './SidebarSearch';
 import { length, shortDate } from '@/lib/format';
 import type { Folder, MeetingRow } from '@/lib/types';
+import { AppVersion } from './AppVersion';
 
 /** Where a dragged meeting would land: a folder's id, or "all" for no folder */
 type Target = string;
@@ -395,7 +396,9 @@ export function Sidebar() {
           </>
         )}
       </div>
-      <div className="side-foot">Chatterleaf 0.1.0, preview</div>
+      <div className="side-foot">
+        <AppVersion />
+      </div>
       {drag &&
         createPortal(
           <div className="drag-slip" aria-hidden="true" style={{ left: drag.x + 12, top: drag.y + 8 }}>

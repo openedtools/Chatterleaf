@@ -11,6 +11,7 @@ import { FirstRun } from './FirstRun';
 import { ImportProgress } from './ImportProgress';
 import { Corner } from './Paper';
 import { Sidebar } from './Sidebar';
+import { UpdateNotice } from './UpdateNotice';
 
 function Frame({ children }: { children: ReactNode }) {
   const { reading } = useLibrary();
@@ -28,6 +29,7 @@ function Frame({ children }: { children: ReactNode }) {
         <ImportProgress />
         <Said />
         <FirstRun />
+        <UpdateNotice />
       </main>
     </div>
   );

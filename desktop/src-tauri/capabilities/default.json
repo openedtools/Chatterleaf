@@ -114,6 +114,9 @@
     "allow-connector-status",
     "allow-connector-add",
     "allow-connector-remove",
-    "allow-connector-test"
+    "allow-connector-test",
+    "allow-update-install",
+    "allow-update-blocked",
+    "allow-about-texts"
   ]
 }

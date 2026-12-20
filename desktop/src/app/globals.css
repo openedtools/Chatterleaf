@@ -3351,3 +3351,42 @@ kbd {
   border-color: rgb(var(--accent-strong));
   box-shadow: 0 0 0 1px rgb(var(--accent-strong));
 }
+
+/* ===== AE6: updates and About's texts ===== */
+.update-notice {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 40;
+  max-width: 340px;
+  padding: 14px 16px;
+  border: 1px solid rgb(var(--line));
+  border-radius: 4px;
+  background: rgb(var(--sheet));
+  color: rgb(var(--ink));
+  box-shadow: 0 6px 24px rgb(var(--shadow) / 0.16);
+  font-size: 13.5px;
+}
+.update-notice p {
+  margin: 0 0 10px;
+}
+.update-notice .release-notes {
+  margin-bottom: 10px;
+}
+.update-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.about-text {
+  max-height: 320px;
+  margin: 4px 0 18px;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid rgb(var(--line));
+  border-radius: 3px;
+  background: rgb(var(--paper));
+  color: rgb(var(--ink));
+  font: 12.5px/1.5 var(--font-sans);
+  white-space: pre-wrap;
+}
