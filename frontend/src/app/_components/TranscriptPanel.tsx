@@ -11,6 +11,7 @@ import { ModalType } from '@/hooks/useModalState';
 import { useIsLinux } from '@/hooks/usePlatform';
 import { useEffect, useMemo } from 'react';
 import { useLivePreview } from '@/lib/livePreview';
+import { RecordingStatusBar } from '@/components/RecordingStatusBar';
 import { HideTranscriptButton } from '@/components/MeetingDetails/useSplitLayout';
 
 /** How far above the end the transcript may be and still follow the newest words: the space kept
@@ -52,17 +53,27 @@ export function TranscriptPanel({
     const body = panel?.querySelector<HTMLElement>('[data-transcript-body]');
     if (!panel || !body || !isRecording) return;
     let following = true;
+    // Only the person stops the following. When the list switches to its virtualized form the
+    // content shrinks for a moment and the browser moves the scroll to the top by itself; with the
+    // taller recording header (PAD11) that came before any line reached the bottom.
+    let touchedAt = -Infinity;
+    const touched = () => { touchedAt = performance.now(); };
     const onScroll = () => {
-      following = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= FOLLOW_SLACK_PX;
+      const atEnd = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= FOLLOW_SLACK_PX;
+      if (atEnd || performance.now() - touchedAt < 1000) following = atEnd;
+      else if (following) panel.scrollTop = panel.scrollHeight;
     };
     const follow = () => {
       if (following) panel.scrollTop = panel.scrollHeight;
     };
+    const inputs = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+    for (const e of inputs) panel.addEventListener(e, touched, { passive: true });
     panel.addEventListener('scroll', onScroll, { passive: true });
     const observer = new ResizeObserver(follow);
     observer.observe(body);
     follow();
     return () => {
+      for (const e of inputs) panel.removeEventListener(e, touched);
       panel.removeEventListener('scroll', onScroll);
       observer.disconnect();
     };
@@ -83,8 +94,9 @@ export function TranscriptPanel({
   return (
     <div ref={transcriptContainerRef} className={`w-full border-line bg-paper flex flex-col overflow-y-auto ${isRecording ? 'border-r' : ''}`}>
       {/* Title area - Sticky header */}
-      <div className={`sticky top-0 z-10 p-4 border-line ${isRecording || transcripts.length > 0 ? 'bg-paper' : ''}`}>
-        <div className="flex flex-col space-y-3">
+      {/* While recording it also holds the voice bands, "Recording" or "Paused" and the time (PAD11) */}
+      <div className={`sticky top-0 z-10 border-line ${isRecording || transcripts.length > 0 ? 'bg-paper' : ''}`}>
+        <div className="flex flex-col space-y-3 p-4">
           <div className="flex  flex-col space-y-2">
             <div className="flex items-center gap-2">
               <HideTranscriptButton />
@@ -121,6 +133,7 @@ export function TranscriptPanel({
             </div>
           </div>
         </div>
+        {isRecording && <RecordingStatusBar isPaused={isPaused} bands />}
       </div>
 
       {/* Permission Warning - Not needed on Linux */}

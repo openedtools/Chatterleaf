@@ -1,6 +1,6 @@
 'use client';
 import { currentPlace, stillThere } from '@/lib/autoNavigate';
-import { RecordingHills } from '@/components/Landscape';
+import { GrowingVine } from '@/components/RecordingPaper';
 import { PaperHome } from '@/components/HomePaper';
 import { PermissionWarning } from '@/components/PermissionWarning';
 import { useIsLinux } from '@/hooks/usePlatform';
@@ -36,7 +36,6 @@ import { TranscriptOnlySwitch } from '@/components/TranscriptOnlySwitch';
 export default function Home() {
   // Local page state (not moved to contexts)
   const [isRecording, setIsRecordingState] = useState(false);
-  const [barHeights, setBarHeights] = useState(['58%', '76%', '58%']);
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
 
   // Use contexts for state management
@@ -185,22 +184,6 @@ export default function Home() {
     }
   };
 
-  useEffect(() => {
-    if (recordingState.isRecording) {
-      const interval = setInterval(() => {
-        setBarHeights(prev => {
-          const newHeights = [...prev];
-          newHeights[0] = Math.random() * 20 + 10 + 'px';
-          newHeights[1] = Math.random() * 20 + 10 + 'px';
-          newHeights[2] = Math.random() * 20 + 10 + 'px';
-          return newHeights;
-        });
-      }, 300);
-
-      return () => clearInterval(interval);
-    }
-  }, [recordingState.isRecording]);
-
   // Transcript and notes share one divider while recording, and the transcript can be hidden (PP1)
   const split = useSplitLayout('live', 0.6);
   const transcriptHidden = recordingState.isRecording && split.hidden;
@@ -298,9 +281,11 @@ export default function Home() {
             bottom={<TranscriptOnlySwitch />}
           />
         )}
+        {/* The meeting's vine along the foot of the live transcript, a leaf a minute (PAD11) */}
         {recordingState.isRecording && !transcriptHidden && (
-          <RecordingHills
-            className="pointer-events-none absolute bottom-0 left-0 z-0 h-44"
+          <GrowingVine
+            seconds={recordingState.activeDuration ?? 0}
+            className="absolute bottom-1.5 left-0 z-0"
             style={{ width: 'var(--live-left)' }}
           />
         )}
@@ -327,14 +312,14 @@ export default function Home() {
             >
               <div className="flex justify-center">
                 <div className="w-2/3 min-w-[11rem] max-w-[750px] flex flex-col items-center gap-3">
-                  <div className="bg-paper rounded-full flex items-center">
+                  {/* Recording: quiet paper buttons, no capsule around them (PAD11) */}
+                  <div className={`flex items-center ${recordingState.isRecording ? '' : 'bg-paper rounded-full'}`}>
                     <RecordingControls
                       isRecording={recordingState.isRecording}
                       onRecordingStop={(callApi = true) => handleRecordingStop(callApi)}
                       onRecordingStart={handleRecordingStart}
                       onTranscriptReceived={() => { }} // Not actually used by RecordingControls
                       onStopInitiated={() => setIsStopping(true)}
-                      barHeights={barHeights}
                       onTranscriptionError={(message) => {
                         showModal('errorAlert', message);
                       }}
