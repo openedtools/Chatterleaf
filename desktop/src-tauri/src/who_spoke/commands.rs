@@ -259,9 +259,19 @@ pub async fn speaker_detection(
     })
 }
 
+/// The speaker models and "Detect speakers when a recording ends", for Settings
+#[derive(Debug, Clone, Serialize)]
+pub struct SpeakerSettings {
+    pub models: Vec<ModelRow>,
+    pub detect_on_save: bool,
+}
+
 #[tauri::command]
-pub fn speaker_models(detector: DetectorState<'_>) -> Vec<ModelRow> {
-    detector.models.rows()
+pub async fn speaker_models(state: tauri::State<'_, crate::State>, detector: DetectorState<'_>) -> Result<SpeakerSettings, String> {
+    Ok(SpeakerSettings {
+        models: detector.models.rows(),
+        detect_on_save: library(&state)?.retention_setting().await.map_err(plain)?.detect_on_save,
+    })
 }
 
 #[tauri::command]

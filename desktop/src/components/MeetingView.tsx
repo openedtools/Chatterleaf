@@ -14,6 +14,7 @@ import { MeetingMore } from './MeetingMore';
 import { CopyPanel, meetingItems } from './Handoff';
 import { isSlot, Transcript } from './Transcript';
 import { SpeakerTools } from './SpeakerTools';
+import { useSpeakersDetected } from '@/lib/whoSpoke';
 import { getMeeting, listPeople, nameSpeaker, problemText } from '@/lib/api';
 import { Blocks, type OnTime } from './Markdown';
 import { CalendarIcon, ClockIcon, ColumnsIcon, FolderIcon, ReadIcon } from './Icons';
@@ -338,6 +339,8 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
     if (at != null) window.setTimeout(() => goToTime(at), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at]);
+  // AE6 package 5: speakers detected (from More, or after a recording) are read again
+  useSpeakersDetected(meeting.id, () => void getMeeting(meeting.id).then((fresh) => fresh && setSegments(fresh.segments)));
 
   return (
     <article className="meeting" data-reading={reading}>

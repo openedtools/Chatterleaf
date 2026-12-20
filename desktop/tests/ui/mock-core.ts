@@ -514,6 +514,13 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             settingsCalls.push({ cmd, args });
             retention.clock_went_back = false;
             return structuredClone(retention);
+          // ===== AE6 package 5: speakers (tests/ui/mock-speakers.ts answers the rest) =====
+          case 'speaker_models': {
+            const more = (window as unknown as { __more?: (cmd: string, args: Record<string, unknown>, core: unknown) => [unknown] | undefined }).__more;
+            const answered = more?.(cmd, args, { emit, meetings, listing, people, prefs, recOverview, recCalls });
+            if (answered) return answered[0];
+            return { models: [{ id: 'speaker-voices', label: 'Speaker model', note: 'Tells one voice from another, to find who spoke each line.', size: 26_534_365, state: 'missing', downloading: false }], detect_on_save: false };
+          }
           case 'plugin:event|listen':
             listeners.push({ event: args.event as string, handler: args.handler as number, id: next });
             return next++;

@@ -11,6 +11,7 @@ import { useRecorder } from '../Recorder';
 import { Problem, Setting, Switch } from './parts';
 import { SpeechModels } from './SpeechModels';
 import { LanguageSetting, RecordingMore } from './RecordingMore';
+import { SpeakerSettings } from './SpeakerSettings';
 
 export function RecordingSection() {
   const { info, chooseMicrophone, setSystemAudio, busy, live } = useRecorder();
@@ -63,6 +64,8 @@ export function TranscriptionSection() {
         />
       </Setting>
       <LanguageSetting />
+      {/* AE6 package 5 */}
+      <SpeakerSettings />
     </>
   );
 }

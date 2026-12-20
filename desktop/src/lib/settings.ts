@@ -46,6 +46,9 @@ export const SETTINGS: SettingInfo[] = [
   { id: 'version', section: 'about', label: 'Version', hint: 'The version of Chatterleaf on this computer.', words: 'about release number' },
   { id: 'updates', section: 'about', label: 'Updates', hint: 'Asks for a newer version only when you press the button.', words: 'update upgrade new version check' },
   { id: 'licence', section: 'about', label: 'Licence', hint: 'Free software: you may read, change and share it.', words: 'license agpl open source' },
+  // ===== AE6 package 5 =====
+  { id: 'speaker-model', section: 'transcription', label: 'Speaker model', hint: 'Tells voices apart, so Detect speakers can say who spoke each line.', words: 'speakers voices who spoke diarization people download' },
+  { id: 'detect-on-save', section: 'transcription', label: 'Detect speakers when a recording ends', hint: 'Works out who spoke each line right after a recording is saved.', words: 'speakers voices who spoke diarization automatic' },
 ];
 
 const fold = (s: string) => s.toLocaleLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
