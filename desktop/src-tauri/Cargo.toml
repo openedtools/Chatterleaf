@@ -43,6 +43,8 @@ tauri-plugin-dialog = "2"
 unicode-normalization = "0.1"
 # AE5c: checks that a Markdown export holds nothing live before it is written
 pulldown-cmark = { version = "0.12", default-features = false }
+# AE5c: where Claude Desktop keeps its settings, and the data folder for `--mcp`
+dirs = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }

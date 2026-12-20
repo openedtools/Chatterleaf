@@ -18,6 +18,7 @@ pub mod writes;
 // AE5c: sync, the Claude connector, the Markdown export, the tray and the look
 pub mod vault;
 pub mod markdown;
+pub mod connector;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -131,6 +132,8 @@ pub fn run() {
             app.manage(Arc::new(retention::commands::Sweeper::default()));
             app.manage(settings::DataDir(dir.clone()));
             app.manage(Arc::new(vault::Sync::new(dir.clone(), development)));
+            // A Claude Desktop entry that starts a copy of the app that is gone starts this one
+            connector::repair_at_start(&dir);
             // The earlier app's lock, held while this app runs, so its daily check never sweeps
             // under a recording this app is making
             earlier_app::hold(dir.clone());
@@ -236,6 +239,10 @@ pub fn run() {
             markdown::commands::markdown_turn_off,
             markdown::commands::markdown_export_all,
             markdown::commands::markdown_replace,
+            connector::commands::connector_status,
+            connector::commands::connector_add,
+            connector::commands::connector_remove,
+            connector::commands::connector_test,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")
