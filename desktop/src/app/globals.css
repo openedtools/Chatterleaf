@@ -3010,3 +3010,38 @@ a {
 .live-preview p {
   margin: 0;
 }
+
+/* ===== AE5b: the divider beside the live transcript ===== */
+.rec-body.with-notes {
+  gap: 0;
+}
+
+.rec-divider {
+  flex: 0 0 28px;
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.rec-divider-line {
+  width: 1px;
+  height: 100%;
+  background: rgb(var(--line-strong));
+  transition: background 0.15s ease, width 0.15s ease;
+}
+
+.rec-divider:hover .rec-divider-line,
+.rec-divider:focus-visible .rec-divider-line {
+  width: 3px;
+  border-radius: 2px;
+  background: rgb(var(--accent) / 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rec-divider-line {
+    transition: none;
+  }
+}

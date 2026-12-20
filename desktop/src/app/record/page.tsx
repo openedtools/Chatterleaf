@@ -4,6 +4,8 @@
 // for Pause, Bookmark and Stop, the microphone with a way to change it, the live transcript with
 // the newest lines on paper notes, and the vine of recorded time. Stop saves and opens the meeting.
 
+import { Divider } from '@/components/Divider';
+import { DEFAULT_SHARE, readShare } from '@/lib/divider';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -28,6 +30,9 @@ export default function RecordPage() {
   const [marked, setMarked] = useState<string | null>(null);
   // AE5b: My notes open beside the live transcript, with Ask under them
   const [notesOpen, setNotesOpen] = useState(true);
+  // AE5b: the divider between them, where it was last left
+  const [share, setShare] = useState(DEFAULT_SHARE);
+  useEffect(() => setShare(readShare()), []);
 
   // Follow the newest words until the person scrolls up; scrolling back down follows again
   useEffect(() => {
@@ -121,7 +126,7 @@ export default function RecordPage() {
 
       <ConsentReminder />
       <div className={`rec-body${notesOpen ? ' with-notes' : ''}`}>
-      <section className="live-transcript" aria-label="Live transcript">
+      <section className="live-transcript" aria-label="Live transcript" style={notesOpen ? { flex: `${share} 1 0` } : undefined}>
         <div
           className="live-lines"
           ref={list}
@@ -161,8 +166,9 @@ export default function RecordPage() {
         </div>
         <GrowingVine seconds={live.seconds} />
       </section>
+      {notesOpen && <Divider share={share} onShare={setShare} />}
       {notesOpen && (
-        <aside className="rec-notes" aria-label="My notes and Ask">
+        <aside className="rec-notes" aria-label="My notes and Ask" style={{ flex: `${100 - share} 1 0` }}>
           <div className="rec-notes-head">
             <h2 className="section-title">My notes</h2>
             <span className="rec-notes-actions">
