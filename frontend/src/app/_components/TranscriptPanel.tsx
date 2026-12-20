@@ -169,6 +169,7 @@ export function TranscriptPanel({
               isStopping={isStopping}
               enableStreaming={isRecording}
               livePreview={livePreview}
+              modelLoading={modelLoading}
               showConfidence={true}
             />
           </div>

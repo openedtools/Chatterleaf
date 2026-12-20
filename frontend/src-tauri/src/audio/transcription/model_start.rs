@@ -23,6 +23,13 @@ pub fn loads_alongside_recording(provider: &str) -> bool {
     matches!(provider, "parakeet" | "localWhisper")
 }
 
+/// Whether the model loads alongside this recording: a local engine, and audio is kept. Without
+/// audio (Transcript only) a model that fails to load would lose the words spoken meanwhile, so
+/// the start waits for the check, as before.
+pub fn model_loads_alongside(provider: &str, keeps_audio: bool) -> bool {
+    keeps_audio && loads_alongside_recording(provider)
+}
+
 /// Readies the model for a recording: first (`alongside` false, an error stops the start), or in
 /// the background (`alongside` true, an error comes from `wait_for_model`).
 pub async fn prepare_model<F>(alongside: bool, load: F) -> Result<ModelReadiness, String>
@@ -80,6 +87,17 @@ mod tests {
         assert!(loads_alongside_recording("localWhisper"));
         assert!(!loads_alongside_recording("soniox"), "cloud start is unchanged");
         assert!(!loads_alongside_recording("somethingElse"), "an unknown engine is refused before the start, as before");
+    }
+
+    #[test]
+    fn without_audio_kept_the_model_is_checked_before_the_start() {
+        assert!(model_loads_alongside("parakeet", true));
+        assert!(model_loads_alongside("localWhisper", true));
+        // Transcript only keeps no audio: a damaged model would lose the words spoken while it
+        // loads, so the start waits for the check, as before
+        assert!(!model_loads_alongside("parakeet", false));
+        assert!(!model_loads_alongside("localWhisper", false));
+        assert!(!model_loads_alongside("soniox", true));
     }
 
     #[tokio::test]

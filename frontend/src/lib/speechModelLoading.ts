@@ -22,17 +22,23 @@ export function useSpeechModelLoading(isRecording: boolean): boolean {
     let cancelled = false;
     const offs: Array<() => void> = [];
     const keep = (off: () => void) => (cancelled ? off() : offs.push(off));
+    // Once an event has come, it is newer than any answer to the question below
+    let heard = false;
     const set = (on: boolean) => {
       if (!cancelled) setLoading(on);
     };
+    const hear = (on: boolean) => {
+      heard = true;
+      set(on);
+    };
     Promise.all([
-      listen('speech-model-loading', () => set(true)).then(keep),
-      listen('speech-model-ready', () => set(false)).then(keep),
+      listen('speech-model-loading', () => hear(true)).then(keep),
+      listen('speech-model-ready', () => hear(false)).then(keep),
     ])
       // The note may have started before this screen listened: ask once
       .then(() => invoke<boolean>('api_speech_model_loading'))
       .then((on) => {
-        if (on) set(true);
+        if (on && !heard) set(true);
       })
       .catch(() => {});
     return () => {
