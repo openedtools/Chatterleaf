@@ -18,7 +18,14 @@ use crate::speech::download::{DownloadError, Downloader};
 use crate::speech::store::{ModelState, ModelStore};
 
 pub const VOICES: &str = "speaker-voices";
+/// Better detection (the earlier app's optional model, which follows who speaks from moment to
+/// moment). Pinned so a later step can build it; not offered until then (plan AE6 notes).
 pub const TURNS: &str = "speaker-turns";
+
+/// The models Settings and the detection dialog offer
+fn offered() -> impl Iterator<Item = &'static ModelSpec> {
+    all().iter().filter(|m| m.id != TURNS)
+}
 /// The event that carries download progress
 pub const DOWNLOAD_EVENT: &str = "speaker-model-download";
 
@@ -71,8 +78,7 @@ impl SpeakerModels {
 
     pub fn rows(&self) -> Vec<ModelRow> {
         let downloads = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
-        all()
-            .iter()
+        offered()
             .map(|m| ModelRow {
                 id: m.id.clone(),
                 label: m.label.clone(),
@@ -93,7 +99,9 @@ impl SpeakerModels {
     }
 
     pub fn start_download(self: &Arc<Self>, id: &str, emit: impl Fn(DownloadEvent) + Send + Sync + 'static) -> Result<(), String> {
-        let spec = find(id).ok_or_else(|| format!("There is no speaker model called \"{id}\"."))?;
+        let spec = offered()
+            .find(|m| m.id == id)
+            .ok_or_else(|| format!("There is no speaker model called \"{id}\"."))?;
         let cancel = CancellationToken::new();
         {
             let mut downloads = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
@@ -197,5 +205,13 @@ mod tests {
         assert!(models.ready(VOICES).is_none(), "but not the check");
         assert!(!path.exists());
         assert_eq!(models.store().state(voice), ModelState::SetAside);
+    }
+
+    #[test]
+    fn better_detection_is_not_offered_until_it_is_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Arc::new(SpeakerModels::new(dir.path().to_path_buf(), Downloader::default()));
+        assert_eq!(models.rows().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [VOICES]);
+        assert!(models.start_download(TURNS, |_| {}).is_err());
     }
 }

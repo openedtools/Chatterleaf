@@ -16,8 +16,7 @@ use tauri::{Emitter, Manager};
 
 use super::apply::{self, Line};
 use super::detect::{self, Heard, Sides, Step, STOPPED};
-use super::models::{ModelRow, SpeakerModels, DOWNLOAD_EVENT, TURNS, VOICES};
-use super::turns;
+use super::models::{ModelRow, SpeakerModels, DOWNLOAD_EVENT, VOICES};
 use super::voice::VoiceModel;
 use crate::library::Library;
 use crate::recording::commands::Recorder;
@@ -103,8 +102,6 @@ pub struct Detected {
     pub speakers: usize,
     pub lines_labeled: usize,
     pub lines_total: usize,
-    /// The optional model was used
-    pub better: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,7 +170,7 @@ pub async fn run(
     emit(Step::Reading);
     let result = detect_now(detector, library, meeting_id, people, &emit).await;
     detector.report(None);
-    let (heard, total, better) = result?;
+    let (heard, total) = result?;
     let labeled = heard.lines.iter().filter(|(_, s)| !matches!(s, apply::Said::Whole(None))).count();
     let voices = if remember { heard.voices.clone() } else { Vec::new() };
     let speakers = library.speakers_detected(meeting_id, &heard.lines, &voices).await.map_err(plain)?;
@@ -183,7 +180,6 @@ pub async fn run(
         speakers,
         lines_labeled: labeled,
         lines_total: total,
-        better,
     })
 }
 
@@ -213,14 +209,9 @@ async fn detect_now(
     meeting_id: &str,
     people: Option<usize>,
     emit: &(impl Fn(Step) + Send + Sync + Clone + 'static),
-) -> Result<(Heard, usize, bool), String> {
+) -> Result<(Heard, usize), String> {
     let voice_file = models_ready(detector)?;
     let (samples, lines, total) = read_meeting(library, meeting_id, None).await?;
-    let turns_file = detector
-        .models
-        .ready(TURNS)
-        .filter(|_| people.is_none_or(|n| n <= turns::MOST_VOICES));
-    let parakeet = parakeet_folder(library);
     let (detector, emit) = (detector.clone(), emit.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let mut progress = |step: Step| -> anyhow::Result<()> {
@@ -231,16 +222,7 @@ async fn detect_now(
             Ok(())
         };
         let mut model = VoiceModel::load(&voice_file)?;
-        if let Some(turns_file) = turns_file {
-            match turns::by_turns(&samples, &lines, people, &turns_file, &mut model, parakeet.as_ref(), &mut progress) {
-                Ok(Some(heard)) => return Ok((heard, total, true)),
-                // Nobody heard (a very faint recording): the ordinary way still tells lines apart
-                Ok(None) => {}
-                Err(e) if detector.stop.load(Ordering::SeqCst) => return Err(e),
-                Err(e) => eprintln!("speakers: Better detection could not be used, so lines are grouped the ordinary way: {e:#}"),
-            }
-        }
-        Ok((detect::by_lines(&samples, &lines, people, &mut model, &mut progress)?, total, false))
+        Ok((detect::by_lines(&samples, &lines, people, &mut model, &mut progress)?, total))
     })
     .await
     .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?
@@ -258,12 +240,6 @@ fn models_ready(detector: &Detector) -> Result<PathBuf, String> {
         .models
         .ready(VOICES)
         .ok_or_else(|| "Download the speaker model first (Settings, Transcription).".to_string())
-}
-
-/// The Parakeet model on this computer, which can say when each word was spoken (Better detection
-/// uses it to cut a line where the speaker changes)
-fn parakeet_folder(_library: &Library) -> Option<turns::Hearing> {
-    None
 }
 
 #[tauri::command]
@@ -358,13 +334,8 @@ async fn two_now(
 ) -> Result<Sides, String> {
     let voice_file = models_ready(detector)?;
     let (samples, theirs, _) = read_meeting(library, meeting_id, Some(key)).await?;
-    let turns_file = detector.models.ready(TURNS);
-    let all = if turns_file.is_some() {
-        apply::lines_of(library, meeting_id, None).await.map_err(plain)?.0
-    } else {
-        Vec::new()
-    };
-    let (detector, emit, key) = (detector.clone(), emit.clone(), key.to_string());
+    let detector = detector.clone();
+    let emit = emit.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut progress = |step: Step| -> anyhow::Result<()> {
             if detector.stop.load(Ordering::SeqCst) {
@@ -374,15 +345,6 @@ async fn two_now(
             Ok(())
         };
         let mut model = VoiceModel::load(&voice_file)?;
-        if let Some(turns_file) = turns_file {
-            // Better detection may already hear two people where the meeting has one
-            match turns::two_by_turns(&samples, &all, &theirs, &key, &turns_file, &mut model, &mut progress) {
-                Ok(Some(sides)) => return Ok(sides),
-                Ok(None) => {}
-                Err(e) if detector.stop.load(Ordering::SeqCst) => return Err(e),
-                Err(e) => eprintln!("speakers: Better detection could not tell the voices apart: {e:#}"),
-            }
-        }
         detect::two_by_lines(&samples, &theirs, &mut model, &mut progress)
     })
     .await
