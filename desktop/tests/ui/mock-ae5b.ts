@@ -195,7 +195,9 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
         case 'person_page': {
           const p = c.people.find((x) => x.id === args.personId);
           if (!p) return [null];
-          const lines = Object.values(c.meetings).flatMap((m) =>
+          // Newest meeting first, as the core reads them
+          const newest = Object.values(c.meetings).sort((a, b) => String(b?.created_at ?? '').localeCompare(String(a?.created_at ?? '')));
+          const lines = newest.flatMap((m) =>
             ((m?.segments as Line[] | undefined) ?? [])
               .filter((l) => l.speaker_name === p.name)
               .map((l) => ({ line_id: l.id, meeting_id: m!.id, meeting_title: m!.title, meeting_created_at: m!.created_at ?? null, text: l.text, start: l.start ?? 0 })),
