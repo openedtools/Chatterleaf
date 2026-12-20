@@ -6,6 +6,8 @@
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useLibrary } from './Library';
+import { useRecorder } from './Recorder';
+import { clock } from '@/lib/recording';
 import { FolderIcon, HomeIcon, PeopleIcon, StackIcon, WaveIcon } from './Icons';
 import { LeafMark, SidebarEdge } from './Paper';
 import { length, shortDate } from '@/lib/format';
@@ -17,6 +19,7 @@ export function Sidebar() {
   const openId = path.startsWith('/meeting') ? params.get('id') : null;
   const meetings = (listing?.meetings ?? []).filter((m) => folder === null || m.folder_id === folder);
   const chosen = listing?.folders.find((f) => f.id === folder);
+  const { live } = useRecorder();
 
   return (
     <nav className="sidebar" aria-label="Library">
@@ -35,6 +38,13 @@ export function Sidebar() {
           <HomeIcon />
           Home
         </Link>
+        {live && (
+          <Link href="/record/" className="row recording-row" aria-current={path.startsWith('/record') ? 'page' : undefined}>
+            <span className={`float-dot${live.phase === 'paused' ? ' paused' : ''}`} aria-hidden="true" style={{ margin: '0 4px' }} />
+            {live.phase === 'paused' ? 'Paused' : 'Recording'}
+            <span className="count">{clock(live.seconds)}</span>
+          </Link>
+        )}
         <Link href="/models/" className="row" aria-current={path.startsWith('/models') ? 'page' : undefined}>
           <WaveIcon />
           Models

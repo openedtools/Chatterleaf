@@ -9,9 +9,18 @@ import type { Page } from '@playwright/test';
 import library from '../fixtures/library.json' with { type: 'json' };
 import models from '../fixtures/models.json' with { type: 'json' };
 
-export async function mockCore(page: Page, { problem }: { problem?: string } = {}) {
+export type RecorderMock = {
+  /** The window this page is (the floating recorder is "recorder") */
+  label?: string;
+  /** A recording already going when the page opens */
+  live?: boolean;
+  /** Why no speech model can transcribe */
+  modelProblem?: string;
+};
+
+export async function mockCore(page: Page, { problem, recorder = {} }: { problem?: string; recorder?: RecorderMock } = {}) {
   await page.addInitScript(
-    ({ library, models, problem }) => {
+    ({ library, models, problem, recorder }) => {
       type Row = (typeof models.models)[number] & { bytes?: number };
       const view = structuredClone(models) as typeof models & { models: Row[] };
       const callbacks = new Map<number, (e: unknown) => void>();
@@ -95,6 +104,52 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
       const askCalls: unknown[] = [];
       (window as unknown as { __check: unknown }).__check = { emit: (e: unknown) => emit('check', e), calls: checkCalls };
       (window as unknown as { __ask: unknown }).__ask = { emit: (e: unknown) => emit('ask', e), calls: askCalls };
+      // The recorder: a test drives it with `window.__rec.emit(event)` as the core would, and
+      // `window.__rec.calls` lists the commands it was sent
+      const recCalls: { cmd: string; args: unknown }[] = [];
+      const snapshot = () => ({
+        phase: 'recording',
+        meeting_id: 'meeting-recording-test',
+        title: 'Meeting, 20 Dec 2026 09:05',
+        folder: '/made/up/recordings/Meeting',
+        seconds: 0,
+        lines: [] as unknown[],
+        model: 'loading',
+        model_message: null,
+        microphone: 'Desk microphone',
+        system_audio: 'Speakers',
+        bookmarks: [] as number[],
+        waiting_seconds: 0,
+        problems: [] as string[],
+      });
+      let live: ReturnType<typeof snapshot> | null = recorder.live ? snapshot() : null;
+      let floatWanted = true;
+      const recOverview = () => ({
+        live: structuredClone(live),
+        microphones: [
+          { name: 'Built-in microphone', default: true },
+          { name: 'Desk microphone', default: false },
+        ],
+        microphone: 'Desk microphone',
+        system_audio: true,
+        permissions: {
+          microphone: 'granted',
+          system_audio: 'unknown',
+          microphone_settings: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+          system_audio_settings: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture',
+          system_audio_supported: true,
+        },
+        model: recorder.modelProblem ? null : 'Parakeet v3',
+        model_problem: recorder.modelProblem ?? null,
+        recovered: [],
+        float_wanted: floatWanted,
+      });
+      const recEmit = (e: { kind: string; [k: string]: unknown }) => {
+        if (live && e.kind === 'line') live.lines.push(e.line);
+        if (live && e.kind === 'state') live.phase = e.phase as string;
+        emit('recording', e);
+      };
+      (window as unknown as { __rec: unknown }).__rec = { emit: recEmit, calls: recCalls };
       const aiView = () => structuredClone({ ...ai, providers: ai.providers.map((p) => ({ ...p, has_key: keys.has(p.id) })) });
       (window as unknown as { __keys: unknown }).__keys = keys;
 
@@ -233,6 +288,48 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
           case 'ask_cancel':
             setTimeout(() => emit('ask', { ask_id: args.askId, state: 'cancelled' }), 10);
             return true;
+          case 'recorder_overview':
+            return recOverview();
+          case 'recording_start':
+            recCalls.push({ cmd, args });
+            if (recorder.modelProblem) throw new Error(recorder.modelProblem);
+            live = snapshot();
+            setTimeout(() => recEmit({ kind: 'state', phase: 'recording', seconds: 0, meeting_id: live!.meeting_id }), 0);
+            return structuredClone(live);
+          case 'recording_pause':
+            recCalls.push({ cmd, args });
+            setTimeout(() => recEmit({ kind: 'state', phase: 'paused', seconds: 0, meeting_id: 'meeting-recording-test' }), 0);
+            return null;
+          case 'recording_resume':
+            recCalls.push({ cmd, args });
+            setTimeout(() => recEmit({ kind: 'state', phase: 'recording', seconds: 0, meeting_id: 'meeting-recording-test' }), 0);
+            return null;
+          case 'recording_bookmark':
+            recCalls.push({ cmd, args });
+            return 65;
+          case 'recording_stop': {
+            recCalls.push({ cmd, args });
+            const id = live?.meeting_id ?? 'meeting-recording-test';
+            live = null;
+            setTimeout(() => emit('recording', { kind: 'saved', meeting_id: id, audio_file: 'audio.mp4', problem: null }), 0);
+            return { meeting_id: id, folder: '/made/up', seconds: 12, lines: 2, audio_file: 'audio.mp4', problem: null };
+          }
+          case 'recording_set_microphone':
+            recCalls.push({ cmd, args });
+            if (live) live.microphone = (args.name as string | null) ?? 'Built-in microphone';
+            return (args.name as string | null) ?? 'Built-in microphone';
+          case 'recording_set_system_audio':
+          case 'open_privacy_settings':
+          case 'show_main_window':
+            recCalls.push({ cmd, args });
+            return null;
+          case 'recorder_float':
+            recCalls.push({ cmd, args });
+            floatWanted = Boolean(args.show);
+            return null;
+          case 'plugin:window|set_size':
+            recCalls.push({ cmd, args });
+            return null;
           case 'plugin:event|listen':
             listeners.push({ event: args.event as string, handler: args.handler as number, id: next });
             return next++;
@@ -253,9 +350,9 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
           callbacks.set(id, callback);
           return id;
         },
-        metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
+        metadata: { currentWindow: { label: recorder.label ?? 'main' }, currentWebview: { windowLabel: recorder.label ?? 'main', label: recorder.label ?? 'main' } },
       };
     },
-    { library, models, problem },
+    { library, models, problem, recorder },
   );
 }

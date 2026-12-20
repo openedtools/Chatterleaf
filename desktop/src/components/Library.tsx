@@ -17,6 +17,8 @@ type Library = {
   setReading: (on: boolean) => void;
   /** Shows a meeting's new name in the list (after an automatic name) */
   renameMeeting: (id: string, title: string) => void;
+  /** Reads the meeting list again (after a recording starts or is saved) */
+  reload: () => Promise<void>;
 };
 
 const Context = createContext<Library | null>(null);
@@ -45,10 +47,17 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       live = false;
     };
   }, []);
+  const reload = useCallback(async () => {
+    try {
+      setListing(await listMeetings());
+    } catch {
+      // The list stays as it was; the next reload tries again
+    }
+  }, []);
   const renameMeeting = useCallback((id: string, title: string) => {
     setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === id ? { ...m, title } : m)) } : l));
   }, []);
-  return <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting, reload }}>{children}</Context.Provider>;
 }
 
 export function useLibrary(): Library {

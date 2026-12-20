@@ -3,7 +3,9 @@
 // The window: the sidebar beside the page, and the torn paper corner at the top right.
 
 import { Suspense, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import { LibraryProvider, useLibrary } from './Library';
+import { RecorderProvider } from './Recorder';
 import { Corner } from './Paper';
 import { Sidebar } from './Sidebar';
 
@@ -24,9 +26,14 @@ function Frame({ children }: { children: ReactNode }) {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
+  // The floating recorder is a small window of its own, with no sidebar or library
+  const path = usePathname();
+  if (path.startsWith('/float')) return <RecorderProvider>{children}</RecorderProvider>;
   return (
     <LibraryProvider>
-      <Frame>{children}</Frame>
+      <RecorderProvider>
+        <Frame>{children}</Frame>
+      </RecorderProvider>
     </LibraryProvider>
   );
 }
