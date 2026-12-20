@@ -84,6 +84,11 @@ impl Sync {
         }
     }
 
+    /// The folder a development build keeps to, if this is one
+    pub fn guard(&self) -> Option<&Path> {
+        self.guard.as_deref()
+    }
+
     /// Asks for a run after `delay`; an earlier request stays earlier
     pub fn soon(&self, delay: Duration) {
         let at = Instant::now() + delay;
@@ -202,6 +207,14 @@ pub fn start(app: tauri::AppHandle, library: Arc<crate::library::Library>) {
                             eprintln!("vault: the run did not finish: {e}");
                             sync.soon(RETRY);
                         }
+                    }
+                    // The Markdown export follows the same changes; it writes only what changed
+                    match crate::markdown::run(pool, None, false, crate::markdown::Zone::Local).await {
+                        Ok(Some(r)) if r.written + r.removed + r.failed > 0 => {
+                            eprintln!("markdown: {} written, {} removed, {} failed", r.written, r.removed, r.failed);
+                        }
+                        Err(e) => eprintln!("markdown: the export did not run: {e}"),
+                        _ => {}
                     }
                 }
             }

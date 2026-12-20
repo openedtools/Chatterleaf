@@ -17,6 +17,7 @@ pub mod writes;
 
 // AE5c: sync, the Claude connector, the Markdown export, the tray and the look
 pub mod vault;
+pub mod markdown;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -230,6 +231,11 @@ pub fn run() {
             vault::commands::sync_remove_files,
             vault::commands::sync_recorded_on,
             vault::commands::choose_folder,
+            markdown::commands::markdown_status,
+            markdown::commands::markdown_turn_on,
+            markdown::commands::markdown_turn_off,
+            markdown::commands::markdown_export_all,
+            markdown::commands::markdown_replace,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")
