@@ -10,11 +10,11 @@ import { listen } from '@tauri-apps/api/event';
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { PaperSlip } from './RecordingPaper';
 import type { TranscriptionErrorPayload } from '@/services/transcriptService';
 
 interface RecordingControlsProps {
   isRecording: boolean;
-  barHeights: string[];
   onRecordingStop: (callApi?: boolean) => void;
   onRecordingStart: () => void;
   onTranscriptReceived: (summary: SummaryResponse) => void;
@@ -29,9 +29,13 @@ interface RecordingControlsProps {
   meetingName?: string;
 }
 
+/** Pause, Resume and Stop as slips of cut paper that give a little when pressed (PAD11) */
+const paperButton =
+  'group relative isolate inline-flex h-12 min-w-[8.5rem] items-center justify-center gap-2 px-5 text-sm font-medium transition-transform duration-150 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-strong focus-visible:ring-offset-2 focus-visible:ring-offset-paper disabled:cursor-not-allowed disabled:opacity-50';
+const paperShadow = '[filter:drop-shadow(0_2.5px_3px_rgb(0_0_0/0.18))] group-active:[filter:drop-shadow(0_1px_1.5px_rgb(0_0_0/0.08))]';
+
 export const RecordingControls: React.FC<RecordingControlsProps> = ({
   isRecording,
-  barHeights,
   onRecordingStop,
   onRecordingStart,
   onTranscriptReceived,
@@ -310,7 +314,8 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   return (
     <TooltipProvider>
       <div className="flex flex-col space-y-2">
-        <div className="flex items-center space-x-3 bg-paper border border-line rounded-full px-3 py-3 shadow-sm">
+        {/* While recording, two quiet paper buttons with nothing around them (PAD11) */}
+        <div className={isRecording && !showPlayback ? 'flex items-center gap-4 py-1' : 'flex items-center space-x-3 bg-paper border border-line rounded-full px-3 py-3 shadow-sm'}>
           {isProcessing && !isParentProcessing ? (
             <div className="flex items-center space-x-2">
               <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-ink"></div>
@@ -395,12 +400,11 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                               }
                             }}
                             disabled={isPausing || isResuming || isStopping}
-                            className={`w-10 h-10 flex items-center justify-center ${isPausing || isResuming || isStopping
-                              ? 'bg-surface-hover border-2 border-line-strong text-ink-muted'
-                              : 'bg-paper border-2 border-line-strong text-ink-muted hover:border-line-strong hover:bg-surface-hover'
-                              } rounded-control transition-colors relative`}
+                            className={`${paperButton} text-ink`}
                           >
-                            {isPaused ? <Play size={16} /> : <Pause size={16} />}
+                            <PaperSlip fill="rgb(var(--surface))" seed={1} className={paperShadow} />
+                            {isPaused ? <Play size={16} aria-hidden="true" /> : <Pause size={16} aria-hidden="true" />}
+                            <span>{isPaused ? 'Resume' : 'Pause'}</span>
                             {(isPausing || isResuming) && (
                               <div className="absolute -top-8 text-ink-muted font-medium text-xs">
                                 {isPausing ? 'Pausing...' : 'Resuming...'}
@@ -422,10 +426,11 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                               handleStopRecording();
                             }}
                             disabled={isStopping || isPausing || isResuming || isStartingRecording}
-                            className={`w-10 h-10 flex items-center justify-center ${isStopping || isPausing || isResuming || isStartingRecording ? 'bg-disabled' : 'bg-danger hover:bg-danger/90'
-                              } rounded-control text-on-accent transition-colors relative`}
+                            className={`${paperButton} text-on-accent`}
                           >
-                            <Square size={16} />
+                            <PaperSlip fill="rgb(var(--accent-strong))" seed={5} className={paperShadow} />
+                            <Square size={14} aria-hidden="true" className="fill-current" />
+                            <span>Stop</span>
                             {isStopping && (
                               <div className="absolute -top-8 text-ink-muted font-medium text-xs">
                                 Stopping...
@@ -439,20 +444,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
                       </Tooltip>
                     </>
                   )}
-
-                  <div className="flex items-center space-x-1 mx-4">
-                    {barHeights.map((height, index) => (
-                      <div
-                        key={index}
-                        className={`w-1 rounded-full transition-all duration-200 ${isPaused ? 'bg-warning' : 'bg-danger'
-                          }`}
-                        style={{
-                          height: isRecording && !isPaused ? height : '4px',
-                          opacity: isPaused ? 0.6 : 1,
-                        }}
-                      />
-                    ))}
-                  </div>
                 </>
               )}
             </>

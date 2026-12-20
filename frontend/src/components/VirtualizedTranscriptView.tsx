@@ -1,7 +1,7 @@
 'use client';
 
 import { LineText } from './MeetingDetails/TranscriptEditing';
-import { LiveWaveform } from './LiveWaveform';
+import { PaperNote } from './RecordingPaper';
 import { NewMeetingButton } from '@/components/NewMeetingButton';
 import { BRAND } from '@/lib/brand.generated';
 import { Fragment, useCallback, useMemo, useRef, useReducer, startTransition, useEffect, useState, memo } from "react";
@@ -10,8 +10,7 @@ import { useAutoScroll } from "@/hooks/useAutoScroll";
 import { useTranscriptStreaming } from "@/hooks/useTranscriptStreaming";
 import { ConfidenceIndicator } from "./ConfidenceIndicator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { RecordingStatusBar } from "./RecordingStatusBar";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { TranscriptSegmentData } from "@/types";
 import { SpeakerChip } from "./Speakers/SpeakerChip";
 import { onJumpToTime } from "@/lib/meetingEvents";
@@ -100,7 +99,8 @@ interface ParagraphLineData {
 
 // Memoized transcript row: one paragraph, the lines of one speaker with short pauses between
 // them (2026-12-01), under the first line's time. Each line is still its own line underneath:
-// its own text to edit, its own time, its own jump target.
+// its own text to edit, its own time, its own jump target. During a live recording the newest
+// three sit on small torn paper notes with the time above, and older ones are muted (PAD11).
 const TranscriptParagraph = memo(function TranscriptParagraph({
     lines,
     isStreaming,
@@ -108,6 +108,8 @@ const TranscriptParagraph = memo(function TranscriptParagraph({
     speaker,
     showSpeakerName,
     jumpLineId,
+    note,
+    muted = false,
 }: {
     lines: ParagraphLineData[];
     isStreaming: boolean;
@@ -115,36 +117,47 @@ const TranscriptParagraph = memo(function TranscriptParagraph({
     speaker?: string;
     showSpeakerName: boolean;
     jumpLineId?: string;
+    /** On a paper note: the row's place, which sets its tilt */
+    note?: number;
+    /** An older line of a live recording */
+    muted?: boolean;
 }) {
     const first = lines[0];
     const several = lines.length > 1;
     const displayOf = (l: ParagraphLineData) => cleanStopWords(l.text) || (l.text.trim() === '' ? '[Silence]' : l.text);
+    const onNote = note !== undefined;
+    const ink = muted ? 'text-ink-muted' : 'text-ink';
+    const time = (
+        <Tooltip>
+            <TooltipTrigger>
+                <span className={`text-xs text-ink-muted flex-shrink-0 ${onNote ? 'tabular-nums' : 'mt-1 min-w-[50px]'}`}>
+                    {formatRecordingTime(first.timestamp)}
+                </span>
+            </TooltipTrigger>
+            <TooltipContent>
+                {first.confidence !== undefined && showConfidence && (
+                    <ConfidenceIndicator confidence={first.confidence} showIndicator={showConfidence} />
+                )}
+            </TooltipContent>
+        </Tooltip>
+    );
 
-    return (
-        <div id={`segment-${first.id}`} className="group mb-3 rounded-md">
+    const body = (
             <div className="flex items-start gap-2">
-                <Tooltip>
-                    <TooltipTrigger>
-                        <span className="text-xs text-ink-muted mt-1 flex-shrink-0 min-w-[50px]">
-                            {formatRecordingTime(first.timestamp)}
-                        </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                        {first.confidence !== undefined && showConfidence && (
-                            <ConfidenceIndicator confidence={first.confidence} showIndicator={showConfidence} />
-                        )}
-                    </TooltipContent>
-                </Tooltip>
+                {!onNote && time}
                 <div className="flex-1">
+                    {onNote && <div className="mb-0.5 flex">{time}</div>}
                     {speaker && showSpeakerName && (
                         <SpeakerChip transcriptId={first.id} alsoIds={lines.slice(1).map((l) => l.id)} speakerKey={speaker} showName />
                     )}
-                    {isStreaming ? (
+                    {isStreaming && onNote ? (
+                        <p className="text-base text-ink leading-relaxed">{displayOf(first)}</p>
+                    ) : isStreaming ? (
                         <div className="bg-surface border border-line rounded-lg px-3 py-2">
                             <p className="text-base text-ink leading-relaxed">{displayOf(first)}</p>
                         </div>
                     ) : (
-                        <div className="text-base text-ink leading-relaxed" data-testid="transcript-paragraph">
+                        <div className={`text-base ${ink} leading-relaxed`} data-testid="transcript-paragraph">
                             {lines.map((l, i) =>
                                 several && l.text.trim() === '' ? null : (
                                     <Fragment key={l.id}>
@@ -163,6 +176,11 @@ const TranscriptParagraph = memo(function TranscriptParagraph({
                     <SpeakerChip transcriptId={first.id} alsoIds={lines.slice(1).map((l) => l.id)} speakerKey={speaker} showName={false} />
                 )}
             </div>
+    );
+
+    return (
+        <div id={`segment-${first.id}`} className="group mb-3 rounded-md">
+            {onNote ? <PaperNote index={note}>{body}</PaperNote> : body}
         </div>
     );
 });
@@ -316,20 +334,15 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         return () => scrollElement.removeEventListener('scroll', handleScroll);
     }, [onLoadMore, hasMore, isLoadingMore, isRecording]);
 
+    // During a live recording the newest three paragraphs sit on paper notes (PAD11)
+    const notesFrom = isRecording ? Math.max(0, rows.length - 3) : Infinity;
+
     // Use simple rendering for small lists, virtualization for large lists
     const useVirtualization = segments.length >= VIRTUALIZATION_THRESHOLD;
 
     return (
         <div ref={scrollRef} className="relative flex flex-col h-full overflow-y-auto px-4 py-2">
-            {/* Recording Status Bar - Sticky at top, always visible when recording */}
-            <AnimatePresence>
-                {isRecording && (
-                    <div className="sticky top-0 z-10 bg-paper pb-2">
-                        <RecordingStatusBar isPaused={isPaused} />
-                    </div>
-                )}
-            </AnimatePresence>
-
+            {/* "Recording" or "Paused", the time and the line into the leaf sit above, in TranscriptPanel (PAD11) */}
             {/* Content - add padding when recording to prevent overlap */}
             <div className={isRecording ? 'pt-2' : ''}>
             {segments.length === 0 ? (
@@ -341,9 +354,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                 >
                     {isRecording ? (
                         <>
-                            <div className="mt-10 mb-4">
-                                <LiveWaveform paused={isPaused} />
-                            </div>
                             {livePreview && !isPaused ? (
                                 <div className="text-left"><LivePreviewLine preview={livePreview} /></div>
                             ) : (
@@ -402,6 +412,8 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         speaker={row.speaker ?? undefined}
                                         showSpeakerName={row.speaker !== rows[virtualRow.index - 1]?.speaker}
                                         jumpLineId={jumpTarget}
+                                        note={virtualRow.index >= notesFrom ? virtualRow.index : undefined}
+                                        muted={virtualRow.index < notesFrom && isRecording}
                                     />
                                 </div>
                             );
@@ -461,6 +473,8 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         speaker={row.speaker ?? undefined}
                                         showSpeakerName={row.speaker !== rows[index - 1]?.speaker}
                                         jumpLineId={jumpTarget}
+                                        note={index >= notesFrom ? index : undefined}
+                                        muted={index < notesFrom && isRecording}
                                     />
                                 </motion.div>
                             );

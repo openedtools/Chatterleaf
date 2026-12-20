@@ -48,7 +48,7 @@ function useStopMotion() {
   return t;
 }
 
-const mix = (token: string, share: number) => `color-mix(in srgb, rgb(var(--${token})) ${Math.round(share * 100)}%, rgb(var(--paper)))`;
+export const mix = (token: string, share: number) => `color-mix(in srgb, rgb(var(--${token})) ${Math.round(share * 100)}%, rgb(var(--paper)))`;
 
 /** The sheets, back to front: where the edge sits (share of height), its height in px, waves, phase, colour */
 const LAYERS: [number, number, number, number, string][] = [
@@ -62,18 +62,19 @@ const LAYERS: [number, number, number, number, string][] = [
   [0.93, 7, 1.0, 0.9, 'rgb(var(--paper))'],
 ];
 
-const hash = (v: number) => {
+export const hash = (v: number) => {
   const s = Math.sin(v * 12.9898) * 43758.5453;
   return s - Math.floor(s);
 };
 
-/** One sheet: a soft wave with a slightly torn edge, filled past the bottom. In a W by H box. */
-function sheet(W: number, H: number, [base, amp, cycles, phase]: (typeof LAYERS)[number]) {
+/** One sheet: a soft wave with a slightly torn edge, filled past the bottom. In a W by H box.
+ *  `seed` fixes the torn unevenness when the wave moves, so only its swell changes. */
+export function sheet(W: number, H: number, [base, amp, cycles, phase]: readonly [number, number, number, number, ...unknown[]], seed = phase) {
   const points: string[] = [];
   for (let x = 0; x <= W + 2; x += 2) {
     const u = (x / W) * 2 * Math.PI * cycles + phase;
     const wave = 0.75 * Math.sin(u) + 0.25 * Math.sin(2.4 * u + 1.3);
-    const tear = (hash(x * 0.37 + phase * 11) - 0.5) * 1.6;
+    const tear = (hash(x * 0.37 + seed * 11) - 0.5) * 1.6;
     points.push(`${x},${(H * base + amp * wave + tear).toFixed(1)}`);
   }
   return `M${points.join('L')}L${W + 2},${H + 60}L0,${H + 60}Z`;
