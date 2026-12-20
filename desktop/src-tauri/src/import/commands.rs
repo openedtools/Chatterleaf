@@ -18,8 +18,13 @@ pub const EVENT: &str = "import";
 struct Running {
     job: String,
     cancel: Arc<AtomicBool>,
+    /// FFmpeg, while it converts the file: a stop kills it
+    child: super::stream::ChildSlot,
     last: ImportEvent,
 }
+
+/// The person chose to stop the import and quit: the app may exit
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// The job going, or the last one's end, for a window opened meanwhile
 static JOB: Mutex<Option<Running>> = Mutex::new(None);
@@ -104,7 +109,41 @@ pub async fn import_again(
 pub fn import_cancel() {
     if let Some(r) = job().as_ref() {
         r.cancel.store(true, Ordering::SeqCst);
+        super::stream::kill(&r.child);
     }
+}
+
+/// True while a file is being imported (until its thread has cleaned up after a stop)
+pub fn busy() -> bool {
+    busy_in(&job())
+}
+
+/// True once the person chose to stop the import and quit
+pub fn quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
+}
+
+/// Quitting during an import asks first; the window hears `quit_asked`
+pub fn ask_before_quitting(app: &tauri::AppHandle) {
+    let _ = app.emit(EVENT, serde_json::json!({ "state": "quit_asked" }));
+    if let Some(window) = tauri::Manager::get_webview_window(app, crate::recording::commands::MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Stops the import, waits until its folder is cleaned up, then quits
+#[tauri::command]
+pub async fn import_stop_and_quit(app: tauri::AppHandle) {
+    import_cancel();
+    for _ in 0..600 {
+        if !busy() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    QUITTING.store(true, Ordering::SeqCst);
+    app.exit(0);
 }
 
 /// How the import going (or the last one) stands
@@ -121,12 +160,14 @@ fn start(
     request: Request,
 ) -> Result<String, String> {
     let library = library.0.as_ref().map_err(Clone::clone)?.clone();
+    const RECORDING: &str = "A recording is going. Import once it is saved.";
     if recorder.is_recording() {
-        return Err("A recording is going. Import once it is saved.".into());
+        return Err(RECORDING.into());
     }
     let spec = speech.settings().ready_model(speech.store())?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let cancel = Arc::new(AtomicBool::new(false));
+    let child: super::stream::ChildSlot = Arc::default();
     {
         let mut running = job();
         if busy_in(&running) {
@@ -135,11 +176,18 @@ fn start(
         *running = Some(Running {
             job: id.clone(),
             cancel: cancel.clone(),
+            child: child.clone(),
             last: ImportEvent::Reading {
                 job: id.clone(),
                 title: request.title.clone(),
             },
         });
+    }
+    // Checked again once the job is marked, so a recording starting at the same moment and this
+    // import never both go on (the recording checks for an import once it is marked starting)
+    if recorder.is_recording() {
+        *job() = None;
+        return Err(RECORDING.into());
     }
     let root = recorder.recordings_root();
     let store = speech.store().clone();
@@ -165,8 +213,13 @@ fn start(
                 title: title.clone(),
                 message: message.into(),
             };
-            let prepared = match super::prepare(&root, &request, Utc::now()) {
-                Ok(p) => p,
+            let cancelled = || ImportEvent::Cancelled {
+                job: job_id.clone(),
+                title: title.clone(),
+            };
+            let prepared = match super::prepare(&root, &request, Utc::now(), &cancel) {
+                Ok(Some(p)) => p,
+                Ok(None) => return emit(cancelled()),
                 Err(_) => {
                     eprintln!("import: the audio could not be copied into the recordings folder");
                     return emit(fail("The file could not be copied into the recordings folder. Check there is space, and that the folder can be written to."));
@@ -177,19 +230,10 @@ fn start(
                 let _ = std::fs::remove_dir_all(&folder);
                 emit(event);
             };
-            let ffmpeg = crate::recording::join::find_ffmpeg();
-            let samples = match super::decode(&prepared.audio, ffmpeg.as_deref()) {
-                Ok(s) if !s.is_empty() => s,
-                _ => {
-                    eprintln!("import: the audio could not be read");
-                    return give_up(fail(if ffmpeg.is_some() {
-                        "This file could not be read as audio."
-                    } else {
-                        "This file could not be read as audio. With FFmpeg installed, Chatterleaf reads more kinds of file."
-                    }));
-                }
-            };
-            let seconds = samples.len() as f64 / crate::speech::audio::SAMPLE_RATE as f64;
+            if cancel.load(Ordering::SeqCst) {
+                return give_up(cancelled());
+            }
+            // The model first, so each piece goes straight to it and nothing waits in memory
             let mut engine = match crate::speech::load(&store, spec) {
                 Ok(e) => e,
                 Err(e) => {
@@ -197,34 +241,69 @@ fn start(
                     return give_up(fail("The speech model could not be loaded. Check it under Settings, Transcription."));
                 }
             };
-            let mut shown = -1.0;
-            let heard = super::transcribe(&samples, engine.as_mut(), request.language.as_deref(), &cancel, |done| {
-                if done - shown >= 0.01 || done >= 1.0 {
-                    shown = done;
-                    emit(ImportEvent::Transcribing {
-                        job: job_id.clone(),
-                        title: title.clone(),
-                        done: done.min(1.0),
-                    });
-                }
-            });
-            let heard = match heard {
-                Ok(Some(h)) => h,
-                Ok(None) => {
-                    return give_up(ImportEvent::Cancelled {
-                        job: job_id.clone(),
-                        title: title.clone(),
-                    })
-                }
+            if cancel.load(Ordering::SeqCst) {
+                return give_up(cancelled());
+            }
+            let ffmpeg = crate::recording::join::find_ffmpeg();
+            let unreadable = if ffmpeg.is_some() {
+                "This file could not be read as audio."
+            } else {
+                "This file could not be read as audio. With FFmpeg installed, Chatterleaf reads more kinds of file."
+            };
+            let mut stream = match super::stream::Stream::open(&prepared.audio, ffmpeg.as_deref(), &child) {
+                Ok(s) => s,
                 Err(_) => {
-                    eprintln!("import: the speech model failed on the whole file");
-                    return give_up(fail("The speech model could not transcribe this file."));
+                    eprintln!("import: the audio could not be opened");
+                    return give_up(fail(unreadable));
                 }
             };
+            let total = stream.total_seconds;
+            let mut shown = -1.0;
+            let found = super::transcribe(
+                |out| stream.next(out),
+                total,
+                engine.as_mut(),
+                request.language.as_deref(),
+                &cancel,
+                |done| {
+                    if done - shown >= 0.01 || done >= 1.0 {
+                        shown = done;
+                        emit(ImportEvent::Transcribing {
+                            job: job_id.clone(),
+                            title: title.clone(),
+                            done: done.min(1.0),
+                        });
+                    }
+                },
+            );
+            drop(stream);
+            let found = match found {
+                Ok(Some(f)) if f.seconds > 0.0 => f,
+                Ok(Some(_)) => {
+                    eprintln!("import: the file held no sound");
+                    return give_up(fail(unreadable));
+                }
+                Ok(None) => return give_up(cancelled()),
+                // A stop that killed FFmpeg reads as a failure: it is a stop
+                Err(_) if cancel.load(Ordering::SeqCst) => return give_up(cancelled()),
+                Err(e) => {
+                    let whole = format!("{e:#}").contains("every piece");
+                    eprintln!("import: the file could not be transcribed");
+                    return give_up(fail(if whole {
+                        "The speech model could not transcribe this file."
+                    } else {
+                        unreadable
+                    }));
+                }
+            };
+            drop(engine);
+            let heard = found.heard;
+            let seconds = found.seconds;
             let lines = super::lines(&heard, &request.created_at);
             let meeting_id = crate::recording::db::new_meeting_id();
-            let saved = super::write_files(&prepared.folder, &meeting_id, &request, &prepared.audio, &lines, seconds)
-                .and_then(|()| rt.block_on(library.import_save(&meeting_id, &request, &prepared.folder, &lines)));
+            let saved = super::write_files(&prepared.folder, &meeting_id, &request, &prepared.audio, &lines, seconds).and_then(|()| {
+                rt.block_on(library.import_save(&meeting_id, &request, &prepared.folder, &lines, &found.failed))
+            });
             if saved.is_err() {
                 eprintln!("import: the meeting could not be saved");
                 return give_up(fail("The meeting could not be saved to the library."));

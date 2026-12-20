@@ -10,9 +10,14 @@
 //!   written in one transaction once every line is known, so a stopped or failed import leaves
 //!   nothing half-made. Its folder is then removed.
 //!
-//! Nothing is written while the words are found; the audio is never sent anywhere.
+//! Nothing is written to the library while the words are found, and the file is read a few
+//! seconds at a time (`stream`), so a long file never sits in memory whole. The folder carries
+//! `.import-in-progress` until the meeting is saved; one left by a crash is removed at the next
+//! start. Stretches the model failed on are noted in the meeting's notes as a recording notes
+//! them. The audio is never sent anywhere.
 
 pub mod commands;
+pub mod stream;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,8 +54,6 @@ const AUDIO_NAMES: [&str; 10] = [
 pub const AGAIN: &str = " (transcribed again)";
 /// The title of an import whose file name gives none
 pub const UNTITLED: &str = "Imported Audio";
-/// A converted copy for the engines, removed once read
-const CONVERTED: &str = ".import.wav";
 /// Audio handed to the cutter at a time (half a second)
 const BLOCK: usize = SAMPLE_RATE as usize / 2;
 
@@ -125,76 +128,89 @@ pub struct Prepared {
     pub audio: PathBuf,
 }
 
-/// Makes the meeting's folder and puts the audio in it as `audio.<ext>`
-pub fn prepare(root: &Path, request: &Request, now: DateTime<Utc>) -> Result<Prepared> {
+/// Marks a folder an import is still making: a folder left with it after a crash, with no
+/// meeting in the library, is removed at the next start (`clean_leftovers`)
+pub const IN_PROGRESS: &str = ".import-in-progress";
+/// Bytes copied at a time, so a stop is heard during a long copy
+const COPY_BYTES: usize = 1 << 20;
+
+/// Makes the meeting's folder and puts the audio in it as `audio.<ext>`. None when `cancel` was
+/// set meanwhile (the folder is gone again).
+pub fn prepare(root: &Path, request: &Request, now: DateTime<Utc>, cancel: &AtomicBool) -> Result<Option<Prepared>> {
     let ext = extension(&request.source).ok_or_else(|| anyhow!("not an audio file this app imports"))?;
     if !request.source.is_file() {
         return Err(anyhow!("the audio file is not there"));
     }
     let folder = files::make_meeting_folder(root, &request.title, now)?;
     let audio = folder.join(format!("audio.{ext}"));
-    let placed = if request.link {
-        std::fs::hard_link(&request.source, &audio).or_else(|_| std::fs::copy(&request.source, &audio).map(|_| ()))
-    } else {
-        std::fs::copy(&request.source, &audio).map(|_| ())
-    };
-    if let Err(e) = placed {
-        let _ = std::fs::remove_dir_all(&folder);
-        return Err(e).context("copy the audio into its folder");
-    }
-    Ok(Prepared { folder, audio })
-}
-
-/// Reads the audio as the engines want it. A kind the reader does not know (Ogg, WebM, MKV, WMA)
-/// is converted by FFmpeg first, where it is installed.
-pub fn decode(audio: &Path, ffmpeg: Option<&Path>) -> Result<Vec<f32>> {
-    match crate::speech::audio::read_file(audio) {
-        Ok(samples) => Ok(samples),
-        Err(first) => {
-            let Some(ffmpeg) = ffmpeg else {
-                return Err(first.context("read the audio (FFmpeg is not installed to convert it)"));
-            };
-            let converted = audio.with_file_name(CONVERTED);
-            let status = std::process::Command::new(ffmpeg)
-                .args(["-nostdin", "-v", "error", "-y", "-i"])
-                .arg(audio)
-                .args(["-vn", "-ac", "1", "-ar", "16000", "-f", "wav"])
-                .arg(&converted)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .context("run FFmpeg")?;
-            let read = if status.success() {
-                crate::speech::audio::read_file(&converted)
-            } else {
-                Err(anyhow!("FFmpeg could not read the file"))
-            };
-            let _ = std::fs::remove_file(&converted);
-            read.map_err(|e| e.context(format!("{first:#}")))
+    let placed = std::fs::write(folder.join(IN_PROGRESS), b"")
+        .map_err(anyhow::Error::from)
+        .and_then(|()| {
+            if request.link && std::fs::hard_link(&request.source, &audio).is_ok() {
+                return Ok(true);
+            }
+            copy_until(&request.source, &audio, cancel)
+        });
+    match placed {
+        Ok(true) => Ok(Some(Prepared { folder, audio })),
+        Ok(false) => {
+            let _ = std::fs::remove_dir_all(&folder);
+            Ok(None)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&folder);
+            Err(e).context("copy the audio into its folder")
         }
     }
 }
 
-/// Finds the words: the audio cut at pauses as a recording is, a piece at a time. `done` hears
-/// how far it got (0 to 1). None when `cancel` was set.
+/// Copies a block at a time; false when `cancel` was set
+fn copy_until(from: &Path, to: &Path, cancel: &AtomicBool) -> Result<bool> {
+    use std::io::{Read, Write};
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    let mut buf = vec![0u8; COPY_BYTES];
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        let n = src.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        dst.write_all(&buf[..n])?;
+    }
+    dst.sync_all()?;
+    Ok(true)
+}
+
+/// What the words came to: the lines, the stretches the model failed on twice, and the length
+#[derive(Debug, Default)]
+pub struct Found {
+    pub heard: Vec<Heard>,
+    pub failed: Vec<(f64, f64)>,
+    pub seconds: f64,
+}
+
+/// Finds the words: the audio, read a stretch at a time by `next` (false at the end), is cut at
+/// pauses as a recording is, and each piece (never over 30 s) goes to the engine. `done` hears how
+/// far it got (0 to 1) when `total_seconds` is known. None when `cancel` was set.
 pub fn transcribe(
-    samples: &[f32],
+    mut next: impl FnMut(&mut Vec<f32>) -> Result<bool>,
+    total_seconds: Option<f64>,
     engine: &mut dyn Engine,
     language: Option<&str>,
     cancel: &AtomicBool,
     mut done: impl FnMut(f64),
-) -> Result<Option<Vec<Heard>>> {
+) -> Result<Option<Found>> {
     let mut segmenter = PauseSegmenter::default();
-    let mut heard = Vec::new();
-    let mut failed = 0usize;
-    let mut pieces = 0usize;
-    let total = samples.len().max(1) as f64;
-    let mut run = |pieces_now: Vec<crate::recording::segmenter::AudioPiece>, heard: &mut Vec<Heard>| {
+    let mut found = Found::default();
+    let (mut pieces, mut failed) = (0usize, 0usize);
+    let mut run = |pieces_now: Vec<crate::recording::segmenter::AudioPiece>, found: &mut Found| {
         for piece in pieces_now {
             pieces += 1;
             match transcribe_piece(engine, &piece.samples, language) {
-                Ok(text) if !text.is_empty() => heard.push(Heard {
+                Ok(text) if !text.is_empty() => found.heard.push(Heard {
                     start: piece.start,
                     end: piece.end(),
                     text,
@@ -203,27 +219,43 @@ pub fn transcribe(
                 Err(e) => {
                     failed += 1;
                     eprintln!("import: a piece at {:.1} s was not transcribed: {e:#}", piece.start);
+                    match found.failed.last_mut() {
+                        Some(last) if piece.start - last.1 < 0.5 => last.1 = piece.end(),
+                        _ => found.failed.push((piece.start, piece.end())),
+                    }
                 }
             }
         }
     };
-    for (i, block) in samples.chunks(BLOCK).enumerate() {
+    let mut block = Vec::with_capacity(BLOCK);
+    let mut given = 0u64;
+    loop {
         if cancel.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        let cut = segmenter.push(block);
-        run(cut, &mut heard);
-        done(((i + 1) * BLOCK) as f64 / total);
+        let more = next(&mut block)?;
+        given += block.len() as u64;
+        for part in block.chunks(BLOCK) {
+            let cut = segmenter.push(part);
+            run(cut, &mut found);
+        }
+        if let Some(total) = total_seconds.filter(|t| *t > 0.0) {
+            done((given as f64 / SAMPLE_RATE as f64 / total).min(0.99));
+        }
+        if !more {
+            break;
+        }
     }
     if cancel.load(Ordering::SeqCst) {
         return Ok(None);
     }
-    run(segmenter.flush().into_iter().collect(), &mut heard);
+    run(segmenter.flush().into_iter().collect(), &mut found);
     if pieces > 0 && failed == pieces {
         return Err(anyhow!("the speech model failed on every piece of the audio"));
     }
+    found.seconds = given as f64 / SAMPLE_RATE as f64;
     done(1.0);
-    Ok(Some(heard))
+    Ok(Some(found))
 }
 
 /// The lines as they go into the library: their wall-clock times count from the meeting's start
@@ -348,16 +380,23 @@ impl Library {
         };
         Ok(Ok(Again {
             audio,
-            title: format!("{title}{AGAIN}"),
+            title: if title.ends_with(AGAIN) { title } else { format!("{title}{AGAIN}") },
             created_at: created_at.unwrap_or_else(now_text),
             folder_id,
         }))
     }
 
     /// Adds the imported meeting and every line in one go
-    pub async fn import_save(&self, meeting_id: &str, request: &Request, folder: &Path, lines: &[NewLine]) -> Result<()> {
+    pub async fn import_save(
+        &self,
+        meeting_id: &str,
+        request: &Request,
+        folder: &Path,
+        lines: &[NewLine],
+        failed: &[(f64, f64)],
+    ) -> Result<()> {
         let pool = self.writer().await?;
-        let mut tx = pool.begin().await?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let folder_id = match &request.folder_id {
             // A folder deleted meanwhile: the meeting goes in with none
             Some(id) => sqlx::query_as::<_, (String,)>("SELECT id FROM folders WHERE id = ?")
@@ -394,8 +433,58 @@ impl Library {
             .execute(&mut *tx)
             .await?;
         }
+        if !failed.is_empty() {
+            // As a recording notes them: "Could not transcribe 1:05 to 1:20"
+            let losses: Vec<files::Loss> = failed
+                .iter()
+                .map(|&(a, b)| files::Loss {
+                    at: a,
+                    seconds: b - a,
+                    kind: files::LossKind::Untranscribed,
+                })
+                .collect();
+            let (markdown, blocks) = crate::recording::db::recording_notes(&[], &losses);
+            sqlx::query("INSERT INTO meeting_user_notes (meeting_id, body_blocks, body_markdown, updated_at) VALUES (?, ?, ?, ?)")
+                .bind(meeting_id)
+                .bind(&blocks)
+                .bind(&markdown)
+                .bind(now_text())
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
+        // Saved whole: the folder is the meeting's now
+        let _ = std::fs::remove_file(folder.join(IN_PROGRESS));
         Ok(())
+    }
+
+    /// Removes what an import left when the app stopped part way: a folder still marked
+    /// `.import-in-progress` with no meeting in the library. One with a meeting (saved just before
+    /// the stop) only loses the mark. Only folders directly inside a recordings folder are looked at.
+    pub async fn clean_import_leftovers(&self, roots: &[PathBuf]) -> usize {
+        let mut removed = 0;
+        for root in roots {
+            let Ok(entries) = std::fs::read_dir(root) else { continue };
+            for entry in entries.flatten() {
+                let folder = entry.path();
+                if !folder.is_dir() || !folder.join(IN_PROGRESS).is_file() {
+                    continue;
+                }
+                match self.meeting_for_folder(&folder).await {
+                    Ok(Some(_)) => {
+                        let _ = std::fs::remove_file(folder.join(IN_PROGRESS));
+                    }
+                    Ok(None) => {
+                        if std::fs::remove_dir_all(&folder).is_ok() {
+                            removed += 1;
+                        }
+                    }
+                    // The library could not be read: nothing is removed
+                    Err(_) => {}
+                }
+            }
+        }
+        removed
     }
 }
 

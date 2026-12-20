@@ -76,6 +76,7 @@ const COMMANDS: &[&str] = &[
     "recordings_folder_set",
     "onboarding_get",
     "onboarding_set",
+    "import_stop_and_quit",
 ];
 
 fn main() {

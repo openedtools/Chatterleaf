@@ -23,6 +23,7 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
     const calls: { cmd: string; args: Record<string, unknown> }[] = [];
     const notes = new Map<string, { markdown: string; editable: boolean; reason: string | null }>();
     let core: Core | null = null;
+    let lastImport: unknown = null;
     const notesOf = (id: string) => {
       if (!notes.has(id)) {
         const given = options.notes?.[id];
@@ -37,7 +38,11 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
     (window as unknown as { __ae5b: unknown }).__ae5b = {
       calls,
       notes,
-      emit: (event: string, payload: unknown) => core?.emit(event, payload),
+      emit: (event: string, payload: unknown) => {
+        // The core's own view of the import going, as import_status answers it
+        if (event === 'import' && (payload as { state: string }).state !== 'quit_asked') lastImport = payload;
+        core?.emit(event, payload);
+      },
       /** The file the chooser hands back (null: the person closed it) */
       pick: '/fictional/Recordings/Heron call.m4a' as string | null,
       /** Adds a meeting as an import would, copied from another */
@@ -68,7 +73,7 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
           return [ae5b.pick];
         case 'import_file':
           calls.push({ cmd, args });
-          return ['job-1'];
+          return [`job-${calls.filter((c) => c.cmd === 'import_file').length}`];
         case 'import_again': {
           calls.push({ cmd, args });
           const refused = options.againRefused?.[args.meetingId as string];
@@ -79,6 +84,9 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
           calls.push({ cmd, args });
           return [null];
         case 'import_status':
+          return [lastImport];
+        case 'import_stop_and_quit':
+          calls.push({ cmd, args });
           return [null];
         case 'onboarding_get':
           return [{ ...onboarding }];

@@ -10,7 +10,9 @@ export type ImportEvent =
   | { state: 'transcribing'; job: string; title: string; done: number }
   | { state: 'done'; job: string; title: string; meeting_id: string; lines: number }
   | { state: 'failed'; job: string; title: string; message: string }
-  | { state: 'cancelled'; job: string; title: string };
+  | { state: 'cancelled'; job: string; title: string }
+  /** Quitting was asked while a file is imported */
+  | { state: 'quit_asked' };
 
 /** The kinds of file either app imports */
 export const AUDIO_EXTENSIONS = ['mp4', 'm4a', 'wav', 'mp3', 'flac', 'ogg', 'aac', 'mkv', 'webm', 'wma'];
@@ -22,10 +24,14 @@ export const importFile = (path: string, folderId: string | null, options?: Star
 export const transcribeAgain = (meetingId: string, options?: StartOptions) => invoke<string>('import_again', { meetingId, options: options ?? null });
 export const cancelImport = () => invoke<void>('import_cancel');
 export const importStatus = () => invoke<ImportEvent | null>('import_status');
+export const stopImportAndQuit = () => invoke<void>('import_stop_and_quit');
 
 export function onImport(handler: (e: ImportEvent) => void): Promise<UnlistenFn> {
   return listen<ImportEvent>('import', (e) => handler(e.payload));
 }
+
+/** True once a job has ended, one way or another */
+export const ended = (e: ImportEvent | null) => e?.state === 'done' || e?.state === 'failed' || e?.state === 'cancelled';
 
 /** True while a job is going */
 export const importing = (e: ImportEvent | null) => e?.state === 'reading' || e?.state === 'transcribing';
@@ -43,5 +49,7 @@ export function importLine(e: ImportEvent): string {
       return e.message;
     case 'cancelled':
       return 'Import stopped. Nothing was kept.';
+    case 'quit_asked':
+      return 'A file is being imported. Stop it and quit? Nothing of it is kept.';
   }
 }

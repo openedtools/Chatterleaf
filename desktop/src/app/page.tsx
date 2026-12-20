@@ -13,8 +13,8 @@ import { AskBox } from '@/components/AskBox';
 import { useRecorder } from '@/components/Recorder';
 import { MicrophoneChoice, RecordingNote, SystemAudioChoice } from '@/components/RecordingOptions';
 import { clock } from '@/lib/recording';
-import { startImport } from '@/components/ImportProgress';
-import { pickAudioFile } from '@/lib/importing';
+import { startImport, useImportRunning } from '@/components/ImportProgress';
+import { cancelImport, pickAudioFile } from '@/lib/importing';
 import { LanguageChoice, PermissionWarning, RecordLinks, recordOptions, TranscriptOnlyChoice } from '@/components/RecordChoices';
 
 export default function Home() {
@@ -28,6 +28,7 @@ export default function Home() {
 function HomePage() {
   const { status, reload, listing } = useLibrary();
   const r = useRecorder();
+  const importRunning = useImportRunning();
   const router = useRouter();
   const path = usePathname();
   const asked = useSearchParams().get('folder');
@@ -75,6 +76,13 @@ function HomePage() {
           {recording ? (
             <p className="home-hint">
               <Link href="/record/">Recording now, {clock(r.live?.seconds ?? 0)}. Open it</Link>
+            </p>
+          ) : importRunning ? (
+            <p className="home-hint" role="status">
+              An import is running: stop it to record.{' '}
+              <button type="button" className="quiet-button" onClick={() => void cancelImport()}>
+                Stop import
+              </button>
             </p>
           ) : (
             <p className="home-hint">{r.busy ? 'Starting\u2026' : 'Tap the leaf to record'}</p>

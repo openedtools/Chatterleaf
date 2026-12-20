@@ -113,15 +113,15 @@ mod tests {
     #[test]
     fn folders_a_cloud_service_syncs_are_named() {
         assert_eq!(
-            cloud_of(Path::new("/Users/sam/Library/Mobile Documents/com~apple~CloudDocs/Rec")),
+            cloud_of(Path::new("/Users/example/Library/Mobile Documents/com~apple~CloudDocs/Rec")),
             Some("iCloud Drive")
         );
-        assert_eq!(cloud_of(Path::new("C:\\Users\\sam\\OneDrive\\Recordings")), Some("OneDrive"));
-        assert_eq!(cloud_of(Path::new("/Users/sam/Dropbox/Rec")), Some("Dropbox"));
+        assert_eq!(cloud_of(Path::new("C:\\Users\\example\\OneDrive\\Recordings")), Some("OneDrive"));
+        assert_eq!(cloud_of(Path::new("/Users/example/Dropbox/Rec")), Some("Dropbox"));
         assert_eq!(
-            cloud_of(Path::new("/Users/sam/Library/CloudStorage/GoogleDrive-x/My Drive")),
+            cloud_of(Path::new("/Users/example/Library/CloudStorage/GoogleDrive-x/My Drive")),
             Some("Google Drive")
         );
-        assert_eq!(cloud_of(Path::new("/Users/sam/Recordings")), None);
+        assert_eq!(cloud_of(Path::new("/Users/example/Recordings")), None);
     }
 }

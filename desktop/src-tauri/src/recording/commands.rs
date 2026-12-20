@@ -107,6 +107,9 @@ impl Recorder {
     }
 }
 
+/// Said when record is pressed during an import
+pub const IMPORT_RUNNING: &str = "An import is running: stop it to record.";
+
 type RecorderState<'a> = tauri::State<'a, Arc<Recorder>>;
 
 /// Finds and finishes unfinished recordings, at start
@@ -126,6 +129,11 @@ pub fn recover_at_start(app: tauri::AppHandle, library: Arc<crate::library::Libr
         let mut how = recover::Recovery::new(ffmpeg.as_deref(), std::time::SystemTime::now());
         how.earlier_app_running = earlier;
         how.engine = Some(recover::LazyEngine::new(loader, None));
+        // An import cut off part way leaves no hidden audio (AE5b)
+        let leftovers = library.clean_import_leftovers(&roots).await;
+        if leftovers > 0 {
+            eprintln!("import: {leftovers} unfinished import folder(s) removed");
+        }
         let found = recover::recover_all(&library, &roots, &mut how).await;
         if !found.is_empty() {
             eprintln!("recording: {} unfinished recording(s) recovered", found.len());
@@ -213,6 +221,11 @@ pub async fn recording_start(
         .is_err()
     {
         return Err("A recording is already starting.".into());
+    }
+    // Never two models at once: an import going is stopped first, by the person
+    if crate::import::commands::busy() {
+        recorder.starting.store(false, Ordering::SeqCst);
+        return Err(IMPORT_RUNNING.into());
     }
     let starting = recorder.clone();
     let snapshot = tauri::async_runtime::spawn_blocking(move || -> Result<Snapshot, String> {

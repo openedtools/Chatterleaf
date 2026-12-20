@@ -230,6 +230,7 @@ pub fn run() {
             import::commands::import_again,
             import::commands::import_cancel,
             import::commands::import_status,
+            import::commands::import_stop_and_quit,
             handoff::copy_save_file,
             handoff::copy_save_each,
             recording::place::recordings_folder,
@@ -252,6 +253,11 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested { api, .. } if recorder.is_recording() && !recorder.quitting() => {
                     api.prevent_exit();
                     recording::commands::ask_before_quitting(app);
+                }
+                // Quitting during an import asks first (AE5b)
+                tauri::RunEvent::ExitRequested { api, .. } if import::commands::busy() && !import::commands::quitting() => {
+                    api.prevent_exit();
+                    import::commands::ask_before_quitting(app);
                 }
                 // Closing the window while recording leaves the floating recorder
                 tauri::RunEvent::WindowEvent {

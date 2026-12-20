@@ -99,3 +99,52 @@ test('Transcribe again starts from the More menu, or says why it cannot', async 
   await page.getByRole('menuitem', { name: 'Transcribe again' }).click();
   await expect(page.getByRole('complementary', { name: 'Import' })).toContainText('recorded as transcript only');
 });
+
+test('files dropped together are imported one after another, and a stop stops the rest', async ({ page }) => {
+  await mockCore(page);
+  await mockMore(page);
+  await page.goto('/');
+  const files = ['/fictional/Heron call.m4a', '/fictional/Pond dawn chorus.wav', '/fictional/Bench repair.mp3'];
+  // Sent again until the window listens (it starts listening once the page has loaded)
+  await expect(async () => {
+    await send(page, 'tauri://drag-enter', { paths: files });
+    await expect(page.getByText('Drop to import this recording')).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await send(page, 'tauri://drag-drop', { paths: files });
+  const started = async () => (await moreCalls(page)).filter((c) => c.cmd === 'import_file').map((c) => c.args.path);
+  await expect.poll(started).toEqual([files[0]]);
+  await send(page, 'import', { state: 'transcribing', job: 'job-1', title: 'Heron call', done: 0.5 });
+  const slip = page.getByRole('complementary', { name: 'Import' });
+  await expect(slip).toContainText('(1 of 3)');
+  await send(page, 'import', { state: 'done', job: 'job-1', title: 'Heron call', meeting_id: 'meeting-heron', lines: 3 });
+  await expect.poll(started).toEqual([files[0], files[1]]);
+  await send(page, 'import', { state: 'transcribing', job: 'job-2', title: 'Pond dawn chorus', done: 0.1 });
+  await expect(slip).toContainText('(2 of 3)');
+  await slip.getByRole('button', { name: 'Stop' }).click();
+  await expect(slip).toContainText('Stopping');
+  await send(page, 'import', { state: 'cancelled', job: 'job-2', title: 'Pond dawn chorus' });
+  await expect(slip).toContainText('Import stopped. Nothing was kept.');
+  await page.waitForTimeout(300);
+  expect(await started()).toHaveLength(2);
+});
+
+test('recording waits for an import, and quitting during one asks first', async ({ page }) => {
+  await mockCore(page);
+  await mockMore(page);
+  await page.goto('/');
+  await send(page, 'import', { state: 'transcribing', job: 'job-1', title: 'Heron call', done: 0.3 });
+  await expect(page.getByText('An import is running: stop it to record.')).toBeVisible();
+  await page.getByRole('button', { name: 'Stop import' }).click();
+  await expect.poll(async () => (await moreCalls(page)).some((c) => c.cmd === 'import_cancel')).toBe(true);
+
+  await send(page, 'import', { state: 'quit_asked' });
+  const ask = page.getByRole('alertdialog', { name: 'Quit during an import' });
+  await expect(ask).toContainText('Stop it and quit?');
+  await ask.getByRole('button', { name: 'Keep importing' }).click();
+  await expect(ask).toHaveCount(0);
+  await send(page, 'import', { state: 'quit_asked' });
+  await page.getByRole('button', { name: 'Stop and quit' }).click();
+  await expect.poll(async () => (await moreCalls(page)).some((c) => c.cmd === 'import_stop_and_quit')).toBe(true);
+  await send(page, 'import', { state: 'cancelled', job: 'job-1', title: 'Heron call' });
+  await expect(page.getByText('An import is running: stop it to record.')).toHaveCount(0);
+});

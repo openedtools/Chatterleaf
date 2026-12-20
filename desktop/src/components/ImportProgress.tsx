@@ -1,14 +1,15 @@
 'use client';
 
 // Importing audio (plan AE5b): a quiet slip at the foot of the window while a file is read and
-// transcribed, with Stop, and a link to the meeting once it is ready. A file dropped anywhere on
-// the window is imported into the folder chosen in the sidebar.
+// transcribed, with Stop, and a link to the meeting once it is ready. Files dropped anywhere on
+// the window are imported one after another into the folder chosen in the sidebar. Quitting
+// during an import asks first here.
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { inApp, problemText } from '@/lib/api';
-import { cancelImport, importFile, importing, importLine, importStatus, isAudioFile, onImport, type ImportEvent } from '@/lib/importing';
+import { cancelImport, ended, importFile, importing, importLine, importStatus, isAudioFile, onImport, stopImportAndQuit, type ImportEvent } from '@/lib/importing';
 import { useLibrary } from './Library';
 import { recordOptions } from './RecordChoices';
 
@@ -23,23 +24,74 @@ export async function startImport(path: string, folderId: string | null): Promis
   }
 }
 
+/** True while a file is being imported (recording waits for it) */
+export function useImportRunning(): boolean {
+  const [running, setRunning] = useState(false);
+  useEffect(() => {
+    if (!inApp()) return;
+    let gone = false;
+    const stop = onImport((e) => {
+      if (gone || e.state === 'quit_asked') return;
+      setRunning(importing(e));
+    });
+    importStatus()
+      .then((e) => !gone && setRunning(importing(e)))
+      .catch(() => {});
+    return () => {
+      gone = true;
+      void stop.then((f) => f());
+    };
+  }, []);
+  return running;
+}
+
 export function ImportProgress() {
   const { reload, folder } = useLibrary();
   const [event, setEvent] = useState<ImportEvent | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [over, setOver] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [quitAsked, setQuitAsked] = useState(false);
   const shownDone = useRef<string | null>(null);
+  // Files dropped together wait here, imported one after another
+  const waiting = useRef<string[]>([]);
+  const [count, setCount] = useState<{ at: number; of: number } | null>(null);
+  const folderNow = useRef(folder);
+  folderNow.current = folder;
+
+  const next = useCallback(() => {
+    const path = waiting.current.shift();
+    if (!path) {
+      setCount(null);
+      return;
+    }
+    setCount((c) => (c ? { at: c.at + 1, of: c.of } : c));
+    void startImport(path, folderNow.current);
+  }, []);
 
   const take = useCallback(
     (e: ImportEvent) => {
+      if (e.state === 'quit_asked') {
+        setQuitAsked(true);
+        return;
+      }
       setProblem(null);
       setEvent(e);
+      if (!ended(e)) return;
+      setStopping(false);
+      setQuitAsked(false);
       if (e.state === 'done' && shownDone.current !== e.job) {
         shownDone.current = e.job;
         void reload();
       }
+      // A stop stops the rest too
+      if (e.state === 'cancelled') {
+        waiting.current = [];
+        setCount(null);
+      } else if (waiting.current.length) next();
+      else setCount(null);
     },
-    [reload],
+    [reload, next],
   );
 
   useEffect(() => {
@@ -58,9 +110,7 @@ export function ImportProgress() {
     };
   }, [take]);
 
-  // A file dropped on the window
-  const folderNow = useRef(folder);
-  folderNow.current = folder;
+  // Files dropped on the window
   useEffect(() => {
     if (!inApp()) return;
     const stops = [
@@ -69,15 +119,28 @@ export function ImportProgress() {
       listen<{ paths?: string[] }>('tauri://drag-drop', (e) => {
         setOver(false);
         const paths = e.payload.paths ?? [];
-        const audio = paths.find(isAudioFile);
-        if (audio) void startImport(audio, folderNow.current);
-        else if (paths.length) setProblem('Only audio files can be imported: MP4, M4A, WAV, MP3, FLAC, OGG, AAC, MKV, WebM or WMA.');
+        const audio = paths.filter(isAudioFile);
+        if (!audio.length) {
+          if (paths.length) setProblem('Only audio files can be imported: MP4, M4A, WAV, MP3, FLAC, OGG, AAC, MKV, WebM or WMA.');
+          return;
+        }
+        waiting.current.push(...audio);
+        setCount((c) => (c ? { at: c.at, of: c.of + audio.length } : audio.length > 1 ? { at: 0, of: audio.length } : null));
+        // Started now unless one is going; the rest follow as each ends
+        void importStatus()
+          .then((s) => (importing(s) ? undefined : next()))
+          .catch(() => next());
       }),
     ];
     return () => {
       for (const s of stops) void s.then((f) => f());
     };
-  }, []);
+  }, [next]);
+
+  const stop = () => {
+    setStopping(true);
+    void cancelImport();
+  };
 
   const close = () => {
     setEvent(null);
@@ -91,9 +154,25 @@ export function ImportProgress() {
           <p>Drop to import this recording</p>
         </div>
       )}
-      {(event || problem) && (
+      {quitAsked && (
+        <div className="import-slip" role="alertdialog" aria-label="Quit during an import">
+          <p>{importLine({ state: 'quit_asked' })}</p>
+          <div className="import-actions">
+            <button type="button" className="quiet-button" onClick={() => void stopImportAndQuit()}>
+              Stop and quit
+            </button>
+            <button type="button" className="quiet-button" onClick={() => setQuitAsked(false)}>
+              Keep importing
+            </button>
+          </div>
+        </div>
+      )}
+      {!quitAsked && (event || problem) && (
         <aside className="import-slip" aria-label="Import" aria-live="polite">
-          <p role="status">{problem ?? (event && importLine(event))}</p>
+          <p role="status">
+            {problem ?? (stopping && importing(event) ? 'Stopping\u2026' : event && importLine(event))}
+            {!problem && count && count.of > 1 && importing(event) ? ` (${count.at} of ${count.of})` : ''}
+          </p>
           {!problem && event?.state === 'transcribing' && (
             <div className="import-bar" aria-hidden="true">
               <span style={{ width: `${Math.round(event.done * 100)}%` }} />
@@ -101,7 +180,7 @@ export function ImportProgress() {
           )}
           <div className="import-actions">
             {!problem && importing(event) ? (
-              <button type="button" className="quiet-button" onClick={() => void cancelImport()}>
+              <button type="button" className="quiet-button" onClick={stop} disabled={stopping}>
                 Stop
               </button>
             ) : (

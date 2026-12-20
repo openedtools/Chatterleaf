@@ -80,6 +80,7 @@
     "allow-recordings-folder-pick",
     "allow-recordings-folder-set",
     "allow-onboarding-get",
-    "allow-onboarding-set"
+    "allow-onboarding-set",
+    "allow-import-stop-and-quit"
   ]
 }
