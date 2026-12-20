@@ -1,10 +1,11 @@
 //! Speaker detection against the library, and on a fixture recording with the real model.
 //!
-//! The fixture (`tests/speakers/two-voices.m4a`, made by `make-fixture.py`) is two of macOS's own
-//! voices taking turns in a made-up chat. Models are never downloaded by tests: a model already on
-//! this computer is copied into a temporary folder (`CHATTERLEAF_TEST_MODELS`, laid out like the
-//! app's models folder, or the earlier app's models folder) and only the copy is used. With no
-//! model, the test says so and passes.
+//! The fixtures (`tests/speakers/two-voices.m4a` and `three-voices.m4a`, made by
+//! `make-fixture.py`) are macOS's own voices taking turns in made-up chats. Models are never
+//! downloaded by tests: the model in `CHATTERLEAF_TEST_SPEAKER_MODEL_DIR` (or else in
+//! `CHATTERLEAF_TEST_MODELS` or the earlier app's models folder) is checked against its pinned
+//! SHA-256 and copied into a temporary folder, and only the copy is used. With no model, the
+//! real-model tests say how to run them and pass.
 
 use std::path::{Path, PathBuf};
 
@@ -31,11 +32,19 @@ pub(crate) struct Turn {
 }
 
 pub(crate) fn turns() -> Vec<Turn> {
-    serde_json::from_str(&std::fs::read_to_string(fixture_dir().join("lines.json")).unwrap()).unwrap()
+    turns_of("two-voices")
+}
+
+pub(crate) fn turns_of(name: &str) -> Vec<Turn> {
+    serde_json::from_str(&std::fs::read_to_string(fixture_dir().join(format!("{name}.lines.json"))).unwrap()).unwrap()
 }
 
 pub(crate) fn fixture_lines() -> Vec<Line> {
-    turns()
+    lines_of_fixture("two-voices")
+}
+
+pub(crate) fn lines_of_fixture(name: &str) -> Vec<Line> {
+    turns_of(name)
         .into_iter()
         .enumerate()
         .map(|(i, t)| Line {
@@ -48,10 +57,40 @@ pub(crate) fn fixture_lines() -> Vec<Line> {
         .collect()
 }
 
-/// A copy of a speaker model found on this computer, or None (the test then says so)
+/// Where tests look for the speaker model: a folder holding the model file under any name
+/// (`wespeaker_en_voxceleb_resnet34.onnx` or another); the file with the pinned size and SHA-256
+/// is used. Without it, `CHATTERLEAF_TEST_MODELS` and the earlier app's models folder are tried.
+pub(crate) const MODEL_DIR_VAR: &str = "CHATTERLEAF_TEST_SPEAKER_MODEL_DIR";
+
+/// Said when a real-model test cannot run
+pub(crate) fn skipped() {
+    eprintln!(
+        "skipped: the speaker model is not on this computer. To run this test, set {MODEL_DIR_VAR} to a folder holding the \
+         WeSpeaker ResNet34 model (26,534,365 bytes, the SHA-256 in speaker-models.json); nothing is downloaded."
+    );
+}
+
+/// A checked copy of a speaker model found on this computer, or None (the test then says so)
 pub(crate) fn model_copy(id: &str, into: &Path) -> Option<PathBuf> {
     let spec = find(id).unwrap();
+    let store = crate::speech::store::ModelStore::new(into);
+    let target = store.path_of(spec, &spec.files[0]);
+    if let Some(dir) = std::env::var_os(MODEL_DIR_VAR) {
+        let candidates = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
+        for path in candidates {
+            if crate::speech::store::file_size(&path) != Some(spec.files[0].bytes) {
+                continue;
+            }
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::copy(&path, &target).unwrap();
+            if store.verify(spec).is_ok() {
+                return Some(target);
+            }
+        }
+        return None;
+    }
     let store = crate::speech::parity::copy_model(spec, into)?;
+    store.verify(spec).ok()?;
     Some(store.path_of(spec, &spec.files[0]))
 }
 
@@ -288,7 +327,7 @@ async fn two_people_moves_one_side_and_keeps_the_name_with_the_voice_that_matche
 fn two_voices_in_the_fixture_are_two_speakers_with_the_real_model() {
     let dir = tempfile::tempdir().unwrap();
     let Some(file) = model_copy(VOICES, dir.path()) else {
-        eprintln!("skipped: the speaker model is not on this computer (set CHATTERLEAF_TEST_MODELS)");
+        skipped();
         return;
     };
     let audio = crate::speech::audio::read_file(&fixture_dir().join("two-voices.m4a")).unwrap();
@@ -319,7 +358,7 @@ fn two_voices_in_the_fixture_are_two_speakers_with_the_real_model() {
 fn one_voice_is_one_speaker() {
     let dir = tempfile::tempdir().unwrap();
     let Some(file) = model_copy(VOICES, dir.path()) else {
-        eprintln!("skipped: the speaker model is not on this computer (set CHATTERLEAF_TEST_MODELS)");
+        skipped();
         return;
     };
     let audio = crate::speech::audio::read_file(&fixture_dir().join("two-voices.m4a")).unwrap();
@@ -344,7 +383,7 @@ fn one_voice_is_one_speaker() {
 async fn the_whole_path_on_the_fixture_writes_two_speakers_whose_voices_suggest_names_later() {
     let dir = tempfile::tempdir().unwrap();
     let Some(file) = model_copy(VOICES, dir.path()) else {
-        eprintln!("skipped: the speaker model is not on this computer (set CHATTERLEAF_TEST_MODELS)");
+        skipped();
         return;
     };
     let (_lib_dir, path, library) = sample_library().await;
@@ -436,8 +475,10 @@ async fn the_whole_path_on_the_fixture_writes_two_speakers_whose_voices_suggest_
 #[derive(serde::Deserialize)]
 struct Earlier {
     samples: usize,
+    /// How many voices the fixture has, which the "told" grouping was given
+    given: usize,
     labels: Vec<usize>,
-    labels_two: Vec<usize>,
+    labels_given: Vec<usize>,
     prints: Vec<Option<Vec<f32>>>,
     voices: Vec<Option<EarlierVoice>>,
 }
@@ -448,18 +489,32 @@ struct EarlierVoice {
     lines: usize,
 }
 
-/// `tests/speakers/expected.json` is what the earlier app's own code made of the fixture (its
-/// decoder, voice model code and grouping). The same lines must get the same speakers, each line's
-/// voiceprint must be the same to within rounding, and so must the voices kept for each speaker.
-#[test]
-fn the_fixture_gives_what_the_earlier_app_gives() {
+/// The largest difference between two voiceprints, value by value
+fn widest(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+}
+
+/// The bar: every voiceprint value within 0.0005 of the earlier app's. Measured 2026-12-20: the two
+/// decoders' samples agree to 2.4e-7 and the sound features are bit for bit the same, but the
+/// apps run the model on different ONNX Runtime builds (the earlier app's ort 2.0.0-rc.10, this
+/// app's rc.15), which moves values by up to 2.5e-4. The stored values are rounded to 5e-7.
+const PARITY_BAR: f32 = 5e-4;
+
+/// `tests/speakers/<name>.expected.json` is what the earlier app's own code made of the fixture
+/// (its decoder, voice model code and grouping; made by its ignored test
+/// `speaker_fixture_expected_for_new_app`). The same lines must get the same speakers, estimated
+/// and told the number, and every voiceprint value, of each line and of each kept voice, must be
+/// within `PARITY_BAR`.
+fn matches_the_earlier_app(name: &str) {
     let dir = tempfile::tempdir().unwrap();
     let Some(file) = model_copy(VOICES, dir.path()) else {
-        eprintln!("skipped: the speaker model is not on this computer (set CHATTERLEAF_TEST_MODELS)");
+        skipped();
         return;
     };
-    let earlier: Earlier = serde_json::from_str(&std::fs::read_to_string(fixture_dir().join("expected.json")).unwrap()).unwrap();
-    let audio = crate::speech::audio::read_file(&fixture_dir().join("two-voices.m4a")).unwrap();
+    let earlier: Earlier =
+        serde_json::from_str(&std::fs::read_to_string(fixture_dir().join(format!("{name}.expected.json"))).unwrap()).unwrap();
+    let audio = crate::speech::audio::read_file(&fixture_dir().join(format!("{name}.m4a"))).unwrap();
     // Both decoders give the same number of 16 kHz samples, give or take a few at the end
     assert!(
         audio.len().abs_diff(earlier.samples) < 160,
@@ -467,25 +522,95 @@ fn the_fixture_gives_what_the_earlier_app_gives() {
         audio.len(),
         earlier.samples
     );
-    let lines = fixture_lines();
+    let lines = lines_of_fixture(name);
     let mut model = VoiceModel::load(&file).unwrap();
     let measured = super::detect::measure(&audio, &lines, &mut model, &mut |_| Ok(())).unwrap();
-    let mut least = 1.0f32;
+    let mut wide = 0.0f32;
     for (mine, theirs) in measured.iter().zip(&earlier.prints) {
-        let (Some(mine), Some(theirs)) = (&mine.print, theirs) else {
-            panic!("a line was measured by one app and not the other");
-        };
-        least = least.min(super::voice::dot(mine, theirs));
+        match (&mine.print, theirs) {
+            (Some(mine), Some(theirs)) => wide = wide.max(widest(mine, theirs)),
+            (None, None) => {}
+            _ => panic!("a line was measured by one app and not the other"),
+        }
     }
-    assert!(least > 0.9999, "the voiceprints differ: least similarity {least}");
+    assert!(wide <= PARITY_BAR, "{name}: a voiceprint value differs by {wide}");
     let labels = |people| -> Vec<usize> { super::label::find_speakers(&measured, people).of_line };
-    assert_eq!(labels(None), earlier.labels);
-    assert_eq!(labels(Some(2)), earlier.labels_two);
+    assert_eq!(labels(None), earlier.labels, "{name}, estimated");
+    assert_eq!(labels(Some(earlier.given)), earlier.labels_given, "{name}, told {}", earlier.given);
     let found = super::label::find_speakers(&measured, None);
+    assert_eq!(found.voices.len(), earlier.voices.len());
     for (mine, theirs) in found.voices.iter().zip(&earlier.voices) {
         let ((print, lines), theirs) = (mine.as_ref().unwrap(), theirs.as_ref().unwrap());
         assert_eq!(*lines, theirs.lines);
-        assert!(super::voice::dot(print, &theirs.print) > 0.9999);
+        wide = wide.max(widest(print, &theirs.print));
     }
-    eprintln!("parity: least line similarity {least:.5}");
+    assert!(wide <= PARITY_BAR, "{name}: a kept voice differs by {wide}");
+    eprintln!("parity {name}: {} speakers, widest voiceprint difference {wide:e}", found.count);
+}
+
+#[test]
+fn the_two_voice_fixture_gives_what_the_earlier_app_gives() {
+    matches_the_earlier_app("two-voices");
+}
+
+/// Three voices, 14 lines, one of them under a second: the count is found from the eigengap (13
+/// lines long enough to steer it), and the short line takes a speaker from its neighbours
+#[test]
+fn the_three_voice_fixture_gives_what_the_earlier_app_gives() {
+    let turns = turns_of("three-voices");
+    assert!(
+        turns.iter().filter(|t| t.end - t.start >= 1.0).count() >= 10,
+        "enough lines for the eigengap"
+    );
+    assert!(turns.iter().any(|t| t.end - t.start < 1.0), "a line under a second");
+    matches_the_earlier_app("three-voices");
+    let dir = tempfile::tempdir().unwrap();
+    let Some(file) = model_copy(VOICES, dir.path()) else { return };
+    let audio = crate::speech::audio::read_file(&fixture_dir().join("three-voices.m4a")).unwrap();
+    let mut model = VoiceModel::load(&file).unwrap();
+    let heard = by_lines(&audio, &lines_of_fixture("three-voices"), None, &mut model, &mut |_| Ok(())).unwrap();
+    assert_eq!(heard.voices.len(), 3, "three voices are three speakers");
+}
+
+#[test]
+fn stop_while_grouping_leaves_no_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(file) = model_copy(VOICES, dir.path()) else {
+        skipped();
+        return;
+    };
+    let audio = crate::speech::audio::read_file(&fixture_dir().join("two-voices.m4a")).unwrap();
+    let mut model = VoiceModel::load(&file).unwrap();
+    // Stop pressed while the voices were being grouped: heard at the check after grouping
+    let mut grouping = 0;
+    let mut progress = |step: super::detect::Step| -> anyhow::Result<()> {
+        if step == super::detect::Step::Grouping {
+            grouping += 1;
+            if grouping == 2 {
+                anyhow::bail!(super::detect::STOPPED);
+            }
+        }
+        Ok(())
+    };
+    let err = by_lines(&audio, &fixture_lines(), None, &mut model, &mut progress).unwrap_err();
+    assert_eq!(err.to_string(), super::detect::STOPPED);
+}
+
+#[tokio::test]
+async fn detection_on_save_reads_another_device_as_the_earlier_app_does() {
+    let (_dir, path, library) = sample_library().await;
+    library.set_detect_on_save(true).await.unwrap();
+    assert!(library.wants_detection_on_save(HERON).await.unwrap());
+    // Any origin, even an empty one, is another device (as the earlier app and `change` read it)
+    run_sql(&path, &format!("UPDATE meetings SET origin_device = '' WHERE id = '{HERON}'")).await;
+    assert!(!library.wants_detection_on_save(HERON).await.unwrap());
+    assert!(library
+        .speakers_detected(HERON, &[("line-15".into(), Said::Whole(Some(0)))], &[])
+        .await
+        .is_err());
+    let reason = apply::audio_for(&library, HERON).await.unwrap().unwrap_err();
+    assert!(reason.contains("another device"), "{reason}");
+    library.set_detect_on_save(false).await.unwrap();
+    run_sql(&path, &format!("UPDATE meetings SET origin_device = NULL WHERE id = '{HERON}'")).await;
+    assert!(!library.wants_detection_on_save(HERON).await.unwrap(), "off by default");
 }

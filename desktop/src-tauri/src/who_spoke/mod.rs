@@ -10,6 +10,11 @@
 //! * `apply`: reading a meeting for detection and writing what it found
 //! * `commands`: what the window can ask for, and the background worker
 //!
+//! Rewritten from this project's own Phase P speaker code in the earlier app (its people, cluster,
+//! labeling and fbank modules), which is the project's own work, not inherited upstream code:
+//! `apply`, `group`, `label` and `fbank` follow it closely. The tests check the result against that
+//! code's output on two fictional fixtures (`tests/speakers/`).
+//!
 //! Voiceprints stay on this computer: they are in the library's `meeting_speakers` rows, which the
 //! vault never carries (sync-format.md).
 
