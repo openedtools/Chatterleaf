@@ -7,6 +7,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { LEAF } from '@/lib/mark.generated';
+import { PaperLeaf, tornLeafClip } from './PaperLeaf';
 import { VoiceGate } from '@/lib/voiceGate';
 import { clock } from '@/lib/recording';
 import { hash } from './Paper';
@@ -62,7 +63,6 @@ function leafLinePoints(width: number, height: number, leafSize: number, voice: 
   return points.join(' ');
 }
 
-const LEAF_MASK = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='28 22 456 456'><path d='${LEAF}'/></svg>`)}")`;
 
 /** The voice, 0 to 1, from the recording's levels through the voice gate, at 12 readings a second */
 function useVoice(paused: boolean) {
@@ -107,30 +107,14 @@ export function LeafLine({ paused, height = 118, leafSize = 100, width: fixed }:
         <svg focusable="false" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
           <defs>
             <clipPath id={clip}>
-              <path d={LEAF} transform={leafAt} />
+              <path d={tornLeafClip(leafSize, 2)} transform={leafAt} />
             </clipPath>
           </defs>
           <polyline points={line} fill="none" style={{ stroke: 'rgb(var(--sage))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <path d={LEAF} transform={leafAt} style={{ fill: 'rgb(var(--accent))', filter: 'drop-shadow(1px 2px 3px rgb(0 0 0 / 0.28))' }} />
+          <PaperLeaf size={leafSize} seed={2} transform={leafAt} />
           <polyline points={line} clipPath={`url(#${clip})`} fill="none" style={{ stroke: 'rgb(var(--paper))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       )}
-      {/* Grain on the leaf alone, so it reads as cut paper */}
-      <div
-        className="grain"
-        style={{
-          inset: 'auto',
-          left: '50%',
-          top: '50%',
-          width: leafSize,
-          height: leafSize,
-          transform: 'translate(-50%, -50%)',
-          maskImage: LEAF_MASK,
-          WebkitMaskImage: LEAF_MASK,
-          maskSize: '100% 100%',
-          WebkitMaskSize: '100% 100%',
-        }}
-      />
     </div>
   );
 }
