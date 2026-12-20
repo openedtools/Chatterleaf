@@ -523,3 +523,30 @@ pub async fn recording_stop_and_quit(app: tauri::AppHandle, recorder: RecorderSt
     app.exit(0);
     Ok(())
 }
+
+// AE5c: what the tray menu shows, read without holding the recording's lock for long
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayPhase {
+    Idle,
+    Starting,
+    Recording,
+    Paused,
+    Saving,
+}
+
+impl Recorder {
+    pub fn tray_phase(&self) -> TrayPhase {
+        if self.starting.load(Ordering::SeqCst) {
+            return TrayPhase::Starting;
+        }
+        if self.saving() {
+            return TrayPhase::Saving;
+        }
+        match self.live().session.as_ref().map(|s| s.snapshot().phase) {
+            None => TrayPhase::Idle,
+            Some(super::session::Phase::Paused) => TrayPhase::Paused,
+            Some(super::session::Phase::Recording) => TrayPhase::Recording,
+            Some(_) => TrayPhase::Saving,
+        }
+    }
+}
