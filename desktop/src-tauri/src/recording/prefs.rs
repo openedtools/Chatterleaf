@@ -21,8 +21,8 @@ pub struct RecordingPrefs {
     /// "Transcript only: do not save audio", the earlier app's `transcript_only`
     pub transcript_only: bool,
     /// Words shown as they are spoken, before the line is final: the earlier app's
-    /// `live_preview` (on unless turned off)
-    pub live_preview: bool,
+    /// `live_preview`; None when never chosen (see `live_preview_on`)
+    pub live_preview: Option<bool>,
 }
 
 fn read_all(data_dir: &Path) -> Map<String, Value> {
@@ -55,11 +55,18 @@ pub fn read(data_dir: &Path) -> RecordingPrefs {
             .and_then(|p| p.get("transcript_only"))
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        live_preview: prefs
-            .and_then(|p| p.get("live_preview"))
-            .and_then(Value::as_bool)
-            .unwrap_or(true),
+        live_preview: prefs.and_then(|p| p.get("live_preview")).and_then(Value::as_bool),
     }
+}
+
+/// Whether words are shown as they are spoken: as chosen, else on, except for Whisper running on
+/// the processor (no graphics chip), where a preview each second costs too much
+pub fn live_preview_on(p: &RecordingPrefs, whisper_on_processor: bool) -> bool {
+    p.live_preview.unwrap_or(!whisper_on_processor)
+}
+
+pub fn remember_live_preview(data_dir: &Path, on: bool) -> Result<()> {
+    set(data_dir, "live_preview", Value::Bool(on))
 }
 
 pub fn remember_transcript_only(data_dir: &Path, on: bool) -> Result<()> {
@@ -122,7 +129,7 @@ mod tests {
                 microphone: None,
                 system_audio: true,
                 transcript_only: false,
-                live_preview: true,
+                live_preview: None,
             }
         );
         std::fs::write(
@@ -132,7 +139,12 @@ mod tests {
         .unwrap();
         let p = read(dir.path());
         assert_eq!(p.microphone.as_deref(), Some("Desk Mic"));
-        assert!(!p.live_preview, "turned off in the earlier app");
+        assert_eq!(p.live_preview, Some(false), "turned off in the earlier app");
+        assert!(!live_preview_on(&p, false));
+        remember_live_preview(dir.path(), true).unwrap();
+        assert!(live_preview_on(&read(dir.path()), true), "chosen: on even for Whisper on the processor");
+        assert!(live_preview_on(&read(tempfile::tempdir().unwrap().path()), false));
+        assert!(!live_preview_on(&read(tempfile::tempdir().unwrap().path()), true));
         remember_microphone(dir.path(), Some("Studio Mic")).unwrap();
         remember_system_audio(dir.path(), false).unwrap();
         let p = read(dir.path());

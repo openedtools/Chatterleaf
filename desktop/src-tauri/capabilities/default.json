@@ -95,6 +95,7 @@
     "allow-person-notes",
     "allow-person-page",
     "allow-person-forget-voice",
-    "allow-people-folders"
+    "allow-people-folders",
+    "allow-recording-set-live-preview"
   ]
 }

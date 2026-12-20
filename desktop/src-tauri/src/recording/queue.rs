@@ -134,8 +134,10 @@ impl Transcriber {
                 for job in rx {
                     let done = match job {
                         Job::Preview(piece) => {
-                            // Once, no second try, and nothing noted: the line itself follows
-                            if let Some(engine) = engine.as_mut() {
+                            // Once, no second try, and nothing noted: the line itself follows. A
+                            // finished piece sent meanwhile goes first, and this preview is dropped.
+                            let line_waits = waiting.load(Ordering::SeqCst) > 0;
+                            if let Some(engine) = engine.as_mut().filter(|_| !line_waits) {
                                 if let Ok(t) = engine.transcribe(&piece.samples, language.as_deref()) {
                                     let text = t.text.trim().to_string();
                                     if !text.is_empty() {
@@ -440,6 +442,31 @@ pub(crate) mod tests {
             })
             .collect();
         assert_eq!(said, vec!["preview 3 8000 samples", "16000 samples"]);
+    }
+
+    #[test]
+    fn a_finished_line_goes_ahead_of_a_preview_asked_for_before_it() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let t = Transcriber::start(
+            Box::new(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(Box::new(Counting { delay: Duration::ZERO }) as Box<dyn Engine>)
+            }),
+            None,
+            None,
+            move |e| seen.lock().unwrap().push(e),
+        );
+        // Asked for while the model loads, then a finished piece behind it
+        assert!(t.preview(AudioPiece {
+            start: 0.0,
+            samples: vec![0.2; 8_000]
+        }));
+        t.send(piece(0.0, 16_000));
+        t.finish();
+        let events = events.lock().unwrap();
+        assert!(!events.iter().any(|e| matches!(e, WorkerEvent::Preview { .. })), "{events:?}");
+        assert!(events.iter().any(|e| matches!(e, WorkerEvent::Line { .. })));
     }
 
     #[test]

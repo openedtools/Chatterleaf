@@ -47,6 +47,9 @@ test('Transcript only and the language are set in Settings too', async ({ page }
   await page.goto('/settings/?section=recording');
   await page.getByRole('switch', { name: 'Transcript only: do not save audio' }).click();
   expect(await moreCalls(page)).toContainEqual({ cmd: 'recording_set_transcript_only', args: { on: true } });
+  // Words as they are spoken: off in this stand-in overview, turned on here
+  await page.getByRole('switch', { name: 'Show words as they are spoken' }).click();
+  expect(await moreCalls(page)).toContainEqual({ cmd: 'recording_set_live_preview', args: { on: true } });
   await page.goto('/settings/?section=transcription');
   await page.getByRole('group', { name: 'Language of your meetings' }).getByLabel('Language').selectOption('fr');
   expect(await page.evaluate(() => localStorage.getItem('primaryLanguage'))).toBe('fr');

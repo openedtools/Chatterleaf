@@ -75,6 +75,9 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
         case 'recording_set_transcript_only':
           calls.push({ cmd, args });
           return [null];
+        case 'recording_set_live_preview':
+          calls.push({ cmd, args });
+          return [null];
         case 'import_pick':
           return [ae5b.pick];
         case 'import_file':
