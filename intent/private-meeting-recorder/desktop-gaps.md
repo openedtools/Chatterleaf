@@ -9,6 +9,7 @@ Sizes: S is a day or less, M a few days, L a week or more.
 ## Work packages, most important for the switch first
 
 ### 1. Release plumbing for the switch
+Done 2026-12-20 (branch desktop/ae6-release; plan AE6 notes). Left for the owner: the real release, Apple and Windows signing, the Windows build.
 Make the new app installable over the old one, updating itself, with a log, and with the connector entry still working.
 - Items: **The connector keeps working across the switch**, **Install and restart**, **Signed updates from the same channel**, **Check for updates** (the daily check), **Backup before a newer migration set**, **Log file**, **Version at the sidebar foot**, **About** (third-party notices, the upstream MIT notice).
 - Read: `frontend/src-tauri/tauri.conf.json` (`mainBinaryName`, updater), `frontend/src/components/AutoUpdateCheck.tsx`, `UpdateSection.tsx`, `lib/updater.ts`, `frontend/src-tauri/src/database/backup.rs`, `log_file.rs`, `frontend/src/components/About.tsx`, `frontend/scripts/release.sh`, plan AE6.
@@ -16,6 +17,7 @@ Make the new app installable over the old one, updating itself, with a log, and 
 - Risks: data (the switch opens the owner's real library; a backup must come before any migration, and the new app refuses unknown schema versions today); the update signing key and channel must stay the same or installed copies stop updating; the `shipped` feature must be proven on in the release build (plan AE6).
 
 ### 2. Repository checks cover desktop/
+Done 2026-12-20 (branch desktop/ae6-release; plan AE6 notes).
 Point the lints and tests that guard the old app at `desktop/` too.
 - Items: **Nothing leaves without a choice** (network lint), **No private text in logs** (logs lint), **Paper look in light and dark** (colours and contrast lints), **Brand from one file**, **No em dashes, no personal data, versions in step** (versions lint), **Every page usable from the keyboard** (a whole-app keyboard test).
 - Read: `frontend/scripts/lint/*.mjs` (each `inScope`), `frontend/tests/lint/*`, `frontend/scripts/brand-apply.mjs`, `frontend/tests/ui/keyboard.ui.ts`.

@@ -168,7 +168,7 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Rename a meeting** in a dialog, with "Suggest a name" from the model (source: Sidebar/index.tsx `api_save_meeting_title`, `api_suggest_meeting_name`, PL1; test: none) (audit 2026-12-20: not in the new app; only automatic names after a summary)
 - [ ] **Delete a meeting** with confirmation; files, notes, summary and audio removed; a locked file leaves it "being deleted" and is retried; refused for another device's meeting (source: Sidebar/index.tsx, F-RET-12; test: screens.ui.ts) (audit 2026-12-20: not in the new app)
 - [ ] **Resize the sidebar.** Drag from about 190 to 480 px, double-click to reset, remembered, arrow keys work, a plain click changes nothing (source: lib/sidebarWidth.ts, PS2; test: sidebar.ui.ts, sidebar-width.test.ts) (audit 2026-12-20: not in the new app)
-- [ ] **Version at the sidebar foot**, and About from the logo (source: Sidebar/index.tsx, Logo.tsx, Info.tsx; test: screens.ui.ts) (partly: the version shows in Settings, About; the sidebar foot says a fixed "0.1.0, preview" and the logo opens Home)
+- [x] **Version at the sidebar foot**, and About from the logo (source: Sidebar/index.tsx, Logo.tsx, Info.tsx; test: screens.ui.ts) (new, AE6 2026-12-20: the real version from the app (components/AppVersion.tsx); test: updates.spec.ts. The logo opens Home, as the redesign chose; About is in Settings)
 - [ ] **Renames from elsewhere show at once.** Automatic names and synced renames update the list (source: `meeting-renamed`, `vault-synced`; test: none) (partly: automatic names update the list (Library.tsx renameMeeting); a sync does not reload it)
 
 ## Folders and drag and drop
@@ -215,8 +215,8 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Consent guidance page.** Plain guidance, copy-ready spoken and invitation lines, "State by state" link through the allowlist (source: app/consent/page.tsx, F-CON-4; test: consent.ui.ts) (partly: guidance and copy-ready lines (app/consent/page.tsx, ae5b-recording.spec.ts); no "State by state" link)
 - [ ] **First-run notice.** Shown once, readable again under Privacy (source: FirstRunNotice.tsx, F-CON-6; test: consent.ui.ts) (partly: the welcome's first step says nothing leaves the computer; it cannot be read again under Privacy)
 - [x] **Transcript only saves no audio** at any point, and features that need audio say why they are off (source: F-TO-2, F-TO-3; test: transcript-only.ui.ts) (new: desktop/src-tauri/src/recording/commands.rs keep_audio, desktop/src-tauri/src/import/mod.rs says why it cannot transcribe again; test: recording::tests, import tests)
-- [ ] **Nothing leaves without a choice.** With sync and cloud off, the only traffic is a model download the person starts (source: NF-1; test: lint network.test.ts) (partly: the network lint does not cover desktop/ yet)
-- [ ] **No private text in logs.** (source: NF-6; test: lint logs.test.ts) (partly: the logs lint does not cover desktop/ yet)
+- [x] **Nothing leaves without a choice.** With sync and cloud off, the only traffic is a model download the person starts (source: NF-1; test: lint network.test.ts) (new, AE6 2026-12-20: the network lint covers desktop/src-tauri; every outside call is tagged, the update check and download included; test: frontend/tests/lint/network.test.ts)
+- [x] **No private text in logs.** (source: NF-6; test: lint logs.test.ts) (new, AE6 2026-12-20: the logs lint covers desktop/src-tauri/src; test: frontend/tests/lint/logs.test.ts)
 
 ## Sync with the iPhone, iPad and other computers (vault)
 
@@ -246,7 +246,7 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [x] **Connect to Claude in Settings.** "Add to Claude Desktop" adds one entry and keeps all others; Remove takes only ours; all Windows Claude settings folders kept in step; partial state offers both; an unreadable file is left alone and named; a missing Claude Desktop is mentioned (source: ClaudeConnectorSettings.tsx, mcp/claude_desktop.rs, F-MCP-2; test: claude-connector.ui.ts) New app, 2026-12-20: connections.spec.ts, `connector/claude_desktop.rs` tests.
 - [x] **Command for other assistants** shown to copy (source: ClaudeConnectorSettings.tsx; test: claude-connector.ui.ts) New app, 2026-12-20: connections.spec.ts.
 - [x] **Entry repaired at start-up** when the copy it names is gone (source: `mcp::commands::repair_connection` in lib.rs; test: none) New app, 2026-12-20: `connector/claude_desktop.rs` tests.
-- [ ] **The connector keeps working across the switch.** The entry the old app wrote still starts the new app (same program name and switch), or the new app rewrites it on first launch (source: AE6; test: none) (partly: the same `--mcp` switch and server name; the program is not yet named as the old one (mainBinaryName unset, plan AE1 and AE6))
+- [x] **The connector keeps working across the switch.** The entry the old app wrote still starts the new app (same program name and switch), or the new app rewrites it on first launch (source: AE6; test: none) (new, AE6 2026-12-20: the program is named quire (mainBinaryName from brand.json), so the entry the old app wrote starts the new app with the same `--mcp` switch; desktop/src-tauri/src/release.rs tests that the entry, the program name and identifier match the earlier app's; the shipped bundle's program is Contents/MacOS/quire)
 
 ## Settings, General
 
@@ -266,10 +266,10 @@ An item passes when the carried-over test passes in the new app, or, where there
 
 ## Updates and About
 
-- [ ] **About.** Name, version, what runs locally, licence (AGPL 3) and third-party notices including the upstream MIT notice (source: About.tsx, F-ID-5, F-ID-6; test: screens.ui.ts, lint licence.test.ts) (partly: name, version and licence (settings/Sections.tsx); no third-party notices or the upstream MIT notice)
-- [ ] **Check for updates.** Nothing is asked until the button is pressed; the automatic daily check is off by default and remembered (source: UpdateSection.tsx, lib/updater.ts, F-UP-1; test: updater.ui.ts, updater.test.ts) AE5c shows a newer version's notes in About. (partly: the check runs only when asked (settings/Sections.tsx); no automatic daily check to turn on)
-- [ ] **Install and restart.** Shows the notes; Not now does nothing; refused during a recording, and a recording that starts mid-download stops the install until it ends (source: AutoUpdateCheck.tsx, `update_install_blocked`; test: updater.ui.ts, updater-install.test.ts) (audit 2026-12-20: not in the new app; installing is AE6)
-- [ ] **Signed updates from the same channel.** The new app takes over the old app's update channel and key so installed copies update to it (source: F-UP-1, AE intro; test: latest-json.test.ts) (partly: the same key and address in desktop/src-tauri/tauri.conf.json; bundling and latest-json are AE6)
+- [x] **About.** Name, version, what runs locally, licence (AGPL 3) and third-party notices including the upstream MIT notice (source: About.tsx, F-ID-5, F-ID-6; test: screens.ui.ts, lint licence.test.ts) (new, AE6 2026-12-20: name, version, licence and the third-party notices with the upstream MIT notice, both readable in About (settings/Sections.tsx, release.rs about_texts); test: updates.spec.ts, release.rs about_carries_the_licence_and_the_upstream_notice)
+- [x] **Check for updates.** Nothing is asked until the button is pressed; the automatic daily check is off by default and remembered (source: UpdateSection.tsx, lib/updater.ts, F-UP-1; test: updater.ui.ts, updater.test.ts) AE5c shows a newer version's notes in About. (new, AE6 2026-12-20: the button, and "Check once a day", off by default and remembered under the earlier app's keys, at most once a day at start (lib/updates.ts, UpdateNotice.tsx); test: updates.spec.ts, tests/unit/updates.test.ts)
+- [x] **Install and restart.** Shows the notes; Not now does nothing; refused during a recording, and a recording that starts mid-download stops the install until it ends (source: AutoUpdateCheck.tsx, `update_install_blocked`; test: updater.ui.ts, updater-install.test.ts) (new, AE6 2026-12-20: shows the notes, Not now does nothing, refused during a recording or import before and after the download, the downloaded update kept for later (updates.rs); test: updates.spec.ts, updates.rs tests)
+- [x] **Signed updates from the same channel.** The new app takes over the old app's update channel and key so installed copies update to it (source: F-UP-1, AE intro; test: latest-json.test.ts) (new, AE6 2026-12-20: the same key, address and Windows install mode (release.rs tests against the earlier config); the release build makes signed update files and desktop/scripts/latest-json.mjs writes latest.json for both systems; test: tests/unit/release.test.ts)
 
 ## Tray, window and background
 
@@ -280,18 +280,18 @@ An item passes when the carried-over test passes in the new app, or, where there
 
 ## Look, keyboard and accessibility
 
-- [ ] **Paper look in light and dark.** Tokens only, contrast AA, no raw colours (source: F-UI-1 to 3, PAD7; test: look.ui.ts, screens.ui.ts, lint colors.test.ts, contrast.test.ts) (partly: tokens in globals.css, light and dark checked in the specs; the colours and contrast lints do not cover desktop/)
-- [ ] **Every page usable from the keyboard**, with visible focus and no page errors (source: F-UI-8, NF-2; test: keyboard.ui.ts, screens.ui.ts) (partly: Connections and General are checked by keyboard (connections.spec.ts); no whole-app keyboard test)
+- [x] **Paper look in light and dark.** Tokens only, contrast AA, no raw colours (source: F-UI-1 to 3, PAD7; test: look.ui.ts, screens.ui.ts, lint colors.test.ts, contrast.test.ts) (new, AE6 2026-12-20: the colours and contrast lints cover desktop/ (desktop/src/app/contrast.json, light, dark and both chosen themes); test: frontend/tests/lint/colors.test.ts, contrast.test.ts)
+- [x] **Every page usable from the keyboard**, with visible focus and no page errors (source: F-UI-8, NF-2; test: keyboard.ui.ts, screens.ui.ts) (new, AE6 2026-12-20: Home, a saved meeting, People, Settings, About and the consent page by Tab and Shift+Tab, visible focus, names, no page errors; test: desktop/tests/ui/keyboard.spec.ts)
 - [x] **Reduced motion respected** everywhere (source: F-UI-8; test: drawn.ui.ts) AE5c adds a Less motion setting on top of the system's; drawn.ui.ts not carried over yet. (new: desktop/src/lib/look.ts stillWanted, desktop/src/components/Paper.tsx, RecordingPaper.tsx; test: connections.spec.ts)
 - [ ] **Empty pages show a still paper scrap.** (source: HomePaper.tsx PaperScrap, PAD7; test: none) (audit 2026-12-20: not in the new app)
 
 ## Data safety and identity
 
 - [x] **Same identifier, database and recordings.** The new app opens the old app's database and recording folders as they are, applied migrations untouched (source: AE intro; test: none) (code: desktop/src-tauri/tauri.conf.json identifier, desktop/src-tauri/src/data_dir.rs, desktop/src-tauri/src/library.rs (opens, never migrates); hand check on Mac/Windows still to do)
-- [ ] **Backup before a newer migration set**, keeping the last three (source: F-HK-9; test: none) (audit 2026-12-20: not in the new app; this app never migrates; AE6 decides how an older library is brought up to date)
-- [ ] **Brand from one file.** Name and identifiers from `brand/brand.json` (source: F-ID-1 to 3; test: brand-apply.test.ts, lint brand-*.test.ts) (audit 2026-12-20: not in the new app)
-- [ ] **Log file** with the version on its first line and no private text (source: log_file.rs, NF-6; test: lint logs.test.ts) (audit 2026-12-20: not in the new app)
-- [ ] **No em dashes, no personal data, versions in step.** (source: CLAUDE.md; test: lint dashes.test.ts, privacy.test.ts, versions.test.ts, secrets.test.ts) (partly: the dashes, privacy and secrets lints cover desktop/; the versions lint does not (desktop is 0.1.0 on its own))
+- [x] **Backup before a newer migration set**, keeping the last three (source: F-HK-9; test: none) (new, AE6 2026-12-20: an older library is copied (VACUUM INTO, checked) into backups/ under the earlier app's names, the last three kept, before the earlier app's own schema files are applied (desktop/src-tauri/src/upgrade.rs); test: upgrade.rs tests, which compare the result with sqlx's)
+- [x] **Brand from one file.** Name and identifiers from `brand/brand.json` (source: F-ID-1 to 3; test: brand-apply.test.ts, lint brand-*.test.ts) (new, AE6 2026-12-20: brand-apply also writes desktop/src-tauri/tauri.conf.json, program name included, and its drift check covers it; test: frontend/tests/brand/brand-apply.test.ts)
+- [x] **Log file** with the version on its first line and no private text (source: log_file.rs, NF-6; test: lint logs.test.ts) (new, AE6 2026-12-20: quire.log in the earlier app's log folder, the version first on every run, 5 MB then quire.log.1, no private text (log_file.rs); test: log_file.rs tests, lint logs.test.ts)
+- [x] **No em dashes, no personal data, versions in step.** (source: CLAUDE.md; test: lint dashes.test.ts, privacy.test.ts, versions.test.ts, secrets.test.ts) (new, AE6 2026-12-20: the versions lint holds both apps to one number (0.14.1); test: frontend/tests/lint/versions.test.ts)
 
 ## Not carried over (unused in the old app)
 
