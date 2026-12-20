@@ -26,7 +26,7 @@ use super::db::{self, NewLine};
 use super::files::{self, Devices, Loss, LossKind, Metadata, SegmentFile, TranscriptFile};
 use super::join;
 use super::mixer::{Mixed, Mixer, MIX_RATE};
-use super::queue::{Loader, QueuedPiece, Transcriber, WorkerEvent};
+use super::queue::{Loader, QueuedPiece, Sent, Transcriber, WorkerEvent};
 use super::resample::Resampler;
 use super::segmenter::{AudioPiece, PauseSegmenter};
 use crate::library::Library;
@@ -950,9 +950,29 @@ impl Mixing {
     fn send(&mut self, pieces: impl IntoIterator<Item = AudioPiece>) {
         for piece in pieces {
             let side = self.side_of(&piece);
-            let behind = self.transcriber.as_ref().is_some_and(|t| t.send(QueuedPiece { piece, side }));
-            if behind {
-                self.problem(BEHIND);
+            let (start, end) = (piece.start, piece.end());
+            match self.transcriber.as_ref().map(|t| t.send_piece(QueuedPiece { piece, side })) {
+                Some(Sent::Held) => self.problem(BEHIND),
+                // Transcript only, far behind: noted where words were skipped (AE5b)
+                Some(Sent::Dropped) => {
+                    let joins = self
+                        .losses
+                        .last()
+                        .is_some_and(|l| l.kind == LossKind::Untranscribed && start - (l.at + l.seconds) < 1.0);
+                    if joins {
+                        if let Some(l) = self.losses.last_mut() {
+                            l.seconds = end - l.at;
+                        }
+                    } else {
+                        self.losses.push(Loss {
+                            at: start,
+                            seconds: end - start,
+                            kind: LossKind::Untranscribed,
+                        });
+                        self.problem(SKIPPING);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -1146,6 +1166,7 @@ impl Mixing {
 }
 
 const BEHIND: &str = "Transcription has fallen behind the recording. Nothing is lost: the rest is transcribed from the saved audio, and the lines arrive later.";
+const SKIPPING: &str = "Transcription has fallen too far behind. With transcript only there is no audio to go back to, so some words are being skipped; the meeting's notes say where.";
 const DISK_FULL: &str = "The disk is full, so the audio is not being saved just now. Free some space and saving carries on by itself; the missing stretch is kept as silence so the transcript's times stay right. The transcript goes on.";
 const DISK_BACK: &str = "The disk takes the audio again. The stretch that was missed is kept as silence and noted in the meeting.";
 const TOO_BUSY: &str =

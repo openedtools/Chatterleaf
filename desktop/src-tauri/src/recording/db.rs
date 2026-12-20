@@ -42,6 +42,8 @@ const BOOKMARK_PREFIX: &str = "Bookmark at ";
 pub const LOSS_PREFIX: &str = "Lost ";
 /// How a note about speech the model failed on begins
 pub const UNTRANSCRIBED_PREFIX: &str = "Could not transcribe ";
+/// How a note about words lost with a transcript-only recording cut off begins
+pub const MISSING_PREFIX: &str = "Some words may be missing ";
 
 /// "1:05", "1:02:03"
 pub fn clock(seconds: f64) -> String {
@@ -79,7 +81,7 @@ pub fn recording_notes(marks: &[f64], losses: &[super::files::Loss]) -> (String,
 /// True when the notes hold only what a recording wrote into them
 fn only_ours(markdown: &str) -> bool {
     markdown.lines().map(str::trim).filter(|l| !l.is_empty()).all(|l| {
-        [BOOKMARK_PREFIX, LOSS_PREFIX, UNTRANSCRIBED_PREFIX]
+        [BOOKMARK_PREFIX, LOSS_PREFIX, UNTRANSCRIBED_PREFIX, MISSING_PREFIX]
             .iter()
             .any(|p| l.starts_with(&format!("- {p}")))
     })

@@ -48,6 +48,17 @@ pub enum WorkerEvent {
     },
 }
 
+/// What became of a piece sent to the worker
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sent {
+    Queued,
+    /// The worker is far behind: this piece started a stretch kept on disk
+    Held,
+    /// The worker is far behind and there is no saved audio to go back to (transcript only): the
+    /// piece was let go, so memory stays bounded
+    Dropped,
+}
+
 pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Engine>> + Send>;
 
 /// Seconds of speech that may wait in memory before the rest waits on disk
@@ -197,6 +208,15 @@ impl Transcriber {
     /// Queues a piece. Returns true when this piece started a stretch kept on disk (the worker
     /// is far behind), so the person can be told once.
     pub fn send(&self, piece: QueuedPiece) -> bool {
+        self.send_piece(piece) == Sent::Held
+    }
+
+    /// Queues a piece, saying what became of it. Without saved audio (transcript only) a piece
+    /// that would wait past the limit is let go rather than kept in memory.
+    pub fn send_piece(&self, piece: QueuedPiece) -> Sent {
+        if self.folder.is_none() && self.waiting_seconds() > self.limit {
+            return Sent::Dropped;
+        }
         let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
         let behind = self.waiting_seconds() > self.limit;
         if self.folder.is_some() && (held.is_some() || behind) {
@@ -207,7 +227,7 @@ impl Transcriber {
                 let started = held.is_none();
                 let (start, _) = held.get_or_insert((piece.piece.start, piece.piece.end()));
                 *held = Some((*start, piece.piece.end()));
-                return started;
+                return if started { Sent::Held } else { Sent::Queued };
             }
         }
         let ms = ((piece.piece.end() - piece.piece.start).max(0.0) * 1000.0) as u64;
@@ -215,7 +235,7 @@ impl Transcriber {
         if let Some(tx) = &self.tx {
             let _ = tx.send(Job::Piece(piece));
         }
-        false
+        Sent::Queued
     }
 
     /// Sends the stretch kept on disk, in its place in the order
@@ -424,5 +444,21 @@ pub(crate) mod tests {
             })
             .collect();
         assert_eq!(lines, vec![2]);
+    }
+
+    #[test]
+    fn without_saved_audio_a_worker_far_behind_lets_pieces_go_rather_than_hold_them_all() {
+        // Transcript only: no folder. A slow model and a limit of 2 s of waiting speech.
+        let t = Transcriber::start(
+            Box::new(|| Ok(Box::new(Counting { delay: Duration::from_millis(300) }) as Box<dyn Engine>)),
+            None,
+            None,
+            |_| {},
+        )
+        .with_limit(2.0);
+        let sent: Vec<Sent> = (0..6).map(|i| t.send_piece(piece(i as f64, 16_000))).collect();
+        t.finish();
+        assert_eq!(&sent[..3], &[Sent::Queued, Sent::Queued, Sent::Queued]);
+        assert!(sent[3..].iter().all(|s| *s == Sent::Dropped), "{sent:?}");
     }
 }

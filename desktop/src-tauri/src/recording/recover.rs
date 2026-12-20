@@ -371,6 +371,16 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
             kind: LossKind::Untranscribed,
         });
     }
+    // Transcript only keeps its waiting words in memory: a crash may have lost some (AE5b)
+    let transcript_only = metadata.mode.as_deref() == Some(super::options::TRANSCRIPT_ONLY);
+    if ours && transcript_only && !metadata.losses.iter().any(|l| l.kind == LossKind::Unfinished) {
+        let heard_to = lines_file.segments.iter().map(|s| s.audio_end_time).fold(0.0, f64::max);
+        metadata.losses.push(Loss {
+            at: heard_to,
+            seconds: 0.0,
+            kind: LossKind::Unfinished,
+        });
+    }
     metadata.losses.sort_by(|a, b| a.at.total_cmp(&b.at));
     if let Some(&(start, end)) = untranscribed.first() {
         // Kept, so the next start tries again from the first stretch that failed

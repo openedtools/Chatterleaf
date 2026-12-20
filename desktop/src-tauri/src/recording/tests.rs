@@ -870,3 +870,65 @@ async fn a_transcript_only_recording_writes_the_words_and_never_any_audio() {
     assert_eq!(meta.status, STATUS_COMPLETED);
     assert!(meta.audio_file.is_empty());
 }
+
+#[tokio::test]
+async fn a_transcript_only_recording_cut_off_by_a_crash_says_some_words_may_be_missing() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let folder = dir.path().join("recordings").join("Thoughts_2026-11-12_09-30-00");
+    std::fs::create_dir_all(&folder).unwrap();
+    let id = super::db::new_meeting_id();
+    library
+        .recording_create(&id, "Thoughts", "2026-11-12T09:30:00+00:00", Some(&folder.to_string_lossy()))
+        .await
+        .unwrap();
+    Metadata {
+        version: "1.0".into(),
+        meeting_id: Some(id.clone()),
+        meeting_name: Some("Thoughts".into()),
+        created_at: "2026-11-12T09:30:00.000Z".into(),
+        completed_at: None,
+        duration_seconds: None,
+        devices: Default::default(),
+        audio_file: String::new(),
+        transcript_file: super::files::TRANSCRIPT_FILE.into(),
+        sample_rate: 48_000,
+        status: STATUS_RECORDING.into(),
+        mode: Some(super::options::TRANSCRIPT_ONLY.into()),
+        bookmarks: Vec::new(),
+        losses: Vec::new(),
+        writer: Some(session::WRITER.into()),
+        extra: Default::default(),
+    }
+    .write(&folder)
+    .unwrap();
+    let mut lines = TranscriptFile::new();
+    lines
+        .put(
+            &folder,
+            super::files::SegmentFile {
+                id: "seg_0".into(),
+                text: "Benches first".into(),
+                audio_start_time: 1.0,
+                audio_end_time: 65.5,
+                duration: 64.5,
+                display_time: "09:30:01".into(),
+                confidence: 1.0,
+                sequence_id: 0,
+                speaker: None,
+            },
+        )
+        .unwrap();
+    let found = recover::recover_one(&library, &folder, &mut recovery(None)).await.unwrap();
+    assert!(found.is_some());
+    let pool = super::db::tests::raw(&path).await;
+    let (notes,): (String,) = sqlx::query_as("SELECT body_markdown FROM meeting_user_notes WHERE meeting_id = ?")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        notes,
+        "- Some words may be missing after 1:05: Chatterleaf stopped before it had transcribed them"
+    );
+}
