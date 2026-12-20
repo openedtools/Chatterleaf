@@ -1,0 +1,43 @@
+[package]
+name = "chatterleaf"
+version = "0.1.0"
+description = "Chatterleaf, a private meeting recorder (the new desktop app)"
+authors = ["openedtools"]
+license = "AGPL-3.0-only"
+edition = "2021"
+rust-version = "1.85"
+
+# Its own workspace: this app keeps its own Cargo.lock, apart from the old app's
+[workspace]
+
+[lib]
+name = "chatterleaf_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Builds a fictional library for tests and for running the app in development. Off in the app
+# itself, so the app has no way to run migrations.
+sample = ["sqlx/migrate"]
+# Turned on only at the switch (plan AE6), when this app replaces the earlier one. Until then every
+# build, debug or release, needs CHATTERLEAF_DATA_DIR and refuses the real data folder.
+shipped = []
+
+[[example]]
+name = "sample_library"
+required-features = ["sample"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[dev-dependencies]
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate"] }
+tempfile = "3"
