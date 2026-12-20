@@ -8,7 +8,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { deleteAudioNow, keepAudio, problemText, saveSummary } from '@/lib/api';
-import { AUDIO_DELETED, audioWords, clamp, forKey, keep, readKept, SPLIT } from '@/lib/meetings';
+import { AUDIO_DELETED, audioWords, clamp, forKey, keep, markStartingInto, readKept, SPLIT } from '@/lib/meetings';
 import type { AudioView } from '@/lib/types';
 import { Menu } from './Menu';
 import { recordOptions } from './RecordChoices';
@@ -82,6 +82,10 @@ export function AudioStatus({ meetingId, audio, onAudio }: { meetingId: string; 
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const holder = useRef<HTMLSpanElement>(null);
+  // The keyboard goes back to the audio words (or the line of facts once they are plain words)
+  const back = () =>
+    requestAnimationFrame(() => (holder.current?.querySelector<HTMLElement>('button') ?? document.querySelector<HTMLElement>('.meeting-head h1'))?.focus());
   const words = audioWords(audio);
   if (!words || !audio) return null;
   const choices = audio.state === 'present' && !audio.elsewhere;
@@ -90,6 +94,7 @@ export function AudioStatus({ meetingId, audio, onAudio }: { meetingId: string; 
     try {
       onAudio(await keepAudio(meetingId));
       say('This recording is kept. Its audio stays until you delete it.');
+      back();
     } catch (e) {
       setProblem(problemText(e));
     }
@@ -102,6 +107,7 @@ export function AudioStatus({ meetingId, audio, onAudio }: { meetingId: string; 
       if (done.audio) onAudio(done.audio);
       say(AUDIO_DELETED[done.result] ?? 'Done.');
       setAsking(false);
+      back();
     } catch (e) {
       setProblem(problemText(e));
     } finally {
@@ -110,7 +116,7 @@ export function AudioStatus({ meetingId, audio, onAudio }: { meetingId: string; 
   };
   return (
     <>
-      <span className="audio-status">
+      <span className="audio-status" ref={holder}>
         <WaveIcon />
         {choices ? (
           <Menu
@@ -127,7 +133,19 @@ export function AudioStatus({ meetingId, audio, onAudio }: { meetingId: string; 
         )}
       </span>
       {(asking || problem) && (
-        <div className="audio-ask" role="group" aria-label={"Delete this recording\u2019s audio?"}>
+        <div
+          className="audio-ask"
+          role="group"
+          aria-label={"Delete this recording\u2019s audio?"}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setAsking(false);
+              setProblem(null);
+              back();
+            }
+          }}
+        >
           {asking && (
             <>
               <p>
@@ -137,7 +155,15 @@ export function AudioStatus({ meetingId, audio, onAudio }: { meetingId: string; 
                 <button type="button" className="settings-button" disabled={busy} onClick={() => void remove()}>
                   Delete audio
                 </button>
-                <button type="button" className="quiet-button" autoFocus onClick={() => setAsking(false)}>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  autoFocus
+                  onClick={() => {
+                    setAsking(false);
+                    back();
+                  }}
+                >
                   Keep it
                 </button>
               </div>
@@ -179,13 +205,15 @@ export function NoRecording({ meetingId, elsewhere }: { meetingId: string; elsew
       <p>Take notes now. Record when the meeting starts and the transcript joins this meeting.</p>
       <button
         type="button"
-        className="paper-button"
+        className="record-into"
         disabled={going || r.busy}
         aria-describedby={going ? 'no-recording-why' : undefined}
         onClick={() => {
           setAsked(true);
+          markStartingInto(meetingId, true);
           void recordOptions(r.info?.transcript_only ?? false)
             .then(({ language, transcript_only }) => r.start(null, { language, transcript_only, into: meetingId }))
+            .finally(() => markStartingInto(meetingId, false))
             .then((started) => {
               if (started) {
                 setAsked(false);

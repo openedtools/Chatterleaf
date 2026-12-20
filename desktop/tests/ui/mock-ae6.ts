@@ -119,13 +119,22 @@ export async function mockAe6(page: Page, options: Ae6Options = {}) {
           if (!m) return [null];
           const first = (args.first as number | null) ?? 400;
           const total = m.segments.length;
-          return [{ meeting: { ...m, segments: m.segments.slice(0, first) }, total_lines: total, parts: o.parts?.[id] ?? [], audio: audioOf(id, m) }];
+          const shown = m.segments.slice(0, first);
+          const last = shown[shown.length - 1];
+          const next = total > first && last ? { start: last.start ?? 0, at: '', id: last.id } : null;
+          return [{ meeting: { ...m, segments: shown }, total_lines: total, parts: o.parts?.[id] ?? [], audio: audioOf(id, m), next }];
         }
         case 'meeting_lines': {
           calls.push({ cmd, args });
           if (o.pageDelay) await sleep(o.pageDelay);
           const m = await meetingOf(id);
-          return [m ? m.segments.slice(args.offset as number, (args.offset as number) + (args.limit as number)) : []];
+          if (!m) return [{ lines: [], next: null }];
+          // After the cursor's line, as the core reads by the order key
+          const after = args.after as { start: number; id: string };
+          const from = m.segments.findIndex((l) => (l.start ?? 0) > after.start || ((l.start ?? 0) === after.start && l.id > after.id));
+          const lines = from < 0 ? [] : m.segments.slice(from, from + (args.limit as number));
+          const last = lines[lines.length - 1];
+          return [{ lines, next: lines.length === args.limit && last ? { start: last.start ?? 0, at: '', id: last.id } : null }];
         }
         case 'meeting_create': {
           calls.push({ cmd, args });

@@ -31,7 +31,8 @@ fn recording_folder(root: &Path, name: &str) -> PathBuf {
 }
 
 async fn give_folder(lib: &Lib, id: &str, folder: &Path) {
-    sqlx::query("UPDATE meetings SET folder_path = ?, audio_state = 'present' WHERE id = ?")
+    // A finished recording, as the save leaves it
+    sqlx::query("UPDATE meetings SET folder_path = ?, audio_state = 'present', finalized_at = COALESCE(finalized_at, '2026-12-01T00:00:00Z') WHERE id = ?")
         .bind(folder.to_string_lossy().as_ref())
         .bind(id)
         .execute(lib.library.writer().await.unwrap())
@@ -191,6 +192,54 @@ async fn an_empty_new_meeting_goes_and_one_with_anything_in_it_stays() {
 }
 
 #[tokio::test]
+async fn a_new_meeting_with_anything_at_all_in_it_is_never_discarded() {
+    let lib = lib().await;
+    let title = "Meeting, 20 Dec 2026 09:05";
+    let mut kept = Vec::new();
+    // Notes with only blocks (a picture), topics
+    for sql in [
+        "INSERT INTO meeting_user_notes (meeting_id, body_blocks, body_markdown, updated_at) VALUES ('{id}', '[{\"type\":\"image\"}]', '', '2026-12-20T09:00:00Z')",
+        "INSERT INTO meeting_topics (meeting_id, topic, source, created_at) VALUES ('{id}', 'seeds', 'person', '2026-12-20T09:00:00Z')",
+    ] {
+        let id = lib.library.meeting_create(title, None).await.unwrap().meeting.id;
+        exec(&lib, &sql.replace("{id}", &id)).await;
+        assert!(!lib.library.meeting_discard_empty(&id, title).await.unwrap(), "{sql}");
+        kept.push(id);
+    }
+    // Being recorded into right now
+    let id = lib.library.meeting_create(title, None).await.unwrap().meeting.id;
+    {
+        let _starting = starting_into(&id);
+        assert!(!lib.library.meeting_discard_empty(&id, title).await.unwrap());
+    }
+    assert!(lib.library.meeting_discard_empty(&id, title).await.unwrap());
+    for id in &kept {
+        assert_eq!(count(&lib, "meetings", id).await, 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_that_cannot_start_gives_the_notes_meeting_back_its_record() {
+    let lib = lib().await;
+    let id = lib
+        .library
+        .meeting_create("Meeting, 20 Dec 2026 09:05", None)
+        .await
+        .unwrap()
+        .meeting
+        .id;
+    let folder = lib.roots[0].join("Meeting");
+    std::fs::create_dir_all(folder.join(crate::recording::checkpoint::CHECKPOINT_DIR)).unwrap();
+    std::fs::write(folder.join(crate::recording::session::LOCK_FILE), b"").unwrap();
+    std::fs::write(folder.join("metadata.json"), b"{}").unwrap();
+    lib.library.recording_adopt(&id, &folder.to_string_lossy()).await.unwrap();
+    let rt = tokio::runtime::Handle::current();
+    tokio::task::block_in_place(|| crate::recording::session::undo_into(&lib.library, &rt, &folder, &id));
+    assert!(!folder.exists());
+    assert!(lib.library.record_into_prepare(&id).await.unwrap().is_ok());
+}
+
+#[tokio::test]
 async fn deleting_removes_every_row_and_only_the_recordings_own_files() {
     let lib = lib().await;
     let folder = recording_folder(&lib.roots[0], "Pond committee");
@@ -315,13 +364,34 @@ async fn a_folder_that_cannot_be_reached_waits() {
 async fn pages_of_lines_follow_the_meetings_order_and_open_says_how_many() {
     let lib = lib().await;
     let all = lib.library.meeting(sample::POND_MEETING).await.unwrap().unwrap().segments;
-    let mut paged = Vec::new();
-    for offset in (0..all.len() as i64).step_by(4) {
-        paged.extend(lib.library.lines(sample::POND_MEETING, Some((offset, 4))).await.unwrap());
-    }
-    assert_eq!(paged, all);
+    // Page after page, each after the last line read
     let opened = lib.library.meeting_open(sample::POND_MEETING, 3).await.unwrap().unwrap();
     assert_eq!(opened.meeting.segments, all[..3]);
+    let mut paged = opened.meeting.segments.clone();
+    let mut next = opened.next.clone();
+    while let Some(after) = next {
+        let page = lib.library.lines_after(sample::POND_MEETING, &after, 4).await.unwrap();
+        paged.extend(page.lines);
+        next = page.next;
+    }
+    assert_eq!(paged, all);
+    // A line read already taken away meanwhile (a merge, an undo): the next page skips nothing
+    let first = lib
+        .library
+        .lines_after(sample::POND_MEETING, opened.next.as_ref().unwrap(), 2)
+        .await
+        .unwrap();
+    exec(
+        &lib,
+        &format!("DELETE FROM transcripts WHERE id IN ('{}', '{}')", all[0].id, all[1].id),
+    )
+    .await;
+    let second = lib
+        .library
+        .lines_after(sample::POND_MEETING, first.next.as_ref().unwrap(), 2)
+        .await
+        .unwrap();
+    assert_eq!(second.lines, all[5..7]);
     assert_eq!(opened.total_lines, all.len() as i64);
     assert!(opened.parts.is_empty());
     assert_eq!(opened.audio.state, "none");
@@ -378,11 +448,77 @@ async fn keep_this_one_and_delete_audio_now() {
 }
 
 #[tokio::test]
+async fn delete_audio_now_refuses_an_unfinished_or_unrecovered_recording() {
+    let lib = lib().await;
+    // Not finalized (still being saved, or left unfinished): refused, nothing removed
+    let folder = recording_folder(&lib.roots[0], "Lily");
+    give_folder(&lib, sample::LILY_PADS, &folder).await;
+    exec(&lib, "UPDATE meetings SET finalized_at = NULL WHERE id = 'meeting-lily-pads'").await;
+    assert_eq!(
+        lib.library.meeting_delete_audio(sample::LILY_PADS, &lib.roots).await.unwrap(),
+        AudioDeleted::Unfinished
+    );
+    assert!(folder.join("audio.mp4").exists());
+    // Finalized, but only the checkpoint pieces hold its sound (never joined): refused too
+    let pieces_only = recording_folder(&lib.roots[0], "Planting");
+    std::fs::remove_file(pieces_only.join("audio.mp4")).unwrap();
+    give_folder(&lib, sample::PLANTING, &pieces_only).await;
+    exec(
+        &lib,
+        "UPDATE meetings SET finalized_at = '2026-12-01T00:00:00Z' WHERE id = 'meeting-planting-plan'",
+    )
+    .await;
+    assert_eq!(
+        lib.library.meeting_delete_audio(sample::PLANTING, &lib.roots).await.unwrap(),
+        AudioDeleted::Unfinished
+    );
+    assert!(pieces_only.join(".checkpoints").join("chunk_00000.wav").exists());
+}
+
+#[tokio::test]
+async fn delete_audio_now_sees_a_folder_shared_as_another_meetings_part() {
+    let lib = lib().await;
+    let folder = recording_folder(&lib.roots[0], "Lily");
+    give_folder(&lib, sample::LILY_PADS, &folder).await;
+    sqlx::query("INSERT INTO meeting_parts (meeting_id, part, offset_s, started_at, joined, silence_before, part_folder) VALUES (?, 2, 540, '2026-07-19T10:00:00Z', 0, 0, ?)")
+        .bind(sample::HERON)
+        .bind(folder.to_string_lossy().to_string())
+        .execute(lib.library.writer().await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        lib.library.meeting_delete_audio(sample::LILY_PADS, &lib.roots).await.unwrap(),
+        AudioDeleted::Shared
+    );
+    assert!(folder.join("audio.mp4").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_audio_now_refuses_a_path_through_a_link() {
+    let lib = lib().await;
+    let real = recording_folder(&lib.roots[0], "Lily");
+    std::os::unix::fs::symlink(&lib.roots[0], lib.roots[0].join("alias")).unwrap();
+    let through = lib.roots[0].join("alias").join("Lily");
+    give_folder(&lib, sample::LILY_PADS, &through).await;
+    assert_eq!(
+        lib.library.meeting_delete_audio(sample::LILY_PADS, &lib.roots).await.unwrap(),
+        AudioDeleted::Outside
+    );
+    assert!(real.join("audio.mp4").exists());
+}
+
+#[tokio::test]
 async fn delete_audio_now_takes_a_part_kept_apart_too() {
     let lib = lib().await;
     let folder = recording_folder(&lib.roots[0], "Lily");
     let apart = recording_folder(&lib.roots[0], "Lily, part 2");
     give_folder(&lib, sample::LILY_PADS, &folder).await;
+    exec(
+        &lib,
+        "UPDATE meetings SET finalized_at = '2026-12-01T00:00:00Z' WHERE id = 'meeting-lily-pads'",
+    )
+    .await;
     sqlx::query("INSERT INTO meeting_parts (meeting_id, part, offset_s, started_at, joined, silence_before, part_folder) VALUES (?, 2, 540, '2026-07-19T10:00:00Z', 0, 0, ?)")
         .bind(sample::LILY_PADS)
         .bind(apart.to_string_lossy().to_string())
@@ -485,6 +621,26 @@ async fn an_edited_summary_is_saved_as_markdown_from_any_old_shape() {
         .await
         .unwrap();
     assert_eq!(saved, "## Agenda\n\n- Herons and egrets");
+    // A summary with a picture is shown but not edited: the picture would be lost
+    let with_picture =
+        r#"{"summary_json":[{"type":"paragraph","content":[{"type":"text","text":"Plan"}]},{"type":"image","props":{"url":"x.png"}}]}"#;
+    exec(
+        &lib,
+        &format!("UPDATE summary_processes SET result = '{with_picture}' WHERE meeting_id = 'meeting-heron'"),
+    )
+    .await;
+    assert!(lib
+        .library
+        .summary_save(sample::HERON, "Plan")
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("picture"));
+    exec(
+        &lib,
+        r###"UPDATE summary_processes SET result = '{"markdown":"## Agenda\n\n- Herons and egrets"}' WHERE meeting_id = 'meeting-heron'"###,
+    )
+    .await;
     // Thinking marks would hide it in both apps: refused, nothing changed
     assert!(lib.library.summary_save(sample::HERON, "<think>hmm</think> Herons").await.is_err());
     let (result, status): (String, String) = sqlx::query_as("SELECT result, status FROM summary_processes WHERE meeting_id = ?")

@@ -211,11 +211,15 @@ impl Library {
     }
 
     pub(crate) async fn shared(pool: &SqlitePool, id: &str, folder: &str) -> Result<bool> {
-        let others: Vec<(String,)> =
-            sqlx::query_as("SELECT folder_path FROM meetings WHERE id <> ? AND folder_path IS NOT NULL AND folder_path <> ''")
-                .bind(id)
-                .fetch_all(pool)
-                .await?;
+        // Another meeting's folder, or a part of another meeting kept in a folder of its own
+        let others: Vec<(String,)> = sqlx::query_as(
+            "SELECT folder_path FROM meetings WHERE id <> ?1 AND folder_path IS NOT NULL AND folder_path <> ''
+             UNION ALL
+             SELECT part_folder FROM meeting_parts WHERE meeting_id <> ?1 AND part_folder IS NOT NULL AND part_folder <> ''",
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await?;
         Ok(others.iter().any(|(other,)| same_folder(other, folder)))
     }
 

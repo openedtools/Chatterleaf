@@ -5,7 +5,8 @@
 //!   `"pasted": true`).
 //! * `{"summary_json": [blocks], "markdown": "..."}`: the earlier app's editor saved its blocks
 //!   (paragraphs, headings, lists with children, check items, quotes, code, tables), with or
-//!   without the Markdown beside them. The blocks come first, as the earlier app shows them.
+//!   without the Markdown beside them. The blocks come first, as the earlier app shows them,
+//!   but a `markdown` key with no words hides the summary, as it does in the earlier app.
 //! * The legacy sections: `{"MeetingName": "...", "_section_order": [...], "Agenda": {"title":
 //!   "Agenda", "blocks": [{"type": "bullet", "content": "..."}]}, ...}`, block types `text`,
 //!   `bullet`, `heading1` and `heading2`, sections in the order they are written in the JSON.
@@ -26,6 +27,12 @@ pub fn readable(json: &str) -> Option<String> {
     if thinking(&value) {
         return None;
     }
+    // As the earlier app: a Markdown key decides whether there is a summary to show at all
+    if let Some(text) = object.get("markdown") {
+        if !text.as_str().is_some_and(|t| !t.trim().is_empty()) {
+            return None;
+        }
+    }
     if let Some(blocks) = object.get("summary_json").and_then(Value::as_array) {
         let text = blocks_markdown(blocks);
         if !text.trim().is_empty() {
@@ -42,6 +49,21 @@ pub fn readable(json: &str) -> Option<String> {
     }
     let text = legacy_markdown(json)?;
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// True when the editor's blocks hold a picture, file, video or sound. Markdown here cannot
+/// carry those, so such a summary is shown but not edited (editing would lose them).
+pub fn has_pictures(json: &str) -> bool {
+    fn any(blocks: &[Value]) -> bool {
+        blocks.iter().any(|b| {
+            matches!(b.get("type").and_then(Value::as_str), Some("image" | "file" | "video" | "audio"))
+                || b.get("children").and_then(Value::as_array).is_some_and(|c| any(c))
+        })
+    }
+    serde_json::from_str::<Value>(json)
+        .ok()
+        .and_then(|v| v.get("summary_json").and_then(Value::as_array).map(|b| any(b)))
+        .unwrap_or(false)
 }
 
 /// True for the earlier app's own summaries that the person pasted (kept when the text is edited)
@@ -180,7 +202,8 @@ fn block_lines(block: &Value, depth: usize, number: usize, out: &mut Vec<String>
             out.push("```".into());
         }
         "table" => out.extend(table(content)),
-        // Pictures and files are left out of the text, as in a copy
+        // A picture, file, video or sound is marked where it stands, as in a copy; Markdown
+        // cannot hold it, so a summary with one is shown but refused for editing (has_pictures)
         "image" | "file" | "video" | "audio" => out.push("[image]".into()),
         _ => {
             if !text.trim().is_empty() {
@@ -347,7 +370,21 @@ mod tests {
         );
         // Blocks with no words leave the Markdown beside them
         let empty = r#"{"summary_json":[{"type":"paragraph","content":[],"children":[]}],"markdown":"Kept words"}"#;
-        assert_eq!(readable(empty).as_deref(), Some("Kept words"));
+        assert_eq!(readable(empty).as_deref(), Some("Kept words")); // As the earlier app: a Markdown key with no words hides the summary, blocks or not
+        let blank = r#"{"summary_json":[{"type":"paragraph","content":[{"type":"text","text":"Benches"}]}],"markdown":""}"#;
+        assert_eq!(readable(blank), None);
+    }
+
+    #[test]
+    fn pictures_are_found_so_editing_never_drops_them() {
+        let picture =
+            r#"{"summary_json":[{"type":"paragraph","content":[{"type":"text","text":"Plan"}]},{"type":"image","props":{"url":"x.png"}}]}"#;
+        let nested = r#"{"summary_json":[{"type":"bulletListItem","content":[],"children":[{"type":"file","props":{}}]}]}"#;
+        assert!(has_pictures(picture));
+        assert!(has_pictures(nested));
+        assert!(!has_pictures(BLOCKS));
+        assert!(!has_pictures(MARKDOWN));
+        assert!(!has_pictures(LEGACY));
     }
 
     #[test]

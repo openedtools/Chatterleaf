@@ -255,7 +255,9 @@ pub async fn recording_start(
             ),
             None => None,
         };
-        // AE6: the first recording of a meeting made with notes only, under its own name
+        // AE6: the first recording of a meeting made with notes only, under its own name; held
+        // as being recorded into until the start is done, so it is never tidied away meanwhile
+        let _starting = options.into.as_deref().map(crate::meetings::starting_into);
         let into = match options.into.as_deref() {
             Some(_) if continues.is_some() => return Err("Choose either Record more or Record, not both.".into()),
             Some(id) => Some((

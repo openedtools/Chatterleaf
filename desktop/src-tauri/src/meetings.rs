@@ -29,7 +29,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 
-use crate::library::{format_time, Library, Meeting, MeetingRow, Segment};
+use crate::library::{format_time, Library, Meeting, MeetingRow};
 use crate::retention::files::{self, Reach, Refusal};
 use crate::writes::now_text;
 
@@ -105,6 +105,8 @@ pub struct Opened {
     pub total_lines: i64,
     pub parts: Vec<Part>,
     pub audio: AudioView,
+    /// Where the next page of lines starts; None when every line is here
+    pub next: Option<crate::library::LineCursor>,
 }
 
 /// What Delete audio now did
@@ -120,6 +122,33 @@ pub enum AudioDeleted {
     Outside,
     /// The folder is gone: there was no audio to delete
     Missing,
+    /// The recording is not finished, or was never put back together after a stop: its
+    /// pieces may be its only sound, so it is left alone
+    Unfinished,
+}
+
+/// Meetings a recording is being started into right now (AE6): never tidied away meanwhile
+static STARTING_INTO: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Holds a meeting as being recorded into until dropped
+pub struct StartingInto(String);
+
+pub fn starting_into(id: &str) -> StartingInto {
+    STARTING_INTO.lock().unwrap_or_else(|p| p.into_inner()).push(id.to_string());
+    StartingInto(id.to_string())
+}
+
+impl Drop for StartingInto {
+    fn drop(&mut self) {
+        let mut all = STARTING_INTO.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(at) = all.iter().position(|x| *x == self.0) {
+            all.remove(at);
+        }
+    }
+}
+
+fn is_starting_into(id: &str) -> bool {
+    STARTING_INTO.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|x| x == id)
 }
 
 /// The recording files of a meeting being deleted, removed narrowly
@@ -234,12 +263,17 @@ impl Library {
     }
 
     /// Takes away a new meeting left empty: still `default_title`, in no folder, with no recording,
-    /// no lines, no summary, no speakers, no parts and no notes with words. Database rows only.
-    /// True when it was taken away.
+    /// no lines, no summary, no speakers, no parts, no topics and no notes at all (neither words
+    /// nor blocks), and not being recorded into right now. Checked and
+    /// deleted in one transaction. Database rows only. True when it was taken away.
     pub async fn meeting_discard_empty(&self, id: &str, default_title: &str) -> Result<bool> {
+        if is_starting_into(id) {
+            return Ok(false);
+        }
         let pool = self.writer().await?;
-        let done = sqlx::query(
-            "DELETE FROM meetings WHERE id = ?1 AND title = ?2
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let empty: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM meetings WHERE id = ?1 AND title = ?2
                AND COALESCE(TRIM(folder_path), '') = '' AND folder_id IS NULL
                AND origin_device IS NULL AND delete_requested_at IS NULL
                AND NOT EXISTS (SELECT 1 FROM transcripts WHERE meeting_id = ?1)
@@ -247,14 +281,25 @@ impl Library {
                AND NOT EXISTS (SELECT 1 FROM summary_processes WHERE meeting_id = ?1)
                AND NOT EXISTS (SELECT 1 FROM meeting_speakers WHERE meeting_id = ?1)
                AND NOT EXISTS (SELECT 1 FROM meeting_parts WHERE meeting_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM meeting_topics WHERE meeting_id = ?1)
                AND NOT EXISTS (SELECT 1 FROM meeting_user_notes WHERE meeting_id = ?1
-                               AND TRIM(body_markdown, ' ' || char(9) || char(10) || char(13)) <> '')",
+                               AND (TRIM(body_markdown, ' ' || char(9) || char(10) || char(13)) <> ''
+                                    OR TRIM(COALESCE(body_blocks, ''), ' ' || char(9) || char(10) || char(13)) NOT IN ('', '[]')))",
         )
         .bind(id)
         .bind(default_title)
-        .execute(pool)
+        .fetch_optional(&mut *tx)
         .await?;
-        Ok(done.rows_affected() == 1)
+        if empty.is_none() || is_starting_into(id) {
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM meeting_user_notes WHERE meeting_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM meetings WHERE id = ?").bind(id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// True while something writes this meeting's files: a recording, its save, an import, a part
@@ -410,9 +455,11 @@ impl Library {
 
     /// What the meeting page shows first: the meeting with its first `first` lines
     pub async fn meeting_open(&self, id: &str, first: i64) -> Result<Option<Opened>> {
-        let Some(meeting) = self.meeting_with(id, Some((0, first.max(1)))).await? else {
+        let Some(mut meeting) = self.meeting_with(id, Some((0, 0))).await? else {
             return Ok(None);
         };
+        let page = self.first_lines(id, first.max(1)).await?;
+        meeting.segments = page.lines;
         let Some(audio) = self.meeting_audio(id).await? else {
             return Ok(None);
         };
@@ -421,6 +468,7 @@ impl Library {
             parts: self.meeting_parts(id).await?,
             meeting,
             audio,
+            next: page.next,
         }))
     }
 
@@ -477,12 +525,13 @@ impl Library {
     /// Delete audio now: the audio files only, to the Bin; transcript, notes and summary stay
     pub async fn meeting_delete_audio(&self, id: &str, roots: &[PathBuf]) -> Result<AudioDeleted> {
         let pool = self.writer().await?;
-        let row: Option<Place> =
-            sqlx::query_as("SELECT folder_path, origin_device FROM meetings WHERE id = ? AND delete_requested_at IS NULL")
-                .bind(id)
-                .fetch_optional(pool)
-                .await?;
-        let Some((folder, origin)) = row else {
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT folder_path, origin_device, CAST(finalized_at AS TEXT) FROM meetings WHERE id = ? AND delete_requested_at IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+        let Some((folder, origin, finalized)) = row else {
             return Err(anyhow!(NOT_THERE));
         };
         if origin.is_some_and(|o| !o.trim().is_empty()) {
@@ -493,6 +542,26 @@ impl Library {
         };
         if self.meeting_busy(id, Some(&folder)).await? {
             return Err(anyhow!(BUSY));
+        }
+        // As the earlier app: never before the recording is finished
+        if finalized.is_none_or(|f| f.trim().is_empty()) {
+            return Ok(AudioDeleted::Unfinished);
+        }
+        // Pieces with no joined audio beside them are an unrecovered recording's only sound
+        let path = PathBuf::from(&folder);
+        let pieces_only = on_disk(
+            move || {
+                let found = files::audio_files(&path);
+                !found.is_empty()
+                    && found
+                        .iter()
+                        .all(|(_, name)| name.starts_with(crate::recording::checkpoint::CHECKPOINT_DIR))
+            },
+            true,
+        )
+        .await;
+        if pieces_only {
+            return Ok(AudioDeleted::Unfinished);
         }
         let shared = Self::shared(pool, id, &folder).await?;
         let first_roots = roots.to_vec();
@@ -564,7 +633,7 @@ impl Library {
             }
             // A file in use (or a drive not there) is said to the person, who tries again; nothing
             // is noted, so the meeting still shows its audio as it is
-            AudioDeleted::Waiting | AudioDeleted::Shared | AudioDeleted::Outside => {}
+            AudioDeleted::Waiting | AudioDeleted::Shared | AudioDeleted::Outside | AudioDeleted::Unfinished => {}
         }
         Ok(outcome)
     }
@@ -628,6 +697,11 @@ impl Library {
         ) {
             return Err(anyhow!(
                 "A summary is being written for this meeting. Wait for it, or stop it, then change it."
+            ));
+        }
+        if result.as_deref().is_some_and(crate::summary_formats::has_pictures) {
+            return Err(anyhow!(
+                "This summary holds a picture or file, which editing here would lose. Change it in the earlier Chatterleaf app."
             ));
         }
         let mut stored = serde_json::json!({ "markdown": text });
@@ -727,7 +801,22 @@ pub mod commands {
 
     #[tauri::command]
     pub async fn meeting_delete(state: Lib<'_>, meeting_id: String) -> Result<Deleted, String> {
-        library(&state)?.meeting_delete(&meeting_id).await.map_err(|e| plain(e, "deleted"))
+        let library = library(&state)?;
+        // As Delete audio now and the retry: the earlier app may hold this recording's files
+        earlier_app_closed().await?;
+        library.meeting_delete(&meeting_id).await.map_err(|e| plain(e, "deleted"))
+    }
+
+    /// Refused while the earlier app is open, or when that cannot be told
+    async fn earlier_app_closed() -> Result<(), String> {
+        let closed = tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() == crate::earlier_app::Presence::Closed)
+            .await
+            .unwrap_or(false);
+        if closed {
+            Ok(())
+        } else {
+            Err("Not while the earlier Chatterleaf app is open: it may be using this recording. Close it, then try again.".into())
+        }
     }
 
     #[tauri::command]
@@ -739,9 +828,14 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub async fn meeting_lines(state: Lib<'_>, meeting_id: String, offset: i64, limit: i64) -> Result<Vec<Segment>, String> {
+    pub async fn meeting_lines(
+        state: Lib<'_>,
+        meeting_id: String,
+        after: crate::library::LineCursor,
+        limit: i64,
+    ) -> Result<crate::library::LinePage, String> {
         library(&state)?
-            .lines(&meeting_id, Some((offset, limit.clamp(1, 5000))))
+            .lines_after(&meeting_id, &after, limit.clamp(1, 5000))
             .await
             .map_err(|e| {
                 eprintln!("meetings: reading lines failed: {e:#}");
@@ -776,12 +870,7 @@ pub mod commands {
     ) -> Result<AudioDone, String> {
         let library = library(&state)?;
         // As the sweep: the earlier app may be using this audio to find speakers or transcribe
-        let closed = tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() == crate::earlier_app::Presence::Closed)
-            .await
-            .unwrap_or(false);
-        if !closed {
-            return Err("Not while the earlier Chatterleaf app is open: it may be using this recording. Close it, then try again.".into());
-        }
+        earlier_app_closed().await?;
         let result = library
             .meeting_delete_audio(&meeting_id, &recorder.roots())
             .await

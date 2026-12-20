@@ -256,7 +256,94 @@ impl Library {
     }
 }
 
+/// Where a page of lines ended: the order key of its last line (AE6). The next page starts after
+/// it, so lines merged, restored or deleted meanwhile never shift what is read next.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LineCursor {
+    pub start: f64,
+    pub at: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct LinePage {
+    pub lines: Vec<Segment>,
+    /// None when the page reached the end
+    pub next: Option<LineCursor>,
+}
+
+type LineRow = (
+    String,
+    String,
+    Option<f64>,
+    Option<f64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    f64,
+    String,
+);
+
+const LINE_COLUMNS: &str = "SELECT t.id, t.transcript, t.audio_start_time, t.audio_end_time, t.speaker, p.name, t.original_text,
+                COALESCE(t.audio_start_time, 0), CAST(t.timestamp AS TEXT)
+             FROM transcripts t
+             LEFT JOIN meeting_speakers s ON s.meeting_id = t.meeting_id AND s.speaker_key = t.speaker
+             LEFT JOIN people p ON p.id = s.person_id";
+
+/// Rows as lines, with the cursor after the last when `limit` rows came (there may be more)
+fn line_page(rows: Vec<LineRow>, limit: i64) -> LinePage {
+    let next = (limit > 0 && rows.len() as i64 >= limit)
+        .then(|| rows.last().map(|r| LineCursor { start: r.7, at: r.8.clone(), id: r.0.clone() }))
+        .flatten();
+    let lines = rows
+        .into_iter()
+        .map(|(id, text, start, end, speaker_key, speaker_name, edited_from, _, _)| Segment {
+            id,
+            text,
+            start,
+            end,
+            speaker_key: speaker_key.filter(|k| !k.trim().is_empty()),
+            speaker_name: speaker_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
+            edited_from,
+        })
+        .collect();
+    LinePage { lines, next }
+}
+
 impl Library {
+    /// AE6: the lines after `after`, in time order, `limit` of them
+    pub async fn lines_after(&self, id: &str, after: &LineCursor, limit: i64) -> Result<LinePage> {
+        let rows: Vec<LineRow> = sqlx::query_as(&format!(
+            "{LINE_COLUMNS}
+             WHERE t.meeting_id = ? AND (COALESCE(t.audio_start_time, 0), CAST(t.timestamp AS TEXT), t.id) > (?, ?, ?)
+             ORDER BY COALESCE(t.audio_start_time, 0), CAST(t.timestamp AS TEXT), t.id
+             LIMIT ?"
+        ))
+        .bind(id)
+        .bind(after.start)
+        .bind(&after.at)
+        .bind(&after.id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(line_page(rows, limit))
+    }
+
+    /// The first `limit` lines (all of them with -1), and where the next page starts
+    pub async fn first_lines(&self, id: &str, limit: i64) -> Result<LinePage> {
+        let rows: Vec<LineRow> = sqlx::query_as(&format!(
+            "{LINE_COLUMNS}
+             WHERE t.meeting_id = ?
+             ORDER BY COALESCE(t.audio_start_time, 0), CAST(t.timestamp AS TEXT), t.id
+             LIMIT ?"
+        ))
+        .bind(id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(line_page(rows, limit))
+    }
+
     /// A meeting's lines in time order; with `page`, only `(offset, how many)` of them
     pub async fn lines(&self, id: &str, page: Option<(i64, i64)>) -> Result<Vec<Segment>> {
         type Line = (

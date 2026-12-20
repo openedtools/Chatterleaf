@@ -3623,3 +3623,46 @@ kbd {
 .columns.notes-first .notes-page {
   min-height: 320px;
 }
+
+/* Record on a notes-first meeting: a real button, with an edge and a fill, light and dark */
+.record-into {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border: 1px solid rgb(var(--accent-strong));
+  border-radius: 6px;
+  background: rgb(var(--accent-tint));
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgb(var(--ink));
+  cursor: pointer;
+}
+
+.record-into:hover:not(:disabled) {
+  background: rgb(var(--peach));
+}
+
+.record-into:disabled {
+  border-color: rgb(var(--line-strong) / 0.5);
+  background: transparent;
+  color: rgb(var(--ink-muted));
+  cursor: default;
+}
+
+/* The line's pencil, readable in either look */
+.line-pencil {
+  color: rgb(var(--ink) / 0.82);
+  text-decoration-color: rgb(var(--ink) / 0.45);
+}
+
+/* The delete question keeps clear of the sidebar's foot */
+.sidebar-scroll {
+  scroll-padding-bottom: 48px;
+}
+
+.meeting-item .side-ask {
+  margin-bottom: 14px;
+  scroll-margin-bottom: 48px;
+}

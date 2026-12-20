@@ -9,7 +9,7 @@ import { useSearchParams } from 'next/navigation';
 import { useLibrary } from '@/components/Library';
 import { MeetingView } from '@/components/MeetingView';
 import { discardEmptyMeeting, getMeeting, openMeeting } from '@/lib/api';
-import { DISCARD_AFTER_MS, forgetFresh, freshTitle } from '@/lib/meetings';
+import { DISCARD_AFTER_MS, forgetFresh, freshTitle, meetingInUse } from '@/lib/meetings';
 import type { Meeting, Opened } from '@/lib/types';
 
 type Loaded = { id: string; meeting: Meeting | null; opened?: Omit<Opened, 'meeting'>; problem?: string };
@@ -54,6 +54,9 @@ function MeetingPage() {
       if (!title) return;
       window.setTimeout(() => {
         if (new URLSearchParams(window.location.search).get('id') === id) return;
+        // Notes not saved yet (or a save that failed), or Record starting on it: kept, and the
+        // core checks again that nothing at all is in it
+        if (meetingInUse(id)) return;
         discardEmptyMeeting(id, title)
           .then((gone) => {
             forgetFresh(id);
@@ -69,7 +72,7 @@ function MeetingPage() {
   if (!loaded || loaded.id !== id) return null;
   if (loaded.problem) return <p className="problem" role="alert">{loaded.problem}</p>;
   if (!loaded.meeting) return <p className="problem">This meeting is no longer in the library.</p>;
-  return <MeetingView key={id} meeting={loaded.meeting} at={at} totalLines={loaded.opened?.total_lines} parts={loaded.opened?.parts} audio={loaded.opened?.audio ?? null} fresh={fresh} />;
+  return <MeetingView key={id} meeting={loaded.meeting} at={at} totalLines={loaded.opened?.total_lines} parts={loaded.opened?.parts} audio={loaded.opened?.audio ?? null} next={loaded.opened?.next ?? null} fresh={fresh} />;
 }
 
 export default function Page() {

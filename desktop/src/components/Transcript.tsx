@@ -478,7 +478,7 @@ export function Transcript({ meetingId, segments, lit, locked, onChange, parts =
         </ol>
         {more > 0 && (
           <p className="lines-loading" role="status">
-            Loading {more === 1 ? 'one more line' : `${more} more lines`}\u2026
+            Loading {more === 1 ? 'one more line' : `${more} more lines`}…
           </p>
         )}
         </>

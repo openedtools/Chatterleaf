@@ -76,6 +76,27 @@ test('an empty new meeting goes away when left; one with notes stays', async ({ 
   await expect(side(page).locator('.meeting-item')).toHaveCount(6);
 });
 
+test('a new meeting whose notes could not be saved is never tidied away', async ({ page }) => {
+  await open(page, '/');
+  await side(page).getByRole('button', { name: 'New meeting', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'My notes' })).toBeFocused();
+  // Saving fails from now on (a full disk, a busy library)
+  await page.evaluate(() => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } };
+    const inner = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'notes_save') throw new Error('The library is busy.');
+      return inner(cmd, args);
+    };
+  });
+  await page.keyboard.type('Ask about the shed key.');
+  await side(page).getByRole('link', { name: /^Pond committee/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Pond committee' })).toBeVisible();
+  await page.waitForTimeout(2600);
+  expect((await calls(page)).filter((c) => c.cmd === 'meeting_discard_empty')).toEqual([]);
+  await expect(side(page).locator('.meeting-item')).toHaveCount(6);
+});
+
 test('a folder’s + makes a notes-first meeting filed there', async ({ page }) => {
   await open(page, '/');
   await side(page).locator('.folder-row').filter({ hasText: 'Neighbourhood' }).hover();
@@ -123,7 +144,7 @@ test('a meeting’s menu: by right click, by "...", by the keyboard; rename in p
   await side(page).getByRole('menuitem', { name: 'Rename' }).click();
   await side(page).getByRole('textbox', { name: 'New name for Show prep' }).fill('Something else');
   await side(page).getByRole('textbox', { name: 'New name for Show prep' }).press('Escape');
-  await expect(side(page).getByRole('link', { name: /^Show prep/ })).toBeVisible();
+  await expect(side(page).getByRole('link', { name: /^Show prep/ })).toBeFocused();
   expect((await calls(page)).filter((c) => c.cmd === 'meeting_rename').map((c) => c.args.title)).toEqual(['   ', 'Pond committee, autumn']);
 });
 
@@ -139,6 +160,14 @@ test('deleting a meeting asks first, then removes it', async ({ page }) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae6-meetings-delete-light.png` });
   await ask.getByRole('button', { name: 'Keep it' }).click();
   await expect(ask).toHaveCount(0);
+  await expect(side(page).getByRole('link', { name: /^Show prep/ })).toBeFocused();
+  // Escape closes the question too
+  await row(page, 'Show prep').hover();
+  await side(page).getByRole('button', { name: 'More for Show prep' }).click();
+  await side(page).getByRole('menuitem', { name: 'Delete' }).click();
+  await page.keyboard.press('Escape');
+  await expect(side(page).getByRole('group', { name: 'Delete Show prep?' })).toHaveCount(0);
+  await expect(side(page).getByRole('link', { name: /^Show prep/ })).toBeFocused();
   expect((await calls(page)).filter((c) => c.cmd === 'meeting_delete')).toEqual([]);
 
   await row(page, 'Show prep').hover();
@@ -147,6 +176,8 @@ test('deleting a meeting asks first, then removes it', async ({ page }) => {
   await side(page).getByRole('button', { name: 'Delete meeting' }).click();
   await expect(row(page, 'Show prep')).toHaveCount(0);
   await expect(side(page).getByRole('status').first()).toHaveText('Deleted \u201cShow prep\u201d: its notes, transcript, summary and recording.');
+  // The keyboard moves on to the next meeting
+  await expect(side(page).getByRole('link', { name: /^Heron sighting follow-up/ })).toBeFocused();
   // It was open: Home now
   await expect(page.getByTestId('home')).toBeVisible();
 });
@@ -288,11 +319,20 @@ test('a long transcript loads in pages, and a fast switch never mixes meetings',
   await page.goto('/meeting/?id=meeting-long');
   await expect(transcript(page).locator('ol.lines > li')).toHaveCount(2500, { timeout: 15_000 });
   await expect(transcript(page).getByRole('status')).toHaveCount(0);
-  // (The dev server runs each effect twice; a page asked twice is read once)
-  const pages = new Set((await calls(page)).filter((c) => c.cmd === 'meeting_lines').map((c) => `${c.args.offset}+${c.args.limit}`));
-  expect([...pages]).toEqual(['400+1000', '1400+1000', '2400+1000']);
+  // Each page after the last line read (the dev server runs each effect twice: counted once)
+  const pages = new Set((await calls(page)).filter((c) => c.cmd === 'meeting_lines').map((c) => `${(c.args.after as { id: string }).id}+${c.args.limit}`));
+  expect([...pages]).toEqual(['long-00399+1000', 'long-01399+1000', 'long-02399+1000']);
   const ids = await transcript(page).locator('ol.lines > li').evaluateAll((els) => els.map((e) => e.id));
   expect(new Set(ids).size).toBe(2500);
+});
+
+test('a link to a moment far into a long transcript reads the pages up to it and goes there', async ({ page }) => {
+  // Line 1501 starts at 9000 s (2:30:00)
+  await open(page, '/meeting/?id=meeting-long&t=9000', { long: 2500, pageDelay: 2500 });
+  await expect(page.locator('.line[data-lit="true"]')).toContainText('Line 1501 about the compost bays.');
+  await expect(page.locator('.line[data-lit="true"]')).toBeInViewport();
+  // The last page is still on its way: the transcript says so, with a real ellipsis
+  await expect(transcript(page).getByRole('status')).toHaveText('Loading 100 more lines\u2026');
 });
 
 test('the audio in words, Keep this one, Delete audio now, and the recording folder', async ({ page }) => {
@@ -302,10 +342,16 @@ test('the audio in words, Keep this one, Delete audio now, and the recording fol
   await words.click();
   await page.getByRole('menuitem', { name: 'Keep this one' }).click();
   await expect(words).toHaveText('Audio kept');
+  await expect(words).toBeFocused();
   await words.click();
   await expect(page.getByRole('menuitem', { name: 'Keep this one' })).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Delete audio now' }).click();
   const ask = page.getByRole('group', { name: 'Delete this recording\u2019s audio?' });
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(words).toBeFocused();
+  await words.click();
+  await page.getByRole('menuitem', { name: 'Delete audio now' }).click();
   await expect(ask).toContainText('The audio file goes to the Bin. The transcript, notes and summary stay.');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae6-meetings-audio-light.png` });
   await ask.getByRole('button', { name: 'Delete audio' }).click();

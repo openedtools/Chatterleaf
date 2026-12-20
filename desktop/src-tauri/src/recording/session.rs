@@ -34,6 +34,22 @@ use crate::speech::audio::SAMPLE_RATE;
 
 /// Marks a recording that is still going: held locked while it records
 pub const LOCK_FILE: &str = ".recording.lock";
+
+/// AE6: a recording into a notes-first meeting that could not start: the meeting loses the
+/// folder it was given, and the files made for it go (the folder too, if that empties it)
+pub(crate) fn undo_into(library: &Library, rt: &Handle, folder: &Path, meeting_id: &str) {
+    if let Err(e) = rt.block_on(library.recording_unadopt(meeting_id, &folder.to_string_lossy())) {
+        eprintln!("recording: a meeting to record into could not be given back its Record: {e:#}");
+    }
+    for name in [LOCK_FILE, files::METADATA_FILE, files::TRANSCRIPT_FILE] {
+        let _ = std::fs::remove_file(folder.join(name));
+    }
+    let pieces = folder.join(CHECKPOINT_DIR);
+    if !crate::retention::files::is_link(&pieces) {
+        let _ = std::fs::remove_dir_all(&pieces);
+    }
+    let _ = std::fs::remove_dir(folder);
+}
 /// How this app signs the folders it records into (in metadata.json)
 pub const WRITER: &str = "chatterleaf-desktop";
 /// Level readings per second for the voice line (the line steps at 12 frames a second)
@@ -344,105 +360,114 @@ impl Session {
                 return Err(e);
             }
         };
-        // Fresh in the library from now until the save is done, so the earlier app never takes it
-        // for a recording left unfinished
-        let heartbeat = super::heartbeat::Heartbeat::start(library.clone(), rt.clone(), meeting_id.clone(), super::heartbeat::EVERY);
-        // Transcript only: nothing is written to disk but the words
-        let checkpoints = if plan.keep_audio {
-            Some(CheckpointWriter::create(&folder.join(CHECKPOINT_DIR), MIX_RATE)?)
-        } else {
-            None
-        };
-        let snapshot = Arc::new(Mutex::new(Snapshot {
-            phase: Phase::Recording,
-            meeting_id: meeting_id.clone(),
-            title: title.clone(),
-            folder: folder.to_string_lossy().into_owned(),
-            seconds: 0.0,
-            lines: Vec::new(),
-            model: "loading".into(),
-            model_message: None,
-            microphone: plan.devices.microphone.clone(),
-            system_audio: plan.devices.system_audio.clone(),
-            bookmarks: Vec::new(),
-            waiting_seconds: 0.0,
-            problems: Vec::new(),
-        }));
-        // Said first, before the model's news
-        emit(RecEvent::State {
-            phase: Phase::Recording,
-            seconds: 0.0,
-            meeting_id: meeting_id.clone(),
-        });
-        let untranscribed = Arc::new(Mutex::new(Vec::new()));
-        let transcriber = Transcriber::start(
-            loader,
-            plan.language.clone(),
-            plan.keep_audio.then(|| folder.clone()),
-            line_writer(
-                library.clone(),
-                rt.clone(),
-                folder.clone(),
-                (meeting_id.clone(), continues.as_ref().map_or(0.0, |c| c.offset)),
-                snapshot.clone(),
-                emit.clone(),
-                untranscribed.clone(),
-            ),
-        );
-        let (feed_tx, feed_rx) = feed;
-        let (control_tx, control_rx) = channel();
-        let mix = Mixing {
-            feed: feed_rx,
-            control: control_rx,
-            mixer: Mixer::new(plan.with_system),
-            with_system: plan.with_system,
-            mic_rate: None,
-            system_rate: None,
-            taps: Vec::new(),
-            scratch: Vec::new(),
-            resampled: Vec::new(),
-            losses: Vec::new(),
-            untranscribed,
-            absent: [false, false],
-            busy_told: false,
-            heard_ms: now_ms(),
-            disk_loss: None,
-            to16: Resampler::new(MIX_RATE, SAMPLE_RATE),
-            segmenter: PauseSegmenter::default(),
-            checkpoints,
-            audio_failed: false,
-            transcriber: Some(transcriber),
-            samples: 0,
-            peak: 0.0,
-            peak_count: 0,
-            bin: (0, 0.0, 0.0),
-            sides: Vec::new(),
-            mic_heard: false,
-            mic_told: false,
-            paused: false,
-            metadata,
-            folder: folder.clone(),
-            library,
-            rt,
-            emit: emit.clone(),
-            snapshot: snapshot.clone(),
-            ffmpeg: plan.ffmpeg,
-            lock: Some(lock),
-            meeting_id: meeting_id.clone(),
-            continues,
-            live_preview: plan.live_preview,
-            previewed_at: 0.0,
-        };
-        let thread = std::thread::Builder::new().name("recording-mix".into()).spawn(move || mix.run())?;
-        Ok(Session {
-            feed: feed_tx,
-            control: control_tx,
-            snapshot,
-            thread: Some(thread),
-            heartbeat: Some(heartbeat),
-            meeting_id,
-            folder,
-        })
+        // AE6: a notes-first meeting that got its folder goes back to notes only if anything
+        // below fails, so Record is offered again and no lock is left behind
+        let undo = plan.into.is_some().then(|| (library.clone(), rt.clone(), folder.clone(), meeting_id.clone()));
+        let started = (move || -> Result<Session> {
+            // Fresh in the library from now until the save is done, so the earlier app never takes it
+            // for a recording left unfinished
+            let heartbeat = super::heartbeat::Heartbeat::start(library.clone(), rt.clone(), meeting_id.clone(), super::heartbeat::EVERY);
+            // Transcript only: nothing is written to disk but the words
+            let checkpoints = if plan.keep_audio {
+                Some(CheckpointWriter::create(&folder.join(CHECKPOINT_DIR), MIX_RATE)?)
+            } else {
+                None
+            };
+            let snapshot = Arc::new(Mutex::new(Snapshot {
+                phase: Phase::Recording,
+                meeting_id: meeting_id.clone(),
+                title: title.clone(),
+                folder: folder.to_string_lossy().into_owned(),
+                seconds: 0.0,
+                lines: Vec::new(),
+                model: "loading".into(),
+                model_message: None,
+                microphone: plan.devices.microphone.clone(),
+                system_audio: plan.devices.system_audio.clone(),
+                bookmarks: Vec::new(),
+                waiting_seconds: 0.0,
+                problems: Vec::new(),
+            }));
+            // Said first, before the model's news
+            emit(RecEvent::State {
+                phase: Phase::Recording,
+                seconds: 0.0,
+                meeting_id: meeting_id.clone(),
+            });
+            let untranscribed = Arc::new(Mutex::new(Vec::new()));
+            let transcriber = Transcriber::start(
+                loader,
+                plan.language.clone(),
+                plan.keep_audio.then(|| folder.clone()),
+                line_writer(
+                    library.clone(),
+                    rt.clone(),
+                    folder.clone(),
+                    (meeting_id.clone(), continues.as_ref().map_or(0.0, |c| c.offset)),
+                    snapshot.clone(),
+                    emit.clone(),
+                    untranscribed.clone(),
+                ),
+            );
+            let (feed_tx, feed_rx) = feed;
+            let (control_tx, control_rx) = channel();
+            let mix = Mixing {
+                feed: feed_rx,
+                control: control_rx,
+                mixer: Mixer::new(plan.with_system),
+                with_system: plan.with_system,
+                mic_rate: None,
+                system_rate: None,
+                taps: Vec::new(),
+                scratch: Vec::new(),
+                resampled: Vec::new(),
+                losses: Vec::new(),
+                untranscribed,
+                absent: [false, false],
+                busy_told: false,
+                heard_ms: now_ms(),
+                disk_loss: None,
+                to16: Resampler::new(MIX_RATE, SAMPLE_RATE),
+                segmenter: PauseSegmenter::default(),
+                checkpoints,
+                audio_failed: false,
+                transcriber: Some(transcriber),
+                samples: 0,
+                peak: 0.0,
+                peak_count: 0,
+                bin: (0, 0.0, 0.0),
+                sides: Vec::new(),
+                mic_heard: false,
+                mic_told: false,
+                paused: false,
+                metadata,
+                folder: folder.clone(),
+                library,
+                rt,
+                emit: emit.clone(),
+                snapshot: snapshot.clone(),
+                ffmpeg: plan.ffmpeg,
+                lock: Some(lock),
+                meeting_id: meeting_id.clone(),
+                continues,
+                live_preview: plan.live_preview,
+                previewed_at: 0.0,
+            };
+            let thread = std::thread::Builder::new().name("recording-mix".into()).spawn(move || mix.run())?;
+            Ok(Session {
+                feed: feed_tx,
+                control: control_tx,
+                snapshot,
+                thread: Some(thread),
+                heartbeat: Some(heartbeat),
+                meeting_id,
+                folder,
+            })
+        })();
+        if let (Err(_), Some((library, rt, folder, id))) = (&started, undo) {
+            undo_into(&library, &rt, &folder, &id);
+        }
+        started
     }
 
     /// Where capture streams send their audio

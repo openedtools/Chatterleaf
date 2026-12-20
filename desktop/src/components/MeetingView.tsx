@@ -26,7 +26,7 @@ import { RecordedOn } from './RecordedOn';
 import { AudioStatus, NoRecording, SplitBar, SummaryEdit, useSplit } from './MeetingParts';
 import { meetingLines, showMeetingFolder } from '@/lib/api';
 import { keepFlag, readFlag, TRANSCRIPT_HIDDEN_KEY } from '@/lib/meetings';
-import type { AudioView, Part } from '@/lib/types';
+import type { AudioView, LineCursor, Part } from '@/lib/types';
 import { say } from './Handoff';
 
 /** How many lines each later page of a long transcript brings */
@@ -324,9 +324,11 @@ type PageInfo = {
   audio?: AudioView | null;
   /** Just made by New meeting: My notes is ready to type */
   fresh?: boolean;
+  /** Where the next page of lines starts (null: every line is here) */
+  next?: LineCursor | null;
 };
 
-export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio: firstAudio = null, fresh = false }: { meeting: Meeting; at?: number | null } & PageInfo) {
+export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio: firstAudio = null, fresh = false, next: firstNext = null }: { meeting: Meeting; at?: number | null } & PageInfo) {
   const { reading, setReading, renameMeeting, listing, fileMeeting } = useLibrary();
   // The folder as the list knows it, so a drag in the sidebar shows here at once
   const row = listing?.meetings.find((m) => m.id === loaded.id);
@@ -334,32 +336,35 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   const [moveProblem, setMoveProblem] = useState<string | null>(null);
   // The lines change as they are edited and their speakers named
   const [segments, setSegments] = useState(loaded.segments);
-  // AE6: the rest of a long transcript, a page at a time; this view is made again (by its key)
-  // for another meeting, so a page never lands in the wrong one
+  // AE6: the rest of a long transcript, a page at a time, each after the last line read (so
+  // lines merged or restored meanwhile never shift what comes next); this view is made again
+  // (by its key) for another meeting, so a page never lands in the wrong one
+  const [next, setNext] = useState<LineCursor | null>(firstNext);
   const [read, setRead] = useState(loaded.segments.length);
   const total = Math.max(totalLines ?? loaded.segments.length, read);
   useEffect(() => {
-    if (read >= total) return;
+    if (!next) return;
     let live = true;
-    meetingLines(loaded.id, read, PAGE)
+    meetingLines(loaded.id, next, PAGE)
       .then((page) => {
         if (!live) return;
-        if (page.length === 0) return setRead(total);
         setSegments((all) => {
           const seen = new Set(all.map((l) => l.id));
-          return [...all, ...page.filter((l) => !seen.has(l.id))];
+          return [...all, ...page.lines.filter((l) => !seen.has(l.id))];
         });
-        setRead((n) => n + page.length);
+        setRead((n) => n + page.lines.length);
+        setNext(page.next);
       })
       .catch((e) => {
         if (!live) return;
-        setRead(total);
-        setPageProblem(`Only the first ${read} lines could be read: ${problemText(e)}. Open the meeting again to read the rest.`);
+        setNext(null);
+        setPageProblem(`Only part of the transcript could be read: ${problemText(e)}. Open the meeting again to read the rest.`);
       });
     return () => {
       live = false;
     };
-  }, [loaded.id, read, total]);
+  }, [loaded.id, next]);
+  const loading = next ? Math.max(0, total - read) : 0;
   const [pageProblem, setPageProblem] = useState<string | null>(null);
   const [audio, setAudio] = useState<AudioView | null>(firstAudio);
   const [editingSummary, setEditingSummary] = useState(false);
@@ -391,16 +396,21 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
     if (line) pick(line);
   };
   const goTo = meeting.segments.length ? { go: (seconds: number | null) => seconds != null && goToTime(seconds) } : undefined;
-  // Opened at a moment (from an answer across meetings)
+  // Opened at a moment (from an answer across meetings): once the pages reach that moment
+  const went = useRef(false);
   useEffect(() => {
-    if (at != null) window.setTimeout(() => goToTime(at), 50);
+    if (at == null || went.current) return;
+    const last = segments[segments.length - 1]?.start ?? 0;
+    if (next && last < at) return;
+    went.current = true;
+    window.setTimeout(() => goToTime(at), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [at]);
+  }, [at, segments, next]);
 
   return (
     <article className="meeting" data-reading={reading}>
       <header className="meeting-head">
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         <div className="meta">
           {facts[0] && (
             <span>
@@ -541,7 +551,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
           </div>
           {!hidden && !reading && <SplitBar share={split.share} onMove={split.set} columns={columns} />}
           {(!hidden || reading) && (
-            <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} parts={parts} createdAt={meeting.created_at} more={Math.max(0, total - read)} />
+            <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} parts={parts} createdAt={meeting.created_at} more={loading} />
           )}
         </div>
       )}

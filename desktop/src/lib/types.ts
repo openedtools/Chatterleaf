@@ -201,6 +201,10 @@ export type AudioView = {
 };
 
 /** A meeting page's first look: the meeting with its first lines */
-export type Opened = { meeting: Meeting; total_lines: number; parts: Part[]; audio: AudioView };
+export type Opened = { meeting: Meeting; total_lines: number; parts: Part[]; audio: AudioView; next: LineCursor | null };
 
-export type AudioDone = { result: 'deleted' | 'waiting' | 'shared' | 'outside' | 'missing'; audio: AudioView | null };
+/** Where a page of lines ended; the next page starts after it */
+export type LineCursor = { start: number; at: string; id: string };
+export type LinePage = { lines: Segment[]; next: LineCursor | null };
+
+export type AudioDone = { result: 'deleted' | 'waiting' | 'shared' | 'outside' | 'missing' | 'unfinished'; audio: AudioView | null };

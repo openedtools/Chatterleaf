@@ -92,10 +92,10 @@ function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: string |
   );
 }
 
-/** One meeting in the list with its menu; `link` is the row itself (it opens the meeting) */
 /** What the row's link needs so a right click or the menu key opens the menu */
 type LinkExtra = { onContextMenu: (e: React.MouseEvent) => void; onKeyDown: (e: React.KeyboardEvent) => void };
 
+/** One meeting in the list with its menu; `link` is the row itself (it opens the meeting) */
 export function MeetingListItem({ row, open, link, onSaid }: { row: MeetingRow; open: boolean; link: (extra: LinkExtra) => ReactNode; onSaid: (text: string) => void }) {
   const { dropMeeting } = useLibrary();
   const router = useRouter();
@@ -103,6 +103,23 @@ export function MeetingListItem({ row, open, link, onSaid }: { row: MeetingRow; 
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const holder = useRef<HTMLSpanElement>(null);
+  const item = useRef<HTMLDivElement>(null);
+  const ask = useRef<HTMLDivElement>(null);
+  // Where the keyboard goes back to once a question or a rename is done
+  const [backToRow, setBackToRow] = useState(false);
+  useEffect(() => {
+    if (!backToRow || mode !== 'show') return;
+    setBackToRow(false);
+    item.current?.querySelector<HTMLElement>('.meeting-row')?.focus();
+  }, [backToRow, mode]);
+  useEffect(() => {
+    if (mode === 'delete') ask.current?.scrollIntoView({ block: 'nearest' });
+  }, [mode]);
+  const closeAsk = () => {
+    setMode('show');
+    setProblem(null);
+    setBackToRow(true);
+  };
   const openMenu = () => holder.current?.querySelector<HTMLButtonElement>('button[aria-haspopup]')?.click();
 
   const remove = async () => {
@@ -111,8 +128,12 @@ export function MeetingListItem({ row, open, link, onSaid }: { row: MeetingRow; 
     setProblem(null);
     try {
       const how = await deleteMeeting(row.id);
+      // The keyboard moves on to the next meeting (or the one before, or New meeting)
+      const li = item.current?.closest('li');
+      const near = (li?.nextElementSibling ?? li?.previousElementSibling)?.querySelector<HTMLElement>('.meeting-row') ?? document.querySelector<HTMLElement>('.new-meeting-row');
       forgetFresh(row.id);
       dropMeeting(row.id);
+      requestAnimationFrame(() => near?.focus());
       if (open) router.push('/');
       onSaid(
         how === 'gone'
@@ -131,12 +152,13 @@ export function MeetingListItem({ row, open, link, onSaid }: { row: MeetingRow; 
         row={row}
         onDone={(said) => {
           setMode('show');
+          setBackToRow(true);
           if (said) onSaid(said);
         }}
       />
     );
   return (
-    <div className="meeting-item">
+    <div className="meeting-item" ref={item}>
       {link({
         onContextMenu: (e) => {
           e.preventDefault();
@@ -164,13 +186,24 @@ export function MeetingListItem({ row, open, link, onSaid }: { row: MeetingRow; 
         />
       </span>
       {mode === 'delete' && (
-        <div className="side-ask" role="group" aria-label={`Delete ${row.title}?`}>
+        <div
+          className="side-ask"
+          role="group"
+          aria-label={`Delete ${row.title}?`}
+          ref={ask}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              closeAsk();
+            }
+          }}
+        >
           <p>Delete &ldquo;{row.title}&rdquo;? Its notes, transcript, summary and recording are removed from this computer. This cannot be undone.</p>
           <div className="buttons">
             <button type="button" className="settings-button" disabled={busy} onClick={() => void remove()}>
               Delete meeting
             </button>
-            <button type="button" className="quiet-button" autoFocus onClick={() => setMode('show')}>
+            <button type="button" className="quiet-button" autoFocus onClick={closeAsk}>
               Keep it
             </button>
           </div>

@@ -10,6 +10,7 @@ import { inApp, problemText } from '@/lib/api';
 import { addAnswer, ADD_TO_NOTE, getNotes, notesFlushed, notesPending, onNotesFlush, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
 import { parseBlocks } from '@/lib/markdown';
 import { Blocks } from './Markdown';
+import { markNotesUnsaved } from '@/lib/meetings';
 
 type Props = {
   meetingId: string;
@@ -95,6 +96,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
         base.current = sent;
       }
       setPending(latest.current !== base.current);
+      markNotesUnsaved(meetingId, latest.current !== base.current);
       setStatus('saved');
       setProblem(null);
     } catch (e) {
@@ -183,6 +185,8 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
             latest.current = v;
             setText(v);
             setPending(true);
+            // AE6: kept from the empty-meeting tidy-up until this text is saved
+            markNotesUnsaved(meetingId, true);
             setStatus('idle');
             window.clearTimeout(timer.current);
             timer.current = window.setTimeout(() => void flush(), SAVE_AFTER_MS);

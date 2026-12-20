@@ -232,4 +232,27 @@ export const AUDIO_DELETED: Record<string, string> = {
   shared: 'Not deleted: another meeting uses the same recording folder.',
   outside: 'Not deleted: the recording is outside your recordings folder.',
   missing: 'The recording folder is not there any more, so there was no audio to delete.',
+  unfinished: 'Not deleted: this recording is not finished or was never put back together. Its pieces may be its only sound.',
 };
+
+// ===== Work on a meeting that must finish before an empty new meeting is tidied away =====
+
+const unsavedNotes = new Set<string>();
+const startingInto = new Set<string>();
+
+/** My notes typed and not yet saved here (or a save that failed): never tidied away */
+export function markNotesUnsaved(meetingId: string, unsaved: boolean) {
+  if (unsaved) unsavedNotes.add(meetingId);
+  else unsavedNotes.delete(meetingId);
+}
+
+/** A recording being started into this meeting */
+export function markStartingInto(meetingId: string, starting: boolean) {
+  if (starting) startingInto.add(meetingId);
+  else startingInto.delete(meetingId);
+}
+
+/** True while the meeting must be kept whatever it looks like in the library */
+export function meetingInUse(meetingId: string): boolean {
+  return unsavedNotes.has(meetingId) || startingInto.has(meetingId);
+}
