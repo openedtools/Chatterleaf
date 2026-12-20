@@ -2,8 +2,11 @@
 
 pub mod data_dir;
 pub mod library;
+pub mod providers;
 pub mod schema;
 pub mod speech;
+pub mod summary;
+pub mod writes;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -15,7 +18,7 @@ use std::sync::Arc;
 use tauri::Manager;
 
 /// The open library, or why it could not be opened
-struct State(Result<Library, String>);
+pub struct State(pub Result<Arc<Library>, String>);
 
 /// Whether the library is open, for the UI to show a message when it is not
 #[derive(Serialize)]
@@ -39,7 +42,7 @@ fn library_status(state: tauri::State<'_, State>) -> LibraryStatus {
 }
 
 fn open_library<'a>(state: &'a tauri::State<'_, State>) -> Result<&'a Library, String> {
-    state.0.as_ref().map_err(Clone::clone)
+    state.0.as_ref().map(|l| l.as_ref()).map_err(Clone::clone)
 }
 
 #[tauri::command]
@@ -82,9 +85,18 @@ pub fn run() {
                 }
             };
             let settings = dir.join(speech::settings::SETTINGS_FILE);
-            app.manage(Arc::new(Speech::new(models, settings, speech::download::Downloader::default())));
+            app.manage(Arc::new(Speech::new(models.clone(), settings, speech::download::Downloader::default())));
+            let helper_env = std::env::var(providers::builtin::HELPER_VAR).ok();
+            let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+            let helper = providers::builtin::find_helper(helper_env.as_deref(), exe_dir.as_deref());
+            app.manage(Arc::new(summary::commands::Ai::new(
+                dir.clone(),
+                models,
+                Arc::new(providers::keys::SystemKeys::for_this_build()),
+                Arc::new(providers::builtin::Helper::new(helper)),
+            )));
             let path = dir.join(data_dir::DATABASE_FILE);
-            let opened = tauri::async_runtime::block_on(Library::open(&path)).map_err(|e| format!("{e:#}"));
+            let opened = tauri::async_runtime::block_on(Library::open(&path)).map(Arc::new).map_err(|e| format!("{e:#}"));
             if let Err(problem) = &opened {
                 eprintln!("library: not opened: {problem}");
             }
@@ -100,6 +112,14 @@ pub fn run() {
             speech::commands::speech_cancel_download,
             speech::commands::speech_delete_model,
             speech::commands::speech_select_model,
+            summary::commands::ai_settings,
+            summary::commands::ai_choose,
+            summary::commands::ai_set_key,
+            summary::commands::ai_set_cloud,
+            summary::commands::ai_models,
+            summary::commands::summary_templates,
+            summary::commands::summary_write,
+            summary::commands::summary_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("Chatterleaf could not start");

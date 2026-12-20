@@ -1,0 +1,447 @@
+//! What the window can ask of the AI side: the provider choice and keys (the Models page), the
+//! templates, and writing or stopping a summary. Summaries report through `summary` events.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::Emitter;
+use tokio_util::sync::CancellationToken;
+
+use super::templates::{self, TemplateInfo};
+use super::{Origin, SummaryEvent};
+use crate::library::Library;
+use crate::providers::builtin::{self, BuiltInConnection, Helper};
+use crate::providers::claude::{self, ClaudeConnection};
+use crate::providers::keys::{self, KeyStore};
+use crate::providers::openai::{OpenAiConnection, Tuning};
+use crate::providers::{self, AiError, Connection, Kind, Timeouts};
+use crate::writes::{AiChoice, CustomServer};
+
+/// The event a summary reports through
+pub const SUMMARY_EVENT: &str = "summary";
+
+/// The AI side's state while the app runs
+pub struct Ai {
+    /// The app's data folder (custom templates live in its `templates` folder)
+    pub data_dir: PathBuf,
+    /// Where models are kept (built-in models in its `summary` folder)
+    pub models_dir: PathBuf,
+    pub keys: Arc<dyn KeyStore>,
+    pub helper: Arc<Helper>,
+    jobs: Mutex<HashMap<String, CancellationToken>>,
+}
+
+impl Ai {
+    pub fn new(data_dir: PathBuf, models_dir: PathBuf, keys: Arc<dyn KeyStore>, helper: Arc<Helper>) -> Ai {
+        Ai { data_dir, models_dir, keys, helper, jobs: Mutex::new(HashMap::new()) }
+    }
+
+    fn templates_dir(&self) -> PathBuf {
+        self.data_dir.join("templates")
+    }
+
+    /// A saved key, read off the async threads (the system may ask the person first)
+    async fn key(&self, provider: &str) -> Result<Option<String>, AiError> {
+        let store = self.keys.clone();
+        let account = keys::account(provider);
+        tokio::task::spawn_blocking(move || store.get(&account))
+            .await
+            .map_err(|_| AiError::Other("The credential store could not be read.".into()))?
+            .map_err(AiError::Other)
+    }
+
+    /// The chosen model, ready to answer, or why it cannot be used
+    pub async fn connect(&self, choice: &AiChoice) -> Result<Connection, AiError> {
+        let Some(id) = choice.provider.as_deref() else {
+            return Err(AiError::Other("Choose how summaries are written on the Models page.".into()));
+        };
+        let info = providers::provider(id).ok_or_else(|| AiError::Other("The saved summary model is not one this app knows. Choose one on the Models page.".into()))?;
+        if info.cloud && !choice.allow_cloud {
+            return Err(AiError::CloudOff(info.label.into()));
+        }
+        let timeouts = Timeouts::default();
+        match info.id {
+            "builtin-ai" => Ok(Connection::BuiltIn(BuiltInConnection::new(&choice.model, &self.models_dir, self.helper.clone())?)),
+            "ollama" => {
+                let endpoint = choice.ollama_endpoint.clone().unwrap_or_else(|| providers::OLLAMA_DEFAULT.into());
+                if !providers::is_local_address(&endpoint) && !choice.allow_cloud {
+                    return Err(AiError::CloudOff("Ollama on another computer".into()));
+                }
+                let trimmed = endpoint.trim().trim_end_matches('/');
+                let base = if trimmed.ends_with("/v1") { trimmed.to_string() } else { format!("{trimmed}/v1") };
+                let mut c = OpenAiConnection::new("Ollama", &base, self.key("ollama").await?, &choice.model, timeouts)?;
+                c.chunk_tokens = info.chunk_tokens;
+                Ok(Connection::OpenAi(c))
+            }
+            "custom-openai" => {
+                let custom = choice.custom.clone().filter(|c| !c.endpoint.trim().is_empty()).ok_or_else(|| AiError::Other("Enter the server's address on the Models page.".into()))?;
+                if !providers::is_local_address(&custom.endpoint) && !choice.allow_cloud {
+                    return Err(AiError::CloudOff("A server on another computer".into()));
+                }
+                let model = if custom.model.trim().is_empty() { choice.model.clone() } else { custom.model.clone() };
+                let mut c = OpenAiConnection::new("The server", &custom.endpoint, self.key("custom-openai").await?, &model, timeouts)?;
+                c.tuning = Tuning {
+                    max_tokens: custom.max_tokens.and_then(|t| u32::try_from(t).ok()).filter(|t| *t > 0),
+                    temperature: custom.temperature,
+                    top_p: custom.top_p,
+                };
+                c.chunk_tokens = custom_chunk_tokens(custom.context_size, c.tuning.max_tokens);
+                Ok(Connection::OpenAi(c))
+            }
+            "claude" => {
+                let key = self.key("claude").await?.ok_or_else(|| AiError::NoKey("Claude".into()))?;
+                Ok(Connection::Claude(ClaudeConnection::new(info.base.unwrap_or_default(), key, &choice.model, timeouts)?))
+            }
+            _ => {
+                let key = self.key(info.id).await?.ok_or_else(|| AiError::NoKey(info.label.into()))?;
+                let mut c = OpenAiConnection::new(info.label, info.base.unwrap_or_default(), Some(key), &choice.model, timeouts)?;
+                c.completion_tokens_field = info.id == "openai";
+                c.chunk_tokens = info.chunk_tokens;
+                Ok(Connection::OpenAi(c))
+            }
+        }
+    }
+}
+
+/// Transcript tokens per request to a custom server: its window, less room for the answer (at
+/// most half the window) and for the prompts around the transcript; never below 512
+pub fn custom_chunk_tokens(context: Option<u32>, max_tokens: Option<u32>) -> usize {
+    let window = context.filter(|c| *c > 0).unwrap_or(providers::CUSTOM_CONTEXT_DEFAULT) as usize;
+    let answer = (max_tokens.unwrap_or(2_048) as usize).min(window / 2);
+    window.saturating_sub(answer).saturating_sub(1_200).max(512)
+}
+
+/// One provider as the Models page shows it
+#[derive(Debug, Clone, Serialize)]
+pub struct ProviderRow {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub kind: Kind,
+    pub cloud: bool,
+    pub needs_key: bool,
+    pub has_key: bool,
+}
+
+/// One built-in model as the Models page shows it
+#[derive(Debug, Clone, Serialize)]
+pub struct BuiltInRow {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub size_mb: u64,
+    pub downloaded: bool,
+}
+
+/// Everything the Models page's AI section shows. Keys are never in it, only whether one is saved.
+#[derive(Debug, Clone, Serialize)]
+pub struct AiView {
+    pub provider: Option<String>,
+    pub model: String,
+    pub ollama_endpoint: String,
+    pub custom: Option<CustomServer>,
+    pub allow_cloud: bool,
+    pub providers: Vec<ProviderRow>,
+    pub built_in: Vec<BuiltInRow>,
+    /// The built-in model's helper program is present
+    pub helper_found: bool,
+    pub claude_models: Vec<&'static str>,
+}
+
+/// What a choice on the Models page sends
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChoiceForm {
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    #[serde(default)]
+    pub context_size: Option<u32>,
+}
+
+fn library<'a>(state: &'a tauri::State<'_, crate::State>) -> Result<&'a Arc<Library>, String> {
+    state.0.as_ref().map_err(Clone::clone)
+}
+
+fn read_failed(e: anyhow::Error) -> String {
+    eprintln!("ai: reading settings failed: {e:#}");
+    "The AI settings could not be read.".to_string()
+}
+
+fn write_failed(e: anyhow::Error) -> String {
+    eprintln!("ai: saving settings failed: {e:#}");
+    "The AI settings could not be saved.".to_string()
+}
+
+async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
+    let choice = library.ai_choice().await.map_err(read_failed)?;
+    let mut rows = Vec::new();
+    for p in providers::PROVIDERS {
+        let has_key = if p.kind == Kind::BuiltIn { false } else { ai.key(p.id).await.ok().flatten().is_some() };
+        rows.push(ProviderRow { id: p.id, label: p.label, kind: p.kind, cloud: p.cloud, needs_key: p.needs_key, has_key });
+    }
+    let summary_dir = ai.models_dir.join("summary");
+    Ok(AiView {
+        provider: choice.provider.as_deref().and_then(providers::provider).map(|p| p.id.to_string()),
+        model: match choice.provider.as_deref() {
+            Some("custom-openai") => choice.custom.as_ref().map(|c| c.model.clone()).unwrap_or(choice.model),
+            _ => choice.model,
+        },
+        ollama_endpoint: choice.ollama_endpoint.unwrap_or_else(|| providers::OLLAMA_DEFAULT.into()),
+        custom: choice.custom,
+        allow_cloud: choice.allow_cloud,
+        providers: rows,
+        built_in: builtin::MODELS
+            .iter()
+            .map(|m| BuiltInRow { id: m.id, label: m.label, size_mb: m.size_mb, downloaded: summary_dir.join(m.file).is_file() })
+            .collect(),
+        helper_found: ai.helper.found(),
+        claude_models: claude::KNOWN_MODELS.to_vec(),
+    })
+}
+
+#[tauri::command]
+pub async fn ai_settings(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>) -> Result<AiView, String> {
+    view(library(&state)?, &ai).await
+}
+
+#[tauri::command]
+pub async fn ai_choose(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, choice: ChoiceForm) -> Result<AiView, String> {
+    let library = library(&state)?;
+    let info = providers::provider(&choice.provider).ok_or("That provider is not one this app knows.")?;
+    let saved = library.ai_choice().await.map_err(read_failed)?;
+    let mut model = choice.model.trim().to_string();
+    if info.id == "claude" && model.is_empty() {
+        model = claude::DEFAULT_MODEL.to_string();
+    }
+    if info.id == "builtin-ai" && model.is_empty() {
+        model = builtin::MODELS[0].id.to_string();
+    }
+    let endpoint = choice.endpoint.as_deref().map(str::trim).filter(|e| !e.is_empty());
+    if let Some(e) = endpoint {
+        if reqwest::Url::parse(e).is_err() {
+            return Err("That address is not a web address (it should start with http:// or https://).".into());
+        }
+    }
+    let (ollama, custom) = match info.id {
+        "ollama" => (Some(endpoint.unwrap_or(providers::OLLAMA_DEFAULT).to_string()), None),
+        "custom-openai" => {
+            let mut c = saved.custom.clone().unwrap_or_default();
+            let new_endpoint = endpoint.unwrap_or(providers::LM_STUDIO_DEFAULT).to_string();
+            // A key is never sent to an address it was not saved for
+            if !c.endpoint.is_empty() && c.endpoint.trim_end_matches('/') != new_endpoint.trim_end_matches('/') {
+                let store = ai.keys.clone();
+                tokio::task::spawn_blocking(move || store.delete(&keys::account("custom-openai")))
+                    .await
+                    .map_err(|_| "The old key could not be removed.".to_string())??;
+            }
+            c.endpoint = new_endpoint;
+            c.model = model.clone();
+            if choice.context_size.is_some() {
+                c.context_size = choice.context_size.filter(|n| *n >= 512);
+            }
+            (None, Some(c))
+        }
+        _ => (None, None),
+    };
+    library.save_ai_choice(info.id, &model, ollama.as_deref(), custom.as_ref()).await.map_err(write_failed)?;
+    view(library, &ai).await
+}
+
+#[tauri::command]
+pub async fn ai_set_key(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, provider: String, key: String) -> Result<AiView, String> {
+    let info = providers::provider(&provider).filter(|p| p.kind != Kind::BuiltIn).ok_or("That provider takes no key.")?;
+    let store = ai.keys.clone();
+    let id = info.id;
+    tokio::task::spawn_blocking(move || keys::save(store.as_ref(), id, &key)).await.map_err(|_| "The key could not be saved.".to_string())??;
+    view(library(&state)?, &ai).await
+}
+
+#[tauri::command]
+pub async fn ai_set_cloud(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, allow: bool) -> Result<AiView, String> {
+    let library = library(&state)?;
+    library.set_allow_cloud(allow).await.map_err(write_failed)?;
+    view(library, &ai).await
+}
+
+/// The models a provider offers. For Claude without a key, the known ones.
+#[tauri::command]
+pub async fn ai_models(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, provider: String) -> Result<Vec<String>, String> {
+    let library = library(&state)?;
+    let mut choice = library.ai_choice().await.map_err(read_failed)?;
+    let info = providers::provider(&provider).ok_or("That provider is not one this app knows.")?;
+    if info.id == "builtin-ai" {
+        let dir = ai.models_dir.join("summary");
+        return Ok(builtin::MODELS.iter().filter(|m| dir.join(m.file).is_file()).map(|m| m.id.to_string()).collect());
+    }
+    if info.id == "claude" && ai.key("claude").await.ok().flatten().is_none() {
+        return Ok(claude::KNOWN_MODELS.iter().map(|m| m.to_string()).collect());
+    }
+    choice.provider = Some(info.id.to_string());
+    choice.model = "listing".into();
+    if let Some(c) = choice.custom.as_mut() {
+        c.model = "listing".into();
+    }
+    let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
+    let cancel = CancellationToken::new();
+    let listed = tokio::time::timeout(Duration::from_secs(20), async {
+        match &connection {
+            Connection::OpenAi(c) => c.models(&cancel).await,
+            Connection::Claude(c) => c.models(&cancel).await,
+            Connection::BuiltIn(_) => Ok(Vec::new()),
+        }
+    })
+    .await
+    .map_err(|_| format!("{} took too long to list its models.", connection.label()))?;
+    listed.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn summary_templates(ai: tauri::State<'_, Arc<Ai>>) -> Vec<TemplateInfo> {
+    templates::list(Some(&ai.templates_dir()))
+}
+
+/// Starts writing a summary; it reports through `summary` events and is saved when done
+#[tauri::command]
+pub async fn summary_write(app: tauri::AppHandle, state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, meeting_id: String, template_id: Option<String>) -> Result<(), String> {
+    let library = library(&state)?.clone();
+    let meeting = library
+        .meeting(&meeting_id)
+        .await
+        .map_err(|e| {
+            eprintln!("summary: reading the meeting failed: {e:#}");
+            "The meeting could not be read.".to_string()
+        })?
+        .ok_or("The meeting was not found.")?;
+    if meeting.elsewhere {
+        return Err("This meeting was recorded on another device; its summary can be written there.".into());
+    }
+    let template_id = template_id.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
+        if meeting.kind.as_deref() == Some("thoughts") { templates::THOUGHTS_ID } else { templates::DEFAULT_ID }.to_string()
+    });
+    let template = templates::get(Some(&ai.templates_dir()), &template_id).ok_or("That template was not found.")?;
+    let choice = library.ai_choice().await.map_err(read_failed)?;
+    let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
+    let cancel = CancellationToken::new();
+    {
+        let mut jobs = ai.jobs.lock().map_err(|_| "busy")?;
+        if jobs.contains_key(&meeting_id) {
+            return Err("A summary for this meeting is already being written.".into());
+        }
+        jobs.insert(meeting_id.clone(), cancel.clone());
+    }
+    let started = match library.summary_begin(&meeting_id).await {
+        Ok(started) => started,
+        Err(e) => {
+            ai.jobs.lock().map(|mut j| j.remove(&meeting_id)).ok();
+            eprintln!("summary: could not start: {e:#}");
+            return Err("The summary could not be started.".into());
+        }
+    };
+    let origin = Origin {
+        template_id,
+        provider: choice.provider.clone().unwrap_or_default(),
+        model: match &connection {
+            Connection::BuiltIn(c) => c.model.id.to_string(),
+            Connection::OpenAi(c) => c.model.clone(),
+            Connection::Claude(c) => c.model.clone(),
+        },
+    };
+    let ai = ai.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let emit = |e: SummaryEvent| {
+            let _ = app.emit(SUMMARY_EVENT, e);
+        };
+        super::run(&library, &connection, &meeting, &template, &origin, &started, &cancel, &emit).await;
+        ai.jobs.lock().map(|mut j| j.remove(&meeting.id)).ok();
+    });
+    Ok(())
+}
+
+/// Stops a summary being written; the earlier one stays
+#[tauri::command]
+pub fn summary_cancel(ai: tauri::State<'_, Arc<Ai>>, meeting_id: String) {
+    if let Ok(jobs) = ai.jobs.lock() {
+        if let Some(cancel) = jobs.get(&meeting_id) {
+            cancel.cancel();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::keys::MemoryKeys;
+    use crate::providers::mock_server::{MockServer, Reply};
+    use crate::providers::{Model, Request};
+
+    fn ai(keys: MemoryKeys) -> Ai {
+        let dir = std::env::temp_dir();
+        Ai::new(dir.clone(), dir, Arc::new(keys), Arc::new(Helper::new(None)))
+    }
+
+    fn choice(provider: &str, model: &str, cloud: bool) -> AiChoice {
+        AiChoice { provider: Some(provider.into()), model: model.into(), allow_cloud: cloud, ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn refuses_cloud_providers_while_cloud_is_off_and_asks_for_missing_keys() {
+        let a = ai(MemoryKeys::default());
+        assert!(matches!(a.connect(&choice("claude", "", false)).await.err().unwrap(), AiError::CloudOff(_)));
+        assert_eq!(a.connect(&choice("claude", "", true)).await.err().unwrap(), AiError::NoKey("Claude".into()));
+        assert_eq!(a.connect(&choice("groq", "m", true)).await.err().unwrap(), AiError::NoKey("Groq".into()));
+        assert!(a.connect(&AiChoice::default()).await.err().unwrap().to_string().contains("Models page"));
+    }
+
+    #[tokio::test]
+    async fn local_servers_need_no_cloud_but_another_computer_does() {
+        let a = ai(MemoryKeys::default());
+        let mut c = choice("ollama", "llama3.2", false);
+        let Connection::OpenAi(o) = a.connect(&c).await.unwrap() else { panic!() };
+        assert_eq!(o.base, "http://localhost:11434/v1");
+        c.ollama_endpoint = Some("http://192.168.1.5:11434".into());
+        assert!(matches!(a.connect(&c).await.err().unwrap(), AiError::CloudOff(_)));
+
+        let mut c = choice("custom-openai", "", false);
+        c.custom = Some(CustomServer { endpoint: "http://localhost:1234/v1".into(), model: "garden-7b".into(), context_size: Some(16_384), max_tokens: Some(1000), ..Default::default() });
+        let Connection::OpenAi(o) = a.connect(&c).await.unwrap() else { panic!() };
+        assert_eq!(o.model, "garden-7b");
+        assert_eq!(o.chunk_tokens, 16_384 - 1000 - 1200);
+        assert_eq!(o.key, None);
+    }
+
+    #[tokio::test]
+    async fn uses_the_saved_key_and_each_service_s_address() {
+        let keys = MemoryKeys::default();
+        keys.set("summary:openai", "test-key-not-real").unwrap();
+        keys.set("summary:claude", "test-key-not-real").unwrap();
+        let a = ai(keys);
+        let Connection::OpenAi(o) = a.connect(&choice("openai", "gpt-test", true)).await.unwrap() else { panic!() };
+        assert_eq!(o.base, "https://api.openai.com/v1");
+        assert!(o.completion_tokens_field);
+        assert_eq!(o.key.as_deref(), Some("test-key-not-real"));
+        let Connection::Claude(c) = a.connect(&choice("claude", "", true)).await.unwrap() else { panic!() };
+        assert_eq!(c.model, "claude-sonnet-5-5");
+    }
+
+    #[test]
+    fn a_custom_server_s_parts_fit_its_window() {
+        assert_eq!(custom_chunk_tokens(None, None), 8192 - 2048 - 1200);
+        assert_eq!(custom_chunk_tokens(Some(2048), Some(4000)), 512);
+    }
+
+    /// The whole path through a real connection: a summary streamed from a local server
+    #[tokio::test]
+    async fn a_connection_streams_a_summary_from_a_local_server() {
+        let piece = |t: &str| format!("data: {}\n\n", serde_json::json!({"choices":[{"delta":{"content":t}}]}));
+        let server = MockServer::start(vec![Reply::events(200, vec![piece("## Summary\n"), piece("Benches."), "data: [DONE]\n\n".into()])]).await;
+        let mut c = choice("custom-openai", "", false);
+        c.custom = Some(CustomServer { endpoint: format!("{}/v1", server.address()), model: "garden-7b".into(), ..Default::default() });
+        let connection = ai(MemoryKeys::default()).connect(&c).await.unwrap();
+        let request = Request { system: "s".into(), user: "u".into(), max_tokens: 10 };
+        let answer = connection.complete(&request, &CancellationToken::new(), &mut |_| {}).await.unwrap();
+        assert_eq!(answer, "## Summary\nBenches.");
+    }
+}

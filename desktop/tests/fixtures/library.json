@@ -60,6 +60,8 @@
   "meetings": {
     "meeting-heron": {
       "created_at": "2026-08-05T16:30:00.000Z",
+      "decision_times": [],
+      "elsewhere": false,
       "folder": null,
       "id": "meeting-heron",
       "kind": null,
@@ -75,11 +77,15 @@
           "text": "The heron came back twice this week, early in the morning."
         }
       ],
+      "summary_error": null,
       "summary_markdown": null,
+      "summary_status": null,
       "title": "Heron sighting follow-up"
     },
     "meeting-lily-pads": {
       "created_at": "2026-07-19T08:45:00.000Z",
+      "decision_times": [],
+      "elsewhere": false,
       "folder": {
         "id": "folder-pond-watch",
         "name": "Pond Watch"
@@ -98,11 +104,15 @@
           "text": "East side first, then the reeds by the bench."
         }
       ],
+      "summary_error": null,
       "summary_markdown": "Counted 42 lily pads on the east side.",
+      "summary_status": "processing",
       "title": "Lily pad survey"
     },
     "meeting-planting-plan": {
       "created_at": "2026-10-29T18:15:00.000Z",
+      "decision_times": [],
+      "elsewhere": false,
       "folder": {
         "id": "folder-garden-club",
         "name": "Garden Club"
@@ -137,11 +147,15 @@
           "text": "Sounds good. Compost goes on in February."
         }
       ],
+      "summary_error": null,
       "summary_markdown": null,
+      "summary_status": null,
       "title": "Planting plan"
     },
     "meeting-pond-committee": {
       "created_at": "2026-11-12T10:00:00.000Z",
+      "decision_times": [],
+      "elsewhere": false,
       "folder": {
         "id": "folder-garden-club",
         "name": "Garden Club"
@@ -240,11 +254,15 @@
           "text": "Perfect. I'll take care of the organising."
         }
       ],
+      "summary_error": null,
       "summary_markdown": "A short meeting to agree next steps for the pond area, including seating, a tap repair and a spring seed swap.\n\n## Decisions\n\n- Buy two benches for the pond.\n- Fix the water tap by the gate.\n- Seed swap on the second Saturday of March.\n\n## Action items\n\n- [ ] **Sam**: Research and order two benches.\n- [ ] **Priya**: Arrange the tap repair by the gate.\n- [ ] **Lou**: Organise the seed swap for 8 March.",
+      "summary_status": "completed",
       "title": "Pond committee"
     },
     "meeting-show-prep": {
       "created_at": "2026-10-15T17:30:00.000Z",
+      "decision_times": [],
+      "elsewhere": false,
       "folder": {
         "id": "folder-garden-club",
         "name": "Garden Club"
@@ -263,7 +281,9 @@
           "text": "Tables by the door, the long marrows at the back."
         }
       ],
+      "summary_error": null,
       "summary_markdown": null,
+      "summary_status": null,
       "title": "Show prep"
     }
   }
