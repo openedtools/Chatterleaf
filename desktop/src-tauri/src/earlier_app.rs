@@ -47,6 +47,24 @@ pub fn try_take(dir: &Path) -> Option<File> {
     }
 }
 
+/// The lock, waiting up to `wait` while someone holds it (the earlier app restarting after an
+/// update lets go a moment later)
+pub fn take_within(dir: &Path, wait: Duration) -> LockState {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        match lock_state(dir) {
+            LockState::Held if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+            state => return state,
+        }
+    }
+}
+
+/// Keeps a lock this app has already taken until the app ends
+pub fn keep(file: File) {
+    *LOCK.lock().unwrap_or_else(|p| p.into_inner()) = Some(file);
+    HELD.store(true, Ordering::SeqCst);
+}
+
 /// Why the lock could not be opened, while it cannot
 static LOCK_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 
@@ -163,6 +181,24 @@ fn command_lines(program: &str) -> std::io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Right after the earlier app installs an update and restarts, it may still hold its lock
+    /// for a moment: the lock is waited for, then kept, rather than refused at once
+    #[test]
+    fn the_lock_is_waited_for_a_while_and_then_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let LockState::Free(theirs) = lock_state(dir.path()) else { panic!("free at first") };
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(theirs);
+        });
+        let LockState::Free(mine) = take_within(dir.path(), Duration::from_secs(5)) else { panic!("taken once let go") };
+        letting_go.join().unwrap();
+        // Held now: someone else waits in vain
+        assert!(matches!(take_within(dir.path(), Duration::from_millis(300)), LockState::Held));
+        drop(mine);
+        assert!(matches!(take_within(dir.path(), Duration::from_millis(300)), LockState::Free(_)));
+    }
 
     /// Claude Desktop keeps the earlier app's connector (`quire --mcp`) running; that is not the
     /// earlier app being open

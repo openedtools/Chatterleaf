@@ -101,8 +101,14 @@ else
 fi
 if [ -n "$WIN_INSTALLER" ] && [ -f "$WIN_INSTALLER" ] && [ -f "$WIN_INSTALLER.sig" ]; then
   say "   the Windows installer: $WIN_INSTALLER"
+  # Its program must be a shipped build of this version (read from the installer, not run)
+  if win_problems="$(node "$DESKTOP/scripts/check-bundle.mjs" --windows "$WIN_INSTALLER" "$version" 2>&1)"; then
+    say "   the Windows installer holds a shipped build of $version"
+  else
+    refuse "the Windows installer: $(echo "$win_problems" | tr '\n' ' ')"
+  fi
 else
-  refuse "no Windows installer (build it on the PC with the release configuration, then set CHATTERLEAF_WIN_INSTALLER to the -setup.exe with its .sig beside it)"
+  refuse "no Windows installer (build it on the PC with the release configuration, then set CHATTERLEAF_WIN_INSTALLER to the -setup.exe with its .sig beside it; it is checked with 7zz)"
 fi
 (cd frontend && node scripts/lint/privacy.mjs >/dev/null) || refuse "the privacy check failed"
 

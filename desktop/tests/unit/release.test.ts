@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 // @ts-ignore plain ES module without types
-import { bundleProblems, EXPECTED } from '../../scripts/check-bundle.mjs';
+import { buildMark, bundleProblems, EXPECTED, windowsInstallerProblems } from '../../scripts/check-bundle.mjs';
 // @ts-ignore plain ES module without types
 import { latest, RELEASES } from '../../scripts/latest-json.mjs';
 
@@ -13,7 +13,7 @@ const SCRIPT = path.join(DESKTOP, 'scripts/release.sh');
 
 /** Runs the release script's dry run with programs that would build or publish replaced by
  * stand-ins that only write down that they were called */
-function dryRun(args: string[] = [], env: Record<string, string> = {}) {
+function dryRun(args: string[] = [], env: Record<string, string> = {}, stubs: Record<string, string> = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'release-'));
   const bin = path.join(dir, 'bin');
   const calls = path.join(dir, 'calls.txt');
@@ -22,6 +22,11 @@ function dryRun(args: string[] = [], env: Record<string, string> = {}) {
   for (const name of ['gh', 'cargo', 'bun', 'hdiutil', 'brew', 'codesign', 'xcrun', 'shasum', 'curl']) {
     const p = path.join(bin, name);
     writeFileSync(p, `#!/bin/sh\necho "${name} $*" >> "${calls}"\nexit 1\n`);
+    chmodSync(p, 0o755);
+  }
+  for (const [name, body] of Object.entries(stubs)) {
+    const p = path.join(bin, name);
+    writeFileSync(p, `#!/bin/sh\n${body}\n`);
     chmodSync(p, 0o755);
   }
   const home = path.join(dir, 'home');
@@ -68,6 +73,24 @@ describe('the release script (desktop/scripts/release.sh)', () => {
     expect(stdout).toContain('would stop here: no Windows installer');
   });
 
+  test('a Windows installer whose program is not a shipped build of this version stops the release', () => {
+    const version = JSON.parse(readFileSync(path.join(DESKTOP, 'package.json'), 'utf8')).version;
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-'));
+    const installer = path.join(dir, 'Chatterleaf_setup.exe');
+    writeFileSync(installer, 'not really an installer');
+    writeFileSync(`${installer}.sig`, 'sig');
+    // A stand-in 7-Zip that "extracts" a development build's program
+    const unpack = (kind: string) => ({
+      '7zz': `for a in "$@"; do case "$a" in -o*) out="\${a#-o}";; esac; done; mkdir -p "$out/sub"; printf 'MZ...chatterleaf-build;version=${version};${kind};...' > "$out/sub/quire.exe"`,
+    });
+    const dev = dryRun([], { CHATTERLEAF_WIN_INSTALLER: installer }, unpack('development'));
+    expect(dev.stdout).toContain('would stop here: the Windows installer');
+    expect(dev.stdout).toContain('not a shipped build');
+    const shipped = dryRun([], { CHATTERLEAF_WIN_INSTALLER: installer }, unpack('shipped'));
+    expect(shipped.stdout).not.toContain('would stop here: the Windows installer');
+    expect(shipped.stdout).toContain('the Windows installer holds a shipped build');
+  });
+
   test('refuses an unknown option', () => {
     expect(dryRun(['--yes']).status).toBe(2);
   });
@@ -98,6 +121,22 @@ describe('the bundle check (desktop/scripts/check-bundle.mjs)', () => {
       expect(text).toContain(want);
     }
     expect(bundleProblems(app(['ffmpeg', 'llama-helper']), '0.15.0', { info: good, ask: () => null })).toEqual(['the program did not say how it was built (--build-info)']);
+  });
+});
+
+describe('the Windows installer check (check-bundle.mjs --windows)', () => {
+  const program = (text: string) => () => Buffer.from(`MZ\0\0${text}\0\0`);
+
+  test('passes an installer whose quire.exe is a shipped build of the version', () => {
+    expect(buildMark('0.15.0', true)).toBe('chatterleaf-build;version=0.15.0;shipped;');
+    expect(windowsInstallerProblems('setup.exe', '0.15.0', { extract: program(buildMark('0.15.0', true)) })).toEqual([]);
+  });
+
+  test('refuses a development build, another version, an unmarked program or none', () => {
+    expect(windowsInstallerProblems('setup.exe', '0.15.0', { extract: program(buildMark('0.15.0', false)) }).join()).toContain('not a shipped build');
+    expect(windowsInstallerProblems('setup.exe', '0.15.0', { extract: program(buildMark('0.14.9', true)) }).join()).toContain('not version 0.15.0');
+    expect(windowsInstallerProblems('setup.exe', '0.15.0', { extract: program('an older program') }).join()).toContain('no build mark');
+    expect(windowsInstallerProblems('setup.exe', '0.15.0', { extract: () => null }).join()).toContain('no quire.exe');
   });
 });
 

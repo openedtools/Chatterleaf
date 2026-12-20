@@ -74,6 +74,9 @@ To try a copy of a real library, copy `meeting_minutes.sqlite` to a new folder a
 - `scripts/release.sh` prints what a release would do and changes nothing; `--publish` makes the real release and needs the owner's yes, the update signing key in `~/.config/quire`, FFmpeg's sources and a Windows installer built on the PC. Tested in `tests/unit/release.test.ts`.
 - The log is `quire.log` in the earlier app's log folder (`<data folder>/logs` for a development build): the version first, never transcript text, names or keys.
 - Updates install only with a click (Settings, About, or the notice the optional daily check shows) and never during a recording.
+- `quire --build-info` also prints the build mark written into the program; `node scripts/check-bundle.mjs --windows <setup.exe> <version>` finds it in a Windows installer's quire.exe (unpacked with `7zz`), and the release refuses anything but a shipped build of the version.
+- On Windows, every build merges `src-tauri/tauri.windows.conf.json`: the installer hooks in `src-tauri/windows/hooks.nsh` and the signing script `src-tauri/scripts/sign-windows.ps1` (signs only with a DigiCert key pair set up on the PC). Build the installer there with `bun tauri build --config src-tauri/tauri.release.conf.json`.
+- `quire --retention-sweep` (started by the earlier app's daily Windows task) sweeps audio once with no window while no copy of the app is open, then ends.
 
 ## Windows
 

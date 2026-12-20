@@ -46,6 +46,8 @@ use tauri::Manager;
 
 /// A summary this app started that is still "being written" this long after is abandoned
 const STALE_SUMMARY_MINUTES: i64 = 30;
+/// How long the upgrade waits for the earlier app to let go of its lock (it may be restarting)
+const UPGRADE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// The open library, or why it could not be opened
 pub struct State(pub Result<Arc<Library>, String>);
@@ -179,10 +181,17 @@ pub fn run() {
             let path = dir.join(data_dir::DATABASE_FILE);
             // AE6: an older library is brought up to date (a copy first), and a shipped build
             // with none makes an empty one, before the earlier app's lock is taken below
+            // The earlier app's lock is taken (waiting a few seconds, as it may be restarting after
+            // the update) and held through the change, then kept while this app runs
+            let taken = std::cell::RefCell::new(None);
             let prepared = tauri::async_runtime::block_on(upgrade::bring_up_to_date(&path, !development, chrono::Utc::now(), || {
-                match earlier_app::lock_state(&dir) {
+                match earlier_app::take_within(&dir, UPGRADE_LOCK_WAIT) {
                     earlier_app::LockState::Held => anyhow::bail!("This library is from an older version of Chatterleaf and needs bringing up to date, but the earlier Chatterleaf has it open. Quit it, then open this one again."),
-                    _ => Ok(()),
+                    earlier_app::LockState::Free(file) => {
+                        *taken.borrow_mut() = Some(file);
+                        Ok(())
+                    }
+                    earlier_app::LockState::Unopenable(_) => Ok(()),
                 }
             }));
             match &prepared {
@@ -192,7 +201,10 @@ pub fn run() {
             }
             // The earlier app's lock, held while this app runs, so its daily check never sweeps
             // under a recording this app is making
-            earlier_app::hold(dir.clone());
+            match taken.into_inner() {
+                Some(file) => earlier_app::keep(file),
+                None => earlier_app::hold(dir.clone()),
+            }
             let opened = match prepared {
                 Ok(_) => tauri::async_runtime::block_on(Library::open(&path)).map(Arc::new).map_err(|e| format!("{e:#}")),
                 Err(e) => Err(format!("{e:#}")),

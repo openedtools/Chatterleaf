@@ -82,14 +82,7 @@ impl Recorder {
 
     /// The folders recordings may be in: the chosen one and the default
     pub fn roots(&self) -> Vec<PathBuf> {
-        let p = prefs::read(&self.data_dir);
-        let chosen = prefs::recordings_root(&self.data_dir, &p, self.development);
-        let default = self.data_dir.join(prefs::DEFAULT_FOLDER);
-        if chosen == default {
-            vec![chosen]
-        } else {
-            vec![chosen, default]
-        }
+        prefs::sweep_roots(&self.data_dir, self.development)
     }
 
     /// The data folder, and whether this is a test build (which records only into its own folder)

@@ -12,17 +12,27 @@ use serde::Serialize;
 /// The switch the release script starts the bundled program with
 pub const BUILD_INFO_FLAG: &str = "--build-info";
 
+/// The same facts as text written into the program, so a release can check a Windows
+/// installer's program (on a Mac, without running it): `chatterleaf-build;version=<v>;shipped;`.
+/// `--build-info` prints it, which keeps it in the program.
+#[cfg(feature = "shipped")]
+pub const BUILD_MARK: &str = concat!("chatterleaf-build;version=", env!("CARGO_PKG_VERSION"), ";shipped;");
+#[cfg(not(feature = "shipped"))]
+pub const BUILD_MARK: &str = concat!("chatterleaf-build;version=", env!("CARGO_PKG_VERSION"), ";development;");
+
 #[derive(Serialize, Debug, PartialEq)]
 pub struct BuildInfo {
     pub version: &'static str,
     /// True only in a release build made with `tauri.release.conf.json`
     pub shipped: bool,
+    pub mark: &'static str,
 }
 
 pub fn build_info() -> BuildInfo {
     BuildInfo {
         version: env!("CARGO_PKG_VERSION"),
         shipped: cfg!(feature = "shipped"),
+        mark: BUILD_MARK,
     }
 }
 
@@ -98,6 +108,33 @@ mod tests {
         assert!(include_str!("../Info.plist").contains("NSMicrophoneUsageDescription"));
     }
 
+    /// Every Windows build merges tauri.windows.conf.json: the installer runs Chatterleaf's own
+    /// hooks (removing a copy still registered under the earlier name, its icons and entries) and
+    /// every file goes through the signing script, which signs only where a key is set up
+    #[test]
+    fn the_windows_installer_has_its_hooks_and_signing_step() {
+        let windows = json(include_str!("../tauri.windows.conf.json"));
+        let conf = &windows["bundle"]["windows"];
+        assert_eq!(conf["nsis"]["installerHooks"], "windows/hooks.nsh");
+        assert!(conf["signCommand"].as_str().unwrap().contains("scripts/sign-windows.ps1 -FilePath %1"));
+        let hooks = include_str!("../windows/hooks.nsh");
+        assert!(hooks.contains("!macro NSIS_HOOK_POSTINSTALL"));
+        assert!(hooks.contains("Software\\${MANUFACTURER}\\${CL_RENAMED_FROM}"));
+        assert!(hooks.contains("/S _?="), "the old copy's uninstaller runs silently, keeping the meetings");
+        let sign = include_str!("../scripts/sign-windows.ps1");
+        assert!(sign.contains("exit 0"), "an unsigned build goes on where no key is set up");
+        // No bundling settings that would need files a development build lacks
+        assert!(windows["bundle"]["resources"].is_null() && windows["bundle"]["active"].is_null());
+        if let Some(earlier) = earlier_windows() {
+            assert!(!earlier["bundle"]["windows"]["nsis"]["installerHooks"].is_null());
+        }
+    }
+
+    fn earlier_windows() -> Option<Value> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/tauri.windows.conf.json");
+        std::fs::read_to_string(path).ok().map(|t| json(&t))
+    }
+
     /// The program keeps the earlier app's name, so its installed path, the Claude Desktop entry
     /// (`quire --mcp`) and the earlier-app check all name the same program
     #[test]
@@ -145,5 +182,13 @@ mod tests {
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         let line = serde_json::to_string(&info).unwrap();
         assert!(line.contains("\"shipped\":"));
+    }
+
+    /// The mark lets a release check a Windows installer's program without running it
+    #[test]
+    fn the_build_mark_names_the_version_and_the_kind_of_build() {
+        let kind = if cfg!(feature = "shipped") { "shipped" } else { "development" };
+        assert_eq!(BUILD_MARK, format!("chatterleaf-build;version={};{kind};", env!("CARGO_PKG_VERSION")));
+        assert_eq!(build_info().mark, BUILD_MARK);
     }
 }

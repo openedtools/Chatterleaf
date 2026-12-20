@@ -115,6 +115,18 @@ pub fn recordings_root(data_dir: &Path, prefs: &RecordingPrefs, development: boo
     }
 }
 
+/// Every folder the sweep may delete audio in: the chosen recordings folder and, when another was
+/// chosen, the default one too (recordings made before the choice stay there)
+pub fn sweep_roots(data_dir: &Path, development: bool) -> Vec<PathBuf> {
+    let chosen = recordings_root(data_dir, &read(data_dir), development);
+    let default = data_dir.join(DEFAULT_FOLDER);
+    if chosen == default {
+        vec![chosen]
+    } else {
+        vec![chosen, default]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

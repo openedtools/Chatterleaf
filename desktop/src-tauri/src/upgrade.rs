@@ -16,7 +16,9 @@
 //! * A library with a change this app does not know, or one that did not finish, is never touched
 //!   (`schema::check` refuses it as before).
 //! * A shipped build with no library yet (a first start on a new computer) makes an empty one from
-//!   the same files, as the earlier app did. A development build never makes one.
+//!   the same files, as the earlier app did; so it does over a file with no tables at all (a
+//!   zero-byte file from a first start that failed). A file with tables but no record of changes
+//!   is someone else's and is refused. A development build never makes one.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -149,12 +151,24 @@ async fn bring_up_to_date_on(path: &Path, create: bool, now: DateTime<Utc>, wind
         if !create {
             bail!("No library was found at {}.", path.display());
         }
-        return make_new(path, windows).await;
+        return make_new(path, windows, false).await;
     }
     let mut conn = connect(path, false).await?;
     let Some(applied) = recorded(&mut conn).await? else {
+        // No record of changes. With no tables either (a zero-byte file from a first start that
+        // failed), it is a library never made, as the earlier app treated it; with tables of its
+        // own, it is someone else's file and is never touched.
+        let tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+            .fetch_one(&mut conn)
+            .await?;
         conn.close().await.ok();
-        bail!("{}", SchemaProblem::NotALibrary);
+        if tables > 0 {
+            bail!("{}", SchemaProblem::NotALibrary);
+        }
+        if !create {
+            bail!("The library at {} is empty, and a development build never makes one.", path.display());
+        }
+        return make_new(path, windows, true).await;
     };
     let missing = match schema::check(&applied) {
         Ok(()) => {
@@ -213,8 +227,8 @@ async fn apply(conn: &mut SqliteConnection, version: i64, description: &str, tex
 }
 
 /// An empty library, every change applied, written under a temporary name and moved into place
-/// only when complete
-async fn make_new(path: &Path, windows: bool) -> Result<Outcome> {
+/// only when complete. `replacing` puts it over an empty file with no tables.
+async fn make_new(path: &Path, windows: bool, replacing: bool) -> Result<Outcome> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).context("The app's data folder could not be made.")?;
     }
@@ -234,7 +248,7 @@ async fn make_new(path: &Path, windows: bool) -> Result<Outcome> {
         let _ = std::fs::remove_file(&part);
         return Err(e.context("A new library could not be made."));
     }
-    if path.exists() {
+    if path.exists() && !replacing {
         // Someone made one meanwhile: theirs is kept
         let _ = std::fs::remove_file(&part);
         return Ok(Outcome::UpToDate);
@@ -356,6 +370,75 @@ mod tests {
         for (version, description, text) in MIGRATIONS {
             let theirs = std::fs::read_to_string(earlier_files().join(format!("{version}_{description}.sql"))).unwrap();
             assert_eq!(theirs.replace("\r\n", "\n"), text.replace("\r\n", "\n"), "{version} differs from the earlier app's file");
+        }
+    }
+
+    /// The SHA-384 of each schema file (LF line endings), pinned here so the copies are checked
+    /// even after the earlier app's folder is deleted
+    const PINNED: &[(i64, &str)] = &[
+        (20250916100000, "7458ff9ff8c4fc1d0c21fba3078b72555ed8e7585c05c12f21e92a6406ce2fa5bdb37b1a571d0fd37be9f1142786685b"),
+        (20250920155811, "214d65142af1c9f35bf70c8b56742f90cea59ad238f88474f4a4e68d0d2379daf2cce26aa019f86cfca02a2bea380bd2"),
+        (20251006000000, "8a82ee1452083b05f6ac4a1ff84cdb08ae1c579b9e8405f11a91d612f8d4ffe1dcbaa864b6661bcc1465b5a325aa54d4"),
+        (20251010153942, "27c924fdd27b50288ef0bbaccde5731acccfc1e72a7c41018e69638c72b6c074d851e8536f840c8663a829ffd55e43e5"),
+        (20251101000000, "dab914be5bdf2f3b718f2c6b30f62e30750b2ff24af94b83a82e4a7f30a336dcab1187dcb32959a1c3bdcfd78ec62139"),
+        (20251105120000, "f5de8e11d508dd1bef80b8b95ba33675b24fea4d63742c7d16b2cdfd8054c5a02415daf9b7becc8277beef7beb446e91"),
+        (20251110000000, "0b7283bccaede4f067c375539736e2da7a77bd0aa2d52643aafcf9d379b8bbbf9251b04f0a08057ef0dfb1b182d1ec3d"),
+        (20251110000001, "8c7e0dd650585576c55da259a091618cc6597f13a77d62bdb1ed4c827ed77e5e4e759bcd418eb79e2158fb2f3801f667"),
+        (20251223000000, "9a2891ab5801b6c987ec9c4aca34581ca41ff7f25385e039340da9688cc19df4b590b9e98d5f01bf5f33a7e985d3d15c"),
+        (20251229000000, "f24ee2cf9a10d33141258f0edfc59bdd3354dfb0bd4307e82b5a0d9aede013df91252ce84f2382613e3f04e4f61c331b"),
+        (20261027000000, "f1ef45ed4955ffa5052567972473d0743b5a73d22d2a72b6c9af6a85ffb326383c3d32ff985c3383f5165d63f9064c27"),
+        (20261028000000, "a2104681c6035cecf9d912fd6b9f904c890a0776af24f63f4e05d3b215543f6bb297f64ea06bb46a004a18d7d60198d6"),
+        (20261031000000, "2f53a35842fec2d5c488b4905d04ce6a16a479a4175a41832df2f7302dd7cb3f9dd5dcf730e0bcd30fe67cbcf49fba1d"),
+        (20261101000000, "1d5ed026d00fbf68a7af656c5581b1f1e4f3f250a6152f1f23954a526fe48b7612e66e6d61a50eb78332e37253295a1c"),
+        (20261102000000, "04cfcaef927b40a812077d69d006a3a5d9927e61e8afbefada56afa3fa2a4afa22a09f9e6daac6bbfbd00418065a2790"),
+        (20261103000000, "9e6d8e2f675d626969aa14964b1328857e188b93e85bcaa1309b2518572537d86d767ae2fa36d7076796f3a563dace31"),
+        (20261104000000, "2ff8a0b1f86462e6ac8f34db68216904278071e91ee94e095f0f610e1c251f669844e64143b336e9b1e8100b9c5f3ce9"),
+        (20261105000000, "f2dd9467ed1ee73498ee7e67200e9976cb061224af92ae78412ef0b9a2120c42c55e91cee68f3e0d6c58585909636a18"),
+        (20261106000000, "28196332be2092d29a08f2989ac25e10f3733cdbd3ead5235834a6e3d320f9dcc216535a1113f9028bb9f43fceba5881"),
+        (20261107000000, "54d68ebb02721e0c2d7718d792efcaa83cdcf193ad9434de5d1426caf65f3f0e21fdf575cf3348d957930675149207db"),
+        (20261108000000, "06edf4229745c75d3b1e3ba06fa9bc965ae88eadb33e163b17a7b61602d16ea2543809182cff63d639a518e3f289f349"),
+        (20261109000000, "69fc31d0050611d83bc2b33d09e0df54c922563b084ab6b2b90b28f9490c5350958fd5518a7f5d8b91ea8f44bd82b917"),
+        (20261110000000, "899d056170f2f98c53e344b655618452ff9b70f530a5273428b01abd7a36f3805a1c60a456482dc8fe19061e72fa74e0"),
+        (20261111000000, "cec4020f6875311fcce636ab4e917f5f4df288c6227b64643e27049810656297db1b1666533745bf1e1f60b9fc920081"),
+        (20261130000000, "676a84b146378c5d3a67879af6a305a674ef664bc3080a04783681340350eca2b110c5afbbff07854856a3945f08584b"),
+        (20261130000001, "94be0d4e8ed5bcb86c41acc9c10ede4c894fa9f8f4401f7f3da4720634e66135faff10fc7ffc289573bb6a777f5c9c2a"),
+        (20261201000000, "1571f9fd4b9296de7bec040037de90833f594ce9a2b125ef919caf5e82b9c81f411850e1c0eb430599e49d2e95d20095"),
+        (20261215000000, "23e1d2d2e9c4794df1d3aad5bc3b4fa55e5c407ee976166a82d6a855f8a5e3c526eec090ec3ff9f5a0c41333c9a3262e"),
+        (20261217000000, "acda3adad290318c531abaef3c69a7be0fb3dd9cdc453d6be669d4987f4b8484ca4c7053690c1147e20f19df8378cfc8"),
+        (20261218000000, "1b6d61afdd1779617f5653f291f40c978837064e294d4e214fe9dfa4f7eb932b6943a2be108422f8aa78ea8050a65e11"),
+    ];
+
+    #[test]
+    fn the_schema_files_match_their_pinned_checksums() {
+        assert_eq!(PINNED.len(), MIGRATIONS.len());
+        for ((version, _, text), (pinned_version, pinned)) in MIGRATIONS.iter().zip(PINNED) {
+            assert_eq!(version, pinned_version);
+            let hex: String = checksum(text, false).iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(&hex, pinned, "schema file {version} changed");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_file_or_one_with_no_tables_is_a_fresh_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let reference = dir.path().join("reference.sqlite");
+        earlier_app_library(&reference, MIGRATIONS.len(), cfg!(windows)).await;
+        // A zero-byte file left by a first start that failed
+        let empty = dir.path().join("empty/meeting_minutes.sqlite");
+        std::fs::create_dir_all(empty.parent().unwrap()).unwrap();
+        std::fs::write(&empty, b"").unwrap();
+        // A database with no tables at all
+        let bare = dir.path().join("bare/meeting_minutes.sqlite");
+        std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+        connect(&bare, true).await.unwrap().close().await.unwrap();
+        for file in [&empty, &bare] {
+            // A development build never makes one, and leaves the file as it is
+            let before = std::fs::read(file).unwrap();
+            assert!(bring_up_to_date(file, false, Utc::now(), allow).await.is_err());
+            assert_eq!(std::fs::read(file).unwrap(), before);
+            assert_eq!(bring_up_to_date(file, true, Utc::now(), refuse).await.unwrap(), Outcome::Created);
+            assert_eq!(shape(file).await, shape(&reference).await);
+            crate::library::Library::open(file).await.unwrap().close().await;
         }
     }
 
