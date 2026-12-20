@@ -169,6 +169,28 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
     }
 }
 
+/// Readies the speech model for a new recording. A local model loads alongside the recording when
+/// audio is kept, so the microphone starts at once (owner report 2026-12-19); Transcript only,
+/// Soniox and anything else are checked before the start, as before. See `model_start`.
+pub async fn ready_model_for_recording<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<super::model_start::ModelReadiness, String> {
+    let provider = crate::api::api::api_get_transcript_config(app.clone(), app.clone().state(), None)
+        .await
+        .ok()
+        .flatten()
+        .map(|c| c.provider)
+        .unwrap_or_else(|| "parakeet".to_string());
+    // Fail closed like the start paths: without the preferences no audio is kept
+    let keeps_audio = crate::audio::recording_preferences::will_save_audio(
+        crate::audio::recording_preferences::load_recording_preferences(app).await.ok().as_ref(),
+    );
+    let alongside = super::model_start::model_loads_alongside(&provider, keeps_audio);
+    info!("Speech model for this recording: {} ({})", provider, if alongside { "loads alongside" } else { "checked first" });
+    let app = app.clone();
+    super::model_start::prepare_model(alongside, async move { validate_transcription_model_ready(&app).await }).await
+}
+
 /// Get or initialize the appropriate transcription engine based on provider configuration
 pub async fn get_or_init_transcription_engine<R: Runtime>(
     app: &AppHandle<R>,

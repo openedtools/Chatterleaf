@@ -10,6 +10,7 @@ pub mod engine;
 pub mod worker;
 pub mod preview;
 pub mod soniox;
+pub mod model_start;
 
 // Re-export commonly used types
 pub use provider::{TranscriptionError, TranscriptionProvider, TranscriptResult};
