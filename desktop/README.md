@@ -32,6 +32,8 @@ Try a model on an audio file (development only; it reads the folder you name):
 
 The parity test (`speech::parity`) transcribes the repository's fixture recordings with every model already on this computer, from `CHATTERLEAF_TEST_MODELS` or the earlier app's models folder, always through a copy in a temporary folder, and compares the words with the earlier app's (`src-tauri/tests/speech/expected.json`). Without a model it says so and passes. Tests never download: downloads are tested against a small server on localhost.
 
+Speaker models are catalogued the same way in `src-tauri/speaker-models.json` and kept in `models/speaker/`, where the earlier app keeps them. Speaker detection (`src-tauri/src/who_spoke/`) is tested on `src-tauri/tests/speakers/two-voices.m4a`, two macOS voices made by `make-fixture.py`, with the speaker model found the same way as the speech models; `expected.json` is what the earlier app's own code made of it.
+
 ## Summaries and AI
 
 The library is read through a read-only connection; a second connection that may write is opened only when something is saved (a summary, an automatic name, the AI choice), and only into tables and columns the earlier app already reads. Keys live in the system's credential store, never in the library or a log; a development build uses its own service name (`com.openedtools.notes.development`), so it never sees real keys. Cloud services stay off until switched on.
