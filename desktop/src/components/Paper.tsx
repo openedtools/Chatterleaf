@@ -134,8 +134,8 @@ export function Corner() {
   };
   return (
     <svg className="corner" viewBox={`0 0 ${W} ${H}`} aria-hidden="true" focusable="false">
-      <path d={edge(W, -6, 230, 74, 3)} style={{ fill: mix('accent', 0.62), filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.16))' }} />
-      <path d={edge(W, -6, 120, 96, 9)} style={{ fill: mix('sage-leaf', 0.8), filter: 'drop-shadow(-1px 1px 2px rgb(0 0 0 / 0.16))' }} />
+      <path d={edge(W, -6, 230, 74, 3)} style={{ fill: mix('accent', 0.62), filter: 'drop-shadow(0 1px 2px rgb(var(--shadow) / 0.16))' }} />
+      <path d={edge(W, -6, 120, 96, 9)} style={{ fill: mix('sage-leaf', 0.8), filter: 'drop-shadow(-1px 1px 2px rgb(var(--shadow) / 0.16))' }} />
     </svg>
   );
 }
@@ -166,7 +166,7 @@ function RecordLeaf({ size }: { size: number }) {
         transform: `scale(${1.12 - 0.12 * land})`,
         opacity: land > 0 ? 1 : 0,
         overflow: 'visible',
-        filter: `drop-shadow(1px ${1 + 3 * land}px ${(2 + 4 * land) / 2}px rgb(0 0 0 / 0.18))`,
+        filter: `drop-shadow(1px ${1 + 3 * land}px ${(2 + 4 * land) / 2}px rgb(var(--shadow) / 0.18))`,
       }}
     >
       <PaperLeaf size={size} seed={1} />
@@ -212,7 +212,7 @@ export function PaperBand({ height, leaf = 170, onLeaf, leafLabel = 'Record', bu
             <path
               key={i}
               d={sheet(W, height, layer)}
-              style={{ fill: layer[4], filter: 'drop-shadow(0 -1.5px 3px rgb(0 0 0 / 0.14))', opacity: p > 0 ? 1 : 0 }}
+              style={{ fill: layer[4], filter: 'drop-shadow(0 -1.5px 3px rgb(var(--shadow) / 0.14))', opacity: p > 0 ? 1 : 0 }}
               transform={`translate(0 ${((1 - p) * (26 + i * 6)).toFixed(1)})`}
             />
           );

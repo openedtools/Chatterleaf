@@ -16,11 +16,13 @@
   --accent-strong: 169 78 43; /* #A94E2B */
   --accent-tint: 249 234 225; /* #F9EAE1 */
   --peach: 245 216 196; /* #F5D8C4 the notes slip */
-  --sage: 107 108 84; /* #6B6C54 */
+  --sage: 102 103 80; /* #666750, a shade darker than the iPhone's so small text on sage-tint reads (contrast lint) */
   --sage-leaf: 130 146 98; /* #829262 */
   --sage-tint: 229 232 216; /* #E5E8D8 */
   --warning: 138 90 0; /* #8A5A00 */
   --shadow: 0 0 0;
+  --glint: 255 255 255; /* light on raised paper and its fibres */
+  --leaf-core: 247 237 222; /* the pale core where coloured paper tears, the same in light and dark */
 
   --speaker-1: 150 79 44;
   --speaker-2: 77 98 128;
@@ -1578,7 +1580,7 @@ a {
 }
 
 .paper-slip.with-shadow {
-  filter: drop-shadow(0 2px 2.5px rgb(0 0 0 / 0.14));
+  filter: drop-shadow(0 2px 2.5px rgb(var(--shadow) / 0.14));
 }
 
 .paper-slip-fill {
@@ -2545,7 +2547,7 @@ a {
   z-index: 50;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 0.32);
+  background: rgb(var(--shadow) / 0.32);
 }
 
 .quit-question {
@@ -2553,7 +2555,7 @@ a {
   padding: 22px 24px 18px;
   border-radius: 10px;
   background: rgb(var(--paper));
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+  box-shadow: 0 12px 40px rgb(var(--shadow) / 0.25);
 }
 
 .quit-question h2 {
@@ -3155,7 +3157,7 @@ a {
   --accent-strong: 169 78 43;
   --accent-tint: 249 234 225;
   --peach: 245 216 196;
-  --sage: 107 108 84;
+  --sage: 102 103 80;
   --sage-leaf: 130 146 98;
   --sage-tint: 229 232 216;
   --warning: 138 90 0;
@@ -3341,4 +3343,11 @@ kbd {
   font-family: inherit;
   font-size: 12.5px;
   white-space: nowrap;
+}
+
+/* ===== AE6: the search fields show the keyboard's focus as plainly as every other control ===== */
+.side-search:has(input:focus-visible),
+.settings-search:has(input:focus-visible) {
+  border-color: rgb(var(--accent-strong));
+  box-shadow: 0 0 0 1px rgb(var(--accent-strong));
 }

@@ -17,6 +17,8 @@ const CALL = [
   // WebSocket connections (Soniox live transcription, plan Q3)
   /\bconnect_async(?:_with_config|_tls_with_config)?\(/,
   /\b(?:check_latest_version|download_ffmpeg_package)\(/,
+  // The new desktop app's updater (plan AE6): asking for a newer version, and fetching it
+  /\bupdater(?:\(\)\??)?\.check\(\)|\bupdate\.download(?:_and_install)?\(/,
 ];
 const TAG = /\/\/\s*net:\s*(\S.*)$/;
 const REACH = 6;
@@ -48,7 +50,8 @@ export function findCallSites(text) {
 }
 
 export function inScope(file) {
-  return /^(frontend\/src-tauri\/(src|build)\/.*|frontend\/src-tauri\/build|llama-helper\/src\/.*)\.rs$/.test(file);
+  // The earlier app, the new desktop app (plan AE) and the summary helper
+  return /^((frontend|desktop)\/src-tauri\/(src|build)\/.*|(frontend|desktop)\/src-tauri\/build|llama-helper\/src\/.*)\.rs$/.test(file);
 }
 
 if (isMain(import.meta.url)) {

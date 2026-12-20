@@ -116,6 +116,8 @@ describe('apply and check against a repository tree', () => {
     mkdirSync(path.join(root, 'frontend/src/lib'), { recursive: true });
     cpSync(path.join(REPO, 'brand/brand.json'), path.join(root, 'brand/brand.json'));
     cpSync(path.join(REPO, 'frontend/src-tauri/tauri.conf.json'), path.join(root, 'frontend/src-tauri/tauri.conf.json'));
+    mkdirSync(path.join(root, 'desktop/src-tauri'), { recursive: true });
+    cpSync(path.join(REPO, 'desktop/src-tauri/tauri.conf.json'), path.join(root, 'desktop/src-tauri/tauri.conf.json'));
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -139,5 +141,19 @@ describe('apply and check against a repository tree', () => {
     expect(drift.length).toBeGreaterThan(0);
     applyAll(root);
     expect(checkAll(root)).toEqual([]);
+    writeFileSync(file, JSON.stringify(realBrand, null, 2));
+    applyAll(root);
+  });
+
+  test("the new desktop app's program keeps the earlier app's name, and its identity follows the brand", () => {
+    const conf = path.join(root, 'desktop/src-tauri/tauri.conf.json');
+    const desktop = JSON.parse(readFileSync(conf, 'utf8'));
+    expect(desktop.mainBinaryName).toBe(realBrand.slug);
+    expect(desktop.identifier).toBe(realBrand.bundleId);
+    expect(desktop.productName).toBe(realBrand.name);
+    writeFileSync(conf, readFileSync(conf, 'utf8').replace(/"mainBinaryName": "[^"]+"/, '"mainBinaryName": "chatterleaf"'));
+    expect(checkAll(root)).toEqual(['desktop/src-tauri/tauri.conf.json']);
+    applyAll(root);
+    expect(JSON.parse(readFileSync(conf, 'utf8')).mainBinaryName).toBe(realBrand.slug);
   });
 });

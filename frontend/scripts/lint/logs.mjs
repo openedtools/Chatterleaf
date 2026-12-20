@@ -54,7 +54,8 @@ export function findSensitiveLogs(text) {
 }
 
 export function inScope(file) {
-  return /^frontend\/src-tauri\/src\/.*\.rs$/.test(file);
+  // The earlier app's core and the new desktop app's (plan AE)
+  return /^(frontend|desktop)\/src-tauri\/src\/.*\.rs$/.test(file);
 }
 
 if (isMain(import.meta.url)) {

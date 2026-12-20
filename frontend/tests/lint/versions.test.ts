@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 // @ts-ignore plain ES module without types
-import { findVersionProblems, isVersion, setVersionText } from '../../scripts/lint/versions.mjs';
+import { findVersionProblems, isVersion, readVersions, releaseVersion, setVersionText } from '../../scripts/lint/versions.mjs';
 
-const ok = { tauri: '0.5.0', npm: '0.5.0', cargo: '0.5.0', lock: '0.5.0' };
+const ok = { tauri: '0.5.0', npm: '0.5.0', cargo: '0.5.0', lock: '0.5.0', desktopTauri: '0.5.0', desktopNpm: '0.5.0', desktopCargo: '0.5.0', desktopLock: '0.5.0' };
 
 describe('release versions', () => {
   test('a version is three plain numbers', () => {
@@ -16,6 +16,22 @@ describe('release versions', () => {
     expect(findVersionProblems({ ...ok, cargo: '0.4.1' })[0]).toContain('Cargo.toml');
     expect(findVersionProblems({ ...ok, lock: '0.4.1' })[0]).toContain('Cargo.lock');
     expect(findVersionProblems({ ...ok, tauri: 'v0.5' })[0]).toContain('three numbers');
+  });
+
+  test('the new desktop app carries the same version as the earlier app', () => {
+    expect(findVersionProblems({ ...ok, desktopTauri: '0.1.0' })[0]).toContain('desktop/src-tauri/tauri.conf.json');
+    expect(findVersionProblems({ ...ok, desktopNpm: '0.1.0' })[0]).toContain('desktop/package.json');
+    expect(findVersionProblems({ ...ok, desktopCargo: '0.1.0' })[0]).toContain('desktop/src-tauri/Cargo.toml');
+    expect(findVersionProblems({ ...ok, desktopLock: undefined })[0]).toContain('chatterleaf entry');
+    const now = readVersions();
+    expect(Object.keys(now)).toHaveLength(8);
+    expect(releaseVersion()).toBe(now.tauri);
+    expect(now.desktopTauri).toBe(now.tauri);
+  });
+
+  test("the desktop app's lock entry is found by its own name", () => {
+    const lock = '[[package]]\nname = "quire"\nversion = "0.4.1"\n\n[[package]]\nname = "chatterleaf"\nversion = "0.4.1"\n';
+    expect(setVersionText.desktopLock(lock, '0.5.0')).toBe('[[package]]\nname = "quire"\nversion = "0.4.1"\n\n[[package]]\nname = "chatterleaf"\nversion = "0.5.0"\n');
   });
 
   test('setting a version changes only the quire entries', () => {

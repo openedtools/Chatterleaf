@@ -1,7 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Chatterleaf",
-  "version": "0.1.0",
+  "mainBinaryName": "quire",
+  "version": "0.14.1",
   "identifier": "com.openedtools.notes",
   "build": {
     "frontendDist": "../out",

@@ -13,6 +13,14 @@ describe('findCallSites', () => {
     expect(untagged('let (ws, _) = tokio_tungstenite::connect_async(request).await?;')).toEqual([1]);
   });
 
+  test("finds the new desktop app's update check and download", () => {
+    expect(untagged('let found = updater.check().await?;')).toEqual([1]);
+    expect(untagged('let found = app.updater()?.check().await?;')).toEqual([1]);
+    expect(untagged('update.download_and_install(|_, _| {}, || {}).await?;')).toEqual([1]);
+    expect(untagged('let bytes = update.download(|_, _| {}, || {}).await?;')).toEqual([1]);
+    expect(untagged('store.download(&spec)')).toEqual([]);
+  });
+
   test('a tag on the line or up to six lines above covers the call', () => {
     expect(untagged('// net: model download the person starts\nlet r = client.get(url).send().await;')).toEqual([]);
     expect(untagged('let r = client.get(url).send().await; // net: model download')).toEqual([]);
@@ -38,6 +46,9 @@ describe('inScope', () => {
     expect(inScope('frontend/src-tauri/build/ffmpeg.rs')).toBe(true);
     expect(inScope('frontend/src-tauri/build.rs')).toBe(true);
     expect(inScope('llama-helper/src/main.rs')).toBe(true);
+    expect(inScope('desktop/src-tauri/src/settings.rs')).toBe(true);
+    expect(inScope('desktop/src-tauri/build.rs')).toBe(true);
+    expect(inScope('desktop/src/lib/api.ts')).toBe(false);
     expect(inScope('frontend/src/app/page.tsx')).toBe(false);
   });
 });
