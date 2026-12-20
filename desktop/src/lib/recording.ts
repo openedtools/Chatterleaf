@@ -34,6 +34,8 @@ export type Overview = {
   microphones: { name: string; default: boolean }[];
   microphone: string | null;
   system_audio: boolean;
+  /** "Transcript only: do not save audio", remembered */
+  transcript_only: boolean;
   permissions: {
     microphone: Access;
     system_audio: Access;
@@ -60,7 +62,11 @@ export type RecEvent =
   | { kind: 'quit_asked' };
 
 export const overview = () => invoke<Overview>('recorder_overview');
-export const startRecording = (title?: string) => invoke<Snapshot>('recording_start', { title: title ?? null });
+/** Choices for one recording (plan AE5b) */
+export type StartOptions = { language?: string | null; transcript_only?: boolean; kind?: 'thoughts' | null };
+
+export const startRecording = (title?: string, options?: StartOptions) => invoke<Snapshot>('recording_start', { title: title ?? null, options: options ?? null });
+export const setTranscriptOnly = (on: boolean) => invoke<void>('recording_set_transcript_only', { on });
 export const pauseRecording = () => invoke<void>('recording_pause');
 export const resumeRecording = () => invoke<void>('recording_resume');
 export const bookmark = () => invoke<number>('recording_bookmark');

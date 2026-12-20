@@ -9,6 +9,7 @@ import { leafColour, useLibrary } from './Library';
 import { Menu } from './Menu';
 import { useSummaryWriter, type Writer } from './SummaryWriter';
 import { AskBox } from './AskBox';
+import { MyNotes } from './MyNotes';
 import { isSlot, Transcript } from './Transcript';
 import { listPeople, nameSpeaker, problemText } from '@/lib/api';
 import { Blocks, type OnTime } from './Markdown';
@@ -94,12 +95,12 @@ function Summary({ text, writer, elsewhere, onTime }: { text: string | null; wri
   );
 }
 
-function Notes({ text }: { text: string | null }) {
-  const blocks = useMemo(() => (text ? parseBlocks(text) : []), [text]);
+// AE5b: notes are edited here (MyNotes)
+function Notes({ meeting }: { meeting: Meeting }) {
   return (
     <Torn tone="slip" seed={5} label="My notes">
       <h2 className="section-title">My notes</h2>
-      {text ? <Blocks blocks={blocks} /> : <p className="empty">No notes.</p>}
+      <MyNotes meetingId={meeting.id} locked={meeting.elsewhere} shown={meeting.notes_markdown} />
     </Torn>
   );
 }
@@ -392,7 +393,7 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
         <div className="middle">
           <Summary text={writer.text} writer={writer} elsewhere={meeting.elsewhere} onTime={goTo} />
           <AskBox meetingId={meeting.id} segments={meeting.segments} onLine={goToTime} />
-          <Notes text={meeting.notes_markdown} />
+          <Notes meeting={meeting} />
         </div>
         <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} />
       </div>

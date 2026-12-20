@@ -2598,3 +2598,216 @@ a {
   opacity: 0.55;
   cursor: default;
 }
+
+/* ===== AE5b: recording choices, my notes, the reminder ===== */
+
+.home-links {
+  display: flex;
+  gap: 18px;
+  margin: 4px 0 2px;
+  font-size: 15px;
+}
+
+.language-choice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 520px;
+  font-size: 14px;
+  color: rgb(var(--ink-muted));
+}
+
+.language-choice select {
+  padding: 3px 6px;
+  font: inherit;
+  color: rgb(var(--ink));
+  background: rgb(var(--surface));
+  border: 1px solid rgb(var(--line));
+  border-radius: 6px;
+}
+
+.language-choice .rec-hint,
+.transcript-only .rec-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  text-align: center;
+}
+
+.transcript-only {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 460px;
+}
+
+.permission-warning {
+  max-width: 520px;
+  margin: 4px 0;
+  padding: 8px 14px;
+  font-size: 14px;
+  color: rgb(var(--warning));
+  text-align: center;
+  border-top: 1px solid rgb(var(--line));
+  border-bottom: 1px solid rgb(var(--line));
+}
+
+.permission-warning p {
+  margin: 2px 0;
+}
+
+.permission-actions {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+}
+
+.rec-body {
+  display: flex;
+  gap: 28px;
+  width: 100%;
+  max-width: 720px;
+  min-height: 0;
+  flex: 1;
+}
+
+.rec-body.with-notes {
+  max-width: 1080px;
+}
+
+.rec-body .live-transcript {
+  flex: 1.4;
+}
+
+.rec-notes {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 240px;
+  min-height: 0;
+  margin-top: 14px;
+  padding-top: 10px;
+  overflow-y: auto;
+  border-top: 1px solid rgb(var(--line));
+}
+
+.rec-notes-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.my-notes {
+  display: flex;
+  flex-direction: column;
+}
+
+.notes-page {
+  width: 100%;
+  min-height: 120px;
+  padding: 6px 2px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.55;
+  color: rgb(var(--ink));
+}
+
+.notes-page::placeholder {
+  color: rgb(var(--ink-muted));
+}
+
+.notes-page:focus-visible {
+  box-shadow: inset 0 -1px 0 rgb(var(--sage));
+}
+
+.notes-status,
+.notes-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: rgb(var(--ink-muted));
+}
+
+.consent-card {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+  max-width: 380px;
+  padding: 14px 18px 12px;
+  background: rgb(var(--sheet));
+  border: 1px solid rgb(var(--line));
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgb(var(--shadow) / 0.12);
+  font-size: 14px;
+}
+
+.consent-card h2 {
+  margin: 0 0 6px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.consent-card p {
+  margin: 0 0 10px;
+  color: rgb(var(--ink-muted));
+}
+
+.consent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.consent-got {
+  margin-left: auto;
+  padding: 4px 14px;
+  border: 1px solid rgb(var(--line-strong) / 0.6);
+  border-radius: 4px;
+  background: rgb(var(--paper));
+  font: inherit;
+  color: rgb(var(--ink));
+  cursor: default;
+}
+
+.consent-got:hover {
+  border-color: rgb(var(--accent-strong));
+  color: rgb(var(--accent-strong));
+}
+
+.consent-page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 36px 32px 48px;
+  line-height: 1.55;
+}
+
+.consent-page h1 {
+  font-family: var(--font-serif);
+  font-weight: 500;
+}
+
+.consent-page h2 {
+  margin: 22px 0 4px;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 500;
+}
+
+.consent-line {
+  padding: 8px 12px;
+  background: rgb(var(--surface));
+  border-left: 2px solid rgb(var(--sage));
+}
+
+.consent-foot {
+  color: rgb(var(--ink-muted));
+  font-size: 14px;
+}

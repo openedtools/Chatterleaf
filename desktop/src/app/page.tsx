@@ -13,6 +13,7 @@ import { AskBox } from '@/components/AskBox';
 import { useRecorder } from '@/components/Recorder';
 import { MicrophoneChoice, RecordingNote, SystemAudioChoice } from '@/components/RecordingOptions';
 import { clock } from '@/lib/recording';
+import { LanguageChoice, PermissionWarning, RecordLinks, recordOptions, TranscriptOnlyChoice } from '@/components/RecordChoices';
 
 export default function Home() {
   return (
@@ -39,12 +40,14 @@ function HomePage() {
     return () => window.removeEventListener('resize', fit);
   }, []);
   const recording = r.live && r.live.phase !== 'saved';
-  const record = async () => {
+  const record = async (kind: 'thoughts' | null = null) => {
     if (recording) {
       router.push('/record/');
       return;
     }
-    if (await r.start(into?.id ?? null)) {
+    // Thoughts go into their own folder (the core files them)
+    const options = await recordOptions(r.info?.transcript_only ?? false, kind);
+    if (await r.start(kind ? null : (into?.id ?? null), options)) {
       void reload();
       router.push('/record/');
     }
@@ -77,8 +80,12 @@ function HomePage() {
           {r.problem && <RecordingNote text={r.problem} />}
           {!recording && (
             <div className="home-options">
+              <RecordLinks onThoughts={() => void record('thoughts')} busy={r.busy} />
+              <PermissionWarning />
               <MicrophoneChoice />
               <SystemAudioChoice />
+              <TranscriptOnlyChoice />
+              <LanguageChoice />
               {r.info?.model_problem && <p className="rec-hint">{r.info.model_problem}</p>}
             </div>
           )}

@@ -23,6 +23,7 @@ pub mod files;
 pub mod heartbeat;
 pub mod join;
 pub mod mixer;
+pub mod options;
 pub mod permissions;
 pub mod prefs;
 pub mod queue;

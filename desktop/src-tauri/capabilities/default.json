@@ -47,6 +47,27 @@
     "allow-open-privacy-settings",
     "allow-recorder-float",
     "allow-show-main-window",
-    "allow-recording-stop-and-quit"
+    "allow-recording-stop-and-quit",
+    "allow-folder-create",
+    "allow-folder-rename",
+    "allow-folder-delete",
+    "allow-meeting-move",
+    "allow-search-meetings",
+    "allow-retention-view",
+    "allow-retention-set",
+    "allow-retention-preview",
+    "allow-retention-apply",
+    "allow-retention-confirm",
+    "allow-retention-trust-clock",
+    "allow-retention-keep-held",
+    "allow-preferences",
+    "allow-set-reminder-on",
+    "allow-set-auto-name",
+    "allow-show-folder",
+    "allow-check-for-update",
+    "allow-recording-set-transcript-only",
+    "allow-notes-get",
+    "allow-notes-save",
+    "allow-notes-add-answer"
   ]
 }

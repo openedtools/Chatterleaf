@@ -14,6 +14,9 @@ pub mod settings;
 pub mod speech;
 pub mod summary;
 pub mod writes;
+// AE5b: notes, import and transcribing again, copies and exports, onboarding, speakers and people
+mod command_list;
+pub mod notes;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -213,6 +216,11 @@ pub fn run() {
             settings::set_auto_name,
             settings::show_folder,
             settings::check_for_update,
+            // ===== AE5b =====
+            recording::commands::recording_set_transcript_only,
+            notes::notes_get,
+            notes::notes_save,
+            notes::notes_add_answer,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

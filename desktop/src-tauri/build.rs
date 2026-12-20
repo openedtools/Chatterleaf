@@ -42,6 +42,28 @@ const COMMANDS: &[&str] = &[
     "recorder_float",
     "show_main_window",
     "recording_stop_and_quit",
+    // Added after AE4 (settings, folders, search, retention: AE5a; the rest: AE5b)
+    "folder_create",
+    "folder_rename",
+    "folder_delete",
+    "meeting_move",
+    "search_meetings",
+    "retention_view",
+    "retention_set",
+    "retention_preview",
+    "retention_apply",
+    "retention_confirm",
+    "retention_trust_clock",
+    "retention_keep_held",
+    "preferences",
+    "set_reminder_on",
+    "set_auto_name",
+    "show_folder",
+    "check_for_update",
+    "recording_set_transcript_only",
+    "notes_get",
+    "notes_save",
+    "notes_add_answer",
 ];
 
 fn main() {

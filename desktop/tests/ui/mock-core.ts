@@ -522,8 +522,13 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             if (at >= 0) listeners.splice(at, 1);
             return null;
           }
-          default:
+          default: {
+            // Later steps answer their own commands (tests/ui/mock-ae5b.ts)
+            const more = (window as unknown as { __more?: (cmd: string, args: Record<string, unknown>, core: unknown) => [unknown] | undefined }).__more;
+            const answered = more?.(cmd, args, { emit, meetings, listing, people, prefs, recOverview, recCalls });
+            if (answered) return answered[0];
             throw new Error(`no such command: ${cmd}`);
+          }
         }
       };
       (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };

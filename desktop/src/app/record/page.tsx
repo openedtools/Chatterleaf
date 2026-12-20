@@ -12,6 +12,9 @@ import { useRecorder } from '@/components/Recorder';
 import { GrowingVine, LeafLine, PaperButton, PaperNote, RecordingHeading } from '@/components/RecordingPaper';
 import { MicrophoneChoice, RecordingNote } from '@/components/RecordingOptions';
 import { clock, readyNote } from '@/lib/recording';
+import { AskBox } from '@/components/AskBox';
+import { ConsentReminder } from '@/components/ConsentReminder';
+import { MyNotes } from '@/components/MyNotes';
 
 export default function RecordPage() {
   const r = useRecorder();
@@ -22,6 +25,8 @@ export default function RecordPage() {
   const list = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const [marked, setMarked] = useState<string | null>(null);
+  // AE5b: My notes open beside the live transcript, with Ask under them
+  const [notesOpen, setNotesOpen] = useState(true);
 
   // Follow the newest words until the person scrolls up; scrolling back down follows again
   useEffect(() => {
@@ -106,12 +111,15 @@ export default function RecordPage() {
       <div className="rec-options">
         <MicrophoneChoice during />
         {live.system_audio && <span className="rec-hint">and the computer&apos;s sound</span>}
+        {r.started?.transcript_only && <span className="rec-hint">Transcript only: no audio is kept.</span>}
       </div>
       {r.problem && <RecordingNote text={r.problem} />}
       {live.problems.map((p) => (
         <RecordingNote key={p} text={p} />
       ))}
 
+      <ConsentReminder />
+      <div className={`rec-body${notesOpen ? ' with-notes' : ''}`}>
       <section className="live-transcript" aria-label="Live transcript">
         <div
           className="live-lines"
@@ -146,6 +154,24 @@ export default function RecordPage() {
         </div>
         <GrowingVine seconds={live.seconds} />
       </section>
+      {notesOpen && (
+        <aside className="rec-notes" aria-label="My notes and Ask">
+          <div className="rec-notes-head">
+            <h2 className="section-title">My notes</h2>
+            <button type="button" className="quiet-button" onClick={() => setNotesOpen(false)}>
+              Hide notes
+            </button>
+          </div>
+          <MyNotes meetingId={live.meeting_id} live />
+          <AskBox meetingId={live.meeting_id} />
+        </aside>
+      )}
+      </div>
+      {!notesOpen && (
+        <button type="button" className="text-link float-toggle" onClick={() => setNotesOpen(true)}>
+          Show my notes
+        </button>
+      )}
       {r.info && (
         <button type="button" className="text-link float-toggle" onClick={() => void r.setFloat(!r.info?.float_wanted)}>
           {r.info.float_wanted ? 'Hide the floating recorder' : 'Show the floating recorder'}

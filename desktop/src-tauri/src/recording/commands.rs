@@ -134,6 +134,8 @@ pub struct Overview {
     /// The remembered microphone (None: the system's default)
     pub microphone: Option<String>,
     pub system_audio: bool,
+    /// "Transcript only: do not save audio", remembered
+    pub transcript_only: bool,
     pub permissions: Permissions,
     /// The speech model that will transcribe, or why none can
     pub model: Option<String>,
@@ -159,6 +161,7 @@ pub async fn recorder_overview(recorder: RecorderState<'_>, speech: tauri::State
             microphones: capture::microphones(),
             microphone: p.microphone,
             system_audio: p.system_audio,
+            transcript_only: p.transcript_only,
             permissions: permissions::current(),
             model,
             model_problem,
@@ -184,7 +187,9 @@ pub async fn recording_start(
     speech: tauri::State<'_, Arc<Speech>>,
     library: tauri::State<'_, crate::State>,
     title: Option<String>,
+    options: Option<super::options::StartOptions>,
 ) -> Result<Snapshot, String> {
+    let options = options.unwrap_or_default();
     let library = library.0.as_ref().map_err(Clone::clone)?.clone();
     let recorder = recorder.inner().clone();
     let float_wanted = recorder.clone();
@@ -210,6 +215,17 @@ pub async fn recording_start(
             return Err("Chatterleaf may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone, then press record again.".into());
         }
         let p = prefs::read(&recorder.data_dir);
+        let keep_audio = !options.transcript_only.unwrap_or(p.transcript_only);
+        // With no audio kept, words spoken while the model loads would have nowhere to wait, so
+        // the model is loaded first (plan PAD13)
+        let loaded = if keep_audio {
+            None
+        } else {
+            Some(crate::speech::load(speech.store(), spec).map_err(|e| {
+                eprintln!("recording: the speech model did not load for a transcript-only recording: {e:#}");
+                "The speech model could not be loaded, and a transcript-only recording keeps no audio to transcribe later. Check the model under Settings, Transcription.".to_string()
+            })?)
+        };
         let (tx, rx) = std::sync::mpsc::sync_channel::<Feed>(super::session::FEED_SLOTS);
         let microphone = capture::open_microphone(p.microphone.as_deref(), tx.clone()).map_err(|e| {
             eprintln!("recording: microphone not opened: {e:#}");
@@ -237,10 +253,15 @@ pub async fn recording_start(
             },
             with_system: system.is_some(),
             ffmpeg: super::join::find_ffmpeg(),
-            language: None,
+            language: options.language(),
+            keep_audio,
+            kind: options.kind(),
         };
         let store = speech.store().clone();
-        let loader: super::queue::Loader = Box::new(move || crate::speech::load(&store, spec));
+        let loader: super::queue::Loader = match loaded {
+            Some(engine) => Box::new(move || Ok(engine)),
+            None => Box::new(move || crate::speech::load(&store, spec)),
+        };
         let emit = emitter(&app2);
         let session = Session::start(plan, library, rt, loader, emit.clone(), (tx, rx)).map_err(|e| {
             eprintln!("recording: not started: {e:#}");
@@ -381,6 +402,15 @@ pub async fn recording_set_microphone(recorder: RecorderState<'_>, name: Option<
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Remembers "Transcript only: do not save audio" for the next recordings
+#[tauri::command]
+pub fn recording_set_transcript_only(recorder: RecorderState<'_>, on: bool) -> Result<(), String> {
+    prefs::remember_transcript_only(&recorder.data_dir, on).map_err(|e| {
+        eprintln!("recording: transcript-only choice not saved: {e:#}");
+        "The choice could not be saved.".to_string()
+    })
 }
 
 #[tauri::command]

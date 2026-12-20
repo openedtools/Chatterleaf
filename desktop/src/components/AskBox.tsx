@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ask, cancelAsk, inApp, onAsk } from '@/lib/api';
 import { parseBlocks } from '@/lib/markdown';
+import { addToNote } from '@/lib/notes';
 import { shortDate } from '@/lib/format';
 import type { AskSource, Segment } from '@/lib/types';
 import { Blocks, type OnTime } from './Markdown';
@@ -33,6 +34,9 @@ export function AskBox({ meetingId, segments, onLine }: Props) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const current = useRef<string | null>(null);
+  // AE5b: "Add to note" puts the answer, with its question, after My notes
+  const askedQuestion = useRef('');
+  const [noted, setNoted] = useState<'no' | 'adding' | 'added'>('no');
 
   useEffect(() => {
     if (!inApp()) return;
@@ -69,6 +73,8 @@ export function AskBox({ meetingId, segments, onLine }: Props) {
     asked += 1;
     const id = `ask-${Date.now()}-${asked}`;
     current.current = id;
+    askedQuestion.current = q;
+    setNoted('no');
     setAnswer('');
     setSources([]);
     setProblem(null);
@@ -186,6 +192,30 @@ export function AskBox({ meetingId, segments, onLine }: Props) {
             </p>
           )}
           {!busy && <p className="ask-note">Written by the model from {meetingId ? 'this meeting' : 'these meetings'}; check what matters.</p>}
+          {!busy && meetingId && (
+            <p className="ask-note">
+              {noted === 'added' ? (
+                <span role="status">Added to My notes, marked as written by AI.</span>
+              ) : (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={noted === 'adding'}
+                  onClick={() => {
+                    setNoted('adding');
+                    addToNote(meetingId, askedQuestion.current, answer)
+                      .then(() => setNoted('added'))
+                      .catch((e) => {
+                        setNoted('no');
+                        setProblem(String(e));
+                      });
+                  }}
+                >
+                  Add to note
+                </button>
+              )}
+            </p>
+          )}
         </div>
       )}
     </section>

@@ -171,11 +171,12 @@ impl Library {
         Ok(())
     }
 
-    /// Marks a recording finished: whether its audio file is there
+    /// Marks a recording finished: whether its audio file is there. A transcript-only recording
+    /// stays `transcript_only`.
     pub async fn recording_finish(&self, meeting_id: &str, audio_present: bool, folder_path: Option<&str>) -> Result<()> {
         let pool = self.writer().await?;
         sqlx::query(
-            "UPDATE meetings SET audio_state = ?, mode = 'audio', updated_at = ?, folder_path = COALESCE(?, folder_path)
+            "UPDATE meetings SET audio_state = ?, mode = CASE WHEN mode = 'transcript_only' THEN mode ELSE 'audio' END, updated_at = ?, folder_path = COALESCE(?, folder_path)
              WHERE id = ?",
         )
         .bind(if audio_present { "present" } else { "none" })

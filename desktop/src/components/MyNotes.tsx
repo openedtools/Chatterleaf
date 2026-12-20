@@ -1,0 +1,168 @@
+'use client';
+
+// My notes (plan AE5b): a plain page to type on, saved by itself a moment after typing stops,
+// on a saved meeting and beside the live transcript while recording. Markdown lines become the
+// earlier app's blocks in the core. Notes holding a picture or a table are shown, not edited.
+// "Add to note" from an answer comes here when the editor is open, so nothing typed is lost.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { inApp, problemText } from '@/lib/api';
+import { addAnswer, ADD_TO_NOTE, getNotes, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
+import { parseBlocks } from '@/lib/markdown';
+import { Blocks } from './Markdown';
+
+type Props = {
+  meetingId: string;
+  /** Recorded on another device: shown, never changed */
+  locked?: boolean;
+  /** What the meeting page already has, shown until the editor has read the notes */
+  shown?: string | null;
+  /** A smaller page beside the live transcript */
+  live?: boolean;
+};
+
+type Status = 'idle' | 'saving' | 'saved' | 'problem';
+
+export function MyNotes({ meetingId, locked = false, shown = null, live = false }: Props) {
+  const [text, setText] = useState<string | null>(null);
+  const [editable, setEditable] = useState(true);
+  const [reason, setReason] = useState<string | null>(null);
+  const [status, setStatus] = useState<Status>('idle');
+  const [problem, setProblem] = useState<string | null>(null);
+  const [unread, setUnread] = useState(false);
+  // What the core has: the editor's starting point for the next save
+  const base = useRef<string>('');
+  const latest = useRef<string>('');
+  const timer = useRef<number | undefined>(undefined);
+  const saving = useRef<Promise<void> | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!inApp()) return;
+    let gone = false;
+    getNotes(meetingId)
+      .then((n) => {
+        if (gone) return;
+        base.current = n.markdown;
+        latest.current = n.markdown;
+        setText(n.markdown);
+        setEditable(n.editable && !locked);
+        setReason(n.reason);
+      })
+      .catch((e) => {
+        if (gone) return;
+        setUnread(true);
+        setProblem(`The notes could not be opened for editing: ${problemText(e)}`);
+      });
+    return () => {
+      gone = true;
+    };
+  }, [meetingId, locked]);
+
+  const save = useCallback(async () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    const sent = latest.current;
+    if (sent === base.current) return;
+    setStatus('saving');
+    try {
+      const n = await saveNotes(meetingId, sent, base.current);
+      base.current = n.markdown;
+      // Lines added meanwhile come back; shown only if nothing was typed since
+      if (latest.current === sent && n.markdown !== sent) {
+        latest.current = n.markdown;
+        setText(n.markdown);
+      }
+      setStatus('saved');
+      setProblem(null);
+    } catch (e) {
+      setStatus('problem');
+      setProblem(problemText(e));
+    }
+  }, [meetingId]);
+
+  const flush = useCallback(async () => {
+    if (saving.current) await saving.current;
+    const p = save();
+    saving.current = p;
+    await p;
+    saving.current = null;
+  }, [save]);
+
+  // Saved when leaving the page too
+  useEffect(
+    () => () => {
+      if (timer.current !== undefined) void save();
+    },
+    [save],
+  );
+
+  // An answer from Ask goes in after what is typed, saved at once
+  useEffect(() => {
+    const take = (e: Event) => {
+      const d = (e as CustomEvent<AddToNote>).detail;
+      if (d.meetingId !== meetingId || !editable || text === null) return;
+      e.preventDefault();
+      d.done = (async () => {
+        await flush();
+        const n = await addAnswer(meetingId, d.question, d.answer);
+        base.current = n.markdown;
+        latest.current = n.markdown;
+        setText(n.markdown);
+        setStatus('saved');
+      })();
+    };
+    window.addEventListener(ADD_TO_NOTE, take);
+    return () => window.removeEventListener(ADD_TO_NOTE, take);
+  }, [meetingId, editable, text, flush]);
+
+  // The page grows with what is typed
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(live ? 160 : 120, el.scrollHeight)}px`;
+  }, [text, live]);
+
+  const readOnly = useMemo(() => parseBlocks(text ?? shown ?? ''), [text, shown]);
+
+  return (
+    <div className={`my-notes${live ? ' live' : ''}`} data-my-notes>
+      {text === null || !editable ? (
+        <>
+          {(text ?? shown) ? <Blocks blocks={readOnly} /> : <p className="empty">{text === null && !locked && !unread ? '\u00a0' : 'No notes.'}</p>}
+          {reason && <p className="notes-hint">{reason}</p>}
+          {locked && <p className="notes-hint">Recorded on another device; its notes are changed there.</p>}
+        </>
+      ) : (
+        <textarea
+          ref={area}
+          className="notes-page"
+          aria-label="My notes"
+          placeholder="Write your notes..."
+          value={text}
+          spellCheck
+          onChange={(e) => {
+            const v = e.target.value;
+            latest.current = v;
+            setText(v);
+            setStatus('idle');
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => void flush(), SAVE_AFTER_MS);
+          }}
+          onBlur={() => {
+            if (timer.current !== undefined) void flush();
+          }}
+        />
+      )}
+      <p className="notes-status" role="status" aria-live="polite">
+        {status === 'saving' ? 'Saving\u2026' : status === 'saved' ? 'Saved' : '\u00a0'}
+      </p>
+      {problem && (
+        <p className="summary-problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}

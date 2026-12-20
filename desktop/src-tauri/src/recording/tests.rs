@@ -48,6 +48,8 @@ fn plan(root: &Path, with_system: bool) -> Plan {
         with_system,
         ffmpeg: join::find_ffmpeg(),
         language: None,
+        keep_audio: true,
+        kind: None,
     }
 }
 
@@ -769,7 +771,9 @@ async fn sound_lost_to_a_busy_computer_or_a_quiet_device_is_told_kept_as_silence
         // Then the microphone sends nothing at all for a while: the time goes on as silence
         until("three seconds of silence", &|| session.snapshot().seconds > 4.2);
         until("the quiet to be told", &|| {
-            problems(&events).iter().any(|p| p.contains("No sound is reaching Chatterleaf from the microphone"))
+            problems(&events)
+                .iter()
+                .any(|p| p.contains("No sound is reaching Chatterleaf from the microphone"))
         });
         let seconds = session.snapshot().seconds;
         let folder = session.folder.clone();
@@ -801,4 +805,68 @@ async fn sound_lost_to_a_busy_computer_or_a_quiet_device_is_told_kept_as_silence
         "{notes}"
     );
     assert!(notes.contains("(no sound reached Chatterleaf)"), "{notes}");
+}
+
+// ===== AE5b: transcript only and thoughts =====
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transcript_only_recording_writes_the_words_and_never_any_audio() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let (stopped, folder, seen_pieces) = tokio::task::spawn_blocking(move || {
+        let (tx, rx) = sync_channel(session::FEED_SLOTS);
+        let mut p = plan(&root, false);
+        p.keep_audio = false;
+        p.kind = Some(super::options::THOUGHTS.into());
+        let session = Session::start(
+            p,
+            lib,
+            tokio::runtime::Handle::current(),
+            counting(),
+            Arc::new(|_| {}),
+            (tx.clone(), rx),
+        )
+        .unwrap();
+        let folder = session.folder.clone();
+        talk(
+            &tx,
+            Source::Microphone,
+            &[(0.5, false), (3.0, true), (1.0, false), (2.0, true), (1.0, false)],
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        // Not even while it records
+        let seen_pieces = folder.join(CHECKPOINT_DIR).exists();
+        (session.stop(), folder, seen_pieces)
+    })
+    .await
+    .unwrap();
+    assert!(stopped.problem.is_none(), "{:?}", stopped.problem);
+    assert!(!seen_pieces, "no audio pieces while recording");
+    assert_eq!(stopped.lines, 2);
+    assert_eq!(stopped.audio_file, None);
+    let audio: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("audio") || n.ends_with(".wav") || n.ends_with(".mp4"))
+        .collect();
+    assert!(audio.is_empty(), "{audio:?}");
+    let (title, lines, state) = as_the_earlier_app_reads(&path, &stopped.meeting_id).await;
+    assert!(title.starts_with("Thoughts, "), "{title}");
+    assert_eq!(lines.len(), 2);
+    assert_eq!(state, "none");
+    let pool = super::db::tests::raw(&path).await;
+    let (mode, kind): (Option<String>, Option<String>) = sqlx::query_as("SELECT mode, kind FROM meetings WHERE id = ?")
+        .bind(&stopped.meeting_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(mode.as_deref(), Some(super::options::TRANSCRIPT_ONLY));
+    assert_eq!(kind.as_deref(), Some(super::options::THOUGHTS));
+    let meta = Metadata::read(&folder).unwrap();
+    assert_eq!(meta.mode.as_deref(), Some(super::options::TRANSCRIPT_ONLY));
+    assert_eq!(meta.status, STATUS_COMPLETED);
+    assert!(meta.audio_file.is_empty());
 }

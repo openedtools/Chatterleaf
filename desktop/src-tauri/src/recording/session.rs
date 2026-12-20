@@ -152,6 +152,10 @@ pub struct Plan {
     pub with_system: bool,
     pub ffmpeg: Option<PathBuf>,
     pub language: Option<String>,
+    /// False for "Transcript only": no audio is written at any point, only the words
+    pub keep_audio: bool,
+    /// "thoughts" for Record my thoughts; None for a meeting
+    pub kind: Option<String>,
 }
 
 /// How a recording ended
@@ -246,7 +250,10 @@ impl Session {
     ) -> Result<Session> {
         let now = Utc::now();
         let title = if plan.title.trim().is_empty() {
-            default_title(Local::now())
+            match plan.kind.as_deref() {
+                Some(super::options::THOUGHTS) => super::options::thoughts_title(Local::now()),
+                _ => default_title(Local::now()),
+            }
         } else {
             plan.title.trim().to_string()
         };
@@ -266,7 +273,14 @@ impl Session {
                 transcript_file: files::TRANSCRIPT_FILE.into(),
                 sample_rate: MIX_RATE,
                 status: files::STATUS_RECORDING.into(),
-                mode: Some("audio".into()),
+                mode: Some(
+                    if plan.keep_audio {
+                        "audio"
+                    } else {
+                        super::options::TRANSCRIPT_ONLY
+                    }
+                    .into(),
+                ),
                 bookmarks: Vec::new(),
                 losses: Vec::new(),
                 writer: Some(WRITER.into()),
@@ -277,6 +291,8 @@ impl Session {
             let created = crate::writes::now_text();
             rt.block_on(library.recording_create(&meeting_id, &title, &created, Some(&folder.to_string_lossy())))
                 .context("the meeting could not be added to the library")?;
+            rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, plan.kind.as_deref()))
+                .context("the meeting's kind could not be noted")?;
             Ok((lock, meeting_id, metadata))
         })();
         let (lock, meeting_id, metadata) = match made {
@@ -294,7 +310,12 @@ impl Session {
         // Fresh in the library from now until the save is done, so the earlier app never takes it
         // for a recording left unfinished
         let heartbeat = super::heartbeat::Heartbeat::start(library.clone(), rt.clone(), meeting_id.clone(), super::heartbeat::EVERY);
-        let checkpoints = CheckpointWriter::create(&folder.join(CHECKPOINT_DIR), MIX_RATE)?;
+        // Transcript only: nothing is written to disk but the words
+        let checkpoints = if plan.keep_audio {
+            Some(CheckpointWriter::create(&folder.join(CHECKPOINT_DIR), MIX_RATE)?)
+        } else {
+            None
+        };
         let snapshot = Arc::new(Mutex::new(Snapshot {
             phase: Phase::Recording,
             meeting_id: meeting_id.clone(),
@@ -320,7 +341,7 @@ impl Session {
         let transcriber = Transcriber::start(
             loader,
             plan.language.clone(),
-            Some(folder.clone()),
+            plan.keep_audio.then(|| folder.clone()),
             line_writer(
                 library.clone(),
                 rt.clone(),
@@ -580,7 +601,8 @@ struct Mixing {
     system_rate: Option<(u32, Resampler)>,
     to16: Resampler,
     segmenter: PauseSegmenter,
-    checkpoints: CheckpointWriter,
+    /// None for "Transcript only"
+    checkpoints: Option<CheckpointWriter>,
     audio_failed: bool,
     transcriber: Option<Transcriber>,
     /// Samples recorded at the mix rate (paused time left out)
@@ -726,8 +748,10 @@ impl Mixing {
     /// goes on.
     fn save(&mut self, samples: &[f32]) {
         let at = self.seconds();
-        let result = self.checkpoints.push(samples);
-        let dropped = self.checkpoints.dropped();
+        let Some(checkpoints) = self.checkpoints.as_mut() else { return };
+        let result = checkpoints.push(samples);
+        let dropped = checkpoints.dropped();
+        let gap = checkpoints.gap();
         if let Err(e) = result {
             if !self.audio_failed {
                 self.audio_failed = true;
@@ -748,7 +772,7 @@ impl Mixing {
                 .map(|l| l.seconds)
                 .sum();
             self.losses[i].seconds = dropped as f64 / MIX_RATE as f64 - before;
-            if self.checkpoints.gap() == 0 && self.audio_failed {
+            if gap == 0 && self.audio_failed {
                 self.audio_failed = false;
                 self.disk_loss = None;
                 self.problem(DISK_BACK);
@@ -973,7 +997,7 @@ impl Mixing {
         // The resampler's last few samples stay in its window; a pause of a millisecond's sound
         let rest = self.segmenter.flush();
         self.send(rest);
-        if let Err(e) = self.checkpoints.flush() {
+        if let Some(Err(e)) = self.checkpoints.as_mut().map(CheckpointWriter::flush) {
             eprintln!("recording: audio not written at pause: {e:#}");
         }
     }
@@ -1018,7 +1042,7 @@ impl Mixing {
             self.settle();
         }
         self.set_phase(Phase::Saving);
-        if let Err(e) = self.checkpoints.finish() {
+        if let Some(Err(e)) = self.checkpoints.as_mut().map(CheckpointWriter::finish) {
             eprintln!("recording: last audio not written: {e:#}");
         }
         if let Some(t) = self.transcriber.take() {
@@ -1032,7 +1056,11 @@ impl Mixing {
         // Something the next start must finish (the join); a notice alone leaves the meeting done
         let mut problem = None;
         let mut notice = None;
-        let joined = match join::join(&self.folder, self.ffmpeg.as_deref()) {
+        let joined = match if self.checkpoints.is_some() {
+            join::join(&self.folder, self.ffmpeg.as_deref())
+        } else {
+            Ok(None)
+        } {
             Ok(joined) => joined,
             Err(e) => {
                 eprintln!("recording: audio not joined: {e:#}");
@@ -1044,10 +1072,11 @@ impl Mixing {
             }
         };
         let seconds = self.seconds();
-        if self.checkpoints.gap() > 0 {
+        let gap = self.checkpoints.as_ref().map_or(0, CheckpointWriter::gap);
+        if gap > 0 {
             notice = Some(format!(
                 "About {} s of audio could not be saved because the disk would not take it. The transcript is complete.",
-                (self.checkpoints.gap() as f64 / MIX_RATE as f64).ceil()
+                (gap as f64 / MIX_RATE as f64).ceil()
             ));
         }
         self.metadata.losses = self.losses.clone();
@@ -1062,10 +1091,12 @@ impl Mixing {
         self.metadata.status = files::STATUS_COMPLETED.into();
         self.metadata.completed_at = Some(files::time_text(Utc::now()));
         self.metadata.duration_seconds = Some(joined.as_ref().map_or(seconds, |j| j.seconds));
-        self.metadata.audio_file = joined
-            .as_ref()
-            .map(|j| j.file_name.clone())
-            .unwrap_or_else(|| join::AUDIO_FILE.into());
+        self.metadata.audio_file = match (&joined, self.checkpoints.is_some()) {
+            (Some(j), _) => j.file_name.clone(),
+            (None, true) => join::AUDIO_FILE.into(),
+            // Transcript only: there is no audio file
+            (None, false) => String::new(),
+        };
         if problem.is_some() {
             // Left "recording", so the next start joins the pieces
             self.metadata.status = files::STATUS_RECORDING.into();

@@ -18,6 +18,8 @@ pub struct RecordingPrefs {
     /// The microphone's name, without the earlier app's " (input)"
     pub microphone: Option<String>,
     pub system_audio: bool,
+    /// "Transcript only: do not save audio", the earlier app's `transcript_only`
+    pub transcript_only: bool,
 }
 
 fn read_all(data_dir: &Path) -> Map<String, Value> {
@@ -46,7 +48,25 @@ pub fn read(data_dir: &Path) -> RecordingPrefs {
             .and_then(|p| p.get("record_system_audio"))
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        transcript_only: prefs
+            .and_then(|p| p.get("transcript_only"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }
+}
+
+pub fn remember_transcript_only(data_dir: &Path, on: bool) -> Result<()> {
+    set(data_dir, "transcript_only", Value::Bool(on))
+}
+
+/// Saves where recordings go, the earlier app's `save_folder`. None goes back to the default as
+/// the earlier app reads it: an empty path (it requires the key)
+pub fn remember_save_folder(data_dir: &Path, folder: Option<&Path>) -> Result<()> {
+    set(
+        data_dir,
+        "save_folder",
+        Value::String(folder.map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
+    )
 }
 
 /// Changes one key under `preferences`, keeping the rest
@@ -93,7 +113,8 @@ mod tests {
             RecordingPrefs {
                 save_folder: None,
                 microphone: None,
-                system_audio: true
+                system_audio: true,
+                transcript_only: false,
             }
         );
         std::fs::write(
@@ -108,6 +129,15 @@ mod tests {
         let p = read(dir.path());
         assert_eq!(p.microphone.as_deref(), Some("Studio Mic"));
         assert!(!p.system_audio);
+        assert!(!p.transcript_only);
+        remember_transcript_only(dir.path(), true).unwrap();
+        assert!(read(dir.path()).transcript_only);
+        remember_save_folder(dir.path(), Some(Path::new("/Volumes/Made Up/elsewhere"))).unwrap();
+        assert_eq!(read(dir.path()).save_folder, Some(PathBuf::from("/Volumes/Made Up/elsewhere")));
+        remember_save_folder(dir.path(), None).unwrap();
+        assert_eq!(read(dir.path()).save_folder, None);
+        remember_save_folder(dir.path(), Some(Path::new("/Volumes/Made Up/recordings"))).unwrap();
+        let p = read(dir.path());
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join(PREFS_FILE)).unwrap()).unwrap();
         assert_eq!(raw["preferences"]["auto_save"], true);
         assert_eq!(raw["preferences"]["preferred_mic_device"], "Studio Mic (input)");
