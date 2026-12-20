@@ -31,6 +31,9 @@ pub struct StartOptions {
     /// "thoughts" for Record my thoughts
     #[serde(default)]
     pub kind: Option<String>,
+    /// Record more into this meeting, as a new part
+    #[serde(default)]
+    pub continues: Option<String>,
 }
 
 impl StartOptions {
@@ -107,6 +110,7 @@ mod tests {
             language: Some("DE".into()),
             transcript_only: Some(true),
             kind: Some("thoughts".into()),
+            continues: None,
         };
         assert_eq!(o.language().as_deref(), Some("de"));
         assert_eq!(o.kind().as_deref(), Some(THOUGHTS));

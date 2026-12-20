@@ -18,6 +18,7 @@
 pub mod capture;
 pub mod checkpoint;
 pub mod commands;
+pub mod continuing;
 pub mod db;
 pub mod files;
 pub mod heartbeat;

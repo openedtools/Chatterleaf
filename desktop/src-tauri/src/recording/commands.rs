@@ -238,7 +238,18 @@ pub async fn recording_start(
             return Err("Chatterleaf may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone, then press record again.".into());
         }
         let p = prefs::read(&recorder.data_dir);
-        let keep_audio = !options.transcript_only.unwrap_or(p.transcript_only);
+        // More into a meeting: checked first, and a transcript-only meeting stays so (AE5b)
+        let continues = match options.continues.as_deref() {
+            Some(id) => Some(
+                rt.block_on(library.continue_prepare(id))
+                    .map_err(|e| {
+                        eprintln!("recording: the meeting to continue could not be read: {e:#}");
+                        "The meeting could not be read.".to_string()
+                    })??,
+            ),
+            None => None,
+        };
+        let keep_audio = !options.transcript_only.unwrap_or(p.transcript_only) && !continues.as_ref().is_some_and(|c| c.transcript_only);
         // With no audio kept, words spoken while the model loads would have nowhere to wait, so
         // the model is loaded first (plan PAD13)
         let loaded = if keep_audio {
@@ -278,7 +289,8 @@ pub async fn recording_start(
             ffmpeg: super::join::find_ffmpeg(),
             language: options.language(),
             keep_audio,
-            kind: options.kind(),
+            kind: if continues.is_some() { None } else { options.kind() },
+            continues,
         };
         let store = speech.store().clone();
         let loader: super::queue::Loader = match loaded {

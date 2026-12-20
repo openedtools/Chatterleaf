@@ -62,6 +62,11 @@ pub fn recording_notes(marks: &[f64], losses: &[super::files::Loss]) -> (String,
         .map(|m| format!("{BOOKMARK_PREFIX}{}", clock(*m)))
         .chain(losses.iter().map(super::files::Loss::describe))
         .collect();
+    notes_from_lines(&lines)
+}
+
+/// The notes for these lines, each a bullet: Markdown, and the editor's blocks
+pub(crate) fn notes_from_lines(lines: &[String]) -> (String, String) {
     let markdown = lines.iter().map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n");
     let blocks: Vec<serde_json::Value> = lines
         .iter()
@@ -79,7 +84,7 @@ pub fn recording_notes(marks: &[f64], losses: &[super::files::Loss]) -> (String,
 }
 
 /// True when the notes hold only what a recording wrote into them
-fn only_ours(markdown: &str) -> bool {
+pub(crate) fn only_ours(markdown: &str) -> bool {
     markdown.lines().map(str::trim).filter(|l| !l.is_empty()).all(|l| {
         [BOOKMARK_PREFIX, LOSS_PREFIX, UNTRANSCRIBED_PREFIX, MISSING_PREFIX]
             .iter()

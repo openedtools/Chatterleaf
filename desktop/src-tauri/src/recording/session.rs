@@ -156,6 +156,8 @@ pub struct Plan {
     pub keep_audio: bool,
     /// "thoughts" for Record my thoughts; None for a meeting
     pub kind: Option<String>,
+    /// More recorded into this meeting, as a new part (AE5b)
+    pub continues: Option<super::continuing::Continues>,
 }
 
 /// How a recording ended
@@ -249,7 +251,10 @@ impl Session {
         feed: (SyncSender<Feed>, Receiver<Feed>),
     ) -> Result<Session> {
         let now = Utc::now();
-        let title = if plan.title.trim().is_empty() {
+        let continues = plan.continues.clone();
+        let title = if let Some(c) = &continues {
+            c.title.clone()
+        } else if plan.title.trim().is_empty() {
             match plan.kind.as_deref() {
                 Some(super::options::THOUGHTS) => super::options::thoughts_title(Local::now()),
                 _ => default_title(Local::now()),
@@ -257,11 +262,12 @@ impl Session {
         } else {
             plan.title.trim().to_string()
         };
-        let folder = files::make_meeting_folder(&plan.root, &title, now)?;
+        let folder_name = continues.as_ref().map_or_else(|| title.clone(), super::continuing::part_title);
+        let folder = files::make_meeting_folder(&plan.root, &folder_name, now)?;
         let made = (|| -> Result<(File, String, Metadata)> {
             let lock = lock(&folder)?;
-            let meeting_id = db::new_meeting_id();
-            let metadata = Metadata {
+            let meeting_id = continues.as_ref().map_or_else(db::new_meeting_id, |c| c.meeting_id.clone());
+            let mut metadata = Metadata {
                 version: "1.0".into(),
                 meeting_id: Some(meeting_id.clone()),
                 meeting_name: Some(title.clone()),
@@ -286,13 +292,22 @@ impl Session {
                 writer: Some(WRITER.into()),
                 extra: Default::default(),
             };
+            if let Some(c) = &continues {
+                c.into_metadata(&mut metadata);
+            }
             metadata.write(&folder)?;
             TranscriptFile::new().write(&folder)?;
             let created = crate::writes::now_text();
-            rt.block_on(library.recording_create(&meeting_id, &title, &created, Some(&folder.to_string_lossy())))
-                .context("the meeting could not be added to the library")?;
-            rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, plan.kind.as_deref()))
-                .context("the meeting's kind could not be noted")?;
+            if let Some(c) = &continues {
+                // A part of a meeting already there: its row says where the part is
+                rt.block_on(library.continue_begin(c, &folder, &created))
+                    .context("the new part could not be noted in the meeting")?;
+            } else {
+                rt.block_on(library.recording_create(&meeting_id, &title, &created, Some(&folder.to_string_lossy())))
+                    .context("the meeting could not be added to the library")?;
+                rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, plan.kind.as_deref()))
+                    .context("the meeting's kind could not be noted")?;
+            }
             Ok((lock, meeting_id, metadata))
         })();
         let (lock, meeting_id, metadata) = match made {
@@ -346,7 +361,7 @@ impl Session {
                 library.clone(),
                 rt.clone(),
                 folder.clone(),
-                meeting_id.clone(),
+                (meeting_id.clone(), continues.as_ref().map_or(0.0, |c| c.offset)),
                 snapshot.clone(),
                 emit.clone(),
                 untranscribed.clone(),
@@ -392,6 +407,7 @@ impl Session {
             ffmpeg: plan.ffmpeg,
             lock: Some(lock),
             meeting_id: meeting_id.clone(),
+            continues,
         };
         let thread = std::thread::Builder::new().name("recording-mix".into()).spawn(move || mix.run())?;
         Ok(Session {
@@ -471,7 +487,9 @@ fn line_writer(
     library: Arc<Library>,
     rt: Handle,
     folder: PathBuf,
-    meeting_id: String,
+    // The meeting, and where this recording starts on its timeline (later than 0 for a part
+    // added to a meeting)
+    (meeting_id, offset): (String, f64),
     snapshot: Arc<Mutex<Snapshot>>,
     emit: Emit,
     untranscribed: Arc<Mutex<Vec<Loss>>>,
@@ -523,8 +541,8 @@ fn line_writer(
                 id: db::new_line_id(),
                 text: text.clone(),
                 clock: now.format("%H:%M:%S").to_string(),
-                start,
-                end,
+                start: start + offset,
+                end: end + offset,
             };
             if let Err(e) = rt.block_on(library.recording_add_line(&meeting_id, &line)) {
                 eprintln!("recording: a line was not saved to the library: {e:#}");
@@ -624,6 +642,8 @@ struct Mixing {
     ffmpeg: Option<PathBuf>,
     lock: Option<File>,
     meeting_id: String,
+    /// The meeting this recording adds a part to
+    continues: Option<super::continuing::Continues>,
 }
 
 fn resampled(slot: &mut Option<(u32, Resampler)>, rate: u32, samples: &[f32]) -> Vec<f32> {
@@ -1036,15 +1056,34 @@ impl Mixing {
         self.set_phase(Phase::Paused);
     }
 
+    /// The bookmarks and lost stretches in the meeting's notes; a part's go after the earlier
+    /// ones, moved onto the meeting's timeline
+    fn write_notes(&self) -> anyhow::Result<bool> {
+        match &self.continues {
+            None => self
+                .rt
+                .block_on(self.library.recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses)),
+            Some(c) => {
+                let marks: Vec<f64> = self.metadata.bookmarks.iter().map(|m| m + c.offset).collect();
+                let losses: Vec<Loss> = self
+                    .losses
+                    .iter()
+                    .map(|l| Loss {
+                        at: l.at + c.offset,
+                        ..l.clone()
+                    })
+                    .collect();
+                self.rt.block_on(self.library.continue_notes(&self.meeting_id, &marks, &losses))
+            }
+        }
+    }
+
     fn bookmark(&mut self, at: f64) {
         self.metadata.bookmarks.push(at);
         if let Err(e) = self.metadata.write(&self.folder) {
             eprintln!("recording: bookmark not written to metadata.json: {e:#}");
         }
-        if let Err(e) = self.rt.block_on(
-            self.library
-                .recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses),
-        ) {
+        if let Err(e) = self.write_notes() {
             eprintln!("recording: bookmark not written to the library: {e:#}");
         }
         if let Ok(mut s) = self.snapshot.lock() {
@@ -1101,10 +1140,7 @@ impl Mixing {
         }
         self.metadata.losses = self.losses.clone();
         if !self.losses.is_empty() {
-            if let Err(e) = self.rt.block_on(
-                self.library
-                    .recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses),
-            ) {
+            if let Err(e) = self.write_notes() {
                 eprintln!("recording: lost audio not noted: {e:#}");
             }
         }
@@ -1124,11 +1160,21 @@ impl Mixing {
         if let Err(e) = self.metadata.write(&self.folder) {
             eprintln!("recording: metadata.json not finished: {e:#}");
         }
-        let folder = self.folder.to_string_lossy().into_owned();
-        if let Err(e) = self
-            .rt
-            .block_on(self.library.recording_finish(&self.meeting_id, joined.is_some(), None))
-        {
+        // A part's own folder goes once it is joined: the meeting's folder is where it is
+        let folder = self
+            .continues
+            .as_ref()
+            .map_or(&self.folder, |c| &c.meeting_folder)
+            .to_string_lossy()
+            .into_owned();
+        let finished = match &self.continues {
+            // A part: joined onto the meeting's audio once its own is whole (below)
+            Some(_) => Ok(()),
+            None => self
+                .rt
+                .block_on(self.library.recording_finish(&self.meeting_id, joined.is_some(), None)),
+        };
+        if let Err(e) = finished {
             eprintln!("recording: the meeting was not marked finished: {e:#}");
             problem.get_or_insert(
                 "The meeting could not be marked finished in the library. Its files are safe in the recording's folder.".into(),
@@ -1143,6 +1189,19 @@ impl Mixing {
         if problem.is_none() {
             // Everything it marked is done or noted in the meeting
             let _ = std::fs::remove_file(self.folder.join(super::saved::PROGRESS_FILE));
+        }
+        if let (Some(c), None) = (&self.continues, &problem) {
+            // The part's audio onto the meeting's; its folder goes only once that is done
+            match self
+                .rt
+                .block_on(super::continuing::finish(&self.library, c, &self.folder, self.ffmpeg.as_deref()))
+            {
+                Ok(f) => notice = notice.or(f.notice),
+                Err(e) => {
+                    eprintln!("recording: the part was not finished: {e:#}");
+                    notice = notice.or(Some(super::continuing::KEPT_APART.into()));
+                }
+            }
         }
         let problem = problem.or(notice);
         let audio_file = joined.map(|j| j.file_name);

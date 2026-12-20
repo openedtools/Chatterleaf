@@ -63,7 +63,13 @@ export type RecEvent =
 
 export const overview = () => invoke<Overview>('recorder_overview');
 /** Choices for one recording (plan AE5b) */
-export type StartOptions = { language?: string | null; transcript_only?: boolean; kind?: 'thoughts' | null };
+export type StartOptions = {
+  language?: string | null;
+  transcript_only?: boolean;
+  kind?: 'thoughts' | null;
+  /** Record more into this meeting, as a new part */
+  continues?: string | null;
+};
 
 export const startRecording = (title?: string, options?: StartOptions) => invoke<Snapshot>('recording_start', { title: title ?? null, options: options ?? null });
 export const setTranscriptOnly = (on: boolean) => invoke<void>('recording_set_transcript_only', { on });

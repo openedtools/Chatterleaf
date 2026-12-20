@@ -20,7 +20,7 @@ use crate::library::Library;
 use crate::speech::audio::SAMPLE_RATE;
 use crate::speech::Engine;
 
-fn counting() -> Loader {
+pub(crate) fn counting() -> Loader {
     Box::new(|| {
         // A model that takes a moment to load, as a real one does
         std::thread::sleep(Duration::from_millis(200));
@@ -31,13 +31,13 @@ fn counting() -> Loader {
 }
 
 /// Recovery with a stand-in model for what a crash left untranscribed
-fn recovery(ffmpeg: Option<&Path>) -> recover::Recovery<'_> {
+pub(crate) fn recovery(ffmpeg: Option<&Path>) -> recover::Recovery<'_> {
     let mut how = recover::Recovery::new(ffmpeg, SystemTime::now());
     how.engine = Some(recover::LazyEngine::new(Some(counting()), None));
     how
 }
 
-fn plan(root: &Path, with_system: bool) -> Plan {
+pub(crate) fn plan(root: &Path, with_system: bool) -> Plan {
     Plan {
         root: root.to_path_buf(),
         title: String::new(),
@@ -50,10 +50,11 @@ fn plan(root: &Path, with_system: bool) -> Plan {
         language: None,
         keep_audio: true,
         kind: None,
+        continues: None,
     }
 }
 
-type Events = Arc<Mutex<Vec<RecEvent>>>;
+pub(crate) type Events = Arc<Mutex<Vec<RecEvent>>>;
 
 fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) -> (Session, SyncSender<Feed>, Events) {
     let events: Events = Arc::new(Mutex::new(Vec::new()));
@@ -72,7 +73,7 @@ fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) 
 }
 
 /// Speech and pauses, as a microphone at 16 kHz would send them in 10 ms blocks
-fn talk(feed: &SyncSender<Feed>, source: Source, parts: &[(f64, bool)]) {
+pub(crate) fn talk(feed: &SyncSender<Feed>, source: Source, parts: &[(f64, bool)]) {
     for (secs, speaking) in parts {
         let audio = if *speaking { voice(*secs, 0.3) } else { hum(*secs, 0.001) };
         for block in audio.chunks(SAMPLE_RATE as usize / 100) {
@@ -98,7 +99,7 @@ fn lines_of(events: &Events) -> Vec<String> {
         .collect()
 }
 
-async fn open(path: &Path) -> Arc<Library> {
+pub(crate) async fn open(path: &Path) -> Arc<Library> {
     Arc::new(Library::open(path).await.unwrap())
 }
 
