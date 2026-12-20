@@ -169,7 +169,10 @@ async fn people_merge_with_their_notes_and_this_is_me_moves_with_them() {
     library.person_set_me(Some("person-lou")).await.unwrap();
     library.people_merge("person-lou", "person-priya").await.unwrap();
     let page = library.person_page("person-priya").await.unwrap().unwrap();
-    assert_eq!(page.notes.as_deref(), Some("Knows the plumber.\n\n(From Lou) Runs the seed swap."));
+    assert_eq!(
+        page.notes.as_deref(),
+        Some("Knows the plumber.\n\nNotes kept for Lou: Runs the seed swap.")
+    );
     assert!(page.is_me);
     assert!(library.person_page("person-lou").await.unwrap().is_none());
     // Every meeting Lou spoke in is now Priya's
@@ -210,6 +213,43 @@ async fn people_from_another_device_are_changed_there() {
         assert!(e.to_string().contains("another device"), "{e}");
     }
     assert!(library.person_page("person-sam").await.unwrap().unwrap().elsewhere);
+    // Someone from another device marked as you: nobody here can take it, nor clear it
+    sqlx::query("UPDATE people SET is_me = 1 WHERE id = 'person-sam'")
+        .execute(&raw(&path).await)
+        .await
+        .unwrap();
+    assert!(library.person_set_me(Some("person-lou")).await.is_err());
+    assert!(library.person_set_me(None).await.is_err());
+    let (me,): (i64,) = sqlx::query_as("SELECT is_me FROM people WHERE id = 'person-sam'")
+        .fetch_one(&raw(&path).await)
+        .await
+        .unwrap();
+    assert_eq!(me, 1);
+}
+
+#[tokio::test]
+async fn a_person_named_in_another_devices_meeting_is_merged_there() {
+    let (_dir, path, library) = sample_library().await;
+    sqlx::query("UPDATE meetings SET origin_device = 'device-b' WHERE id = ?")
+        .bind(PLANTING)
+        .execute(&raw(&path).await)
+        .await
+        .unwrap();
+    let e = library.people_merge("person-lou", "person-priya").await.unwrap_err();
+    assert!(e.to_string().contains("another device"), "{e}");
+    // The other way round moves only this computer's meetings, and their time moves
+    let before: (String,) = sqlx::query_as("SELECT CAST(updated_at AS TEXT) FROM meetings WHERE id = ?")
+        .bind(POND_MEETING)
+        .fetch_one(&raw(&path).await)
+        .await
+        .unwrap();
+    library.people_merge("person-priya", "person-lou").await.unwrap();
+    let after: (String,) = sqlx::query_as("SELECT CAST(updated_at AS TEXT) FROM meetings WHERE id = ?")
+        .bind(POND_MEETING)
+        .fetch_one(&raw(&path).await)
+        .await
+        .unwrap();
+    assert_ne!(before, after);
 }
 
 #[tokio::test]

@@ -280,6 +280,20 @@ impl Library {
         if audio.facts.retention.is_some() {
             return Ok(false);
         }
+        let parts: Vec<(String,)> = sqlx::query_as(
+            "SELECT part_folder FROM meeting_parts WHERE meeting_id = ? AND joined = 0 AND part_folder IS NOT NULL AND part_folder <> ''",
+        )
+        .bind(&audio.id)
+        .fetch_all(pool)
+        .await?;
+        let part_going = on_disk(
+            move || parts.iter().any(|(f,)| crate::recording::continuing::unfinished_part(Path::new(f))),
+            true,
+        )
+        .await;
+        if part_going {
+            return Ok(false);
+        }
         let path = PathBuf::from(&folder);
         let (where_, live, pieces, has_audio, mode) = on_disk(
             move || {
@@ -462,6 +476,10 @@ impl Library {
         let mut preview = ApplyPreview::default();
         let mut due_ids = Vec::new();
         for a in &present {
+            // A recording going, being saved or imported, or a part being added: left alone
+            if self.busy_with(a).await? {
+                continue;
+            }
             if a.facts.retention == Some(Retention::Always) {
                 preview.kept += 1;
                 if !include_kept || !Self::has_lines(pool, &a.id).await? {
@@ -488,6 +506,25 @@ impl Library {
         preview.due_now = due_ids.len();
         preview.due = self.titles_of(&due_ids).await?;
         Ok(preview)
+    }
+
+    /// True while something is still writing a meeting's audio: a recording or a part of it being
+    /// recorded or saved (or waiting to be finished), or an import filling its folder
+    async fn busy_with(&self, a: &Audio) -> Result<bool> {
+        if self.part_going(&a.id).await? {
+            return Ok(true);
+        }
+        let Some(folder) = a.folder.clone() else {
+            return Ok(false);
+        };
+        Ok(on_disk(
+            move || {
+                let path = Path::new(&folder);
+                files::still_recording(path) || has_pieces(path) || path.join(crate::import::IN_PROGRESS).exists()
+            },
+            true,
+        )
+        .await)
     }
 
     async fn has_lines(pool: &SqlitePool, id: &str) -> Result<bool> {
@@ -889,6 +926,37 @@ mod tests {
         let p = lib.library.retention_apply(Retention::Week, at(9, 12), false, true).await.unwrap();
         assert_eq!((p.recordings, p.due_now), (3, 2));
         assert!(!p.due.iter().any(|(id, _)| id == "meeting-silent"));
+    }
+
+    #[tokio::test]
+    async fn apply_leaves_meetings_still_being_recorded_or_added_to() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Month).await.unwrap();
+        recording(&lib, "meeting-done", at(1, 9), 1).await;
+        recording(&lib, "meeting-more", at(1, 9), 1).await;
+        let saving = recording(&lib, "meeting-saving", at(1, 9), 1).await;
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        // A part being added, its folder not done yet
+        let part = lib.roots[0].join("Rec meeting-more (part 2)");
+        std::fs::create_dir_all(&part).unwrap();
+        sqlx::query(
+            "INSERT INTO meeting_parts (meeting_id, part, offset_s, started_at, joined, silence_before, part_folder)
+             VALUES ('meeting-more', 2, 60.0, '2026-12-09T10:00:00Z', 0, 0, ?)",
+        )
+        .bind(part.to_string_lossy().to_string())
+        .execute(lib.library.writer().await.unwrap())
+        .await
+        .unwrap();
+        // A recording still being saved
+        std::fs::write(saving.join(crate::recording::session::LOCK_FILE), b"").unwrap();
+        let p = lib.library.retention_apply(Retention::Day, at(9, 12), false, false).await.unwrap();
+        assert_eq!((p.recordings, p.due_now), (1, 1));
+        assert_eq!(p.due, vec![("meeting-done".to_string(), "Made up".to_string())]);
+        lib.library.retention_apply(Retention::Day, at(9, 12), true, false).await.unwrap();
+        assert_eq!(state(&lib, "meeting-more").await.0.as_deref(), Some("d30"), "left as it was");
     }
 
     #[tokio::test]

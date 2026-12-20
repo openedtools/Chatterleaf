@@ -12,11 +12,16 @@
 //! start finishes like any unfinished recording (`recover`), its lines moved by the offset kept in
 //! its `metadata.json`.
 //!
-//! The meeting's audio deadline is held while the part records (`audio_expires_at` cleared, so the
-//! sweep never deletes audio being joined) and worked out again from the new stop: its retention
-//! is cleared for the sweep to stamp again, unless it was kept by hand.
+//! The meeting's retention stamp is cleared when the part starts (so the sweep never deletes audio
+//! being joined, and nothing is left held for ever) and set again by the sweep as for any new
+//! recording once the part is done, joined or kept apart; a meeting kept by hand stays kept. The
+//! part's folder says "recording" until its audio is joined and the meeting's row updated, so a
+//! crash anywhere on the way is finished at the next start, and a join already done is not done
+//! twice.
 //!
-//! A transcript-only meeting stays transcript only. Written only in the earlier app's columns.
+//! The part follows the meeting: one that keeps audio gets the part's audio (whatever the
+//! transcript-only choice), and a transcript-only meeting stays transcript only. Written only in
+//! the earlier app's columns.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -26,6 +31,12 @@ use serde::{Deserialize, Serialize};
 
 use super::files::Metadata;
 use crate::library::Library;
+
+/// A part's folder that is not done: still recording, or stopped before its audio was joined
+pub fn unfinished_part(folder: &Path) -> bool {
+    folder.is_dir()
+        && (super::session::is_live(folder) || Metadata::read(folder).is_none_or(|m| m.status == super::files::STATUS_RECORDING))
+}
 
 /// Where a part's metadata says which meeting it continues
 pub const EXTRA_KEY: &str = "continues";
@@ -128,12 +139,29 @@ impl Library {
         .bind(part_folder.to_string_lossy().as_ref())
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE meetings SET audio_expires_at = NULL WHERE id = ?")
-            .bind(&c.meeting_id)
-            .execute(&mut *tx)
-            .await?;
+        // Unstamped while the part records: nothing is deleted, and the sweep stamps it again as
+        // usual once the part is done (a meeting kept by hand stays kept)
+        sqlx::query(
+            "UPDATE meetings SET audio_expires_at = NULL, audio_retention = NULL, finalized_at = NULL
+             WHERE id = ? AND COALESCE(audio_retention, '') <> 'keep'",
+        )
+        .bind(&c.meeting_id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// True while a part of this meeting is still being recorded, saved or waits to be finished
+    /// (its folder says it is not done): its audio must not be touched meanwhile
+    pub async fn part_going(&self, meeting_id: &str) -> Result<bool> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT part_folder FROM meeting_parts WHERE meeting_id = ? AND joined = 0 AND part_folder IS NOT NULL AND part_folder <> ''",
+        )
+        .bind(meeting_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().any(|(f,)| unfinished_part(Path::new(f))))
     }
 
     /// Notes how the part ended: joined (its folder gone) or kept apart in its folder, whether
@@ -178,7 +206,7 @@ impl Library {
     }
 
     /// Writes a part's bookmarks and lost stretches into the meeting's notes after the ones
-    /// already there, while the notes hold only such lines (as a recording's own notes)
+    /// already there; once the person has typed, after their text, which stays as it is
     pub async fn continue_notes(&self, meeting_id: &str, marks: &[f64], losses: &[super::files::Loss]) -> Result<bool> {
         let pool = self.writer().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -188,7 +216,9 @@ impl Library {
             .await?;
         let existing = existing.map(|r| r.0).unwrap_or_default();
         if !super::db::only_ours(&existing) {
-            return Ok(false);
+            let added = crate::notes::add_lines_after(&mut tx, meeting_id, &super::db::our_lines(marks, losses)).await?;
+            tx.commit().await?;
+            return Ok(added);
         }
         let (new, _) = super::db::recording_notes(marks, losses);
         let mut lines: Vec<String> = existing
@@ -226,8 +256,29 @@ pub struct Finished {
     pub notice: Option<String>,
 }
 
-pub const KEPT_APART: &str =
-    "The new part's audio could not be joined to the meeting's, so it is kept in its own folder. The transcript is complete.";
+/// Said when a part's audio could not be dealt with at the stop: the next start does it
+pub const FINISHED_LATER: &str =
+    "Every word you just recorded is in the meeting. Its sound is put together with the meeting's the next time Chatterleaf opens.";
+
+pub const KEPT_APART: &str = "Every word you just recorded is in the meeting. Its sound stays in a folder of its own beside the meeting, because the two recordings could not be put into one file.";
+
+/// Finishes a stopped part and only then marks its folder done (when the folder stays, kept apart).
+/// Until this returns the folder says "recording", so a crash or an error on the way is finished
+/// at the next start.
+pub async fn finish_and_mark(
+    library: &Library,
+    c: &Continues,
+    part_folder: &Path,
+    ffmpeg: Option<&Path>,
+    metadata: &mut Metadata,
+) -> Result<Finished> {
+    let f = finish(library, c, part_folder, ffmpeg).await?;
+    if part_folder.is_dir() {
+        metadata.status = super::files::STATUS_COMPLETED.into();
+        metadata.write(part_folder)?;
+    }
+    Ok(f)
+}
 
 /// Joins a finished part's audio onto the meeting's and notes the outcome. The part's folder is
 /// removed only once its audio is in the meeting's file (or it had none); otherwise it stays, and
@@ -241,6 +292,8 @@ pub async fn finish(library: &Library, c: &Continues, part_folder: &Path, ffmpeg
         .await?;
     let earlier = earlier.filter(|_| state.as_deref() == Some("present"));
     let outcome = match (&part_audio, c.transcript_only) {
+        // Joined already (a stop cut off after the joined file was put in place)
+        (Some(part), false) if earlier.as_deref().is_some_and(|e| already_in(e, c.offset, part)) => Ok(Some(false)),
         (Some(part), false) => {
             let (folder, part, earlier, ffmpeg) = (
                 c.meeting_folder.clone(),
@@ -255,8 +308,10 @@ pub async fn finish(library: &Library, c: &Continues, part_folder: &Path, ffmpeg
                 .and_then(|r| r)
                 .map(Some)
         }
-        // Transcript only, or nothing recorded: no audio to join
-        _ => Ok(None),
+        // A meeting that keeps audio, and a part with none: kept apart, never marked joined
+        (None, false) => Err(anyhow!("the part has no audio file")),
+        // Transcript only: no audio to join
+        (_, true) => Ok(None),
     };
     let finished = match outcome {
         Ok(silence_before) => {
@@ -286,6 +341,35 @@ pub async fn finish(library: &Library, c: &Continues, part_folder: &Path, ffmpeg
     Ok(finished)
 }
 
+/// How far a joined file's length may be from the sum of its pieces: a few encoder frames for each
+fn slack(inputs: usize) -> f64 {
+    inputs as f64 * 4.0 * 1024.0 / super::mixer::MIX_RATE as f64
+}
+
+/// The meeting's audio already holds the part (it reaches past the part's start by the part's
+/// length)
+fn already_in(earlier: &Path, offset: f64, part: &Path) -> bool {
+    match (super::join::media_seconds(earlier), super::join::media_seconds(part)) {
+        (Some(e), Some(p)) => p > slack(3) && e >= offset + p - slack(3),
+        _ => false,
+    }
+}
+
+/// Makes a written file and its place in the folder last through a power cut
+fn sync_into_place(temp: &Path, target: &Path) -> Result<()> {
+    std::fs::File::open(temp)
+        .and_then(|f| f.sync_all())
+        .context("write the joined audio to the disk")?;
+    std::fs::rename(temp, target).context("put the joined audio in place")?;
+    #[cfg(unix)]
+    if let Some(dir) = target.parent() {
+        std::fs::File::open(dir)
+            .and_then(|d| d.sync_all())
+            .context("note the joined audio in its folder")?;
+    }
+    Ok(())
+}
+
 /// Joins the meeting's audio (when kept), silence up to `offset`, and the part's audio into the
 /// meeting's `audio.mp4`, checked for length before it replaces the earlier file. True when
 /// silence stood in for earlier audio already deleted.
@@ -309,8 +393,9 @@ pub fn join_part(folder: &Path, earlier: Option<&Path>, offset: f64, part: &Path
     let mut inputs = 0;
     let mut filter = String::new();
     let arg = |a: &mut Vec<OsString>, words: &[&str]| a.extend(words.iter().map(OsString::from));
+    // A damaged file stops FFmpeg rather than being joined short
     if let Some(e) = earlier {
-        arg(&mut args, &["-i"]);
+        arg(&mut args, &["-err_detect", "explode", "-i"]);
         args.push(e.as_os_str().to_owned());
         inputs += 1;
     }
@@ -328,7 +413,7 @@ pub fn join_part(folder: &Path, earlier: Option<&Path>, offset: f64, part: &Path
         );
         inputs += 1;
     }
-    arg(&mut args, &["-i"]);
+    arg(&mut args, &["-err_detect", "explode", "-i"]);
     args.push(part.as_os_str().to_owned());
     inputs += 1;
     for i in 0..inputs {
@@ -360,26 +445,32 @@ pub fn join_part(folder: &Path, earlier: Option<&Path>, offset: f64, part: &Path
     arg(&mut args, &["-movflags", "+faststart", "-f", "mp4", "-y"]);
     args.push(temp.clone().into_os_string());
     let mut cmd = std::process::Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-xerror"])
         .args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let ok = cmd.status().context("run FFmpeg")?.success();
+    let run = cmd.output().context("run FFmpeg")?;
+    // Any error FFmpeg reports (it is told to say only errors) fails the join
+    let complained = !String::from_utf8_lossy(&run.stderr).trim().is_empty();
     let expected = earlier_len.unwrap_or(0.0) + silence + part_len;
     let found = super::join::media_seconds(&temp);
-    if !ok || found.is_none_or(|f| (f - expected).abs() > 1.0 + expected * 0.01) {
+    if !run.status.success() || complained || found.is_none_or(|f| (f - expected).abs() > slack(inputs)) {
         let _ = std::fs::remove_file(&temp);
-        bail!("the joined audio holds {found:?} s of the {expected:.2} s expected; nothing was replaced");
+        bail!(
+            "the joined audio holds {found:?} s of the {expected:.3} s expected (FFmpeg {}{}); nothing was replaced",
+            run.status,
+            if complained { ", with errors" } else { "" }
+        );
     }
     super::files::make_private(&temp)?;
-    std::fs::rename(&temp, &target).context("put the joined audio in place")?;
-    // An earlier file by another name is in the joined one now
+    sync_into_place(&temp, &target)?;
+    // An earlier file by another name is in the joined one now, safely on the disk
     if let Some(e) = earlier.filter(|e| *e != target) {
         let _ = std::fs::remove_file(e);
     }

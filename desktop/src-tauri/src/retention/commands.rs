@@ -77,6 +77,11 @@ fn plain(e: anyhow::Error) -> String {
     "The recordings setting could not be read or saved.".to_string()
 }
 
+/// The earlier app is open, or it cannot be told that it is closed (`earlier_app::presence`)
+async fn earlier_app_not_closed() -> bool {
+    tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() != crate::earlier_app::Presence::Closed).await.unwrap_or(true)
+}
+
 /// One sweep, unless one is going. `agreed` covers meetings the person said yes to.
 pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashSet<String>) -> Option<SweepReport> {
     let sweeper = app.state::<Arc<Sweeper>>().inner().clone();
@@ -86,9 +91,7 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
     let roots = app.state::<Arc<Recorder>>().roots();
     let now = chrono::Utc::now();
     // Open, or not known to be closed: no audio is deleted
-    let earlier = tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() != crate::earlier_app::Presence::Closed)
-        .await
-        .unwrap_or(true);
+    let earlier = earlier_app_not_closed().await;
     sweeper.earlier_app_open.store(earlier, Ordering::SeqCst);
     let guards = Guards {
         clock_jumped: sweeper.check_clock(now, steady_now()),
@@ -224,6 +227,11 @@ pub async fn retention_apply(
     include_kept: Option<bool>,
 ) -> Result<RetentionView, String> {
     let library = library(&state)?;
+    // As the sweep: nothing is stamped or deleted while the earlier app is open (or not known
+    // closed), so a meeting it is busy with is never touched; same check as sync's
+    if earlier_app_not_closed().await {
+        return Err("Not while the earlier Chatterleaf app is open: it may be using these recordings. Close it, then apply.".into());
+    }
     let done = library
         .retention_apply(setting, chrono::Utc::now(), true, include_kept.unwrap_or(false))
         .await

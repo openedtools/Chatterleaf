@@ -219,6 +219,68 @@ fn deleted_earlier_audio_is_stood_in_for_by_silence() {
     assert_eq!(names, vec![join::AUDIO_FILE.to_string()]);
 }
 
+fn tone(ffmpeg: &Path, file: &Path, seconds: u32) {
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .arg(format!("sine=frequency=220:duration={seconds}"))
+        .args(["-ac", "1", "-y"])
+        .arg(file)
+        .status()
+        .unwrap();
+    assert!(made.success());
+}
+
+#[test]
+fn damaged_earlier_audio_is_never_replaced_by_a_short_join() {
+    let Some(ffmpeg) = ffmpeg_for_tests() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let meeting = dir.path().join("meeting");
+    std::fs::create_dir(&meeting).unwrap();
+    let earlier = meeting.join(join::AUDIO_FILE);
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=20", "-ac", "1"])
+        .args(["-c:a", "aac", "-movflags", "+faststart", "-y"])
+        .arg(&earlier)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    // Its middle scrambled, as a failing disk might leave it: the file still opens
+    let mut bytes = std::fs::read(&earlier).unwrap();
+    let mid = bytes.len() / 2;
+    for (i, b) in bytes[mid..mid + 4096].iter_mut().enumerate() {
+        *b = (i * 151 % 251) as u8;
+    }
+    std::fs::write(&earlier, &bytes).unwrap();
+    assert!(join::media_seconds(&earlier).is_some(), "still reads as audio");
+    let damaged = std::fs::read(&earlier).unwrap();
+    let part = dir.path().join("part.wav");
+    tone(&ffmpeg, &part, 2);
+    assert!(join_part(&meeting, Some(&earlier), 20.0, &part, Some(&ffmpeg)).is_err());
+    assert_eq!(std::fs::read(&earlier).unwrap(), damaged, "the earlier audio is untouched");
+    let names: Vec<String> = std::fs::read_dir(&meeting)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec![join::AUDIO_FILE.to_string()], "no half-made file left");
+}
+
+#[test]
+fn a_join_already_done_is_known_and_not_done_twice() {
+    let Some(ffmpeg) = ffmpeg_for_tests() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let meeting = dir.path().join("meeting");
+    std::fs::create_dir(&meeting).unwrap();
+    let earlier = meeting.join(join::AUDIO_FILE);
+    tone(&ffmpeg, &earlier, 5);
+    let part = dir.path().join("part.wav");
+    tone(&ffmpeg, &part, 3);
+    let offset = join::media_seconds(&earlier).unwrap();
+    assert!(!already_in(&earlier, offset, &part));
+    join_part(&meeting, Some(&earlier), offset, &part, Some(&ffmpeg)).unwrap();
+    assert!(already_in(&earlier, offset, &part), "a stop cut off after this finds it done");
+}
+
 #[tokio::test]
 async fn a_part_cut_off_by_a_crash_is_finished_at_the_next_start_on_the_meetings_timeline() {
     let (dir, path) = sample_library().await;
@@ -281,7 +343,18 @@ async fn a_part_cut_off_by_a_crash_is_finished_at_the_next_start_on_the_meetings
     let after = starts(&path, id).await;
     assert_eq!(after.len(), before + 1);
     assert!(after.iter().any(|s| (s - (c.offset + 1.0)).abs() < 0.01), "{after:?}");
+    // The meeting keeps audio and this part left none: kept apart, never marked joined
     let (_, _, joined, _, kept) = part_row(&path, id).await;
-    assert_eq!((joined, kept), (1, None), "no audio to join: the part is done");
-    assert!(!part_folder.exists());
+    assert_eq!(joined, 0);
+    assert_eq!(kept.as_deref(), Some(part_folder.to_string_lossy().as_ref()));
+    assert!(part_folder.exists());
+    assert_eq!(
+        Metadata::read(&part_folder).unwrap().status,
+        crate::recording::files::STATUS_COMPLETED
+    );
+    // Done: a second start leaves it alone
+    let again = crate::recording::recover::recover_one(&library, &part_folder, &mut recovery(None))
+        .await
+        .unwrap();
+    assert!(again.is_none());
 }

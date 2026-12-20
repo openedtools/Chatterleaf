@@ -38,6 +38,8 @@ export type Overview = {
   system_audio: boolean;
   /** "Transcript only: do not save audio", remembered */
   transcript_only: boolean;
+  /** Words shown as they are spoken (AE5b) */
+  live_preview?: boolean;
   permissions: {
     microphone: Access;
     system_audio: Access;
@@ -76,6 +78,7 @@ export type StartOptions = {
 
 export const startRecording = (title?: string, options?: StartOptions) => invoke<Snapshot>('recording_start', { title: title ?? null, options: options ?? null });
 export const setTranscriptOnly = (on: boolean) => invoke<void>('recording_set_transcript_only', { on });
+export const setLivePreview = (on: boolean) => invoke<void>('recording_set_live_preview', { on });
 export const pauseRecording = () => invoke<void>('recording_pause');
 export const resumeRecording = () => invoke<void>('recording_resume');
 export const bookmark = () => invoke<number>('recording_bookmark');

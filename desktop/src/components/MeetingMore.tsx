@@ -35,7 +35,8 @@ export function MeetingMore({ meeting, extra = [] }: { meeting: Meeting; extra?:
       onChoose: () => {
         setAsked(true);
         void recordOptions(r.info?.transcript_only ?? false)
-          .then((options) => r.start(null, { ...options, continues: meeting.id }))
+          // The part follows the meeting (audio or transcript only), not the switch on Home
+          .then(({ language }) => r.start(null, { language, continues: meeting.id }))
           .then((started) => {
             if (started) {
               setAsked(false);

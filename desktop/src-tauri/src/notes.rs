@@ -16,7 +16,7 @@
 //! the library meanwhile are kept after the person's text, and lines the person removed stay
 //! removed. Pending typing is saved before the app quits or the window closes (`hold`).
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -639,6 +639,69 @@ impl Library {
     }
 }
 
+/// Adds bullet lines a recording writes (bookmarks, lost stretches) after notes the person
+/// typed, inside the caller's transaction. Lines already there are not added again, and nothing
+/// the person wrote is changed: editable notes get the lines through the same Markdown and
+/// blocks as typing (keeping block ids); read-only notes get new blocks after theirs. Returns
+/// false when nothing was added (or the notes would grow past the limit).
+pub(crate) async fn add_lines_after(tx: &mut crate::edits::Tx, meeting_id: &str, lines: &[String]) -> Result<bool> {
+    let row: Option<(String, String)> = sqlx::query_as("SELECT body_blocks, body_markdown FROM meeting_user_notes WHERE meeting_id = ?")
+        .bind(meeting_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let current = read_notes(row.as_ref().map(|r| r.0.as_str()), row.as_ref().map(|r| r.1.as_str()));
+    let had: std::collections::HashSet<String> = current
+        .markdown
+        .lines()
+        .chain(row.as_ref().map_or("", |r| r.1.as_str()).lines())
+        .map(|l| l.trim().trim_start_matches("- ").to_string())
+        .collect();
+    let missing: Vec<&String> = lines.iter().filter(|l| !had.contains(l.trim())).collect();
+    if missing.is_empty() {
+        return Ok(false);
+    }
+    let added: Vec<String> = missing.iter().map(|l| format!("- {}", escape(l.trim()))).collect();
+    let join = |before: &str| {
+        let before = before.trim_end_matches('\n');
+        if before.is_empty() {
+            added.join("\n")
+        } else {
+            format!("{before}\n{}", added.join("\n"))
+        }
+    };
+    let old: Vec<Value> = row
+        .as_ref()
+        .and_then(|r| serde_json::from_str::<Value>(&r.0).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let (markdown, blocks) = if current.editable {
+        let text = join(&current.markdown);
+        let mut blocks = markdown_to_blocks(&text);
+        keep_ids(&mut blocks, &old);
+        (text, blocks)
+    } else {
+        // Their document stays as it is, with the new lines after it
+        let mut blocks = old;
+        blocks.extend(added.iter().map(|l| line_block(l)));
+        (join(row.as_ref().map_or("", |r| r.1.as_str())), Value::Array(blocks))
+    };
+    let blocks = blocks.to_string();
+    if blocks.len() + markdown.len() > MOST_BYTES {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO meeting_user_notes (meeting_id, body_blocks, body_markdown, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(meeting_id) DO UPDATE SET body_blocks = excluded.body_blocks, body_markdown = excluded.body_markdown, updated_at = excluded.updated_at",
+    )
+    .bind(meeting_id)
+    .bind(&blocks)
+    .bind(&markdown)
+    .bind(now_text())
+    .execute(&mut **tx)
+    .await?;
+    Ok(true)
+}
+
 // ===== Commands =====
 
 fn library(state: &tauri::State<'_, crate::State>) -> Result<std::sync::Arc<Library>, String> {
@@ -706,30 +769,65 @@ pub enum Then {
     Close = 2,
 }
 
+/// Each wait gets a number, so the timer of a wait already over does nothing
+static ROUND: AtomicU64 = AtomicU64::new(0);
+/// A quit or close that was held is going on now: it is let through, not held again
+static LETTING_QUIT: AtomicBool = AtomicBool::new(false);
+static LETTING_CLOSE: AtomicBool = AtomicBool::new(false);
+
 /// Holds a quit or a window closing while the notes hold typing not saved yet: the window is
-/// asked to save, then it goes on (after three seconds at most). True when it was held.
+/// asked to save, then it goes on (after three seconds at most). A quit asked for while a close
+/// waits takes its place (never the other way round). True when it was held.
 pub fn hold(app: &tauri::AppHandle, then: Then) -> bool {
+    match then {
+        Then::Quit if LETTING_QUIT.load(Ordering::SeqCst) => return false,
+        Then::Close if LETTING_CLOSE.swap(false, Ordering::SeqCst) => return false,
+        _ => {}
+    }
     if !PENDING.load(Ordering::SeqCst) {
         return false;
     }
-    if WAITING.swap(then as u8, Ordering::SeqCst) != 0 {
+    if wait_for(&WAITING, then) != 0 {
+        // Already waiting for the save: its timer ends this one too
         return true;
     }
+    let round = ROUND.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = tauri::Emitter::emit(app, FLUSH_EVENT, ());
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(FLUSH_WAIT);
-        release(&app);
+        if ROUND.load(Ordering::SeqCst) == round {
+            release(&app);
+        }
     });
     true
 }
 
+/// Notes what a wait ends in; a quit takes the place of a close, never the other way round.
+/// Returns what was waiting before (0: nothing).
+fn wait_for(waiting: &AtomicU8, then: Then) -> u8 {
+    match then {
+        Then::Quit => waiting.swap(Then::Quit as u8, Ordering::SeqCst),
+        Then::Close => waiting
+            .compare_exchange(0, Then::Close as u8, Ordering::SeqCst, Ordering::SeqCst)
+            .unwrap_or_else(|w| w),
+    }
+}
+
+/// What a wait ends in: the held quit or close goes on. Typing the editor still reports stays
+/// pending (a close keeps the app open, so a later quit still asks for it).
 fn release(app: &tauri::AppHandle) {
-    PENDING.store(false, Ordering::SeqCst);
+    ROUND.fetch_add(1, Ordering::SeqCst);
     match WAITING.swap(0, Ordering::SeqCst) {
-        1 => app.exit(0),
+        1 => {
+            LETTING_QUIT.store(true, Ordering::SeqCst);
+            app.exit(0);
+        }
         2 => {
             if let Some(w) = tauri::Manager::get_webview_window(app, crate::recording::commands::MAIN_WINDOW) {
+                // The editor goes with the window: nothing of it is pending any more
+                PENDING.store(false, Ordering::SeqCst);
+                LETTING_CLOSE.store(true, Ordering::SeqCst);
                 let _ = w.close();
             }
         }
@@ -753,6 +851,15 @@ pub fn notes_flushed(app: tauri::AppHandle) {
 mod tests {
     use super::*;
     use crate::recording::db::tests::{raw, sample_library};
+
+    #[test]
+    fn a_quit_asked_for_while_a_close_waits_is_not_lost() {
+        let waiting = AtomicU8::new(0);
+        assert_eq!(wait_for(&waiting, Then::Close), 0);
+        assert_eq!(wait_for(&waiting, Then::Quit), Then::Close as u8);
+        assert_eq!(wait_for(&waiting, Then::Close), Then::Quit as u8);
+        assert_eq!(waiting.load(Ordering::SeqCst), Then::Quit as u8, "the quit stays");
+    }
 
     #[test]
     fn markdown_becomes_the_editors_blocks_and_back() {

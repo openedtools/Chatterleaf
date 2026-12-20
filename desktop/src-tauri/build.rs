@@ -91,6 +91,7 @@ const COMMANDS: &[&str] = &[
     "person_page",
     "person_forget_voice",
     "people_folders",
+    "recording_set_live_preview",
     "sync_status",
     "sync_preview",
     "sync_turn_on",

@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { inApp, problemText } from '@/lib/api';
+import { setLivePreview } from '@/lib/recording';
 import { useRecorder } from '../Recorder';
 import { LanguageChoice, TRANSCRIPT_ONLY_NOTE } from '../RecordChoices';
 import { Problem, Setting, Switch } from './parts';
@@ -14,7 +15,7 @@ type Place = { path: string; default: boolean; cloud: string | null; test_build:
 type Picked = { path: string; cloud: string | null };
 
 export function RecordingMore() {
-  const { info, setTranscriptOnly, busy } = useRecorder();
+  const { info, setTranscriptOnly, busy, refresh } = useRecorder();
   const [place, setPlace] = useState<Place | null>(null);
   const [asking, setAsking] = useState<Picked | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -45,6 +46,18 @@ export function RecordingMore() {
     <>
       <Setting id="transcript-only" label="Transcript only: do not save audio" hint={TRANSCRIPT_ONLY_NOTE}>
         <Switch on={Boolean(info?.transcript_only)} disabled={busy || !info} onChange={(on) => void setTranscriptOnly(on)} labelledBy="transcript-only-label" />
+      </Setting>
+      <Setting id="live-preview" label="Show words as they are spoken" hint="Lighter words appear about once a second and are replaced by each finished line. Applies from the next recording.">
+        <Switch
+          on={Boolean(info?.live_preview)}
+          disabled={!info}
+          onChange={(on) =>
+            void setLivePreview(on)
+              .then(refresh)
+              .catch((e) => setProblem(problemText(e)))
+          }
+          labelledBy="live-preview-label"
+        />
       </Setting>
       <Setting
         id="save-folder"

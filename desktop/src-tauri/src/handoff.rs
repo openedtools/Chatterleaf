@@ -107,12 +107,12 @@ pub fn outside_vault(place: &Path, vault: Option<&Path>) -> std::result::Result<
 }
 
 impl crate::library::Library {
-    /// The sync folder (the earlier app's and this app's vault), when one is set, on or off:
-    /// copies and exports never go inside it
+    /// The sync folder (the earlier app's and this app's vault), when one is set and sync is
+    /// on: copies and exports never go inside it
     pub async fn vault_folder(&self) -> Option<PathBuf> {
         let pool = self.writer().await.ok()?;
         let settings = crate::vault::db::settings(pool).await.ok()?;
-        settings.folder.filter(|f| !f.trim().is_empty()).map(PathBuf::from)
+        settings.folder.filter(|f| settings.enabled && !f.trim().is_empty()).map(PathBuf::from)
     }
 }
 
@@ -231,6 +231,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(library.vault_folder().await, Some(PathBuf::from("/fictional/Vault")));
+        // Sync turned off: the folder is only a remembered choice
+        sqlx::query("UPDATE vault_settings SET enabled = 0").execute(&pool).await.unwrap();
+        assert_eq!(library.vault_folder().await, None);
     }
 
     #[test]

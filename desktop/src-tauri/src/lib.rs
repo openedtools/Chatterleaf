@@ -289,6 +289,7 @@ pub fn run() {
             speakers::commands::person_page,
             speakers::commands::person_forget_voice,
             speakers::commands::people_folders,
+            recording::commands::recording_set_live_preview,
             // ===== AE5c =====
             vault::commands::sync_status,
             vault::commands::sync_preview,

@@ -980,7 +980,7 @@ impl Mixing {
         self.send(pieces);
         // About once a second, the words of speech still going
         if self.live_preview && self.seconds() - self.previewed_at >= PREVIEW_EVERY {
-            if let (Some(t), Some(piece)) = (self.transcriber.as_ref(), self.segmenter.unfinished()) {
+            if let (Some(t), Some(piece)) = (self.transcriber.as_ref(), self.segmenter.unfinished(PREVIEW_SECONDS)) {
                 if piece.samples.len() >= SAMPLE_RATE as usize / 2 && t.preview(piece) {
                     self.previewed_at = self.seconds();
                 }
@@ -1174,8 +1174,9 @@ impl Mixing {
             // Transcript only: there is no audio file
             (None, false) => String::new(),
         };
-        if problem.is_some() {
-            // Left "recording", so the next start joins the pieces
+        if problem.is_some() || self.continues.is_some() {
+            // Left "recording", so the next start joins the pieces; a part is marked done only once
+            // its audio is joined onto the meeting's (below)
             self.metadata.status = files::STATUS_RECORDING.into();
         }
         if let Err(e) = self.metadata.write(&self.folder) {
@@ -1213,14 +1214,17 @@ impl Mixing {
         }
         if let (Some(c), None) = (&self.continues, &problem) {
             // The part's audio onto the meeting's; its folder goes only once that is done
-            match self
-                .rt
-                .block_on(super::continuing::finish(&self.library, c, &self.folder, self.ffmpeg.as_deref()))
-            {
+            match self.rt.block_on(super::continuing::finish_and_mark(
+                &self.library,
+                c,
+                &self.folder,
+                self.ffmpeg.as_deref(),
+                &mut self.metadata,
+            )) {
                 Ok(f) => notice = notice.or(f.notice),
                 Err(e) => {
                     eprintln!("recording: the part was not finished: {e:#}");
-                    notice = notice.or(Some(super::continuing::KEPT_APART.into()));
+                    notice = notice.or(Some(super::continuing::FINISHED_LATER.into()));
                 }
             }
         }
@@ -1247,6 +1251,9 @@ impl Mixing {
 
 /// Seconds of recording between previews
 const PREVIEW_EVERY: f64 = 1.0;
+/// The newest seconds of speech a preview transcribes: short, so a finished line is never kept
+/// waiting long behind one
+const PREVIEW_SECONDS: f64 = 4.0;
 const BEHIND: &str = "Transcription has fallen behind the recording. Nothing is lost: the rest is transcribed from the saved audio, and the lines arrive later.";
 const SKIPPING: &str = "Transcription has fallen too far behind. With transcript only there is no audio to go back to, so some words are being skipped; the meeting's notes say where.";
 const DISK_FULL: &str = "The disk is full, so the audio is not being saved just now. Free some space and saving carries on by itself; the missing stretch is kept as silence so the transcript's times stay right. The transcript goes on.";

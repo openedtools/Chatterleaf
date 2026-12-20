@@ -980,3 +980,34 @@ async fn words_still_being_spoken_are_previewed_when_asked_for_and_never_saved()
 fn lines_of_events(events: &[RecEvent]) -> usize {
     events.iter().filter(|e| matches!(e, RecEvent::Line { .. })).count()
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bookmark_made_after_typing_in_my_notes_goes_after_the_typing() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let stopped = tokio::task::spawn_blocking(move || {
+        let (session, feed, _events) = start(lib.clone(), &root, false, counting());
+        talk(&feed, Source::Microphone, &[(1.0, true), (0.5, false)]);
+        session.bookmark().unwrap();
+        // The person types while recording; the editor started from the first bookmark
+        let id = session.meeting_id.clone();
+        let rt = tokio::runtime::Handle::current();
+        let was = rt.block_on(lib.notes(&id)).unwrap().markdown;
+        rt.block_on(lib.save_notes(&id, &format!("Agenda\n{was}\nBenches first"), Some(&was))).unwrap();
+        talk(&feed, Source::Microphone, &[(1.0, true), (0.5, false)]);
+        session.bookmark().unwrap();
+        session.stop()
+    })
+    .await
+    .unwrap();
+    let notes = library.notes(&stopped.meeting_id).await.unwrap();
+    let lines: Vec<&str> = notes.markdown.lines().collect();
+    assert_eq!(lines.len(), 4, "{}", notes.markdown);
+    assert_eq!(lines[0], "Agenda");
+    assert!(lines[1].starts_with("- Bookmark at 0:0"));
+    assert_eq!(lines[2], "Benches first");
+    assert!(lines[3].starts_with("- Bookmark at 0:0") && lines[3] != lines[1], "{}", notes.markdown);
+    assert!(notes.editable);
+}

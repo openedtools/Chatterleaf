@@ -134,6 +134,8 @@ pub fn recover_at_start(app: tauri::AppHandle, library: Arc<crate::library::Libr
         if leftovers > 0 {
             eprintln!("import: {leftovers} unfinished import folder(s) removed");
         }
+        // Imports wait for this, so the cleanup never takes a folder an import is filling
+        crate::import::commands::leftovers_cleaned();
         let found = recover::recover_all(&library, &roots, &mut how).await;
         if !found.is_empty() {
             eprintln!("recording: {} unfinished recording(s) recovered", found.len());
@@ -154,6 +156,8 @@ pub struct Overview {
     pub system_audio: bool,
     /// "Transcript only: do not save audio", remembered
     pub transcript_only: bool,
+    /// Words shown as they are spoken (AE5b)
+    pub live_preview: bool,
     pub permissions: Permissions,
     /// The speech model that will transcribe, or why none can
     pub model: Option<String>,
@@ -174,12 +178,14 @@ pub async fn recorder_overview(recorder: RecorderState<'_>, speech: tauri::State
             Ok(spec) => (Some(spec.label.to_string()), None),
             Err(why) => (None, Some(why)),
         };
+        let live_preview = prefs::live_preview_on(&p, whisper_on_processor(settings.chosen()));
         Overview {
             live: recorder.live().session.as_ref().map(Session::snapshot),
             microphones: capture::microphones(),
             microphone: p.microphone,
             system_audio: p.system_audio,
             transcript_only: p.transcript_only,
+            live_preview,
             permissions: permissions::current(),
             model,
             model_problem,
@@ -249,7 +255,12 @@ pub async fn recording_start(
             ),
             None => None,
         };
-        let keep_audio = !options.transcript_only.unwrap_or(p.transcript_only) && !continues.as_ref().is_some_and(|c| c.transcript_only);
+        // A part follows its meeting: audio when the meeting keeps audio, none when it is
+        // transcript only, whatever the transcript-only choice says
+        let keep_audio = match &continues {
+            Some(c) => !c.transcript_only,
+            None => !options.transcript_only.unwrap_or(p.transcript_only),
+        };
         // With no audio kept, words spoken while the model loads would have nowhere to wait, so
         // the model is loaded first (plan PAD13)
         let loaded = if keep_audio {
@@ -291,7 +302,7 @@ pub async fn recording_start(
             keep_audio,
             kind: if continues.is_some() { None } else { options.kind() },
             continues,
-            live_preview: p.live_preview,
+            live_preview: prefs::live_preview_on(&p, whisper_on_processor(spec)),
         };
         let store = speech.store().clone();
         let loader: super::queue::Loader = match loaded {
@@ -438,6 +449,20 @@ pub async fn recording_set_microphone(recorder: RecorderState<'_>, name: Option<
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Whisper without the graphics chip (it uses Metal only on the Mac)
+fn whisper_on_processor(spec: &crate::speech::catalog::ModelSpec) -> bool {
+    spec.engine == crate::speech::catalog::EngineKind::Whisper && !cfg!(target_os = "macos")
+}
+
+/// Remembers "Show words as they are spoken" for the next recordings (AE5b)
+#[tauri::command]
+pub fn recording_set_live_preview(recorder: RecorderState<'_>, on: bool) -> Result<(), String> {
+    prefs::remember_live_preview(&recorder.data_dir, on).map_err(|e| {
+        eprintln!("recording: live words choice not saved: {e:#}");
+        "The choice could not be saved.".to_string()
+    })
 }
 
 /// Remembers "Transcript only: do not save audio" for the next recordings
