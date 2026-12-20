@@ -1,0 +1,270 @@
+{
+  "listing": {
+    "folders": [
+      {
+        "id": "folder-garden-club",
+        "name": "Garden Club"
+      },
+      {
+        "id": "folder-neighbourhood",
+        "name": "Neighbourhood"
+      },
+      {
+        "id": "folder-pond-watch",
+        "name": "Pond Watch"
+      }
+    ],
+    "meetings": [
+      {
+        "created_at": "2026-11-12T10:00:00.000Z",
+        "folder_id": "folder-garden-club",
+        "id": "meeting-pond-committee",
+        "kind": null,
+        "length_s": 1920.0,
+        "title": "Pond committee"
+      },
+      {
+        "created_at": "2026-10-29T18:15:00.000Z",
+        "folder_id": "folder-garden-club",
+        "id": "meeting-planting-plan",
+        "kind": null,
+        "length_s": 1680.0,
+        "title": "Planting plan"
+      },
+      {
+        "created_at": "2026-10-15T17:30:00.000Z",
+        "folder_id": "folder-garden-club",
+        "id": "meeting-show-prep",
+        "kind": null,
+        "length_s": 2640.0,
+        "title": "Show prep"
+      },
+      {
+        "created_at": "2026-08-05T16:30:00.000Z",
+        "folder_id": null,
+        "id": "meeting-heron",
+        "kind": null,
+        "length_s": 300.0,
+        "title": "Heron sighting follow-up"
+      },
+      {
+        "created_at": "2026-07-19T08:45:00.000Z",
+        "folder_id": "folder-pond-watch",
+        "id": "meeting-lily-pads",
+        "kind": null,
+        "length_s": 540.0,
+        "title": "Lily pad survey"
+      }
+    ]
+  },
+  "meetings": {
+    "meeting-heron": {
+      "created_at": "2026-08-05T16:30:00.000Z",
+      "folder": null,
+      "id": "meeting-heron",
+      "kind": null,
+      "length_s": 300.0,
+      "notes_markdown": null,
+      "segments": [
+        {
+          "end": 300.0,
+          "id": "line-15",
+          "speaker_key": "S1",
+          "speaker_name": null,
+          "start": 0.0,
+          "text": "The heron came back twice this week, early in the morning."
+        }
+      ],
+      "summary_markdown": null,
+      "title": "Heron sighting follow-up"
+    },
+    "meeting-lily-pads": {
+      "created_at": "2026-07-19T08:45:00.000Z",
+      "folder": {
+        "id": "folder-pond-watch",
+        "name": "Pond Watch"
+      },
+      "id": "meeting-lily-pads",
+      "kind": null,
+      "length_s": 540.0,
+      "notes_markdown": null,
+      "segments": [
+        {
+          "end": 540.0,
+          "id": "line-16",
+          "speaker_key": "mic",
+          "speaker_name": null,
+          "start": 0.0,
+          "text": "East side first, then the reeds by the bench."
+        }
+      ],
+      "summary_markdown": "Counted 42 lily pads on the east side.",
+      "title": "Lily pad survey"
+    },
+    "meeting-planting-plan": {
+      "created_at": "2026-10-29T18:15:00.000Z",
+      "folder": {
+        "id": "folder-garden-club",
+        "name": "Garden Club"
+      },
+      "id": "meeting-planting-plan",
+      "kind": null,
+      "length_s": 1680.0,
+      "notes_markdown": null,
+      "segments": [
+        {
+          "end": 480.0,
+          "id": "line-11",
+          "speaker_key": "S1",
+          "speaker_name": "Lou",
+          "start": 0.0,
+          "text": "The north beds get the tomatoes again, the south beds go to beans."
+        },
+        {
+          "end": 1100.0,
+          "id": "line-12",
+          "speaker_key": "mic",
+          "speaker_name": null,
+          "start": 480.0,
+          "text": "Then the marigolds along the edges, to keep the pests down."
+        },
+        {
+          "end": 1680.0,
+          "id": "line-13",
+          "speaker_key": "system",
+          "speaker_name": null,
+          "start": 1100.0,
+          "text": "Sounds good. Compost goes on in February."
+        }
+      ],
+      "summary_markdown": null,
+      "title": "Planting plan"
+    },
+    "meeting-pond-committee": {
+      "created_at": "2026-11-12T10:00:00.000Z",
+      "folder": {
+        "id": "folder-garden-club",
+        "name": "Garden Club"
+      },
+      "id": "meeting-pond-committee",
+      "kind": null,
+      "length_s": 1920.0,
+      "notes_markdown": "- Benches: look for sturdy, weather-resistant options.\n- Tap: Priya to check with the usual plumber.\n- Seed swap: 8 March, book the shed and add it to the calendar.",
+      "segments": [
+        {
+          "end": 134.0,
+          "id": "line-00",
+          "speaker_key": "S1",
+          "speaker_name": "Sam",
+          "start": 0.0,
+          "text": "Right, shall we get started? A quick pond committee check-in."
+        },
+        {
+          "end": 337.0,
+          "id": "line-01",
+          "speaker_key": "S2",
+          "speaker_name": "Priya",
+          "start": 134.0,
+          "text": "First up, the benches. I think two would be a good number, placed by the pond."
+        },
+        {
+          "end": 430.0,
+          "id": "line-02",
+          "speaker_key": "S3",
+          "speaker_name": "Lou",
+          "start": 337.0,
+          "text": "Agreed. Let's go with two benches then."
+        },
+        {
+          "end": 746.0,
+          "id": "line-04",
+          "speaker_key": "S1",
+          "speaker_name": "Sam",
+          "start": 430.0,
+          "text": "Great, decision made: two benches."
+        },
+        {
+          "end": 903.0,
+          "id": "line-03",
+          "speaker_key": "S2",
+          "speaker_name": "Priya",
+          "start": 746.0,
+          "text": "Next, the water tap by the gate. It's still leaking, so we should get it fixed."
+        },
+        {
+          "end": 940.0,
+          "id": "line-05",
+          "speaker_key": "S1",
+          "speaker_name": "Sam",
+          "start": 903.0,
+          "text": "I can't do it myself, so Priya, could you arrange the repair?"
+        },
+        {
+          "end": 1211.0,
+          "id": "line-06",
+          "speaker_key": "S2",
+          "speaker_name": "Priya",
+          "start": 940.0,
+          "text": "Yes, I'll get a quote from the usual plumber and book it in."
+        },
+        {
+          "end": 1265.0,
+          "id": "line-07",
+          "speaker_key": "S3",
+          "speaker_name": "Lou",
+          "start": 1211.0,
+          "text": "And the seed swap: are we happy with the second Saturday of March?"
+        },
+        {
+          "end": 1288.0,
+          "id": "line-08",
+          "speaker_key": "S1",
+          "speaker_name": "Sam",
+          "start": 1265.0,
+          "text": "That works for me."
+        },
+        {
+          "end": 1330.0,
+          "id": "line-09",
+          "speaker_key": "S2",
+          "speaker_name": "Priya",
+          "start": 1288.0,
+          "text": "Yes, let's set it for Saturday 8 March."
+        },
+        {
+          "end": 1920.0,
+          "id": "line-10",
+          "speaker_key": "S3",
+          "speaker_name": "Lou",
+          "start": 1330.0,
+          "text": "Perfect. I'll take care of the organising."
+        }
+      ],
+      "summary_markdown": "A short meeting to agree next steps for the pond area, including seating, a tap repair and a spring seed swap.\n\n## Decisions\n\n- Buy two benches for the pond.\n- Fix the water tap by the gate.\n- Seed swap on the second Saturday of March.\n\n## Action items\n\n- [ ] **Sam**: Research and order two benches.\n- [ ] **Priya**: Arrange the tap repair by the gate.\n- [ ] **Lou**: Organise the seed swap for 8 March.",
+      "title": "Pond committee"
+    },
+    "meeting-show-prep": {
+      "created_at": "2026-10-15T17:30:00.000Z",
+      "folder": {
+        "id": "folder-garden-club",
+        "name": "Garden Club"
+      },
+      "id": "meeting-show-prep",
+      "kind": null,
+      "length_s": 2640.0,
+      "notes_markdown": null,
+      "segments": [
+        {
+          "end": 2640.0,
+          "id": "line-14",
+          "speaker_key": "mic",
+          "speaker_name": null,
+          "start": 0.0,
+          "text": "Tables by the door, the long marrows at the back."
+        }
+      ],
+      "summary_markdown": null,
+      "title": "Show prep"
+    }
+  }
+}
