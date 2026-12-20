@@ -322,3 +322,10 @@ Listed so nobody mistakes them for parity items. Each needs its own plan gate.
 Playwright (`frontend/tests/ui`): ask, claude-connector, cloud, consent, continue, copy-options, drawn, keyboard, layout, look, markdown-export, models, note-images, notes-first-review, notes-first, own-summary-and-split, paragraphs, people-map, recorded-on, recording-paper, retention-confirm, retention, screens, sidebar, speaker-detection, thoughts, transcript-check, transcript-only, updater, vault. Each is named above against the items it checks; `mock-tauri.js` must answer the new app's commands.
 
 Bun (`frontend/tests`): `lib/*` and `hooks/*` and `keys/write-only.test.ts` as named above; `lint/*`, `brand/*` and `claude/protect-tests.test.ts` are repository checks that move to cover `desktop/`.
+
+## Owner's decisions (2026-12-19)
+
+* The "not carried over" list above is accepted as it stands.
+* The new app also gets what was promised but never built on the desktop: find and replace (PW2), sub-folders (PW4), the split New meeting button (PW3), Clean up audio (Phase V), and audio saved in the synced folder. These come after the switch items, in AE5, and do not hold up the switch.
+* "Transcribe again" on the desktop makes a new meeting beside the original, as on the iPhone, so nothing already edited is overwritten.
+* The confidence-dots switch moves into Settings.
