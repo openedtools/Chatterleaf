@@ -4,8 +4,10 @@
 import { Fragment, type ReactNode } from 'react';
 import type { Block, Inline } from '@/lib/markdown';
 
-/** Goes to a moment of the meeting (seconds from the start) */
-export type OnTime = (at: number) => void;
+/** Goes to a moment of a meeting (seconds from the start; null for the meeting as a whole).
+ *  `source` is the meeting's number in an answer across meetings. Returns false when the time
+ *  is not one this page can go to, and it then stays plain text. */
+export type OnTime = { go: (at: number | null, source?: number) => void; can?: (at: number | null, source?: number) => boolean; label?: (text: string, source?: number) => string };
 
 function inline(nodes: Inline[], onTime?: OnTime): ReactNode {
   return nodes.map((n, i) => {
@@ -20,8 +22,14 @@ function inline(nodes: Inline[], onTime?: OnTime): ReactNode {
         return <code key={i}>{n.text}</code>;
       case 'time':
         // A small quiet link to that moment in the transcript; plain text where there is none
-        return onTime ? (
-          <button key={i} type="button" className="time-link" aria-label={`Go to ${n.text} in the transcript`} onClick={() => onTime(n.at)}>
+        return onTime && (onTime.can?.(n.at, n.source) ?? true) ? (
+          <button
+            key={i}
+            type="button"
+            className="time-link"
+            aria-label={onTime.label?.(n.text, n.source) ?? `Go to ${n.text} in the transcript`}
+            onClick={() => onTime.go(n.at, n.source)}
+          >
             {n.text}
           </button>
         ) : (

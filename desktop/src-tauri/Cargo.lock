@@ -435,6 +435,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
  "whisper-rs",
 ]
 

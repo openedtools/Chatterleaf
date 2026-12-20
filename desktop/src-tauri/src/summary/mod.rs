@@ -4,6 +4,8 @@
 //! summary is written from the notes. Decisions carry the time they were made when the model
 //! cites it, and a meeting still under its default name gets an automatic one.
 
+pub mod ask;
+pub mod check;
 pub mod commands;
 pub mod naming;
 pub mod templates;
@@ -36,7 +38,21 @@ const CONDENSE_ROUNDS: usize = 3;
 /// True for a heading about decisions, in English and the commonest languages of a template
 /// someone wrote themselves; a translated heading in another language is found by position
 pub fn is_decisions(title: &str) -> bool {
-    const WORDS: &[&str] = &["decision", "décision", "decisión", "decisione", "decisão", "entscheid", "beschluss", "besluit", "beslut", "päätö", "decyzj", "rozhodnut", "решени"];
+    const WORDS: &[&str] = &[
+        "decision",
+        "décision",
+        "decisión",
+        "decisione",
+        "decisão",
+        "entscheid",
+        "beschluss",
+        "besluit",
+        "beslut",
+        "päätö",
+        "decyzj",
+        "rozhodnut",
+        "решени",
+    ];
     let lower = title.to_lowercase();
     WORDS.iter().any(|w| lower.contains(w))
 }
@@ -87,7 +103,12 @@ pub struct Written {
 }
 
 /// Writes a summary. Calls `progress` as it goes; stops soon after `cancel`.
-pub async fn write<M: Model>(model: &M, input: &Input<'_>, cancel: &CancellationToken, progress: &mut (dyn FnMut(Progress) + Send)) -> Result<Written, AiError> {
+pub async fn write<M: Model>(
+    model: &M,
+    input: &Input<'_>,
+    cancel: &CancellationToken,
+    progress: &mut (dyn FnMut(Progress) + Send),
+) -> Result<Written, AiError> {
     let lines = text::transcript_lines(&input.meeting.segments);
     let notes = input.meeting.notes_markdown.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if lines.is_empty() && notes.is_none() {
@@ -108,7 +129,11 @@ pub async fn write<M: Model>(model: &M, input: &Input<'_>, cancel: &Cancellation
             progress(Progress::Reading { part: i + 1, parts: total });
             let request = Request {
                 system: PART_SYSTEM.into(),
-                user: format!("Part {} of {} of the meeting.\n\n<transcript>\n{piece}\n</transcript>", i + 1, total),
+                user: format!(
+                    "Part {} of {} of the meeting.\n\n<transcript>\n{piece}\n</transcript>",
+                    i + 1,
+                    total
+                ),
                 max_tokens: NOTES_TOKENS.min(model.answer_tokens()),
             };
             let answer = model.complete(&request, cancel, &mut |_| {}).await?;
@@ -145,14 +170,34 @@ pub async fn write<M: Model>(model: &M, input: &Input<'_>, cancel: &Cancellation
     if !material.trim().is_empty() {
         user.push_str(&format!("\n\n<{label}>\n{material}\n</{label}>"));
     }
-    let request = Request { system: SYSTEM.into(), user, max_tokens: SUMMARY_TOKENS.min(model.answer_tokens()) };
-    let answer = model.complete(&request, cancel, &mut |piece| progress(Progress::Text(piece.to_string()))).await?;
+    let request = Request {
+        system: SYSTEM.into(),
+        user,
+        max_tokens: SUMMARY_TOKENS.min(model.answer_tokens()),
+    };
+    let answer = model
+        .complete(&request, cancel, &mut |piece| progress(Progress::Text(piece.to_string())))
+        .await?;
     let markdown = text::clean(&answer);
     if markdown.is_empty() {
-        return Err(AiError::Other("The model's answer held no summary. Try again, or try another model.".into()));
+        return Err(AiError::Other(
+            "The model's answer held no summary. Try again, or try another model.".into(),
+        ));
     }
-    let decision_times = if timed { text::decision_times(&markdown, input.meeting.length_s, input.template.sections.iter().position(|s| is_decisions(&s.title))) } else { Vec::new() };
-    Ok(Written { markdown, decision_times, parts })
+    let decision_times = if timed {
+        text::decision_times(
+            &markdown,
+            input.meeting.length_s,
+            input.template.sections.iter().position(|s| is_decisions(&s.title)),
+        )
+    } else {
+        Vec::new()
+    };
+    Ok(Written {
+        markdown,
+        decision_times,
+        parts,
+    })
 }
 
 /// What the meeting page hears about a summary (the `summary` event)
@@ -179,7 +224,16 @@ pub struct SummaryEvent {
 
 impl SummaryEvent {
     fn new(meeting_id: &str, state: &'static str) -> SummaryEvent {
-        SummaryEvent { meeting_id: meeting_id.to_string(), state, part: None, parts: None, text: None, message: None, decision_times: Vec::new(), title: None }
+        SummaryEvent {
+            meeting_id: meeting_id.to_string(),
+            state,
+            part: None,
+            parts: None,
+            text: None,
+            message: None,
+            decision_times: Vec::new(),
+            title: None,
+        }
     }
 }
 
@@ -208,7 +262,11 @@ pub async fn run<M: Model>(
     let clock = Instant::now();
     let source = library.meeting_source(id).await.ok().flatten();
     let language = crate::writes::saved_summary_language(source.as_ref().and_then(|s| s.folder_path.as_deref()));
-    let input = Input { meeting, template, language };
+    let input = Input {
+        meeting,
+        template,
+        language,
+    };
     let mut progress = |p: Progress| {
         let mut e = match p {
             Progress::Reading { part, parts } => {
@@ -237,7 +295,10 @@ pub async fn run<M: Model>(
                 "model_name": origin.model,
                 "written_by": "chatterleaf-desktop",
             });
-            match library.summary_complete(id, started, &result, written.parts as i64, clock.elapsed().as_secs_f64()).await {
+            match library
+                .summary_complete(id, started, &result, written.parts as i64, clock.elapsed().as_secs_f64())
+                .await
+            {
                 Ok(true) => {
                     let mut e = SummaryEvent::new(id, "done");
                     e.text = Some(written.markdown.clone());
@@ -312,7 +373,13 @@ pub async fn name_if_default<M: Model>(library: &Library, model: &M, meeting: &M
     let topic = naming::clean_topic(&answer)?;
     let source = library.meeting_source(&meeting.id).await.ok().flatten()?;
     let local = source.created_at.map(|t| t.with_timezone(&Local)).unwrap_or_else(Local::now);
-    let start = naming::Start { year: local.year(), month: local.month(), day: local.day(), hour: local.hour(), minute: local.minute() };
+    let start = naming::Start {
+        year: local.year(),
+        month: local.month(),
+        day: local.day(),
+        hour: local.hour(),
+        minute: local.minute(),
+    };
     let name = naming::format_title(&settings.format, start, &topic, source.folder_name.as_deref().unwrap_or(""));
     match library.rename_if_unchanged(&meeting.id, &meeting.title, &name).await {
         Ok(true) => Some(name),
@@ -338,12 +405,23 @@ mod tests {
 
     impl Scripted {
         fn new(summary: &str) -> Scripted {
-            Scripted { budget: 100_000, asked: Mutex::new(Vec::new()), summary: summary.into(), title: "Benches and a tap".into(), fail: None }
+            Scripted {
+                budget: 100_000,
+                asked: Mutex::new(Vec::new()),
+                summary: summary.into(),
+                title: "Benches and a tap".into(),
+                fail: None,
+            }
         }
     }
 
     impl Model for Scripted {
-        async fn complete<'a>(&'a self, request: &'a Request, cancel: &'a CancellationToken, on_text: &'a mut (dyn FnMut(&str) + Send)) -> Result<String, AiError> {
+        async fn complete<'a>(
+            &'a self,
+            request: &'a Request,
+            cancel: &'a CancellationToken,
+            on_text: &'a mut (dyn FnMut(&str) + Send),
+        ) -> Result<String, AiError> {
             self.asked.lock().unwrap().push(request.clone());
             if cancel.is_cancelled() {
                 return Err(AiError::Cancelled);
@@ -388,14 +466,29 @@ mod tests {
         let meeting = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
         let model = Scripted::new(SUMMARY);
         let template = standard();
-        let input = Input { meeting: &meeting, template: &template, language: Some("de".into()) };
+        let input = Input {
+            meeting: &meeting,
+            template: &template,
+            language: Some("de".into()),
+        };
         let mut seen = Vec::new();
-        let written = write(&model, &input, &CancellationToken::new(), &mut |p| seen.push(p)).await.unwrap();
+        let written = write(&model, &input, &CancellationToken::new(), &mut |p| seen.push(p))
+            .await
+            .unwrap();
         assert_eq!(written.parts, 1);
         assert!(written.markdown.starts_with("## Summary"), "the title line goes");
-        assert_eq!(written.decision_times, [DecisionTime { text: "Two benches by the pond".into(), at: 42.0 }]);
+        assert_eq!(
+            written.decision_times,
+            [DecisionTime {
+                text: "Two benches by the pond".into(),
+                at: 42.0
+            }]
+        );
         assert_eq!(seen[0], Progress::Writing);
-        let streamed: String = seen.iter().filter_map(|p| if let Progress::Text(t) = p { Some(t.as_str()) } else { None }).collect();
+        let streamed: String = seen
+            .iter()
+            .filter_map(|p| if let Progress::Text(t) = p { Some(t.as_str()) } else { None })
+            .collect();
         assert_eq!(streamed, SUMMARY);
 
         let asked = model.asked.lock().unwrap();
@@ -414,11 +507,23 @@ mod tests {
         let mut model = Scripted::new(SUMMARY);
         model.budget = 64;
         let template = standard();
-        let input = Input { meeting: &meeting, template: &template, language: None };
+        let input = Input {
+            meeting: &meeting,
+            template: &template,
+            language: None,
+        };
         let mut seen = Vec::new();
-        let written = write(&model, &input, &CancellationToken::new(), &mut |p| seen.push(p)).await.unwrap();
+        let written = write(&model, &input, &CancellationToken::new(), &mut |p| seen.push(p))
+            .await
+            .unwrap();
         assert!(written.parts > 1);
-        assert_eq!(seen[0], Progress::Reading { part: 1, parts: written.parts });
+        assert_eq!(
+            seen[0],
+            Progress::Reading {
+                part: 1,
+                parts: written.parts
+            }
+        );
         let asked = model.asked.lock().unwrap();
         let parts = asked.iter().filter(|r| r.system == PART_SYSTEM).count();
         assert!(parts >= written.parts);
@@ -435,8 +540,14 @@ mod tests {
         meeting.segments.clear();
         meeting.notes_markdown = None;
         let template = standard();
-        let input = Input { meeting: &meeting, template: &template, language: None };
-        let err = write(&Scripted::new(SUMMARY), &input, &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+        let input = Input {
+            meeting: &meeting,
+            template: &template,
+            language: None,
+        };
+        let err = write(&Scripted::new(SUMMARY), &input, &CancellationToken::new(), &mut |_| {})
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("no transcript"));
     }
 
@@ -444,12 +555,29 @@ mod tests {
     async fn a_whole_run_saves_announces_and_names_a_default_titled_meeting() {
         let (_dir, library) = sample_library().await;
         // Give the meeting its default name first
-        assert!(library.rename_if_unchanged(sample::HERON, "Heron sighting follow-up", "Meeting, 5 Aug 2026 16:30").await.unwrap());
+        assert!(library
+            .rename_if_unchanged(sample::HERON, "Heron sighting follow-up", "Meeting, 5 Aug 2026 16:30")
+            .await
+            .unwrap());
         let meeting = library.meeting(sample::HERON).await.unwrap().unwrap();
         let started = library.summary_begin(sample::HERON).await.unwrap();
         let events = Mutex::new(Vec::new());
-        let origin = Origin { template_id: "standard_meeting".into(), provider: "claude".into(), model: "claude-sonnet-5-5".into() };
-        run(&library, &Scripted::new(SUMMARY), &meeting, &standard(), &origin, &started, &CancellationToken::new(), &|e| events.lock().unwrap().push(e)).await;
+        let origin = Origin {
+            template_id: "standard_meeting".into(),
+            provider: "claude".into(),
+            model: "claude-sonnet-5-5".into(),
+        };
+        run(
+            &library,
+            &Scripted::new(SUMMARY),
+            &meeting,
+            &standard(),
+            &origin,
+            &started,
+            &CancellationToken::new(),
+            &|e| events.lock().unwrap().push(e),
+        )
+        .await;
         let events = events.into_inner().unwrap();
         let states: Vec<&str> = events.iter().map(|e| e.state).collect();
         assert_eq!(states.first(), Some(&"writing"));
@@ -471,7 +599,9 @@ mod tests {
         let (_dir, library) = sample_library().await;
         let before = library.meeting(sample::POND_MEETING).await.unwrap().unwrap().summary_markdown;
         // The library refuses the save (as a full disk or a lock would)
-        let raw = sqlx::SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&library.path)).await.unwrap();
+        let raw = sqlx::SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&library.path))
+            .await
+            .unwrap();
         sqlx::query("CREATE TRIGGER test_refuse BEFORE UPDATE OF status ON summary_processes WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'refused'); END")
             .execute(&raw)
             .await
@@ -479,9 +609,23 @@ mod tests {
         raw.close().await;
         let meeting = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
         let started = library.summary_begin(sample::POND_MEETING).await.unwrap();
-        let origin = Origin { template_id: "standard_meeting".into(), provider: "claude".into(), model: "claude-sonnet-5-5".into() };
+        let origin = Origin {
+            template_id: "standard_meeting".into(),
+            provider: "claude".into(),
+            model: "claude-sonnet-5-5".into(),
+        };
         let events = Mutex::new(Vec::new());
-        run(&library, &Scripted::new(SUMMARY), &meeting, &standard(), &origin, &started, &CancellationToken::new(), &|e| events.lock().unwrap().push(e)).await;
+        run(
+            &library,
+            &Scripted::new(SUMMARY),
+            &meeting,
+            &standard(),
+            &origin,
+            &started,
+            &CancellationToken::new(),
+            &|e| events.lock().unwrap().push(e),
+        )
+        .await;
         let last = events.lock().unwrap().pop().unwrap();
         assert_eq!(last.state, "failed");
         let m = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
@@ -493,10 +637,15 @@ mod tests {
     #[tokio::test]
     async fn a_name_is_asked_for_with_room_to_think() {
         let (_dir, library) = sample_library().await;
-        assert!(library.rename_if_unchanged(sample::HERON, "Heron sighting follow-up", "Meeting, 5 Aug 2026 16:30").await.unwrap());
+        assert!(library
+            .rename_if_unchanged(sample::HERON, "Heron sighting follow-up", "Meeting, 5 Aug 2026 16:30")
+            .await
+            .unwrap());
         let meeting = library.meeting(sample::HERON).await.unwrap().unwrap();
         let model = Scripted::new(SUMMARY);
-        assert!(name_if_default(&library, &model, &meeting, &CancellationToken::new()).await.is_some());
+        assert!(name_if_default(&library, &model, &meeting, &CancellationToken::new())
+            .await
+            .is_some());
         let first = model.asked.lock().unwrap()[0].max_tokens;
         // Thinking counts toward the limit, so a few dozen tokens would leave no room for the name
         assert_eq!(first, NAME_TOKENS.min(model.answer_tokens()));
@@ -508,8 +657,14 @@ mod tests {
     async fn a_typed_name_is_never_replaced() {
         let (_dir, library) = sample_library().await;
         let meeting = library.meeting(sample::HERON).await.unwrap().unwrap();
-        assert_eq!(name_if_default(&library, &Scripted::new(SUMMARY), &meeting, &CancellationToken::new()).await, None);
-        assert_eq!(library.meeting(sample::HERON).await.unwrap().unwrap().title, "Heron sighting follow-up");
+        assert_eq!(
+            name_if_default(&library, &Scripted::new(SUMMARY), &meeting, &CancellationToken::new()).await,
+            None
+        );
+        assert_eq!(
+            library.meeting(sample::HERON).await.unwrap().unwrap().title,
+            "Heron sighting follow-up"
+        );
         library.close().await;
     }
 
@@ -518,13 +673,27 @@ mod tests {
         let (_dir, library) = sample_library().await;
         let meeting = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
         let before = meeting.summary_markdown.clone();
-        let origin = Origin { template_id: "standard_meeting".into(), provider: "groq".into(), model: "m".into() };
+        let origin = Origin {
+            template_id: "standard_meeting".into(),
+            provider: "groq".into(),
+            model: "m".into(),
+        };
 
         let mut failing = Scripted::new(SUMMARY);
         failing.fail = Some(AiError::Timeout("Groq".into()));
         let started = library.summary_begin(sample::POND_MEETING).await.unwrap();
         let events = Mutex::new(Vec::new());
-        run(&library, &failing, &meeting, &standard(), &origin, &started, &CancellationToken::new(), &|e| events.lock().unwrap().push(e)).await;
+        run(
+            &library,
+            &failing,
+            &meeting,
+            &standard(),
+            &origin,
+            &started,
+            &CancellationToken::new(),
+            &|e| events.lock().unwrap().push(e),
+        )
+        .await;
         let failed = events.lock().unwrap().pop().unwrap();
         assert_eq!(failed.state, "failed");
         assert_eq!(failed.message.as_deref(), Some("Groq stopped answering. Try again."));
@@ -535,7 +704,17 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let events = Mutex::new(Vec::new());
-        run(&library, &Scripted::new(SUMMARY), &meeting, &standard(), &origin, &started, &cancel, &|e| events.lock().unwrap().push(e)).await;
+        run(
+            &library,
+            &Scripted::new(SUMMARY),
+            &meeting,
+            &standard(),
+            &origin,
+            &started,
+            &cancel,
+            &|e| events.lock().unwrap().push(e),
+        )
+        .await;
         assert_eq!(events.lock().unwrap().last().unwrap().state, "cancelled");
         let m = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
         assert_eq!((m.summary_status.as_deref(), m.summary_markdown), (Some("cancelled"), before));

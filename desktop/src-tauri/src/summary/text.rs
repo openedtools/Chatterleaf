@@ -120,7 +120,10 @@ pub fn clean(answer: &str) -> String {
     }
     // A first line that is a level-one title
     if text.starts_with("# ") {
-        text = text.split_once('\n').map(|(_, rest)| rest.trim_start().to_string()).unwrap_or_default();
+        text = text
+            .split_once('\n')
+            .map(|(_, rest)| rest.trim_start().to_string())
+            .unwrap_or_default();
     }
     text.trim().to_string()
 }
@@ -128,7 +131,11 @@ pub fn clean(answer: &str) -> String {
 /// Reads a time like 12:34 or 1:02:03 into seconds
 pub fn parse_clock(text: &str) -> Option<f64> {
     let parts: Vec<&str> = text.trim().split(':').collect();
-    if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| p.is_empty() || p.len() > 2 || !p.chars().all(|c| c.is_ascii_digit())) {
+    if !(2..=3).contains(&parts.len())
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || p.len() > 2 || !p.chars().all(|c| c.is_ascii_digit()))
+    {
         return None;
     }
     let n: Vec<u64> = parts.iter().map(|p| p.parse().unwrap_or(0)).collect();
@@ -148,9 +155,7 @@ fn trailing_time(line: &str) -> Option<(String, f64)> {
     let start = trimmed.rfind(open)?;
     let inside = &trimmed[start + 1..trimmed.len() - 1];
     // "[at 12:34]", "[12:34, Sam]" and the like: the first time inside
-    let at = inside
-        .split(|c: char| !(c.is_ascii_digit() || c == ':'))
-        .find_map(parse_clock)?;
+    let at = inside.split(|c: char| !(c.is_ascii_digit() || c == ':')).find_map(parse_clock)?;
     Some((trimmed[..start].trim_end().to_string(), at))
 }
 
@@ -181,7 +186,10 @@ fn plain(line: &str) -> String {
 /// headings from 0, as the template asks for them in order).
 pub fn decision_times(markdown: &str, length: Option<f64>, decisions_at: Option<usize>) -> Vec<DecisionTime> {
     let level_two = |t: &str| t.starts_with("## ") || (t.starts_with("##") && !t.starts_with("###"));
-    let by_words = markdown.lines().map(str::trim_start).any(|t| t.starts_with('#') && super::is_decisions(t.trim_start_matches('#')));
+    let by_words = markdown
+        .lines()
+        .map(str::trim_start)
+        .any(|t| t.starts_with('#') && super::is_decisions(t.trim_start_matches('#')));
     let mut out = Vec::new();
     let mut inside = false;
     let mut heading = 0usize;
@@ -198,7 +206,9 @@ pub fn decision_times(markdown: &str, length: Option<f64>, decisions_at: Option<
             };
             continue;
         }
-        if !inside || !(t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") || t.chars().next().is_some_and(|c| c.is_ascii_digit())) {
+        if !inside
+            || !(t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") || t.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        {
             continue;
         }
         if let Some((text, at)) = trailing_time(t) {
@@ -256,7 +266,15 @@ mod tests {
     use super::*;
 
     fn seg(start: f64, key: Option<&str>, name: Option<&str>, text: &str) -> Segment {
-        Segment { id: format!("l{start}"), text: text.into(), start: Some(start), end: None, speaker_key: key.map(Into::into), speaker_name: name.map(Into::into) }
+        Segment {
+            id: format!("l{start}"),
+            text: text.into(),
+            start: Some(start),
+            end: None,
+            speaker_key: key.map(Into::into),
+            speaker_name: name.map(Into::into),
+            edited_from: None,
+        }
     }
 
     #[test]
@@ -267,12 +285,17 @@ mod tests {
             seg(3725.0, Some("mic"), None, "Noted."),
             seg(3800.0, None, None, "  "),
         ]);
-        assert_eq!(lines, ["[0:05] Sam: Two benches.", "[1:05] Speaker 2: Agreed.", "[1:02:05] Me: Noted."]);
+        assert_eq!(
+            lines,
+            ["[0:05] Sam: Two benches.", "[1:05] Speaker 2: Agreed.", "[1:02:05] Me: Noted."]
+        );
     }
 
     #[test]
     fn splits_within_the_budget_with_overlap_and_keeps_everything() {
-        let lines: Vec<String> = (0..100).map(|i| format!("[0:{i:02}] Sam: line number {i} about the pond")).collect();
+        let lines: Vec<String> = (0..100)
+            .map(|i| format!("[0:{i:02}] Sam: line number {i} about the pond"))
+            .collect();
         let parts = split(&lines, 120, 1);
         assert!(parts.len() > 1);
         for p in &parts {
@@ -313,9 +336,18 @@ mod tests {
         assert_eq!(
             times,
             [
-                DecisionTime { text: "Two benches by the pond".into(), at: 245.0 },
-                DecisionTime { text: "A tap".into(), at: 750.0 },
-                DecisionTime { text: "Seed swap in May".into(), at: 3723.0 },
+                DecisionTime {
+                    text: "Two benches by the pond".into(),
+                    at: 245.0
+                },
+                DecisionTime {
+                    text: "A tap".into(),
+                    at: 750.0
+                },
+                DecisionTime {
+                    text: "Seed swap in May".into(),
+                    at: 3723.0
+                },
             ]
         );
     }
@@ -328,12 +360,27 @@ mod tests {
         let times = decision_times(md, Some(2000.0), Some(1));
         assert_eq!(
             times,
-            [DecisionTime { text: "ベンチを二つ置く".into(), at: 430.0 }, DecisionTime { text: "蛇口を直す".into(), at: 903.0 }]
+            [
+                DecisionTime {
+                    text: "ベンチを二つ置く".into(),
+                    at: 430.0
+                },
+                DecisionTime {
+                    text: "蛇口を直す".into(),
+                    at: 903.0
+                }
+            ]
         );
         assert!(decision_times(md, Some(2000.0), None).is_empty());
         // A heading with the word wins over the position
         let german = "## Zusammenfassung\nx\n\n## Aktionen\n- y [1:00]\n\n## Entscheidungen\n- Zwei Bänke [2:00]";
-        assert_eq!(decision_times(german, None, Some(1)), [DecisionTime { text: "Zwei Bänke".into(), at: 120.0 }]);
+        assert_eq!(
+            decision_times(german, None, Some(1)),
+            [DecisionTime {
+                text: "Zwei Bänke".into(),
+                at: 120.0
+            }]
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Chatterleaf's new desktop app. The UI talks to this core only through the commands below.
 
 pub mod data_dir;
+pub mod edits;
 pub mod library;
 pub mod providers;
 pub mod schema;
@@ -88,9 +89,15 @@ pub fn run() {
                 }
             };
             let settings = dir.join(speech::settings::SETTINGS_FILE);
-            app.manage(Arc::new(Speech::new(models.clone(), settings, speech::download::Downloader::default())));
+            app.manage(Arc::new(Speech::new(
+                models.clone(),
+                settings,
+                speech::download::Downloader::default(),
+            )));
             let helper_env = std::env::var(providers::builtin::HELPER_VAR).ok();
-            let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
             let helper = providers::builtin::find_helper(helper_env.as_deref(), exe_dir.as_deref());
             app.manage(Arc::new(summary::commands::Ai::new(
                 dir.clone(),
@@ -99,7 +106,9 @@ pub fn run() {
                 Arc::new(providers::builtin::Helper::new(helper)),
             )));
             let path = dir.join(data_dir::DATABASE_FILE);
-            let opened = tauri::async_runtime::block_on(Library::open(&path)).map(Arc::new).map_err(|e| format!("{e:#}"));
+            let opened = tauri::async_runtime::block_on(Library::open(&path))
+                .map(Arc::new)
+                .map_err(|e| format!("{e:#}"));
             if let Err(problem) = &opened {
                 eprintln!("library: not opened: {problem}");
             }
@@ -136,6 +145,17 @@ pub fn run() {
             summary::commands::summary_templates,
             summary::commands::summary_write,
             summary::commands::summary_cancel,
+            summary::commands::transcript_edit_line,
+            summary::commands::transcript_undo_line,
+            summary::commands::transcript_fix,
+            summary::commands::transcript_replace_everywhere,
+            summary::commands::speaker_name,
+            summary::commands::people_list,
+            summary::commands::person_meetings,
+            summary::commands::check_transcript,
+            summary::commands::check_cancel,
+            summary::commands::ask,
+            summary::commands::ask_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("Chatterleaf could not start");

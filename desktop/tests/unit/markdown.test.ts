@@ -54,3 +54,13 @@ test('times in brackets become moments of the meeting; a link in brackets stays 
   expect(sectionKind('Entscheidungen')).toBe('decisions');
 });
 
+
+test('answers across meetings cite "[M2 7:10]" and "[M2]"; other brackets stay text', () => {
+  expect(parseInline('At the pond [M2 15:03], see [M1]; not [M] or [x]')).toEqual([
+    { kind: 'text', text: 'At the pond ' },
+    { kind: 'time', text: 'M2 15:03', at: 903, source: 2 },
+    { kind: 'text', text: ', see ' },
+    { kind: 'time', text: 'M1', at: null, source: 1 },
+    { kind: 'text', text: '; not [M] or [x]' },
+  ]);
+});

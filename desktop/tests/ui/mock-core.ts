@@ -1,7 +1,9 @@
 // Stands in for the app's core in a browser: answers the commands from the fixtures, keeps the
 // speech models' and the AI choice's state in memory, and lets a test send download events
 // (`window.__speech.emit(event)`) and summary events (`window.__summary.emit(event)`) as the core
-// would. `window.__summary.calls` lists the summaries asked for.
+// would. `window.__summary.calls` lists the summaries asked for. Transcript edits and speaker
+// names change an in-memory copy of the meetings; `window.__check` and `window.__ask` send the
+// transcript check's and Ask's events, and list what was asked.
 
 import type { Page } from '@playwright/test';
 import library from '../fixtures/library.json' with { type: 'json' };
@@ -70,6 +72,29 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
         claude_models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
       };
       const keys = new Map<string, string>();
+
+      // The meetings as edits leave them
+      type Line = { id: string; text: string; start: number | null; speaker_key: string | null; speaker_name: string | null; edited_from?: string | null };
+      type M = { id: string; elsewhere: boolean; segments: Line[] };
+      const meetings = structuredClone(library.meetings) as unknown as Record<string, M>;
+      const people = structuredClone(library.people);
+      const lineOf = (meetingId: string, lineId: string) => {
+        const m = meetings[meetingId];
+        if (!m) throw new Error('The meeting was not found.');
+        if (m.elsewhere) throw new Error('This meeting was recorded on another device; change it there.');
+        const l = m.segments.find((x) => x.id === lineId);
+        if (!l) throw new Error('The line was not found.');
+        return l;
+      };
+      const setText = (l: Line, text: string) => {
+        const first = l.edited_from ?? l.text;
+        l.text = text;
+        l.edited_from = first === text ? null : first;
+      };
+      const checkCalls: unknown[] = [];
+      const askCalls: unknown[] = [];
+      (window as unknown as { __check: unknown }).__check = { emit: (e: unknown) => emit('check', e), calls: checkCalls };
+      (window as unknown as { __ask: unknown }).__ask = { emit: (e: unknown) => emit('ask', e), calls: askCalls };
       const aiView = () => structuredClone({ ...ai, providers: ai.providers.map((p) => ({ ...p, has_key: keys.has(p.id) })) });
       (window as unknown as { __keys: unknown }).__keys = keys;
 
@@ -80,7 +105,7 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
           case 'list_meetings':
             return library.listing;
           case 'get_meeting':
-            return (library.meetings as Record<string, unknown>)[(args.id as string) ?? ''] ?? null;
+            return structuredClone(meetings[(args.id as string) ?? ''] ?? null);
           case 'speech_models':
             return structuredClone(view);
           case 'speech_download': {
@@ -150,6 +175,64 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
             if (args.provider === 'claude') return ai.claude_models;
             if (args.provider === 'ollama') return ['llama3.2', 'qwen2.5'];
             throw new Error('The server could not be reached. Check the address and that it is running, or the internet connection.');
+          case 'transcript_edit_line': {
+            const l = lineOf(args.meetingId as string, args.lineId as string);
+            setText(l, String(args.text).trim());
+            return l.edited_from ?? null;
+          }
+          case 'transcript_undo_line': {
+            const l = lineOf(args.meetingId as string, args.lineId as string);
+            if (!l.edited_from) throw new Error('This line has no change to undo.');
+            l.text = l.edited_from;
+            l.edited_from = null;
+            return l.text;
+          }
+          case 'transcript_fix': {
+            const l = lineOf(args.meetingId as string, args.lineId as string);
+            if (!l.text.includes(args.find as string)) throw new Error('Those words are no longer in the line.');
+            setText(l, l.text.replace(args.find as string, args.replace as string));
+            return l.text;
+          }
+          case 'transcript_replace_everywhere': {
+            const m = meetings[args.meetingId as string];
+            const word = new RegExp(`\\b${String(args.find).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
+            const changed: string[] = [];
+            for (const l of m.segments) {
+              if (!word.test(l.text)) continue;
+              word.lastIndex = 0;
+              setText(l, l.text.replace(word, args.replace as string));
+              changed.push(l.id);
+            }
+            return changed;
+          }
+          case 'speaker_name': {
+            const m = meetings[args.meetingId as string];
+            const name = (args.name as string | null)?.trim() || null;
+            let kept = name;
+            if (name) {
+              const known = people.find((p) => p.name.toLowerCase() === name.toLowerCase());
+              if (known) kept = known.name;
+              else people.push({ id: `person-${people.length + 1}`, name, meetings: 1, last_met: "2026-12-01T10:00:00.000Z", is_me: false });
+            }
+            for (const l of m.segments) if (l.speaker_key === args.speakerKey) l.speaker_name = kept;
+            return kept;
+          }
+          case 'people_list':
+            return structuredClone(people);
+          case 'person_meetings':
+            return (library.person_meetings as Record<string, unknown>)[args.personId as string] ?? [];
+          case 'check_transcript':
+            checkCalls.push(args.meetingId);
+            return null;
+          case 'check_cancel':
+            setTimeout(() => emit('check', { meeting_id: args.meetingId, state: 'cancelled' }), 10);
+            return true;
+          case 'ask':
+            askCalls.push({ askId: args.askId, question: args.question, meetingId: args.meetingId });
+            return null;
+          case 'ask_cancel':
+            setTimeout(() => emit('ask', { ask_id: args.askId, state: 'cancelled' }), 10);
+            return true;
           case 'plugin:event|listen':
             listeners.push({ event: args.event as string, handler: args.handler as number, id: next });
             return next++;

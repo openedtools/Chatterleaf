@@ -1052,3 +1052,273 @@ a {
   color: rgb(var(--accent-strong));
   text-decoration-color: rgb(var(--accent-strong));
 }
+
+/* ===== Ask, the transcript check, line edits, speakers, people (AE3b) ===== */
+
+.ask {
+  font-size: 14px;
+}
+
+.ask-closed {
+  margin-top: -14px;
+}
+
+.ask-label {
+  display: block;
+  margin-bottom: 6px;
+  font-family: var(--font-serif);
+  font-size: 16.5px;
+}
+
+.ask-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ask-row input,
+.people-tools input,
+.speaker-namer input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 3px;
+  background: rgb(var(--paper));
+  font: inherit;
+  font-size: 14px;
+  color: rgb(var(--ink));
+}
+
+.ask-wait {
+  margin: 8px 0 0;
+  color: rgb(var(--sage));
+  font-style: italic;
+}
+
+.ask-answer {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 2px solid rgb(var(--sage-leaf) / 0.7);
+  background: rgb(var(--surface) / 0.6);
+}
+
+.ask-sources,
+.ask-note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.ask-date {
+  color: rgb(var(--ink-muted));
+}
+
+.home-ask {
+  width: min(640px, 100%);
+  margin: 18px auto 0;
+  text-align: left;
+}
+
+.home-ask .ask-closed {
+  margin-top: 0;
+  text-align: center;
+}
+
+.transcript-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.line-text {
+  min-width: 0;
+}
+
+.line-pencil {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  color: rgb(var(--ink-muted));
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--line-strong) / 0.4);
+  text-underline-offset: 3px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.line:hover .line-pencil,
+.line-pencil:focus-visible {
+  opacity: 1;
+}
+
+.line-edit {
+  width: 100%;
+  padding: 2px 6px;
+  border: 1px solid rgb(var(--accent) / 0.6);
+  border-radius: 3px;
+  background: rgb(var(--paper));
+  font: inherit;
+  color: rgb(var(--ink));
+}
+
+.edited {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 8px;
+  font-size: 11.5px;
+  color: rgb(var(--sage));
+}
+
+.check {
+  margin: 6px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--line));
+  border-radius: 4px;
+  background: rgb(var(--sheet));
+  font-size: 13.5px;
+}
+
+.check-lede,
+.check-none {
+  margin: 0 0 6px;
+  color: rgb(var(--ink-muted));
+}
+
+.check-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fix {
+  padding: 8px 0;
+  border-top: 1px solid rgb(var(--line));
+}
+
+.fix-line time {
+  margin-right: 6px;
+  font-size: 12px;
+  color: rgb(var(--ink-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.fix-line mark {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: rgb(var(--accent-tint));
+  color: inherit;
+}
+
+.fix-change {
+  margin-top: 3px;
+}
+
+.fix-change s {
+  color: rgb(var(--ink-muted));
+}
+
+.fix-why {
+  color: rgb(var(--ink-muted));
+}
+
+.fix-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.legend-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--line-strong) / 0.35);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.legend-name:hover {
+  color: rgb(var(--accent-strong));
+}
+
+.legend-name i {
+  display: inline-block;
+  width: 14px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.speaker-namer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 8px;
+  font-size: 13.5px;
+}
+
+.speaker-namer input {
+  flex: 0 1 220px;
+}
+
+.people-tools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 18px 0 4px;
+  font-size: 13.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.people-tools select {
+  font: inherit;
+  color: rgb(var(--ink));
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--line-strong) / 0.5);
+}
+
+.person-row {
+  width: 100%;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.person-row:hover {
+  background: rgb(var(--surface-hover));
+}
+
+.person-meetings {
+  margin: 0;
+  padding: 8px 10px 12px 24px;
+  border-bottom: 1px solid rgb(var(--line));
+  list-style: none;
+  font-size: 14px;
+}
+
+.person-meetings li {
+  padding: 3px 0;
+}
+
+.person-meetings a {
+  color: rgb(var(--ink));
+  text-decoration-color: rgb(var(--line-strong) / 0.5);
+  text-underline-offset: 3px;
+}

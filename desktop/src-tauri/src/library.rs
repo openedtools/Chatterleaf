@@ -56,6 +56,8 @@ pub struct Segment {
     pub speaker_key: Option<String>,
     /// The person linked to the speaker slot, when one was named
     pub speaker_name: Option<String>,
+    /// The line's first text when it was changed (by hand or by the transcript check)
+    pub edited_from: Option<String>,
 }
 
 /// One saved meeting, whole
@@ -178,7 +180,16 @@ impl Library {
 
     /// One meeting with its summary, notes and transcript; None when there is no such meeting to show
     pub async fn meeting(&self, id: &str) -> Result<Option<Meeting>> {
-        type Row = (String, String, String, Option<String>, Option<f64>, Option<String>, Option<String>, bool);
+        type Row = (
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<f64>,
+            Option<String>,
+            Option<String>,
+            bool,
+        );
         let row: Option<Row> = sqlx::query_as(&format!(
             "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.kind, {LENGTH}, f.id, f.name, m.origin_device IS NOT NULL
              FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id
@@ -215,9 +226,17 @@ impl Library {
             .await?;
         let notes_markdown = notes.map(|(n,)| n).filter(|n| !n.trim().is_empty());
 
-        type Line = (String, String, Option<f64>, Option<f64>, Option<String>, Option<String>);
+        type Line = (
+            String,
+            String,
+            Option<f64>,
+            Option<f64>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
         let lines: Vec<Line> = sqlx::query_as(
-            "SELECT t.id, t.transcript, t.audio_start_time, t.audio_end_time, t.speaker, p.name
+            "SELECT t.id, t.transcript, t.audio_start_time, t.audio_end_time, t.speaker, p.name, t.original_text
              FROM transcripts t
              LEFT JOIN meeting_speakers s ON s.meeting_id = t.meeting_id AND s.speaker_key = t.speaker
              LEFT JOIN people p ON p.id = s.person_id
@@ -229,13 +248,14 @@ impl Library {
         .await?;
         let segments = lines
             .into_iter()
-            .map(|(id, text, start, end, speaker_key, speaker_name)| Segment {
+            .map(|(id, text, start, end, speaker_key, speaker_name, edited_from)| Segment {
                 id,
                 text,
                 start,
                 end,
                 speaker_key: speaker_key.filter(|k| !k.trim().is_empty()),
                 speaker_name: speaker_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
+                edited_from,
             })
             .collect();
 
@@ -314,7 +334,7 @@ pub fn parse_time(text: &str) -> Option<DateTime<Utc>> {
     None
 }
 
-fn format_time(t: DateTime<Utc>) -> String {
+pub fn format_time(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
@@ -532,8 +552,16 @@ mod tests {
             let m = library.meeting(&row.id).await.unwrap().unwrap();
             meetings.insert(row.id.clone(), serde_json::to_value(m).unwrap());
         }
+        let people = library.people().await.unwrap();
+        let mut met = serde_json::Map::new();
+        for p in &people {
+            met.insert(
+                p.id.clone(),
+                serde_json::to_value(library.person_meetings(&p.id).await.unwrap()).unwrap(),
+            );
+        }
         library.close().await;
-        let fixture = serde_json::json!({ "listing": listing, "meetings": meetings });
+        let fixture = serde_json::json!({ "listing": listing, "meetings": meetings, "people": people, "person_meetings": met });
         let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/library.json");
         if std::env::var("UPDATE_FIXTURE").is_ok_and(|v| v == "1") {
@@ -542,5 +570,29 @@ mod tests {
         }
         let saved = std::fs::read_to_string(&file).expect("run once with UPDATE_FIXTURE=1 to write the fixture");
         assert_eq!(saved, text, "the UI fixture is out of date: run the tests with UPDATE_FIXTURE=1");
+    }
+}
+
+#[cfg(test)]
+pub mod tests_support {
+    use super::Meeting;
+
+    /// A meeting with nothing in it, for tests to fill in
+    pub fn empty_meeting() -> Meeting {
+        Meeting {
+            id: "meeting-test".into(),
+            title: "Test".into(),
+            created_at: None,
+            folder: None,
+            kind: None,
+            length_s: None,
+            summary_markdown: None,
+            notes_markdown: None,
+            segments: Vec::new(),
+            elsewhere: false,
+            summary_status: None,
+            summary_error: None,
+            decision_times: Vec::new(),
+        }
     }
 }

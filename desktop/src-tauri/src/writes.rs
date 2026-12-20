@@ -81,7 +81,7 @@ pub const STALE_MESSAGE: &str = "The app closed before the summary was finished.
 
 impl Library {
     /// The write connection, opened the first time it is needed
-    async fn writer(&self) -> Result<&SqlitePool> {
+    pub(crate) async fn writer(&self) -> Result<&SqlitePool> {
         self.writer
             .get_or_try_init(|| async {
                 let options = SqliteConnectOptions::new()

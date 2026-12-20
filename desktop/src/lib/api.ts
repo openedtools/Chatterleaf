@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
+import type { AskEvent, CheckEvent, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
 
 /** True inside the app's window; false in a plain browser */
 export function inApp(): boolean {
@@ -90,4 +90,64 @@ export async function aiSetCloud(allow: boolean): Promise<AiView> {
 
 export async function aiModels(provider: string): Promise<string[]> {
   return invoke<string[]>('ai_models', { provider });
+}
+
+// Transcript changes, the check, Ask and people
+
+/** Sets a line's words; returns its first text while it stays changed */
+export async function editLine(meetingId: string, lineId: string, text: string, before: string | null): Promise<string | null> {
+  return invoke<string | null>('transcript_edit_line', { meetingId, lineId, text, before });
+}
+
+/** Puts a changed line back; returns its first text */
+export async function undoLine(meetingId: string, lineId: string): Promise<string> {
+  return invoke<string>('transcript_undo_line', { meetingId, lineId });
+}
+
+/** One accepted fix; returns the line's new text */
+export async function fixLine(meetingId: string, lineId: string, find: string, replace: string): Promise<string> {
+  return invoke<string>('transcript_fix', { meetingId, lineId, find, replace });
+}
+
+/** Every whole-word `find` becomes `replace`; returns the lines changed */
+export async function replaceEverywhere(meetingId: string, find: string, replace: string): Promise<string[]> {
+  return invoke<string[]>('transcript_replace_everywhere', { meetingId, find, replace });
+}
+
+/** Names a speaker (null clears it); returns the name as kept */
+export async function nameSpeaker(meetingId: string, speakerKey: string, name: string | null): Promise<string | null> {
+  return invoke<string | null>('speaker_name', { meetingId, speakerKey, name });
+}
+
+export async function listPeople(): Promise<Person[]> {
+  return invoke<Person[]>('people_list');
+}
+
+export async function personMeetings(personId: string): Promise<PersonMeeting[]> {
+  return invoke<PersonMeeting[]>('person_meetings', { personId });
+}
+
+export async function checkTranscript(meetingId: string): Promise<void> {
+  return invoke('check_transcript', { meetingId });
+}
+
+export async function cancelCheck(meetingId: string): Promise<boolean> {
+  return invoke<boolean>('check_cancel', { meetingId });
+}
+
+export async function onCheck(handler: (event: CheckEvent) => void): Promise<() => void> {
+  return listen<CheckEvent>('check', (e) => handler(e.payload));
+}
+
+/** Asks about one meeting, or (no meeting) across the library; answers come through `onAsk` */
+export async function ask(askId: string, question: string, meetingId: string | null): Promise<void> {
+  return invoke('ask', { askId, question, meetingId });
+}
+
+export async function cancelAsk(askId: string): Promise<boolean> {
+  return invoke<boolean>('ask_cancel', { askId });
+}
+
+export async function onAsk(handler: (event: AskEvent) => void): Promise<() => void> {
+  return listen<AskEvent>('ask', (e) => handler(e.payload));
 }

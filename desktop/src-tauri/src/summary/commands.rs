@@ -36,7 +36,13 @@ pub struct Ai {
 
 impl Ai {
     pub fn new(data_dir: PathBuf, models_dir: PathBuf, keys: Arc<dyn KeyStore>, helper: Arc<Helper>) -> Ai {
-        Ai { data_dir, models_dir, keys, helper, jobs: Mutex::new(HashMap::new()) }
+        Ai {
+            data_dir,
+            models_dir,
+            keys,
+            helper,
+            jobs: Mutex::new(HashMap::new()),
+        }
     }
 
     fn templates_dir(&self) -> PathBuf {
@@ -58,31 +64,48 @@ impl Ai {
         let Some(id) = choice.provider.as_deref() else {
             return Err(AiError::Other("Choose how summaries are written on the Models page.".into()));
         };
-        let info = providers::provider(id).ok_or_else(|| AiError::Other("The saved summary model is not one this app knows. Choose one on the Models page.".into()))?;
+        let info = providers::provider(id)
+            .ok_or_else(|| AiError::Other("The saved summary model is not one this app knows. Choose one on the Models page.".into()))?;
         if info.cloud && !choice.allow_cloud {
             return Err(AiError::CloudOff(info.label.into()));
         }
         let timeouts = Timeouts::default();
         match info.id {
-            "builtin-ai" => Ok(Connection::BuiltIn(BuiltInConnection::new(&choice.model, &self.models_dir, self.helper.clone())?)),
+            "builtin-ai" => Ok(Connection::BuiltIn(BuiltInConnection::new(
+                &choice.model,
+                &self.models_dir,
+                self.helper.clone(),
+            )?)),
             "ollama" => {
                 let endpoint = choice.ollama_endpoint.clone().unwrap_or_else(|| providers::OLLAMA_DEFAULT.into());
                 if !providers::is_local_address(&endpoint) && !choice.allow_cloud {
                     return Err(AiError::CloudOff("Ollama on another computer".into()));
                 }
                 let trimmed = endpoint.trim().trim_end_matches('/');
-                let base = if trimmed.ends_with("/v1") { trimmed.to_string() } else { format!("{trimmed}/v1") };
+                let base = if trimmed.ends_with("/v1") {
+                    trimmed.to_string()
+                } else {
+                    format!("{trimmed}/v1")
+                };
                 let mut c = OpenAiConnection::new("Ollama", &base, self.key("ollama").await?, &choice.model, timeouts)?;
                 c.chunk_tokens = info.chunk_tokens;
                 c.answer_tokens = answer_tokens(info.id);
                 Ok(Connection::OpenAi(c))
             }
             "custom-openai" => {
-                let custom = choice.custom.clone().filter(|c| !c.endpoint.trim().is_empty()).ok_or_else(|| AiError::Other("Enter the server's address on the Models page.".into()))?;
+                let custom = choice
+                    .custom
+                    .clone()
+                    .filter(|c| !c.endpoint.trim().is_empty())
+                    .ok_or_else(|| AiError::Other("Enter the server's address on the Models page.".into()))?;
                 if !providers::is_local_address(&custom.endpoint) && !choice.allow_cloud {
                     return Err(AiError::CloudOff("A server on another computer".into()));
                 }
-                let model = if custom.model.trim().is_empty() { choice.model.clone() } else { custom.model.clone() };
+                let model = if custom.model.trim().is_empty() {
+                    choice.model.clone()
+                } else {
+                    custom.model.clone()
+                };
                 let mut c = OpenAiConnection::new("The server", &custom.endpoint, self.key("custom-openai").await?, &model, timeouts)?;
                 c.tuning = Tuning {
                     max_tokens: custom.max_tokens.and_then(|t| u32::try_from(t).ok()).filter(|t| *t > 0),
@@ -98,7 +121,12 @@ impl Ai {
             }
             "claude" => {
                 let key = self.key("claude").await?.ok_or_else(|| AiError::NoKey("Claude".into()))?;
-                Ok(Connection::Claude(ClaudeConnection::new(info.base.unwrap_or_default(), key, &choice.model, timeouts)?))
+                Ok(Connection::Claude(ClaudeConnection::new(
+                    info.base.unwrap_or_default(),
+                    key,
+                    &choice.model,
+                    timeouts,
+                )?))
             }
             _ => {
                 let key = self.key(info.id).await?.ok_or_else(|| AiError::NoKey(info.label.into()))?;
@@ -195,8 +223,19 @@ async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
     let choice = library.ai_choice().await.map_err(read_failed)?;
     let mut rows = Vec::new();
     for p in providers::PROVIDERS {
-        let has_key = if p.kind == Kind::BuiltIn { false } else { ai.key(p.id).await.ok().flatten().is_some() };
-        rows.push(ProviderRow { id: p.id, label: p.label, kind: p.kind, cloud: p.cloud, needs_key: p.needs_key, has_key });
+        let has_key = if p.kind == Kind::BuiltIn {
+            false
+        } else {
+            ai.key(p.id).await.ok().flatten().is_some()
+        };
+        rows.push(ProviderRow {
+            id: p.id,
+            label: p.label,
+            kind: p.kind,
+            cloud: p.cloud,
+            needs_key: p.needs_key,
+            has_key,
+        });
     }
     let summary_dir = ai.models_dir.join("summary");
     Ok(AiView {
@@ -211,7 +250,12 @@ async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
         providers: rows,
         built_in: builtin::MODELS
             .iter()
-            .map(|m| BuiltInRow { id: m.id, label: m.label, size_mb: m.size_mb, downloaded: summary_dir.join(m.file).is_file() })
+            .map(|m| BuiltInRow {
+                id: m.id,
+                label: m.label,
+                size_mb: m.size_mb,
+                downloaded: summary_dir.join(m.file).is_file(),
+            })
             .collect(),
         helper_found: ai.helper.found(),
         claude_models: claude::KNOWN_MODELS.to_vec(),
@@ -262,16 +306,28 @@ pub async fn ai_choose(state: tauri::State<'_, crate::State>, ai: tauri::State<'
         }
         _ => (None, None),
     };
-    library.save_ai_choice(info.id, &model, ollama.as_deref(), custom.as_ref()).await.map_err(write_failed)?;
+    library
+        .save_ai_choice(info.id, &model, ollama.as_deref(), custom.as_ref())
+        .await
+        .map_err(write_failed)?;
     view(library, &ai).await
 }
 
 #[tauri::command]
-pub async fn ai_set_key(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, provider: String, key: String) -> Result<AiView, String> {
-    let info = providers::provider(&provider).filter(|p| p.kind != Kind::BuiltIn).ok_or("That provider takes no key.")?;
+pub async fn ai_set_key(
+    state: tauri::State<'_, crate::State>,
+    ai: tauri::State<'_, Arc<Ai>>,
+    provider: String,
+    key: String,
+) -> Result<AiView, String> {
+    let info = providers::provider(&provider)
+        .filter(|p| p.kind != Kind::BuiltIn)
+        .ok_or("That provider takes no key.")?;
     let store = ai.keys.clone();
     let id = info.id;
-    tokio::task::spawn_blocking(move || keys::save(store.as_ref(), id, &key)).await.map_err(|_| "The key could not be saved.".to_string())??;
+    tokio::task::spawn_blocking(move || keys::save(store.as_ref(), id, &key))
+        .await
+        .map_err(|_| "The key could not be saved.".to_string())??;
     view(library(&state)?, &ai).await
 }
 
@@ -284,13 +340,21 @@ pub async fn ai_set_cloud(state: tauri::State<'_, crate::State>, ai: tauri::Stat
 
 /// The models a provider offers. For Claude without a key, the known ones.
 #[tauri::command]
-pub async fn ai_models(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, provider: String) -> Result<Vec<String>, String> {
+pub async fn ai_models(
+    state: tauri::State<'_, crate::State>,
+    ai: tauri::State<'_, Arc<Ai>>,
+    provider: String,
+) -> Result<Vec<String>, String> {
     let library = library(&state)?;
     let mut choice = library.ai_choice().await.map_err(read_failed)?;
     let info = providers::provider(&provider).ok_or("That provider is not one this app knows.")?;
     if info.id == "builtin-ai" {
         let dir = ai.models_dir.join("summary");
-        return Ok(builtin::MODELS.iter().filter(|m| dir.join(m.file).is_file()).map(|m| m.id.to_string()).collect());
+        return Ok(builtin::MODELS
+            .iter()
+            .filter(|m| dir.join(m.file).is_file())
+            .map(|m| m.id.to_string())
+            .collect());
     }
     if info.id == "claude" && ai.key("claude").await.ok().flatten().is_none() {
         return Ok(claude::KNOWN_MODELS.iter().map(|m| m.to_string()).collect());
@@ -321,7 +385,13 @@ pub fn summary_templates(ai: tauri::State<'_, Arc<Ai>>) -> Vec<TemplateInfo> {
 
 /// Starts writing a summary; it reports through `summary` events and is saved when done
 #[tauri::command]
-pub async fn summary_write(app: tauri::AppHandle, state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, meeting_id: String, template_id: Option<String>) -> Result<(), String> {
+pub async fn summary_write(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::State>,
+    ai: tauri::State<'_, Arc<Ai>>,
+    meeting_id: String,
+    template_id: Option<String>,
+) -> Result<(), String> {
     let library = library(&state)?.clone();
     let meeting = library
         .meeting(&meeting_id)
@@ -335,7 +405,12 @@ pub async fn summary_write(app: tauri::AppHandle, state: tauri::State<'_, crate:
         return Err("This meeting was recorded on another device; its summary can be written there.".into());
     }
     let template_id = template_id.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
-        if meeting.kind.as_deref() == Some("thoughts") { templates::THOUGHTS_ID } else { templates::DEFAULT_ID }.to_string()
+        if meeting.kind.as_deref() == Some("thoughts") {
+            templates::THOUGHTS_ID
+        } else {
+            templates::DEFAULT_ID
+        }
+        .to_string()
     });
     let template = templates::get(Some(&ai.templates_dir()), &template_id).ok_or("That template was not found.")?;
     let choice = library.ai_choice().await.map_err(read_failed)?;
@@ -390,6 +465,307 @@ pub fn summary_cancel(ai: tauri::State<'_, Arc<Ai>>, meeting_id: String) -> bool
     }
 }
 
+// ===== Transcript changes and people (no AI) =====
+
+fn change_failed(e: anyhow::Error) -> String {
+    // These messages are this app's own sentences (never meeting text), so they are shown as they are
+    let shown = e.to_string();
+    eprintln!("edit: {}", if shown.len() > 200 { "failed" } else { shown.as_str() }); // log-ok: own sentences only
+    shown
+}
+
+#[tauri::command]
+pub async fn transcript_edit_line(
+    state: tauri::State<'_, crate::State>,
+    meeting_id: String,
+    line_id: String,
+    text: String,
+    before: Option<String>,
+) -> Result<Option<String>, String> {
+    library(&state)?
+        .edit_line(&meeting_id, &line_id, &text, before.as_deref())
+        .await
+        .map_err(change_failed)
+}
+
+#[tauri::command]
+pub async fn transcript_undo_line(state: tauri::State<'_, crate::State>, meeting_id: String, line_id: String) -> Result<String, String> {
+    library(&state)?.undo_line(&meeting_id, &line_id).await.map_err(change_failed)
+}
+
+#[tauri::command]
+pub async fn transcript_fix(
+    state: tauri::State<'_, crate::State>,
+    meeting_id: String,
+    line_id: String,
+    find: String,
+    replace: String,
+) -> Result<String, String> {
+    library(&state)?
+        .fix_in_line(&meeting_id, &line_id, &find, &replace)
+        .await
+        .map_err(change_failed)
+}
+
+#[tauri::command]
+pub async fn transcript_replace_everywhere(
+    state: tauri::State<'_, crate::State>,
+    meeting_id: String,
+    find: String,
+    replace: String,
+) -> Result<Vec<String>, String> {
+    library(&state)?
+        .replace_everywhere(&meeting_id, &find, &replace)
+        .await
+        .map_err(change_failed)
+}
+
+#[tauri::command]
+pub async fn speaker_name(
+    state: tauri::State<'_, crate::State>,
+    meeting_id: String,
+    speaker_key: String,
+    name: Option<String>,
+) -> Result<Option<String>, String> {
+    let name = name.filter(|n| !n.trim().is_empty());
+    library(&state)?
+        .name_speaker(&meeting_id, &speaker_key, name.as_deref())
+        .await
+        .map_err(change_failed)
+}
+
+#[tauri::command]
+pub async fn people_list(state: tauri::State<'_, crate::State>) -> Result<Vec<crate::edits::Person>, String> {
+    library(&state)?.people().await.map_err(read_failed)
+}
+
+#[tauri::command]
+pub async fn person_meetings(state: tauri::State<'_, crate::State>, person_id: String) -> Result<Vec<crate::edits::PersonMeeting>, String> {
+    library(&state)?.person_meetings(&person_id).await.map_err(read_failed)
+}
+
+// ===== The transcript check =====
+
+/// The event the transcript check reports through
+pub const CHECK_EVENT: &str = "check";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckEvent {
+    pub meeting_id: String,
+    /// "reading", "done", "failed" or "cancelled"
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parts: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestions: Option<Vec<super::check::Suggestion>>,
+}
+
+impl CheckEvent {
+    fn new(meeting_id: &str, state: &'static str) -> CheckEvent {
+        CheckEvent {
+            meeting_id: meeting_id.to_string(),
+            state,
+            part: None,
+            parts: None,
+            message: None,
+            suggestions: None,
+        }
+    }
+}
+
+impl Ai {
+    /// Registers a job under `key`; false when one is already running
+    fn start_job(&self, key: String, cancel: &CancellationToken) -> bool {
+        let Ok(mut jobs) = self.jobs.lock() else { return false };
+        if jobs.contains_key(&key) {
+            return false;
+        }
+        jobs.insert(key, cancel.clone());
+        true
+    }
+
+    fn end_job(&self, key: &str) {
+        if let Ok(mut jobs) = self.jobs.lock() {
+            jobs.remove(key);
+        }
+    }
+
+    fn cancel_job(&self, key: &str) -> bool {
+        let Ok(jobs) = self.jobs.lock() else { return false };
+        jobs.get(key).map(CancellationToken::cancel).is_some()
+    }
+}
+
+/// Starts checking a meeting's transcript; it reports through `check` events
+#[tauri::command]
+pub async fn check_transcript(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::State>,
+    ai: tauri::State<'_, Arc<Ai>>,
+    meeting_id: String,
+) -> Result<(), String> {
+    let library = library(&state)?.clone();
+    let meeting = library
+        .meeting(&meeting_id)
+        .await
+        .map_err(read_failed)?
+        .ok_or("The meeting was not found.")?;
+    if meeting.elsewhere {
+        return Err("This meeting was recorded on another device; check it there.".into());
+    }
+    if meeting.segments.iter().all(|s| s.text.trim().is_empty()) {
+        return Err("This meeting has no transcript to check.".into());
+    }
+    let choice = library.ai_choice().await.map_err(read_failed)?;
+    let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
+    let everyone: Vec<String> = library.people().await.map_err(read_failed)?.into_iter().map(|p| p.name).collect();
+    let names = super::check::meeting_names(&meeting, &everyone);
+    let cancel = CancellationToken::new();
+    let key = format!("check:{meeting_id}");
+    if !ai.start_job(key.clone(), &cancel) {
+        return Err("This transcript is already being checked.".into());
+    }
+    let ai = ai.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let id = meeting.id.clone();
+        let emit = |e: CheckEvent| {
+            let _ = app.emit(CHECK_EVENT, e);
+        };
+        let result = super::check::check(&connection, &meeting, &names, &cancel, &mut |part, parts| {
+            let mut e = CheckEvent::new(&id, "reading");
+            e.part = Some(part);
+            e.parts = Some(parts);
+            emit(e);
+        })
+        .await;
+        match result {
+            Ok(found) => {
+                let mut e = CheckEvent::new(&id, "done");
+                e.suggestions = Some(found);
+                emit(e);
+            }
+            Err(AiError::Cancelled) => emit(CheckEvent::new(&id, "cancelled")),
+            Err(problem) => {
+                eprintln!("check: failed: {}", problem.kind());
+                let mut e = CheckEvent::new(&id, "failed");
+                e.message = Some(match problem {
+                    AiError::Cut(p) => format!("{p} stopped before the check was finished. Nothing was changed; try again."),
+                    other => other.to_string(),
+                });
+                emit(e);
+            }
+        }
+        ai.end_job(&key);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn check_cancel(ai: tauri::State<'_, Arc<Ai>>, meeting_id: String) -> bool {
+    ai.cancel_job(&format!("check:{meeting_id}"))
+}
+
+// ===== Ask =====
+
+/// The event answers stream through
+pub const ASK_EVENT: &str = "ask";
+
+/// Starts answering a question about one meeting, or (no meeting) across the library. It
+/// reports through `ask` events under `ask_id`, which the window chose.
+#[tauri::command]
+pub async fn ask(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::State>,
+    ai: tauri::State<'_, Arc<Ai>>,
+    ask_id: String,
+    question: String,
+    meeting_id: Option<String>,
+) -> Result<(), String> {
+    let question = question.trim().to_string();
+    if question.is_empty() {
+        return Err("Type a question first.".into());
+    }
+    if question.chars().count() > 2_000 {
+        return Err("That question is too long (2,000 characters at most).".into());
+    }
+    let library = library(&state)?.clone();
+    let choice = library.ai_choice().await.map_err(read_failed)?;
+    let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
+    let budget = connection.chunk_tokens();
+    let (request, sources) = match &meeting_id {
+        Some(id) => {
+            let meeting = library
+                .meeting(id)
+                .await
+                .map_err(read_failed)?
+                .ok_or("The meeting was not found.")?;
+            if meeting.segments.is_empty() && meeting.notes_markdown.is_none() {
+                return Err("This meeting has no transcript or notes to answer from.".into());
+            }
+            (super::ask::about_one(&meeting, &question, budget), Vec::new())
+        }
+        None => {
+            let ids = super::ask::search(&library, &question).await.map_err(read_failed)?;
+            if ids.is_empty() {
+                return Err("No meeting mentions those words. Try other words, or ask on a meeting's page.".into());
+            }
+            let mut meetings = Vec::new();
+            for id in ids {
+                if let Some(m) = library.meeting(&id).await.map_err(read_failed)? {
+                    meetings.push(m);
+                }
+            }
+            super::ask::about_many(&meetings, &question, budget)
+        }
+    };
+    let cancel = CancellationToken::new();
+    let key = format!("ask:{ask_id}");
+    if !ai.start_job(key.clone(), &cancel) {
+        return Err("That question is already being answered.".into());
+    }
+    let ai = ai.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let emit = |e: super::ask::AskEvent| {
+            let _ = app.emit(ASK_EVENT, e);
+        };
+        let result = super::ask::answer(&connection, request, &cancel, &mut |piece| {
+            let mut e = super::ask::AskEvent::new(&ask_id, "text");
+            e.text = Some(piece.to_string());
+            emit(e);
+        })
+        .await;
+        match result {
+            Ok(whole) => {
+                let mut e = super::ask::AskEvent::new(&ask_id, "done");
+                e.text = Some(super::text::clean(&whole));
+                e.sources = sources;
+                emit(e);
+            }
+            Err(AiError::Cancelled) => emit(super::ask::AskEvent::new(&ask_id, "cancelled")),
+            Err(problem) => {
+                eprintln!("ask: failed: {}", problem.kind());
+                let mut e = super::ask::AskEvent::new(&ask_id, "failed");
+                e.message = Some(match problem {
+                    AiError::Cut(p) => format!("{p} stopped before the answer was finished. Try again, or ask something narrower."),
+                    other => other.to_string(),
+                });
+                emit(e);
+            }
+        }
+        ai.end_job(&key);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ask_cancel(ai: tauri::State<'_, Arc<Ai>>, ask_id: String) -> bool {
+    ai.cancel_job(&format!("ask:{ask_id}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,30 +779,60 @@ mod tests {
     }
 
     fn choice(provider: &str, model: &str, cloud: bool) -> AiChoice {
-        AiChoice { provider: Some(provider.into()), model: model.into(), allow_cloud: cloud, ..Default::default() }
+        AiChoice {
+            provider: Some(provider.into()),
+            model: model.into(),
+            allow_cloud: cloud,
+            ..Default::default()
+        }
     }
 
     #[tokio::test]
     async fn refuses_cloud_providers_while_cloud_is_off_and_asks_for_missing_keys() {
         let a = ai(MemoryKeys::default());
-        assert!(matches!(a.connect(&choice("claude", "", false)).await.err().unwrap(), AiError::CloudOff(_)));
-        assert_eq!(a.connect(&choice("claude", "", true)).await.err().unwrap(), AiError::NoKey("Claude".into()));
-        assert_eq!(a.connect(&choice("groq", "m", true)).await.err().unwrap(), AiError::NoKey("Groq".into()));
-        assert!(a.connect(&AiChoice::default()).await.err().unwrap().to_string().contains("Models page"));
+        assert!(matches!(
+            a.connect(&choice("claude", "", false)).await.err().unwrap(),
+            AiError::CloudOff(_)
+        ));
+        assert_eq!(
+            a.connect(&choice("claude", "", true)).await.err().unwrap(),
+            AiError::NoKey("Claude".into())
+        );
+        assert_eq!(
+            a.connect(&choice("groq", "m", true)).await.err().unwrap(),
+            AiError::NoKey("Groq".into())
+        );
+        assert!(a
+            .connect(&AiChoice::default())
+            .await
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Models page"));
     }
 
     #[tokio::test]
     async fn local_servers_need_no_cloud_but_another_computer_does() {
         let a = ai(MemoryKeys::default());
         let mut c = choice("ollama", "llama3.2", false);
-        let Connection::OpenAi(o) = a.connect(&c).await.unwrap() else { panic!() };
+        let Connection::OpenAi(o) = a.connect(&c).await.unwrap() else {
+            panic!()
+        };
         assert_eq!(o.base, "http://localhost:11434/v1");
         c.ollama_endpoint = Some("http://192.168.1.5:11434".into());
         assert!(matches!(a.connect(&c).await.err().unwrap(), AiError::CloudOff(_)));
 
         let mut c = choice("custom-openai", "", false);
-        c.custom = Some(CustomServer { endpoint: "http://localhost:1234/v1".into(), model: "garden-7b".into(), context_size: Some(16_384), max_tokens: Some(1000), ..Default::default() });
-        let Connection::OpenAi(o) = a.connect(&c).await.unwrap() else { panic!() };
+        c.custom = Some(CustomServer {
+            endpoint: "http://localhost:1234/v1".into(),
+            model: "garden-7b".into(),
+            context_size: Some(16_384),
+            max_tokens: Some(1000),
+            ..Default::default()
+        });
+        let Connection::OpenAi(o) = a.connect(&c).await.unwrap() else {
+            panic!()
+        };
         assert_eq!(o.model, "garden-7b");
         assert_eq!(o.chunk_tokens, 16_384 - 1000 - 1200);
         assert_eq!(o.key, None);
@@ -438,11 +844,15 @@ mod tests {
         keys.set("summary:openai", "test-key-not-real").unwrap();
         keys.set("summary:claude", "test-key-not-real").unwrap();
         let a = ai(keys);
-        let Connection::OpenAi(o) = a.connect(&choice("openai", "gpt-test", true)).await.unwrap() else { panic!() };
+        let Connection::OpenAi(o) = a.connect(&choice("openai", "gpt-test", true)).await.unwrap() else {
+            panic!()
+        };
         assert_eq!(o.base, "https://api.openai.com/v1");
         assert!(o.completion_tokens_field);
         assert_eq!(o.key.as_deref(), Some("test-key-not-real"));
-        let Connection::Claude(c) = a.connect(&choice("claude", "", true)).await.unwrap() else { panic!() };
+        let Connection::Claude(c) = a.connect(&choice("claude", "", true)).await.unwrap() else {
+            panic!()
+        };
         assert_eq!(c.model, "claude-sonnet-5-5");
     }
 
@@ -456,11 +866,23 @@ mod tests {
     #[tokio::test]
     async fn a_connection_streams_a_summary_from_a_local_server() {
         let piece = |t: &str| format!("data: {}\n\n", serde_json::json!({"choices":[{"delta":{"content":t}}]}));
-        let server = MockServer::start(vec![Reply::events(200, vec![piece("## Summary\n"), piece("Benches."), "data: [DONE]\n\n".into()])]).await;
+        let server = MockServer::start(vec![Reply::events(
+            200,
+            vec![piece("## Summary\n"), piece("Benches."), "data: [DONE]\n\n".into()],
+        )])
+        .await;
         let mut c = choice("custom-openai", "", false);
-        c.custom = Some(CustomServer { endpoint: format!("{}/v1", server.address()), model: "garden-7b".into(), ..Default::default() });
+        c.custom = Some(CustomServer {
+            endpoint: format!("{}/v1", server.address()),
+            model: "garden-7b".into(),
+            ..Default::default()
+        });
         let connection = ai(MemoryKeys::default()).connect(&c).await.unwrap();
-        let request = Request { system: "s".into(), user: "u".into(), max_tokens: 10 };
+        let request = Request {
+            system: "s".into(),
+            user: "u".into(),
+            max_tokens: 10,
+        };
         let answer = connection.complete(&request, &CancellationToken::new(), &mut |_| {}).await.unwrap();
         assert_eq!(answer, "## Summary\nBenches.");
     }

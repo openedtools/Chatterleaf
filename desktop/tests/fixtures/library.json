@@ -69,6 +69,7 @@
       "notes_markdown": null,
       "segments": [
         {
+          "edited_from": null,
           "end": 300.0,
           "id": "line-15",
           "speaker_key": "S1",
@@ -96,6 +97,7 @@
       "notes_markdown": null,
       "segments": [
         {
+          "edited_from": null,
           "end": 540.0,
           "id": "line-16",
           "speaker_key": "mic",
@@ -123,6 +125,7 @@
       "notes_markdown": null,
       "segments": [
         {
+          "edited_from": null,
           "end": 480.0,
           "id": "line-11",
           "speaker_key": "S1",
@@ -131,6 +134,7 @@
           "text": "The north beds get the tomatoes again, the south beds go to beans."
         },
         {
+          "edited_from": null,
           "end": 1100.0,
           "id": "line-12",
           "speaker_key": "mic",
@@ -139,6 +143,7 @@
           "text": "Then the marigolds along the edges, to keep the pests down."
         },
         {
+          "edited_from": null,
           "end": 1680.0,
           "id": "line-13",
           "speaker_key": "system",
@@ -166,6 +171,7 @@
       "notes_markdown": "- Benches: look for sturdy, weather-resistant options.\n- Tap: Priya to check with the usual plumber.\n- Seed swap: 8 March, book the shed and add it to the calendar.",
       "segments": [
         {
+          "edited_from": null,
           "end": 134.0,
           "id": "line-00",
           "speaker_key": "S1",
@@ -174,6 +180,7 @@
           "text": "Right, shall we get started? A quick pond committee check-in."
         },
         {
+          "edited_from": null,
           "end": 337.0,
           "id": "line-01",
           "speaker_key": "S2",
@@ -182,6 +189,7 @@
           "text": "First up, the benches. I think two would be a good number, placed by the pond."
         },
         {
+          "edited_from": null,
           "end": 430.0,
           "id": "line-02",
           "speaker_key": "S3",
@@ -190,6 +198,7 @@
           "text": "Agreed. Let's go with two benches then."
         },
         {
+          "edited_from": null,
           "end": 746.0,
           "id": "line-04",
           "speaker_key": "S1",
@@ -198,6 +207,7 @@
           "text": "Great, decision made: two benches."
         },
         {
+          "edited_from": null,
           "end": 903.0,
           "id": "line-03",
           "speaker_key": "S2",
@@ -206,6 +216,7 @@
           "text": "Next, the water tap by the gate. It's still leaking, so we should get it fixed."
         },
         {
+          "edited_from": null,
           "end": 940.0,
           "id": "line-05",
           "speaker_key": "S1",
@@ -214,6 +225,7 @@
           "text": "I can't do it myself, so Priya, could you arrange the repair?"
         },
         {
+          "edited_from": null,
           "end": 1211.0,
           "id": "line-06",
           "speaker_key": "S2",
@@ -222,6 +234,7 @@
           "text": "Yes, I'll get a quote from the usual plumber and book it in."
         },
         {
+          "edited_from": null,
           "end": 1265.0,
           "id": "line-07",
           "speaker_key": "S3",
@@ -230,6 +243,7 @@
           "text": "And the seed swap: are we happy with the second Saturday of March?"
         },
         {
+          "edited_from": null,
           "end": 1288.0,
           "id": "line-08",
           "speaker_key": "S1",
@@ -238,6 +252,7 @@
           "text": "That works for me."
         },
         {
+          "edited_from": null,
           "end": 1330.0,
           "id": "line-09",
           "speaker_key": "S2",
@@ -246,6 +261,7 @@
           "text": "Yes, let's set it for Saturday 8 March."
         },
         {
+          "edited_from": null,
           "end": 1920.0,
           "id": "line-10",
           "speaker_key": "S3",
@@ -273,6 +289,7 @@
       "notes_markdown": null,
       "segments": [
         {
+          "edited_from": null,
           "end": 2640.0,
           "id": "line-14",
           "speaker_key": "mic",
@@ -286,5 +303,56 @@
       "summary_status": null,
       "title": "Show prep"
     }
+  },
+  "people": [
+    {
+      "id": "person-lou",
+      "is_me": false,
+      "last_met": "2026-11-12T10:00:00.000Z",
+      "meetings": 2,
+      "name": "Lou"
+    },
+    {
+      "id": "person-priya",
+      "is_me": false,
+      "last_met": "2026-11-12T10:00:00.000Z",
+      "meetings": 1,
+      "name": "Priya"
+    },
+    {
+      "id": "person-sam",
+      "is_me": false,
+      "last_met": "2026-11-12T10:00:00.000Z",
+      "meetings": 1,
+      "name": "Sam"
+    }
+  ],
+  "person_meetings": {
+    "person-lou": [
+      {
+        "created_at": "2026-11-12T10:00:00.000Z",
+        "id": "meeting-pond-committee",
+        "title": "Pond committee"
+      },
+      {
+        "created_at": "2026-10-29T18:15:00.000Z",
+        "id": "meeting-planting-plan",
+        "title": "Planting plan"
+      }
+    ],
+    "person-priya": [
+      {
+        "created_at": "2026-11-12T10:00:00.000Z",
+        "id": "meeting-pond-committee",
+        "title": "Pond committee"
+      }
+    ],
+    "person-sam": [
+      {
+        "created_at": "2026-11-12T10:00:00.000Z",
+        "id": "meeting-pond-committee",
+        "title": "Pond committee"
+      }
+    ]
   }
 }

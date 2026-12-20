@@ -53,3 +53,12 @@ export const WaveIcon = () => (
     <path d="M2 8h1.2M4.6 5.4v5.2M7 3v10M9.4 5.6v4.8M11.8 4.4v7.2M14 8h0" />
   </svg>
 );
+
+export const PeopleIcon = () => (
+  <svg {...base}>
+    <circle cx="6" cy="5.5" r="2.2" />
+    <path d="M2.2 13c.4-2.2 1.9-3.4 3.8-3.4s3.4 1.2 3.8 3.4" />
+    <circle cx="11.2" cy="6.2" r="1.7" />
+    <path d="M10.6 9.7c1.6 0 2.8 1 3.2 2.8" />
+  </svg>
+);

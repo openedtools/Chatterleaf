@@ -22,6 +22,8 @@ export type Segment = {
   end: number | null;
   speaker_key: string | null;
   speaker_name: string | null;
+  /** The line's first text, when it was changed */
+  edited_from?: string | null;
 };
 
 export type Meeting = {
@@ -113,3 +115,24 @@ export type AiView = {
 };
 
 export type ChoiceForm = { provider: string; model?: string; endpoint?: string | null; context_size?: number | null };
+
+// Transcript check, Ask and people (AE3b)
+
+export type Suggestion = { line_id: string; start: number | null; line_text: string; find: string; replace: string; reason: string };
+
+export type CheckEvent = {
+  meeting_id: string;
+  state: 'reading' | 'done' | 'failed' | 'cancelled';
+  part?: number;
+  parts?: number;
+  message?: string;
+  suggestions?: Suggestion[];
+};
+
+export type AskSource = { n: number; meeting_id: string; title: string; created_at: string | null };
+
+export type AskEvent = { ask_id: string; state: 'text' | 'done' | 'failed' | 'cancelled'; text?: string; message?: string; sources?: AskSource[] };
+
+export type Person = { id: string; name: string; meetings: number; last_met: string | null; is_me: boolean };
+
+export type PersonMeeting = { id: string; title: string; created_at: string | null };
