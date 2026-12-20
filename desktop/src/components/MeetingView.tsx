@@ -13,7 +13,8 @@ import { MyNotes } from './MyNotes';
 import { MeetingMore } from './MeetingMore';
 import { CopyPanel, meetingItems } from './Handoff';
 import { isSlot, Transcript } from './Transcript';
-import { listPeople, nameSpeaker, problemText } from '@/lib/api';
+import { SpeakerTools } from './SpeakerTools';
+import { getMeeting, listPeople, nameSpeaker, problemText } from '@/lib/api';
 import { Blocks, type OnTime } from './Markdown';
 import { CalendarIcon, ClockIcon, ColumnsIcon, FolderIcon, ReadIcon } from './Icons';
 import { LeafMark, Torn } from './Paper';
@@ -113,14 +114,20 @@ function SpeakerNamer({
   speakerKey,
   current,
   label,
+  others = [],
   onDone,
+  onChanged,
 }: {
   meetingId: string;
   speakerKey: string;
   current: string | null;
   label: string;
+  /** AE5b: the meeting's other speakers, to merge with */
+  others?: [string, string][];
   /** The new name (null when cleared), or undefined when nothing changed */
   onDone: (name: string | null | undefined) => void;
+  /** AE5b: speakers merged or taken away */
+  onChanged?: () => void;
 }) {
   const [name, setName] = useState(current ?? '');
   const [people, setPeople] = useState<Person[]>([]);
@@ -169,6 +176,7 @@ function SpeakerNamer({
           {problem}
         </span>
       )}
+      {onChanged && <SpeakerTools meetingId={meetingId} speakerKey={speakerKey} others={others} named={Boolean(current)} onName={(n) => void save(n)} onChanged={onChanged} />}
     </form>
   );
 }
@@ -179,11 +187,14 @@ function Timeline({
   decisions,
   onPick,
   onNamed,
+  onChanged,
 }: {
   meeting: Meeting;
   decisions: DecisionTime[];
   onPick: (s: Segment) => void;
   onNamed: (key: string, name: string | null) => void;
+  /** AE5b: speakers merged or taken away */
+  onChanged: () => void;
 }) {
   const [open, setOpen] = useState(true);
   const [naming, setNaming] = useState<string | null>(null);
@@ -231,9 +242,14 @@ function Timeline({
           speakerKey={naming}
           current={meeting.segments.find((s) => s.speaker_key === naming)?.speaker_name ?? null}
           label={legend.find(([k]) => k === naming)?.[1].label ?? naming}
+          others={legend.filter(([k]) => k !== naming && isSlot(k)).map(([k, v]) => [k, v.label])}
           onDone={(name) => {
             if (name !== undefined) onNamed(naming, name);
             setNaming(null);
+          }}
+          onChanged={() => {
+            setNaming(null);
+            onChanged();
           }}
         />
       )}
@@ -394,6 +410,7 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
         decisions={writer.decisionTimes}
         onPick={pick}
         onNamed={(key, name) => setSegments((all) => all.map((s) => (s.speaker_key === key ? { ...s, speaker_name: name } : s)))}
+        onChanged={() => void getMeeting(meeting.id).then((fresh) => fresh && setSegments(fresh.segments))}
       />
       <div className="columns">
         <div className="middle">

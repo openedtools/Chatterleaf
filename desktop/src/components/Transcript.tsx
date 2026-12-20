@@ -8,6 +8,7 @@
 // Nothing changes without a yes.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { splitSpeaker } from '@/lib/speakers';
 import { cancelCheck, checkTranscript, editLine, fixLine, getMeeting, inApp, lineSpeaker, onCheck, replaceInLines, restoreLines, undoLine } from '@/lib/api';
 import { clock, speakerLabel } from '@/lib/format';
 import type { LineChange, Segment, Suggestion } from '@/lib/types';
@@ -26,6 +27,9 @@ type Batch = { changes: LineChange[]; find: string; replace: string };
 
 const idle: Check = { state: 'idle', step: null, problem: null, note: null, found: [] };
 const kindOf = (f: Suggestion) => `${f.find}\u0000${f.replace}`;
+/** The line's choice for splitting its speaker from that line on */
+const SPLIT = '__split';
+
 /** Numbered speaker slots, the only ones that can be named or chosen */
 export const isSlot = (key: string | null | undefined): key is string => !!key && /^S[1-9]\d*$/.test(key);
 
@@ -178,6 +182,17 @@ export function Transcript({ meetingId, segments, lit, locked, onChange }: Props
   const moveLine = async (s: Segment, key: string) => {
     setMoving(null);
     if (key === s.speaker_key) return;
+    // AE5b: this line and the speaker's later ones are someone else
+    if (key === SPLIT) {
+      try {
+        await splitSpeaker(meetingId, s.id);
+        await refresh();
+        setProblem(null);
+      } catch (e) {
+        setProblem(String(e));
+      }
+      return;
+    }
     try {
       const name = await lineSpeaker(meetingId, s.id, key);
       onChange((all) => all.map((l) => (l.id === s.id ? { ...l, speaker_key: key, speaker_name: name } : l)));
@@ -342,6 +357,9 @@ export function Transcript({ meetingId, segments, lit, locked, onChange }: Props
                       </option>
                     ))}
                     <option value={slots.next}>New speaker</option>
+                    {isSlot(s.speaker_key) && segments.some((l) => l.speaker_key === s.speaker_key && (l.start ?? 0) < (s.start ?? 0)) && (
+                      <option value={SPLIT}>From here on, a new speaker</option>
+                    )}
                   </select>
                 ) : !locked ? (
                   <button type="button" className="who who-button" title={who ?? undefined} aria-label={`Change who said the line at ${clock(s.start)}`} onClick={() => setMoving(s.id)}>

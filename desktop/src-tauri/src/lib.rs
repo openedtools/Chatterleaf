@@ -20,6 +20,7 @@ pub mod handoff;
 pub mod import;
 pub mod notes;
 pub mod onboarding;
+pub mod speakers;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -240,6 +241,18 @@ pub fn run() {
             recording::place::recordings_folder_set,
             onboarding::onboarding_get,
             onboarding::onboarding_set,
+            speakers::commands::speakers_list,
+            speakers::commands::speaker_add,
+            speakers::commands::speaker_remove,
+            speakers::commands::speaker_merge,
+            speakers::commands::speaker_split,
+            speakers::commands::speaker_suggestions,
+            speakers::commands::people_merge,
+            speakers::commands::person_set_me,
+            speakers::commands::person_notes,
+            speakers::commands::person_page,
+            speakers::commands::person_forget_voice,
+            speakers::commands::people_folders,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

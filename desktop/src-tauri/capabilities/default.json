@@ -83,6 +83,18 @@
     "allow-onboarding-set",
     "allow-import-stop-and-quit",
     "allow-notes-pending",
-    "allow-notes-flushed"
+    "allow-notes-flushed",
+    "allow-speakers-list",
+    "allow-speaker-add",
+    "allow-speaker-remove",
+    "allow-speaker-merge",
+    "allow-speaker-split",
+    "allow-speaker-suggestions",
+    "allow-people-merge",
+    "allow-person-set-me",
+    "allow-person-notes",
+    "allow-person-page",
+    "allow-person-forget-voice",
+    "allow-people-folders"
   ]
 }

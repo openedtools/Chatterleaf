@@ -11,14 +11,19 @@ export type MoreOptions = {
   againRefused?: Record<string, string>;
   /** The notes a meeting starts with, by meeting id */
   notes?: Record<string, { markdown: string; editable?: boolean; reason?: string | null }>;
+  /** Who each meeting's speakers sound like, by meeting id */
+  soundsLike?: Record<string, { speaker_key: string; person_id: string; name: string; strength: string; meetings: number; best: boolean }[]>;
 };
 
 export async function mockMore(page: Page, options: MoreOptions = {}) {
   await page.addInitScript((options: MoreOptions) => {
+    type Line = { id: string; text: string; start: number | null; speaker_key: string | null; speaker_name: string | null };
+    type Person = { id: string; name: string; meetings: number; last_met: string | null; is_me: boolean; notes?: string | null };
     type Core = {
       emit: (event: string, payload: unknown) => void;
       meetings: Record<string, Record<string, unknown> | undefined>;
       listing: { meetings: Record<string, unknown>[] };
+      people: Person[];
     };
     const calls: { cmd: string; args: Record<string, unknown> }[] = [];
     const notes = new Map<string, { markdown: string; editable: boolean; reason: string | null }>();
@@ -65,6 +70,7 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void ae5b.copied.push(t) }, configurable: true });
     (window as unknown as { __more: unknown }).__more = (cmd: string, args: Record<string, unknown>, c: Core): [unknown] | undefined => {
       core = c;
+      const linesOf = (id: string) => (c.meetings[id]?.segments as Line[] | undefined) ?? [];
       switch (cmd) {
         case 'recording_set_transcript_only':
           calls.push({ cmd, args });
@@ -138,6 +144,66 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
           n.markdown = n.markdown ? `${n.markdown}\n\n${add}` : add;
           return [structuredClone(n)];
         }
+        // Speakers and people (AE5b)
+        case 'speaker_remove': {
+          calls.push({ cmd, args });
+          for (const l of linesOf(args.meetingId as string)) if (l.speaker_key === args.key) Object.assign(l, { speaker_key: null, speaker_name: null });
+          return [null];
+        }
+        case 'speaker_merge': {
+          calls.push({ cmd, args });
+          const lines = linesOf(args.meetingId as string);
+          const name = lines.find((l) => l.speaker_key === args.into)?.speaker_name ?? lines.find((l) => l.speaker_key === args.from)?.speaker_name ?? null;
+          for (const l of lines) if (l.speaker_key === args.from || l.speaker_key === args.into) Object.assign(l, { speaker_key: args.into, speaker_name: name });
+          return [null];
+        }
+        case 'speaker_split': {
+          calls.push({ cmd, args });
+          const lines = linesOf(args.meetingId as string);
+          const chosen = lines.find((l) => l.id === args.lineId)!;
+          const next = `S${Math.max(0, ...lines.map((l) => Number(l.speaker_key?.slice(1)) || 0)) + 1}`;
+          const moved = lines.filter((l) => l.speaker_key === chosen.speaker_key && (l.start ?? 0) >= (chosen.start ?? 0));
+          for (const l of moved) Object.assign(l, { speaker_key: next, speaker_name: null });
+          return [[next, moved.length]];
+        }
+        case 'speaker_suggestions':
+          calls.push({ cmd, args });
+          return [options.soundsLike?.[args.meetingId as string] ?? []];
+        case 'people_merge': {
+          calls.push({ cmd, args });
+          const from = c.people.find((p) => p.id === args.from)!;
+          const into = c.people.find((p) => p.id === args.into)!;
+          into.meetings += from.meetings;
+          into.is_me ||= from.is_me;
+          c.people.splice(c.people.indexOf(from), 1);
+          for (const m of Object.values(c.meetings)) for (const l of (m?.segments as Line[] | undefined) ?? []) if (l.speaker_name === from.name) l.speaker_name = into.name;
+          return [null];
+        }
+        case 'person_set_me': {
+          calls.push({ cmd, args });
+          for (const p of c.people) p.is_me = p.id === args.personId;
+          return [null];
+        }
+        case 'person_notes': {
+          calls.push({ cmd, args });
+          c.people.find((p) => p.id === args.personId)!.notes = String(args.notes).trim() ? String(args.notes) : null;
+          return [null];
+        }
+        case 'person_forget_voice':
+          calls.push({ cmd, args });
+          return [1];
+        case 'person_page': {
+          const p = c.people.find((x) => x.id === args.personId);
+          if (!p) return [null];
+          const lines = Object.values(c.meetings).flatMap((m) =>
+            ((m?.segments as Line[] | undefined) ?? [])
+              .filter((l) => l.speaker_name === p.name)
+              .map((l) => ({ line_id: l.id, meeting_id: m!.id, meeting_title: m!.title, meeting_created_at: m!.created_at ?? null, text: l.text, start: l.start ?? 0 })),
+          );
+          return [{ id: p.id, name: p.name, notes: p.notes ?? null, is_me: p.is_me, elsewhere: false, voice: p.id === 'person-lou', lines }];
+        }
+        case 'people_folders':
+          return [c.people.map((p) => ({ person_id: p.id, folder_id: p.id === 'person-sam' ? null : 'folder-garden-club' }))];
         default:
           return undefined;
       }

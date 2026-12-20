@@ -3045,3 +3045,23 @@ a {
     transition: none;
   }
 }
+
+/* ===== AE5b: more for one speaker ===== */
+.speaker-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  flex-basis: 100%;
+  color: rgb(var(--ink-muted));
+}
+
+.speaker-tools .sounds-like {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.speaker-merge select {
+  margin-left: 4px;
+  font: inherit;
+}

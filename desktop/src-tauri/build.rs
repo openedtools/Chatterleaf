@@ -79,6 +79,18 @@ const COMMANDS: &[&str] = &[
     "import_stop_and_quit",
     "notes_pending",
     "notes_flushed",
+    "speakers_list",
+    "speaker_add",
+    "speaker_remove",
+    "speaker_merge",
+    "speaker_split",
+    "speaker_suggestions",
+    "people_merge",
+    "person_set_me",
+    "person_notes",
+    "person_page",
+    "person_forget_voice",
+    "people_folders",
 ];
 
 fn main() {

@@ -129,7 +129,7 @@ fn invisible(c: char) -> bool {
 }
 
 /// A name as it is kept: invisible characters out, spaces single, within the length limit
-fn clean_name(name: &str) -> Result<String> {
+pub(crate) fn clean_name(name: &str) -> Result<String> {
     let name: String = name.chars().filter(|c| !invisible(*c)).collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() {
@@ -150,7 +150,7 @@ pub fn is_slot(key: &str) -> bool {
 
 // ===== Writing =====
 
-type Tx = Transaction<'static, Sqlite>;
+pub(crate) type Tx = Transaction<'static, Sqlite>;
 
 /// What a line reads now and its first text
 async fn read_line(tx: &mut Tx, meeting_id: &str, line_id: &str) -> Result<(String, Option<String>)> {
@@ -179,7 +179,7 @@ async fn write_line(tx: &mut Tx, meeting_id: &str, line_id: &str, now: &str, was
 
 impl Library {
     /// Starts a change to a meeting: one IMMEDIATE transaction, with the meeting checked inside it
-    async fn change(&self, meeting_id: &str) -> Result<Tx> {
+    pub(crate) async fn change(&self, meeting_id: &str) -> Result<Tx> {
         let pool = self.writer().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let row: Option<(bool,)> =
@@ -197,7 +197,7 @@ impl Library {
     }
 
     /// Ends a change: the meeting's time moves (the earlier app syncs and exports by it)
-    async fn finish(mut tx: Tx, meeting_id: &str) -> Result<()> {
+    pub(crate) async fn finish(mut tx: Tx, meeting_id: &str) -> Result<()> {
         sqlx::query("UPDATE meetings SET updated_at = ? WHERE id = ?")
             .bind(now_text())
             .bind(meeting_id)
@@ -325,7 +325,7 @@ impl Library {
     }
 
     /// Makes sure a slot exists for the meeting
-    async fn slot(tx: &mut Tx, meeting_id: &str, key: &str) -> Result<()> {
+    pub(crate) async fn slot(tx: &mut Tx, meeting_id: &str, key: &str) -> Result<()> {
         sqlx::query(
             "INSERT OR IGNORE INTO meeting_speakers (id, meeting_id, speaker_key, person_id, created_at) VALUES (?, ?, ?, NULL, ?)",
         )
