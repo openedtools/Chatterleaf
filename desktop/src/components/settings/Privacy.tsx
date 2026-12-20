@@ -6,20 +6,35 @@
 // back for a yes, and the recording reminder.
 
 import { useState } from 'react';
-import { aiSetCloud, retentionApply, retentionConfirm, retentionPreview, retentionTrustClock, setRetention } from '@/lib/api';
+import { aiSetCloud, retentionApply, retentionConfirm, retentionKeepHeld, retentionPreview, retentionTrustClock, setRetention } from '@/lib/api';
 import { size } from '@/lib/format';
 import { privacySentence, RETENTION_CHOICES } from '@/lib/settings';
 import type { AiView, ApplyPreview, RetentionChoice, RetentionView } from '@/lib/types';
 import { Choices, Problem, Setting, Switch } from './parts';
 
-export function PrivacySentence({ ai, retention, goTo }: { ai: AiView | null; retention: RetentionView | null; goTo: (setting: string) => void }) {
+export function PrivacySentence({
+  ai,
+  retention,
+  unread,
+  goTo,
+}: {
+  ai: AiView | null;
+  retention: RetentionView | null;
+  unread: boolean;
+  goTo: (setting: string) => void;
+}) {
+  // Nothing is said until both are read: a guess could reassure wrongly
+  if (!unread && (!ai || !retention)) return null;
   const provider = ai?.providers.find((p) => p.id === ai.provider) ?? null;
+  const endpoint = ai?.provider === 'ollama' ? ai.ollama_endpoint : ai?.provider === 'custom-openai' ? (ai.custom?.endpoint ?? null) : null;
   const parts = privacySentence({
     provider: ai?.provider ?? null,
     providerLabel: provider?.label ?? null,
     providerCloud: provider?.cloud ?? false,
     allowCloud: ai?.allow_cloud ?? false,
     retention: retention?.setting ?? null,
+    endpoint,
+    loaded: !unread && !!ai && !!retention,
   });
   return (
     <p className="privacy-sentence" data-testid="privacy-sentence">
@@ -53,6 +68,8 @@ export function PrivacySection({
 }) {
   const [asking, setAsking] = useState(false);
   const [preview, setPreview] = useState<ApplyPreview | null>(null);
+  /** Also the recordings marked to keep their audio (the library cannot tell why they were) */
+  const [includeKept, setIncludeKept] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   const run = async (work: () => Promise<RetentionView>) => {
@@ -69,11 +86,12 @@ export function PrivacySection({
     void run(() => setRetention(value as RetentionChoice));
   };
 
-  const askApply = async () => {
+  const askApply = async (withKept = false) => {
     if (!retention) return;
     setProblem(null);
+    setIncludeKept(withKept);
     try {
-      setPreview(await retentionPreview(retention.setting));
+      setPreview(await retentionPreview(retention.setting, withKept));
     } catch (e) {
       setProblem(String(e));
     }
@@ -133,10 +151,17 @@ export function PrivacySection({
               <div className="settings-ask" role="group" aria-label="Apply to the recordings you have?">
                 <p>
                   {preview.recordings === 0
-                    ? 'No recordings have their audio now, so there is nothing to change.'
+                    ? 'No recordings would change, so there is nothing to apply.'
                     : `${preview.recordings} recording${preview.recordings === 1 ? '' : 's'} with audio (${size(preview.bytes)}) would keep it ${current?.short}.`}
-                  {preview.due_now > 0 && ` ${preview.due_now} of them ${preview.due_now === 1 ? 'is' : 'are'} already older than that: their audio is deleted within the hour.`}
+                  {preview.due_now > 0 &&
+                    ` ${preview.due_now === 1 ? 'This one is' : `These ${preview.due_now} are`} already older than that, so ${preview.due_now === 1 ? 'its' : 'their'} audio goes to the Bin straight away: ${preview.due.map(([, title]) => title).join(', ')}.`}
                 </p>
+                {preview.kept > 0 && (
+                  <label className="settings-check">
+                    <input type="checkbox" checked={includeKept} onChange={(e) => void askApply(e.target.checked)} />
+                    Include the {preview.kept} recording{preview.kept === 1 ? '' : 's'} marked to keep {preview.kept === 1 ? 'its' : 'their'} audio (ones with no transcript always keep it)
+                  </label>
+                )}
                 <div className="buttons">
                   {preview.recordings > 0 && (
                     <button
@@ -144,7 +169,7 @@ export function PrivacySection({
                       className="settings-button"
                       onClick={() => {
                         setPreview(null);
-                        void run(() => retentionApply(retention.setting));
+                        void run(() => retentionApply(retention.setting, includeKept));
                       }}
                     >
                       Apply
@@ -162,21 +187,27 @@ export function PrivacySection({
       {retention && retention.held.length > 0 && (
         <div className="settings-ask" role="group" aria-label="Recordings waiting for a yes">
           <p>
-            {retention.held.length} recordings reached their time at once, so their audio waits for your yes: {retention.held.map(([, title]) => title).join(', ')}.
+            {retention.held.length} recordings reached their time at once, so their audio waits for your yes: {retention.held.map(([, title]) => title).join(', ')}. A yes moves it to the Bin.
           </p>
           <div className="buttons">
             <button type="button" className="settings-button" onClick={() => void run(retentionConfirm)}>
               Delete their audio
             </button>
-            <button type="button" className="quiet-button" onClick={() => choose('keep')}>
-              Keep all recordings
+            <button type="button" className="quiet-button" onClick={() => void run(retentionKeepHeld)}>
+              Keep these recordings
             </button>
           </div>
         </div>
       )}
-      {retention?.clock_went_back && (
+      {retention?.earlier_app_open && (
+        <p className="settings-note">The earlier Chatterleaf app is open, so no audio is deleted until it closes.</p>
+      )}
+      {(retention?.clock_went_back || retention?.clock_jumped) && (
         <div className="settings-ask" role="group" aria-label="Deleting is paused">
-          <p>Deleting audio is paused: this computer&apos;s clock went back. Check the date and time first.</p>
+          <p>
+            Deleting audio is paused: this computer&apos;s clock {retention.clock_went_back ? 'went back' : 'jumped ahead by more than a day'}. Check the date and time
+            first.
+          </p>
           <div className="buttons">
             <button type="button" className="settings-button" onClick={() => void run(retentionTrustClock)}>
               The date and time are right

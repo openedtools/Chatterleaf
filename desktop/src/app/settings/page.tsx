@@ -7,6 +7,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { isFindKey } from '@/lib/keys';
 import { aiSettings, inApp, onRetention, preferences, retentionView, setAutoName, setReminder } from '@/lib/api';
 import { SECTIONS, searchSettings, sectionsWith, SETTINGS, type SectionId } from '@/lib/settings';
 import type { AiView, Preferences, RetentionView } from '@/lib/types';
@@ -42,6 +43,8 @@ function SettingsPage() {
   const [retention, setRetentionView] = useState<RetentionView | null>(null);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The summary or recordings settings could not be read, so the privacy sentence says so */
+  const [unread, setUnread] = useState(false);
   const search = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -53,6 +56,7 @@ function SettingsPage() {
     if (a.status === 'fulfilled') setAi(a.value);
     if (r.status === 'fulfilled') setRetentionView(r.value);
     if (p.status === 'fulfilled') setPrefs(p.value);
+    setUnread(a.status === 'rejected' || r.status === 'rejected');
     const failed = [a, r, p].find((x) => x.status === 'rejected') as PromiseRejectedResult | undefined;
     if (failed) setProblem(String(failed.reason));
   }, []);
@@ -107,10 +111,10 @@ function SettingsPage() {
     return () => window.clearTimeout(timer);
   }, [flash, section]);
 
-  // Command (or Control) and F finds a setting
+  // Command and F (Control and F off the Mac) finds a setting
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+      if (isFindKey(e)) {
         e.preventDefault();
         search.current?.focus();
         search.current?.select();
@@ -208,7 +212,7 @@ function SettingsPage() {
           </Sheet>
         ) : (
           <Sheet label={info.title}>
-            {section === 'privacy' && <PrivacySentence ai={ai} retention={retention} goTo={goTo} />}
+            {section === 'privacy' && <PrivacySentence ai={ai} retention={retention} unread={unread} goTo={goTo} />}
             <h2>{info.title}</h2>
             <p className="settings-lede">{info.lede}</p>
             <Problem text={problem} />

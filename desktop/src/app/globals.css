@@ -2109,6 +2109,25 @@ a {
   margin: 0 0 8px;
 }
 
+.settings-ask .settings-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: rgb(var(--ink-muted));
+}
+
+.settings-ask .settings-check input {
+  margin-top: 3px;
+  accent-color: rgb(var(--accent));
+}
+
+.settings-note {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
 .settings-ask .buttons {
   display: flex;
   align-items: center;

@@ -162,7 +162,7 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
         models_folder: '/Made Up/Chatterleaf/models',
         library_file: '/Made Up/Chatterleaf/meeting_minutes.sqlite',
       };
-      const retention = { setting: 'd7', held: [] as [string, string][], clock_went_back: false };
+      const retention = { setting: 'd7', held: [] as [string, string][], clock_went_back: false, clock_jumped: false, earlier_app_open: false };
       (window as unknown as { __settings: unknown }).__settings = {
         calls: settingsCalls,
         hold: (held: [string, string][]) => {
@@ -492,12 +492,21 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             return structuredClone(retention);
           case 'retention_preview':
             settingsCalls.push({ cmd, args });
-            return { recordings: 3, bytes: 180_000_000, due_now: args.setting === 'h24' ? 2 : 0 };
+            {
+              const kept = args.includeKept ? 1 : 0;
+              const due: [string, string][] = args.setting === 'h24' ? [['meeting-a', 'Seed swap'], ['meeting-b', 'Pond committee']] : [];
+              if (kept && args.setting === 'h24') due.push(['meeting-c', 'Heron count']);
+              return { recordings: 3 + kept, bytes: 180_000_000, due_now: due.length, due, kept: 1 };
+            }
           case 'retention_apply':
             settingsCalls.push({ cmd, args });
             retention.setting = args.setting as string;
             return structuredClone(retention);
           case 'retention_confirm':
+            settingsCalls.push({ cmd, args });
+            retention.held = [];
+            return structuredClone(retention);
+          case 'retention_keep_held':
             settingsCalls.push({ cmd, args });
             retention.held = [];
             return structuredClone(retention);

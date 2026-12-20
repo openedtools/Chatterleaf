@@ -293,7 +293,14 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
         };
         let left = total - from;
         if left > 0.5 {
-            match transcribe_rest(folder, from, total, joined_audio.clone(), &mut how.engine).await {
+            let rest = super::heartbeat::touching(
+                library,
+                &meeting_id,
+                super::heartbeat::EVERY,
+                transcribe_rest(folder, from, total, joined_audio.clone(), &mut how.engine),
+            )
+            .await;
+            match rest {
                 Some(rest) => {
                     untranscribed = rest.failed;
                     let mut next = lines_file.segments.iter().map(|s| s.sequence_id + 1).max().unwrap_or(0);
@@ -384,7 +391,13 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
     }
     let folder_owned = folder.to_path_buf();
     let ffmpeg_owned = ffmpeg.map(Path::to_path_buf);
-    let joined = tokio::task::spawn_blocking(move || join::join(&folder_owned, ffmpeg_owned.as_deref())).await?;
+    let joined = super::heartbeat::touching(
+        library,
+        &meeting_id,
+        super::heartbeat::EVERY,
+        tokio::task::spawn_blocking(move || join::join(&folder_owned, ffmpeg_owned.as_deref())),
+    )
+    .await?;
     let (joined, join_problem) = match joined {
         Ok(j) => (j, None),
         Err(e) => {

@@ -194,17 +194,22 @@ export async function setRetention(setting: RetentionChoice): Promise<RetentionV
   return invoke<RetentionView>('retention_set', { setting });
 }
 
-export async function retentionPreview(setting: RetentionChoice): Promise<ApplyPreview> {
-  return invoke<ApplyPreview>('retention_preview', { setting });
+export async function retentionPreview(setting: RetentionChoice, includeKept = false): Promise<ApplyPreview> {
+  return invoke<ApplyPreview>('retention_preview', { setting, includeKept });
 }
 
-export async function retentionApply(setting: RetentionChoice): Promise<RetentionView> {
-  return invoke<RetentionView>('retention_apply', { setting });
+export async function retentionApply(setting: RetentionChoice, includeKept = false): Promise<RetentionView> {
+  return invoke<RetentionView>('retention_apply', { setting, includeKept });
 }
 
 /** Yes to deleting the audio of the recordings held back */
 export async function retentionConfirm(): Promise<RetentionView> {
   return invoke<RetentionView>('retention_confirm');
+}
+
+/** "Keep all recordings" to a batch held back: they keep their audio, the setting stays */
+export async function retentionKeepHeld(): Promise<RetentionView> {
+  return invoke<RetentionView>('retention_keep_held');
 }
 
 export async function retentionTrustClock(): Promise<RetentionView> {

@@ -1,8 +1,9 @@
-//! Searching the meeting list: titles and transcript lines, as the earlier app's sidebar search
-//! finds them. SQLite's LOWER and LIKE fold only ASCII, so the words are also looked for as
-//! typed, in lower case, in UPPER case and Capitalised (any script), as the earlier app does;
-//! the matches are then checked here, ignoring case properly, and each meeting found gets one
-//! short snippet around its first match. Meetings being deleted are never found.
+//! Searching the meeting list: titles and transcript lines. SQLite's LOWER and LIKE fold only
+//! ASCII, so the words are also looked for exactly in a few spellings (as typed, small, capital,
+//! Title Case) for other scripts. SQLite groups the matching lines per meeting (how many, and the
+//! earliest) and returns at most `MOST` meetings, newest first; each gets one short snippet
+//! around its earliest match. Meetings being deleted are never found. Too short a search (one
+//! letter, except in scripts written without spaces) finds nothing.
 
 use anyhow::Result;
 use serde::Serialize;
@@ -39,15 +40,39 @@ pub struct Snippet {
     pub start: Option<f64>,
 }
 
-/// The words as typed, lower case, UPPER case and Capitalised
-fn case_variants(query: &str) -> [String; 4] {
-    let lower = query.to_lowercase();
-    let mut chars = lower.chars();
-    let capitalised = match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    };
-    [query.to_string(), lower, query.to_uppercase(), capitalised]
+/// Spellings of the words to look for exactly, for scripts SQLite's LOWER leaves alone: as typed,
+/// all small letters, all capitals, and With Each Word Starting Big
+fn spellings(query: &str) -> [String; 4] {
+    let mut title = String::with_capacity(query.len());
+    let mut word_start = true;
+    for c in query.chars() {
+        if word_start {
+            title.extend(c.to_uppercase());
+        } else {
+            title.extend(c.to_lowercase());
+        }
+        word_start = c.is_whitespace();
+    }
+    [query.to_owned(), query.to_lowercase(), query.to_uppercase(), title]
+}
+
+/// Letters of scripts written without spaces, where one character is already a word
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x3040..=0x30FF // Hiragana, Katakana
+        | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF // Han
+        | 0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF // Hangul
+    )
+}
+
+/// Long enough to search for: two characters, or one in a script like Chinese
+pub fn long_enough(query: &str) -> bool {
+    let mut chars = query.chars().filter(|c| !c.is_whitespace());
+    match (chars.next(), chars.next()) {
+        (Some(_), Some(_)) => true,
+        (Some(c), None) => is_cjk(c),
+        _ => false,
+    }
 }
 
 /// One character folded for comparing, one to one so places line up with the text
@@ -108,84 +133,70 @@ fn like_pattern(query: &str) -> String {
 }
 
 impl Library {
-    /// Meetings whose title or transcript holds the words, newest first
+    /// Meetings whose title or transcript holds the words, newest first, at most `MOST`. SQLite
+    /// does the counting: per meeting, how many lines match and the earliest of them.
     pub async fn search_meetings(&self, query: &str) -> Result<Vec<Found>> {
         let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
-        if query.is_empty() {
+        if !long_enough(&query) {
             return Ok(Vec::new());
         }
         let pattern = like_pattern(&query);
-        let [typed, lower, upper, capitalised] = case_variants(&query);
-        let near = |column: &str| {
+        let [typed, lower, upper, title_case] = spellings(&query);
+        let holds = |column: &str| {
             format!(
                 "(LOWER({column}) LIKE ?1 ESCAPE '\\' OR instr({column}, ?2) > 0 OR instr({column}, ?3) > 0 OR instr({column}, ?4) > 0 OR instr({column}, ?5) > 0)"
             )
         };
-        type Row = (String, String, String, Option<String>, Option<String>, Option<f64>);
-        // Each meeting whose title might match, and each line that might match, in order
+        type Row = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            bool,
+            i64,
+            Option<String>,
+            Option<f64>,
+        );
+        // With one MIN() in a GROUP BY, SQLite takes the other plain columns (the line's text)
+        // from the row that holds the minimum: the earliest matching line
         let rows: Vec<Row> = sqlx::query_as(&format!(
-            "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.folder_id, NULL, NULL
-               FROM meetings m WHERE m.delete_requested_at IS NULL AND {title}
-             UNION ALL
-             SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.folder_id, t.transcript, t.audio_start_time
-               FROM meetings m JOIN transcripts t ON t.meeting_id = m.id
-              WHERE m.delete_requested_at IS NULL AND {line}",
-            title = near("m.title"),
-            line = near("t.transcript"),
+            "WITH lines AS (
+                SELECT t.meeting_id, COUNT(*) AS n, MIN(COALESCE(t.audio_start_time, 1e300)) AS first,
+                       t.transcript AS text, t.audio_start_time AS start
+                  FROM transcripts t
+                 WHERE {line}
+                 GROUP BY t.meeting_id
+             )
+             SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.folder_id, {title} AS in_title,
+                    COALESCE(l.n, 0), l.text, l.start
+               FROM meetings m LEFT JOIN lines l ON l.meeting_id = m.id
+              WHERE m.delete_requested_at IS NULL AND ({title} OR l.n IS NOT NULL)
+              ORDER BY m.created_at DESC, m.id
+              LIMIT {MOST}",
+            title = holds("m.title"),
+            line = holds("t.transcript"),
         ))
         .bind(&pattern)
         .bind(&typed)
         .bind(&lower)
         .bind(&upper)
-        .bind(&capitalised)
+        .bind(&title_case)
         .fetch_all(&self.pool)
         .await?;
 
-        let mut found: Vec<(Option<chrono::DateTime<chrono::Utc>>, Found)> = Vec::new();
-        let mut first_line: std::collections::HashMap<String, (f64, Snippet)> = std::collections::HashMap::new();
-        for (id, title, created, folder_id, line, start) in rows {
-            let at = match found.iter().position(|(_, f)| f.id == id) {
-                Some(i) => i,
-                None => {
-                    let when = parse_time(&created);
-                    found.push((
-                        when,
-                        Found {
-                            id: id.clone(),
-                            title: title.clone(),
-                            created_at: when.map(format_time),
-                            folder_id,
-                            in_title: false,
-                            snippet: None,
-                            lines: 0,
-                        },
-                    ));
-                    found.len() - 1
-                }
-            };
-            match line {
-                None => found[at].1.in_title = find(&title, &query).is_some(),
-                Some(text) => {
-                    if let Some(s) = snippet(&text, &query, start) {
-                        found[at].1.lines += 1;
-                        // The earliest line in the recording is the one shown
-                        let key = start.unwrap_or(f64::MAX);
-                        if first_line.get(&id).is_none_or(|(k, _)| key < *k) {
-                            first_line.insert(id.clone(), (key, s));
-                        }
-                    }
-                }
-            }
-        }
-        let mut found: Vec<_> = found
+        Ok(rows
             .into_iter()
-            .filter_map(|(when, mut f)| {
-                f.snippet = first_line.remove(&f.id).map(|(_, s)| s);
-                (f.in_title || f.lines > 0).then_some((when, f))
+            .map(|(id, title, created, folder_id, in_title, n, text, start)| Found {
+                in_title: in_title && find(&title, &query).is_some(),
+                id,
+                title,
+                created_at: created.as_deref().and_then(parse_time).map(format_time),
+                folder_id,
+                snippet: text.and_then(|t| snippet(&t, &query, start)),
+                lines: u32::try_from(n).unwrap_or(u32::MAX),
             })
-            .collect();
-        found.sort_by(|(a, fa), (b, fb)| b.cmp(a).then_with(|| fa.id.cmp(&fb.id)));
-        Ok(found.into_iter().take(MOST).map(|(_, f)| f).collect())
+            .filter(|f| f.in_title || f.lines > 0)
+            .collect())
     }
 }
 
@@ -233,9 +244,51 @@ mod tests {
     fn like_characters_are_taken_as_they_are() {
         assert_eq!(like_pattern("50%_A\\"), "%50\\%\\_a\\\\%");
         assert_eq!(
-            case_variants("éclair"),
-            ["éclair".to_string(), "éclair".into(), "ÉCLAIR".into(), "Éclair".into()]
+            spellings("éclair ÜBER tea"),
+            [
+                "éclair ÜBER tea".to_string(),
+                "éclair über tea".into(),
+                "ÉCLAIR ÜBER TEA".into(),
+                "Éclair Über Tea".into()
+            ]
         );
+    }
+
+    #[test]
+    fn one_letter_is_too_little_except_in_scripts_without_spaces() {
+        assert!(!long_enough(""));
+        assert!(!long_enough(" a "));
+        assert!(long_enough("ab"));
+        assert!(long_enough("池"));
+        assert!(long_enough("한"));
+        assert!(long_enough("の"));
+        assert!(!long_enough("é"));
+    }
+
+    #[tokio::test]
+    async fn counts_every_matching_line_and_shows_the_earliest() {
+        let (_dir, library) = sample_library().await;
+        let writer = library.writer().await.unwrap();
+        for (i, start) in [(1, 30.0), (2, 5.0), (3, 60.0)] {
+            sqlx::query(
+                "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time)
+                 VALUES (?, ?, ?, '00:00:00', ?, ?)",
+            )
+            .bind(format!("zz-{i}"))
+            .bind(sample::POND_MEETING)
+            .bind(format!("Line {i} about the zephyrwick"))
+            .bind(start)
+            .bind(start + 2.0)
+            .execute(writer)
+            .await
+            .unwrap();
+        }
+        let found = library.search_meetings("ZEPHYRWICK").await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].lines, 3);
+        let s = found[0].snippet.as_ref().unwrap();
+        assert_eq!(s.start, Some(5.0));
+        assert!(s.text.starts_with("Line 2"), "{}", s.text);
     }
 
     #[tokio::test]
@@ -287,9 +340,9 @@ mod tests {
         let word: String = line
             .text
             .split_whitespace()
-            .nth(1)
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+            .find(|w| w.chars().count() > 2)
             .unwrap()
-            .trim_matches(|c: char| !c.is_alphanumeric())
             .to_uppercase();
         let found = library.search_meetings(&word).await.unwrap();
         let hit = found.iter().find(|f| f.id == sample::POND_MEETING).unwrap();

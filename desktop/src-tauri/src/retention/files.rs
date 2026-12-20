@@ -165,7 +165,43 @@ impl Deletion {
 }
 
 /// Deletes the audio in a recording folder, after `check`
-pub fn delete_audio(folder: &Path, roots: &[PathBuf], shared: bool) -> Deletion {
+/// How audio goes: removed for good (the scheduled sweep, as the earlier app does), or into the
+/// system's Bin (what the person just said yes to, so a slip can be taken back)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Remove,
+    Bin,
+}
+
+/// Where tests' "Bin" is: a folder of their own, never the real Bin
+#[cfg(test)]
+pub fn test_bin() -> PathBuf {
+    std::env::temp_dir().join("chatterleaf-test-bin")
+}
+
+/// Moves one file into the system's Bin (in tests, into `test_bin`)
+fn to_bin(path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        let bin = test_bin().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&bin)?;
+        std::fs::rename(path, bin.join(path.file_name().unwrap_or_default()))
+    }
+    #[cfg(not(test))]
+    {
+        #[allow(unused_mut)]
+        let mut bin = trash::TrashContext::default();
+        #[cfg(target_os = "macos")]
+        {
+            // The system's own call: no Finder, no sound, no permission to ask for
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            bin.set_delete_method(DeleteMethod::NsFileManager);
+        }
+        bin.delete(path).map_err(|e| std::io::Error::other(e.to_string()))
+    }
+}
+
+pub fn delete_audio(folder: &Path, roots: &[PathBuf], shared: bool, way: Way) -> Deletion {
     if let Err(refusal) = check(folder, roots, shared) {
         return Deletion {
             refused: Some(refusal),
@@ -174,7 +210,14 @@ pub fn delete_audio(folder: &Path, roots: &[PathBuf], shared: bool) -> Deletion 
     }
     let mut done = Deletion::default();
     for (path, _) in audio_files(folder) {
-        let gone = match std::fs::remove_file(&path) {
+        // A link holds no audio of its own: it is only ever removed, never followed
+        let link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+        let result = if way == Way::Bin && !link {
+            to_bin(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        let gone = match result {
             Ok(()) => std::fs::symlink_metadata(&path).is_err(),
             Err(e) => e.kind() == ErrorKind::NotFound,
         };
@@ -239,7 +282,7 @@ mod tests {
             names,
             [".checkpoints/chunk_00000.wav", ".quire_decode_1.pcm", "Extra.WAV", "audio.mp4"]
         );
-        let done = delete_audio(&folder, &[root.path().to_path_buf()], false);
+        let done = delete_audio(&folder, &[root.path().to_path_buf()], false, Way::Remove);
         assert!(done.complete(), "{done:?}");
         assert_eq!(done.removed, 4);
         for kept in ["metadata.json", "transcripts.json", "notes.txt"] {
@@ -250,6 +293,30 @@ mod tests {
     }
 
     #[test]
+    fn audio_said_yes_to_goes_to_the_bin_and_can_be_taken_back() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = recording(root.path(), "Seed swap");
+        std::fs::write(folder.join("audio.mp4"), b"the only copy").unwrap();
+        let target = root.path().join("not-ours.mp3");
+        std::fs::write(&target, b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, folder.join("link.mp3")).unwrap();
+        let done = delete_audio(&folder, &[root.path().to_path_buf()], false, Way::Bin);
+        assert!(done.complete(), "{done:?}");
+        assert!(!folder.join("audio.mp4").exists());
+        assert!(folder.join("transcripts.json").exists());
+        assert!(target.exists(), "a link is removed, its target never moved");
+        // The audio is in the Bin, whole
+        let kept = std::fs::read_dir(test_bin())
+            .unwrap()
+            .flatten()
+            .map(|d| d.path().join("audio.mp4"))
+            .filter(|p| p.exists())
+            .any(|p| std::fs::read(&p).unwrap() == b"the only copy");
+        assert!(kept);
+    }
+
+    #[test]
     fn folders_that_are_not_clearly_ours_are_never_touched() {
         let root = tempfile::tempdir().unwrap();
         let roots = [root.path().join("recordings")];
@@ -257,19 +324,22 @@ mod tests {
 
         // Outside the recordings folders
         let elsewhere = recording(root.path(), "Elsewhere");
-        assert_eq!(delete_audio(&elsewhere, &roots, false).refused, Some(Refusal::Elsewhere));
+        assert_eq!(
+            delete_audio(&elsewhere, &roots, false, Way::Remove).refused,
+            Some(Refusal::Elsewhere)
+        );
         assert!(elsewhere.join("audio.mp4").exists());
 
         // Inside, but without the marker files (someone's music)
         let music = roots[0].join("Music");
         std::fs::create_dir_all(&music).unwrap();
         std::fs::write(music.join("song.mp3"), b"x").unwrap();
-        assert_eq!(delete_audio(&music, &roots, false).refused, Some(Refusal::NotOurs));
+        assert_eq!(delete_audio(&music, &roots, false, Way::Remove).refused, Some(Refusal::NotOurs));
         assert!(music.join("song.mp3").exists());
 
         // Shared with another meeting
         let shared = recording(&roots[0], "Shared");
-        assert_eq!(delete_audio(&shared, &roots, true).refused, Some(Refusal::Shared));
+        assert_eq!(delete_audio(&shared, &roots, true, Way::Remove).refused, Some(Refusal::Shared));
         assert!(shared.join("audio.mp4").exists());
 
         // Gone, and on a drive that is not attached
@@ -294,7 +364,7 @@ mod tests {
         let link = recordings.join("Linked");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         assert_eq!(
-            delete_audio(&link, std::slice::from_ref(&recordings), false).refused,
+            delete_audio(&link, std::slice::from_ref(&recordings), false, Way::Remove).refused,
             Some(Refusal::Link)
         );
         assert!(real.join("audio.mp4").exists());
@@ -304,7 +374,7 @@ mod tests {
         let target = root.path().join("keep-me.mp3");
         std::fs::write(&target, b"x").unwrap();
         std::os::unix::fs::symlink(&target, folder.join("other.mp3")).unwrap();
-        assert!(delete_audio(&folder, &[recordings], false).complete());
+        assert!(delete_audio(&folder, &[recordings], false, Way::Remove).complete());
         assert!(target.exists(), "a link's target is never deleted");
     }
 
@@ -314,25 +384,25 @@ mod tests {
         let folder = recording(root.path(), "Live");
         let lock = crate::recording::session::lock(&folder).unwrap();
         assert_eq!(
-            delete_audio(&folder, &[root.path().to_path_buf()], false).refused,
+            delete_audio(&folder, &[root.path().to_path_buf()], false, Way::Remove).refused,
             Some(Refusal::Recording)
         );
         assert!(folder.join("audio.mp4").exists());
         // Stopped but not saved whole: the lock file stays until the save finishes
         drop(lock);
         assert_eq!(
-            delete_audio(&folder, &[root.path().to_path_buf()], false).refused,
+            delete_audio(&folder, &[root.path().to_path_buf()], false, Way::Remove).refused,
             Some(Refusal::Recording)
         );
         std::fs::remove_file(folder.join(crate::recording::session::LOCK_FILE)).unwrap();
         // Speech still waiting to be transcribed from the audio on disk
         crate::recording::saved::mark_progress(&folder, 12.0).unwrap();
         assert_eq!(
-            delete_audio(&folder, &[root.path().to_path_buf()], false).refused,
+            delete_audio(&folder, &[root.path().to_path_buf()], false, Way::Remove).refused,
             Some(Refusal::Recording)
         );
         std::fs::remove_file(folder.join(crate::recording::saved::PROGRESS_FILE)).unwrap();
-        assert!(delete_audio(&folder, &[root.path().to_path_buf()], false).complete());
+        assert!(delete_audio(&folder, &[root.path().to_path_buf()], false, Way::Remove).complete());
     }
 
     #[test]

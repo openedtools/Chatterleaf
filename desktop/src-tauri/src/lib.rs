@@ -6,6 +6,7 @@ pub mod library;
 pub mod providers;
 pub mod recording;
 pub mod folders;
+pub mod earlier_app;
 pub mod retention;
 pub mod search;
 pub mod schema;
@@ -91,6 +92,10 @@ pub fn run() {
                     std::process::exit(2);
                 }
             };
+            if let Err(message) = data_dir::check_recordings(&dir, development) {
+                eprintln!("Chatterleaf: {message}");
+                std::process::exit(2);
+            }
             let models_env = std::env::var(data_dir::MODELS_DIR_VAR).ok();
             let models = match data_dir::choose_models(models_env.as_deref(), &dir, development, app_data.as_deref()) {
                 Ok(models) => models,
@@ -119,6 +124,9 @@ pub fn run() {
             app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
             app.manage(Arc::new(retention::commands::Sweeper::default()));
             app.manage(settings::DataDir(dir.clone()));
+            // The earlier app's lock, held while this app runs, so its daily check never sweeps
+            // under a recording this app is making
+            earlier_app::hold(dir.clone());
             let path = dir.join(data_dir::DATABASE_FILE);
             let opened = tauri::async_runtime::block_on(Library::open(&path))
                 .map(Arc::new)
@@ -199,6 +207,7 @@ pub fn run() {
             retention::commands::retention_apply,
             retention::commands::retention_confirm,
             retention::commands::retention_trust_clock,
+            retention::commands::retention_keep_held,
             settings::preferences,
             settings::set_reminder_on,
             settings::set_auto_name,

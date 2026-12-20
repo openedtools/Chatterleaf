@@ -10,7 +10,8 @@ use serde::Serialize;
 use tauri::{Emitter, Manager};
 
 use super::policy::Retention;
-use super::sweep::{ApplyPreview, SweepReport};
+use super::policy::{clock_jumped, steady_now};
+use super::sweep::{ApplyPreview, Guards, SweepReport};
 use crate::library::Library;
 use crate::recording::commands::Recorder;
 
@@ -26,10 +27,29 @@ pub struct Sweeper {
     /// Due recordings held back for a yes
     held: Mutex<Vec<String>>,
     clock_went_back: AtomicBool,
+    earlier_app_open: AtomicBool,
+    /// The wall clock and the steady clock when last compared, while the app runs
+    last_tick: Mutex<Option<(chrono::DateTime<chrono::Utc>, Duration)>>,
+    /// The wall clock leapt ahead and the person has not said the time is right
+    clock_jumped: AtomicBool,
     last_focus: Mutex<Option<Instant>>,
 }
 
 impl Sweeper {
+    /// Compares how far the wall clock moved with how much time really passed since last time
+    fn check_clock(&self, now: chrono::DateTime<chrono::Utc>, steady: Duration) -> bool {
+        let mut last = self.last_tick.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((then, was)) = *last {
+            if clock_jumped(then, steady.saturating_sub(was), now) {
+                self.clock_jumped.store(true, Ordering::SeqCst);
+            }
+        }
+        if !self.clock_jumped.load(Ordering::SeqCst) {
+            *last = Some((now, steady));
+        }
+        self.clock_jumped.load(Ordering::SeqCst)
+    }
+
     fn held(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
         self.held.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -42,6 +62,10 @@ pub struct RetentionView {
     /// Recordings due at once, waiting for a yes: (meeting id, title)
     pub held: Vec<(String, String)>,
     pub clock_went_back: bool,
+    /// The clock leapt more than a day ahead while the app ran: deleting waits for a yes
+    pub clock_jumped: bool,
+    /// The earlier app is open: no audio is deleted until it closes
+    pub earlier_app_open: bool,
 }
 
 fn library(state: &tauri::State<'_, crate::State>) -> Result<Arc<Library>, String> {
@@ -60,15 +84,25 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
         return None;
     }
     let roots = app.state::<Arc<Recorder>>().roots();
-    let result = library.retention_sweep(&roots, chrono::Utc::now(), &agreed).await;
+    let now = chrono::Utc::now();
+    let earlier = !crate::earlier_app::held()
+        || tauri::async_runtime::spawn_blocking(crate::recording::recover::earlier_app_running)
+            .await
+            .unwrap_or(true);
+    sweeper.earlier_app_open.store(earlier, Ordering::SeqCst);
+    let guards = Guards {
+        clock_jumped: sweeper.check_clock(now, steady_now()),
+        earlier_app_open: earlier,
+    };
+    let result = library.retention_sweep(&roots, now, &agreed, guards).await;
     sweeper.running.store(false, Ordering::SeqCst);
     match result {
         Ok(report) => {
             sweeper.clock_went_back.store(report.clock_went_back, Ordering::SeqCst);
-            if !report.clock_went_back {
+            if !report.clock_went_back && !report.clock_jumped && !report.earlier_app_open {
                 *sweeper.held() = report.held.clone();
             }
-            if report.deleted > 0 || !report.held.is_empty() || report.clock_went_back {
+            if report.deleted > 0 || !report.held.is_empty() || report.clock_went_back || report.clock_jumped {
                 let _ = app.emit(EVENT, &report);
             }
             Some(report)
@@ -116,7 +150,29 @@ async fn view(library: &Library, sweeper: &Sweeper) -> Result<RetentionView, Str
         setting,
         held: library.titles_of(&ids).await.map_err(plain)?,
         clock_went_back: sweeper.clock_went_back.load(Ordering::SeqCst),
+        clock_jumped: sweeper.clock_jumped.load(Ordering::SeqCst),
+        earlier_app_open: sweeper.earlier_app_open.load(Ordering::SeqCst),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wall_clock_that_leaps_ahead_pauses_deleting_until_trusted() {
+        let sweeper = Sweeper::default();
+        let t0 = chrono::Utc::now();
+        let hour = Duration::from_secs(3600);
+        assert!(!sweeper.check_clock(t0, Duration::from_secs(100)));
+        assert!(!sweeper.check_clock(t0 + chrono::Duration::hours(1), Duration::from_secs(100) + hour));
+        // Three days on the wall, an hour really
+        let leapt = t0 + chrono::Duration::days(3);
+        assert!(sweeper.check_clock(leapt, Duration::from_secs(100) + hour * 2));
+        // It stays paused, and the leapt time is not kept as the time last seen
+        assert!(sweeper.check_clock(leapt + chrono::Duration::hours(1), Duration::from_secs(100) + hour * 3));
+        assert_eq!(sweeper.last_tick.lock().unwrap().unwrap().0, t0 + chrono::Duration::hours(1));
+    }
 }
 
 #[tauri::command]
@@ -146,23 +202,52 @@ pub async fn retention_set(
 
 /// How many recordings, and how much audio, a setting would change if applied to those kept now
 #[tauri::command]
-pub async fn retention_preview(state: tauri::State<'_, crate::State>, setting: Retention) -> Result<ApplyPreview, String> {
+pub async fn retention_preview(
+    state: tauri::State<'_, crate::State>,
+    setting: Retention,
+    include_kept: Option<bool>,
+) -> Result<ApplyPreview, String> {
     library(&state)?
-        .retention_apply(setting, chrono::Utc::now(), false)
+        .retention_apply(setting, chrono::Utc::now(), false, include_kept.unwrap_or(false))
         .await
         .map_err(plain)
 }
 
-/// Applies a setting to the recordings kept now (after the preview), and saves it as the setting
+/// Applies a setting to the recordings kept now (after the preview), and saves it as the setting.
+/// The recordings the preview named as due at once go now, to the Bin.
 #[tauri::command]
 pub async fn retention_apply(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::State>,
     sweeper: tauri::State<'_, Arc<Sweeper>>,
     setting: Retention,
+    include_kept: Option<bool>,
 ) -> Result<RetentionView, String> {
     let library = library(&state)?;
-    library.retention_apply(setting, chrono::Utc::now(), true).await.map_err(plain)?;
-    library.set_retention(setting).await.map_err(plain)?;
+    let done = library
+        .retention_apply(setting, chrono::Utc::now(), true, include_kept.unwrap_or(false))
+        .await
+        .map_err(plain)?;
+    // Only the setting: the recordings were just stamped, so leaving Keep re-stamps nothing
+    library.save_retention_setting(setting).await.map_err(plain)?;
+    let agreed: HashSet<String> = done.due.into_iter().map(|(id, _)| id).collect();
+    if !agreed.is_empty() {
+        sweep_once(&app, &library, agreed).await;
+    }
+    view(&library, &sweeper).await
+}
+
+/// "Keep all recordings" to a batch held back: those recordings keep their audio; the setting
+/// stays as it is
+#[tauri::command]
+pub async fn retention_keep_held(
+    state: tauri::State<'_, crate::State>,
+    sweeper: tauri::State<'_, Arc<Sweeper>>,
+) -> Result<RetentionView, String> {
+    let library = library(&state)?;
+    let ids = sweeper.held().clone();
+    library.retention_keep(&ids).await.map_err(plain)?;
+    sweeper.held().clear();
     view(&library, &sweeper).await
 }
 
@@ -189,6 +274,8 @@ pub async fn retention_trust_clock(
     let library = library(&state)?;
     library.retention_trust_clock(chrono::Utc::now()).await.map_err(plain)?;
     sweeper.clock_went_back.store(false, Ordering::SeqCst);
+    sweeper.clock_jumped.store(false, Ordering::SeqCst);
+    *sweeper.last_tick.lock().unwrap_or_else(|p| p.into_inner()) = Some((chrono::Utc::now(), steady_now()));
     sweep_once(&app, &library, HashSet::new()).await;
     view(&library, &sweeper).await
 }

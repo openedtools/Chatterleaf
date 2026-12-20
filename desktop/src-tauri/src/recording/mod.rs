@@ -20,6 +20,7 @@ pub mod checkpoint;
 pub mod commands;
 pub mod db;
 pub mod files;
+pub mod heartbeat;
 pub mod join;
 pub mod mixer;
 pub mod permissions;

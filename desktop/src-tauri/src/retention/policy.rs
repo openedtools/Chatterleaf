@@ -123,10 +123,48 @@ pub fn clock_went_back(now: DateTime<Utc>, latest_seen: Option<DateTime<Utc>>) -
     latest_seen.is_some_and(|seen| now + Duration::minutes(5) < seen)
 }
 
+/// Time since some fixed moment, counting time asleep, never set by anyone: what the wall clock
+/// is checked against
+pub fn steady_now() -> std::time::Duration {
+    #[cfg(unix)]
+    {
+        // The Mac's CLOCK_MONOTONIC counts sleep; Linux needs CLOCK_BOOTTIME for that
+        #[cfg(target_os = "linux")]
+        let id = libc::CLOCK_BOOTTIME;
+        #[cfg(not(target_os = "linux"))]
+        let id = libc::CLOCK_MONOTONIC;
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: clock_gettime writes into the timespec it is given and nothing else
+        if unsafe { libc::clock_gettime(id, &mut t) } == 0 {
+            return std::time::Duration::new(t.tv_sec.max(0) as u64, t.tv_nsec.clamp(0, 999_999_999) as u32);
+        }
+    }
+    // Windows' steady clock (the performance counter) goes on while asleep
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// The clock moved more than a day further than the time that really passed (measured by the
+/// computer's steady clock since `then`): deleting pauses until the person says the time is right
+pub fn clock_jumped(then: DateTime<Utc>, passed: std::time::Duration, now: DateTime<Utc>) -> bool {
+    let passed = Duration::from_std(passed).unwrap_or(Duration::MAX);
+    now - then > passed + Duration::days(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn a_clock_that_leaps_ahead_is_noticed_but_time_that_really_passed_is_not() {
+        let then = at(1, 9);
+        let hour = std::time::Duration::from_secs(3600);
+        assert!(!clock_jumped(then, hour, then + Duration::hours(1)));
+        assert!(clock_jumped(then, hour, then + Duration::days(3)));
+        assert!(!clock_jumped(then, hour * 30, then + Duration::hours(30)));
+        assert!(!clock_jumped(then, hour, then + Duration::hours(20)));
+    }
 
     fn at(day: u32, hour: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap()

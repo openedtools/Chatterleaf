@@ -2,13 +2,16 @@
 
 // The sidebar's search: titles and transcripts, as the earlier app searches them. While words are
 // typed the meeting list gives way to what was found, newest first, each with the line where the
-// words are; choosing one opens the meeting at that line. Escape clears it. Command (or Control)
-// and F comes here from anywhere but Settings, which has its own search.
+// words are; choosing one opens the meeting at that line. Escape clears it. Command and F (Control
+// and F off the Mac) comes here from anywhere but Settings, which has its own search. A search
+// starts at two characters (one in Chinese, Japanese or Korean), and an answer to older words
+// than the field now holds is dropped.
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { problemText, searchMeetings } from '@/lib/api';
+import { isFindKey, longEnough } from '@/lib/keys';
 import { shortDate } from '@/lib/format';
 import type { Found, Listing } from '@/lib/types';
 import { leafColour } from './Library';
@@ -24,11 +27,10 @@ export function useSidebarSearch() {
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     const words = query.trim();
-    if (!words) {
-      setFound(null);
-      setProblem(null);
-      return;
-    }
+    setFound(null);
+    setProblem(null);
+    if (!longEnough(words)) return;
+    // Cleared when the words change, so a slower answer to older words never shows
     let live = true;
     const t = window.setTimeout(() => {
       searchMeetings(words)
@@ -52,7 +54,7 @@ export function SearchField({ query, setQuery }: { query: string; setQuery: (q: 
   const path = usePathname();
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f' && !path.startsWith('/settings')) {
+      if (isFindKey(e) && !path.startsWith('/settings')) {
         e.preventDefault();
         field.current?.focus();
         field.current?.select();
@@ -110,7 +112,7 @@ export function SearchResults({ query, found, problem, listing, openId }: { quer
   return (
     <section aria-label="Search results">
       <h2 className="side-heading" aria-live="polite">
-        {found === null ? 'Searching\u2026' : found.length === 0 ? 'Nothing found' : found.length === 1 ? 'Found in 1 meeting' : `Found in ${found.length} meetings`}
+        {!longEnough(words) ? 'Keep typing' : found === null ? 'Searching\u2026' : found.length === 0 ? 'Nothing found' : found.length === 1 ? 'Found in 1 meeting' : `Found in ${found.length} meetings`}
       </h2>
       {problem && <p className="side-problem">{problem}</p>}
       {found && found.length === 0 && <p className="side-note">No title or transcript holds &ldquo;{words}&rdquo;.</p>}

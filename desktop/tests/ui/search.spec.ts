@@ -34,6 +34,11 @@ test('a title match, nothing found, Escape, and opening a meeting at its line', 
   await page.goto('/');
   const field = side(page).getByRole('searchbox', { name: 'Search meetings' });
   const results = side(page).getByRole('region', { name: 'Search results' });
+  // One letter is not searched for yet
+  await field.fill('h');
+  await expect(results.getByRole('heading')).toHaveText('Keep typing');
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => (window as unknown as { __search: { calls: string[] } }).__search.calls)).toEqual([]);
   await field.fill('heron');
   await expect(results.getByRole('link')).toHaveCount(1);
   await expect(results.getByRole('link').locator('.title mark')).toHaveText('Heron');

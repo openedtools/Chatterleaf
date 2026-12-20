@@ -161,9 +161,12 @@ export type RetentionView = {
   /** Recordings due at once, waiting for a yes: [meeting id, title] */
   held: [string, string][];
   clock_went_back: boolean;
+  clock_jumped: boolean;
+  earlier_app_open: boolean;
 };
 
-export type ApplyPreview = { recordings: number; bytes: number; due_now: number };
+/** What applying a setting to the recordings already kept would do; `due` names (id, title) those going at once, to the Bin */
+export type ApplyPreview = { recordings: number; bytes: number; due_now: number; due: [string, string][]; kept: number };
 
 export type UpdateCheck = { current: string; available: string | null; notes: string | null };
 

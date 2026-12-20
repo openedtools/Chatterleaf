@@ -110,9 +110,35 @@ fn comparable(path: &Path) -> String {
     full.to_string_lossy().trim_end_matches(std::path::MAIN_SEPARATOR).to_lowercase()
 }
 
+/// A development build refuses a test library whose recordings folder is a link: through it,
+/// recording and deleting audio would reach a folder outside the test library (perhaps the
+/// real one)
+pub fn check_recordings(data_dir: &Path, development: bool) -> Result<(), String> {
+    let recordings = data_dir.join(crate::recording::prefs::DEFAULT_FOLDER);
+    let linked = std::fs::symlink_metadata(&recordings).is_ok_and(|m| m.file_type().is_symlink());
+    if development && linked {
+        return Err(format!(
+            "The recordings folder in {DATA_DIR_VAR} is a link. Development builds only record into a real folder inside the test library."
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_development_build_refuses_a_linked_recordings_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(check_recordings(dir.path(), true).is_ok(), "none yet");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.path().join("recordings")).unwrap();
+        assert!(check_recordings(dir.path(), true).unwrap_err().contains("is a link"));
+        assert!(check_recordings(dir.path(), false).is_ok(), "the shipped app keeps the earlier app's rules");
+    }
 
     fn real() -> PathBuf {
         std::env::temp_dir().join("chatterleaf-real-data")

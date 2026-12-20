@@ -177,6 +177,8 @@ pub struct Session {
     control: Sender<Control>,
     snapshot: Arc<Mutex<Snapshot>>,
     thread: Option<JoinHandle<()>>,
+    /// Keeps the meeting's time fresh until the save is done
+    heartbeat: Option<super::heartbeat::Heartbeat>,
     pub meeting_id: String,
     pub folder: PathBuf,
 }
@@ -289,6 +291,9 @@ impl Session {
                 return Err(e);
             }
         };
+        // Fresh in the library from now until the save is done, so the earlier app never takes it
+        // for a recording left unfinished
+        let heartbeat = super::heartbeat::Heartbeat::start(library.clone(), rt.clone(), meeting_id.clone(), super::heartbeat::EVERY);
         let checkpoints = CheckpointWriter::create(&folder.join(CHECKPOINT_DIR), MIX_RATE)?;
         let snapshot = Arc::new(Mutex::new(Snapshot {
             phase: Phase::Recording,
@@ -373,6 +378,7 @@ impl Session {
             control: control_tx,
             snapshot,
             thread: Some(thread),
+            heartbeat: Some(heartbeat),
             meeting_id,
             folder,
         })
@@ -430,6 +436,9 @@ impl Session {
         });
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+        if let Some(h) = self.heartbeat.take() {
+            h.stop();
         }
         stopped
     }

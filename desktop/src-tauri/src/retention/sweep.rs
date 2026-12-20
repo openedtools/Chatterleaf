@@ -9,8 +9,11 @@
 //! Safety rules, all kept from the earlier app: nothing is deleted from a recording that was never
 //! stamped, from a folder that fails `files::check`, while the clock reads earlier than one already
 //! seen, or when many recordings fall due at once before the person says yes. Added here: nothing
-//! at all is deleted while the setting is Keep, and a recording still going (or whose pieces were
-//! not joined yet) is not stamped.
+//! at all is deleted while the setting is Keep, nor while the clock leapt ahead (until the person
+//! says the time is right) or the earlier app is open (it may be reading the audio to find
+//! speakers or transcribe again); a recording still going, or not yet saved whole, is not
+//! stamped; leaving Keep never brings back older deadlines; and what the person says yes to (a
+//! batch held back, or applying a setting to the recordings they have) goes to the Bin.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -60,16 +63,34 @@ pub struct SweepReport {
     pub held: Vec<String>,
     /// The clock is earlier than one already seen: nothing was done
     pub clock_went_back: bool,
+    /// The clock leapt ahead: nothing was done, and no time was saved as seen
+    pub clock_jumped: bool,
+    /// The earlier app is open: nothing was stamped or deleted
+    pub earlier_app_open: bool,
+}
+
+/// What the sweep may do this time, from outside the library
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Guards {
+    /// The wall clock moved more than a day further than time really passed, not yet confirmed
+    pub clock_jumped: bool,
+    /// The earlier app is open, or holds its lock
+    pub earlier_app_open: bool,
 }
 
 /// What applying a setting to the recordings already kept would do
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ApplyPreview {
-    /// Recordings that still have their audio
+    /// Recordings that still have their audio and would change
     pub recordings: usize,
     pub bytes: u64,
-    /// Of those, already past the new deadline: deleted at the next sweep
+    /// Of those, already past the new deadline: their audio goes to the Bin at once
     pub due_now: usize,
+    /// Those recordings, by (meeting id, title), oldest first
+    pub due: Vec<(String, String)>,
+    /// Recordings marked to keep their audio (by hand, under the Keep setting, or because their
+    /// transcript or speakers were never finished): left as they are unless the person includes them
+    pub kept: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,7 +164,26 @@ impl Library {
     }
 
     /// Saves the setting for recordings made from now on; `detect_on_save` stays as it is
+    /// Saves the setting for recordings made from now on. Leaving Keep marks the recordings that
+    /// still carry an older deadline as kept, so none falls due by surprise: changing those is
+    /// what "apply to the recordings I have" is for, with its count first.
     pub async fn set_retention(&self, retention: Retention) -> Result<()> {
+        let before = self.retention_setting().await?.retention;
+        if before == Retention::Always && retention != Retention::Always {
+            let pool = self.writer().await?;
+            sqlx::query(
+                "UPDATE meetings SET audio_retention = 'keep', audio_expires_at = NULL
+                 WHERE audio_state = 'present' AND audio_retention IS NOT NULL AND audio_retention <> 'keep'
+                   AND delete_requested_at IS NULL",
+            )
+            .execute(pool)
+            .await?;
+        }
+        self.save_retention_setting(retention).await
+    }
+
+    /// Saves the setting alone
+    pub async fn save_retention_setting(&self, retention: Retention) -> Result<()> {
         let pool = self.writer().await?;
         sqlx::query(
             "INSERT INTO retention_state (id, default_retention) VALUES (1, ?1)
@@ -190,7 +230,7 @@ impl Library {
     }
 
     /// Deletes one meeting's audio and writes down what happened
-    async fn remove_audio(pool: &SqlitePool, audio: &Audio, roots: &[PathBuf], now: DateTime<Utc>) -> Result<Removal> {
+    async fn remove_audio(pool: &SqlitePool, audio: &Audio, roots: &[PathBuf], now: DateTime<Utc>, way: files::Way) -> Result<Removal> {
         let Some(folder) = audio.folder.clone() else {
             Self::set_audio_state(pool, &audio.id, "none", None).await?;
             return Ok(Removal::Done);
@@ -199,7 +239,7 @@ impl Library {
         let roots = roots.to_vec();
         let path = PathBuf::from(&folder);
         let done = on_disk(
-            move || files::delete_audio(&path, &roots, shared),
+            move || files::delete_audio(&path, &roots, shared, way),
             files::Deletion {
                 refused: Some(Refusal::Unreachable),
                 ..Default::default()
@@ -296,7 +336,10 @@ impl Library {
             true
         } else {
             let fresh = Self::audio_of(pool, &audio.id).await?.unwrap_or_else(|| audio.clone());
-            matches!(Self::remove_audio(pool, &fresh, roots, now).await?, Removal::Kept(_))
+            matches!(
+                Self::remove_audio(pool, &fresh, roots, now, files::Way::Remove).await?,
+                Removal::Kept(_)
+            )
         };
         if keep {
             // Kept means kept: no deadline left for a later sweep
@@ -310,9 +353,26 @@ impl Library {
 
     /// One sweep. `agreed` are the meetings the person said yes to after an earlier sweep held them
     /// back; anything else that falls due in large numbers is held back again.
-    pub async fn retention_sweep(&self, roots: &[PathBuf], now: DateTime<Utc>, agreed: &HashSet<String>) -> Result<SweepReport> {
-        let pool = self.writer().await?;
+    pub async fn retention_sweep(
+        &self,
+        roots: &[PathBuf],
+        now: DateTime<Utc>,
+        agreed: &HashSet<String>,
+        guards: Guards,
+    ) -> Result<SweepReport> {
         let mut report = SweepReport::default();
+        if guards.clock_jumped {
+            // Not even the time is kept: a time from the future would hold everything back later
+            eprintln!("retention: the clock leapt ahead; nothing deleted until the time is confirmed");
+            report.clock_jumped = true;
+            return Ok(report);
+        }
+        if guards.earlier_app_open {
+            // Nothing written either: the earlier app keeps its own times
+            report.earlier_app_open = true;
+            return Ok(report);
+        }
+        let pool = self.writer().await?;
         let seen: Option<(Option<String>,)> = sqlx::query_as("SELECT CAST(latest_clock_seen AS TEXT) FROM retention_state WHERE id = 1")
             .fetch_optional(pool)
             .await?;
@@ -371,8 +431,13 @@ impl Library {
         } else {
             due
         };
-        for audio in yes.into_iter().chain(due) {
-            match Self::remove_audio(pool, audio, roots, now).await? {
+        // What the person said yes to goes to the Bin; the rest, as the earlier app does, for good
+        let ways = yes
+            .into_iter()
+            .map(|a| (a, files::Way::Bin))
+            .chain(due.into_iter().map(|a| (a, files::Way::Remove)));
+        for (audio, way) in ways {
+            match Self::remove_audio(pool, audio, roots, now, way).await? {
                 Removal::Done => report.deleted += 1,
                 Removal::Waiting => report.waiting += 1,
                 Removal::Kept(_) => report.kept_by_rules += 1,
@@ -382,28 +447,37 @@ impl Library {
     }
 
     /// Applies a setting to every recording that still has its audio (with `apply` false, only
-    /// counts). Audio already deleted is never involved.
-    pub async fn retention_apply(&self, retention: Retention, now: DateTime<Utc>, apply: bool) -> Result<ApplyPreview> {
+    /// counts). Recordings marked to keep their audio are left alone unless `include_kept`: the
+    /// library cannot tell "Keep this one" from the Keep setting, so the person chooses, seeing
+    /// how many. A recording without a transcript is never included: its audio is all there is.
+    /// The recordings already past the new deadline are named, oldest first.
+    pub async fn retention_apply(&self, retention: Retention, now: DateTime<Utc>, apply: bool, include_kept: bool) -> Result<ApplyPreview> {
         let pool = if apply { self.writer().await? } else { &self.pool };
-        let kept: Vec<Audio> = Self::all_audio(pool)
+        let mut present: Vec<Audio> = Self::all_audio(pool)
             .await?
             .into_iter()
             .filter(|a| a.facts.state == "present" && a.facts.finalized_at.is_some())
             .collect();
-        let mut preview = ApplyPreview {
-            recordings: kept.len(),
-            ..Default::default()
-        };
-        for a in &kept {
+        present.sort_by_key(|a| a.facts.finalized_at);
+        let mut preview = ApplyPreview::default();
+        let mut due_ids = Vec::new();
+        for a in &present {
+            if a.facts.retention == Some(Retention::Always) {
+                preview.kept += 1;
+                if !include_kept || !Self::has_lines(pool, &a.id).await? {
+                    continue;
+                }
+            }
+            preview.recordings += 1;
             let deadline = a.facts.finalized_at.and_then(|f| retention.due_at(f));
             if deadline.is_some_and(|d| d <= now) {
-                preview.due_now += 1;
+                due_ids.push(a.id.clone());
             }
             if let Some(folder) = a.folder.clone() {
                 preview.bytes += on_disk(move || files::audio_bytes(Path::new(&folder)), 0).await;
             }
             if apply {
-                sqlx::query("UPDATE meetings SET audio_retention = ?, audio_expires_at = ? WHERE id = ?")
+                sqlx::query("UPDATE meetings SET audio_retention = ?, audio_expires_at = ? WHERE id = ? AND audio_state = 'present'")
                     .bind(retention.stored())
                     .bind(deadline.map(stamp))
                     .bind(&a.id)
@@ -411,7 +485,29 @@ impl Library {
                     .await?;
             }
         }
+        preview.due_now = due_ids.len();
+        preview.due = self.titles_of(&due_ids).await?;
         Ok(preview)
+    }
+
+    async fn has_lines(pool: &SqlitePool, id: &str) -> Result<bool> {
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND TRIM(transcript) <> ''")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+        Ok(n > 0)
+    }
+
+    /// Marks recordings to keep their audio (the person's "keep these" to a batch held back)
+    pub async fn retention_keep(&self, ids: &[String]) -> Result<()> {
+        let pool = self.writer().await?;
+        for id in ids {
+            sqlx::query("UPDATE meetings SET audio_retention = 'keep', audio_expires_at = NULL WHERE id = ?")
+                .bind(id)
+                .execute(pool)
+                .await?;
+        }
+        Ok(())
     }
 
     /// After the clock went back, the person confirmed the time: deleting goes on from now
@@ -531,11 +627,18 @@ mod tests {
         let lib = library().await;
         lib.library.set_retention(Retention::Day).await.unwrap();
         let folder = recording(&lib, "meeting-a", at(1, 9), 2).await;
-        lib.library.retention_sweep(&lib.roots, at(1, 10), &none()).await.unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(state(&lib, "meeting-a").await, (Some("h24".into()), "present".into()));
         // Switched to Keep before the day was up: the audio stays, now and later
         lib.library.set_retention(Retention::Always).await.unwrap();
-        let report = lib.library.retention_sweep(&lib.roots, at(9, 10), &none()).await.unwrap();
+        let report = lib
+            .library
+            .retention_sweep(&lib.roots, at(9, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(report.deleted, 0);
         assert!(folder.join("audio.mp4").exists());
     }
@@ -548,15 +651,27 @@ mod tests {
         // Saved five minutes ago: not stamped yet (the window gets the first chance)
         let r = lib
             .library
-            .retention_sweep(&lib.roots, at(1, 9) + Duration::minutes(5), &none())
+            .retention_sweep(&lib.roots, at(1, 9) + Duration::minutes(5), &none(), Guards::default())
             .await
             .unwrap();
         assert_eq!(r.stamped, 0);
-        let r = lib.library.retention_sweep(&lib.roots, at(1, 10), &none()).await.unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(r.stamped, 1);
-        let r = lib.library.retention_sweep(&lib.roots, at(2, 9), &none()).await.unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(2, 9), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(r.deleted, 0, "a day after 10:00 is not yet at 9:00");
-        let r = lib.library.retention_sweep(&lib.roots, at(2, 10), &none()).await.unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(2, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(r.deleted, 1);
         assert_eq!(state(&lib, "meeting-a").await, (Some("h24".into()), "deleted".into()));
         assert!(!folder.join("audio.mp4").exists());
@@ -569,7 +684,10 @@ mod tests {
         lib.library.set_retention(Retention::AfterSave).await.unwrap();
         let with_lines = recording(&lib, "meeting-said", at(1, 9), 3).await;
         let empty = recording(&lib, "meeting-empty", at(1, 9), 0).await;
-        lib.library.retention_sweep(&lib.roots, at(1, 10), &none()).await.unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(state(&lib, "meeting-said").await, (Some("off".into()), "deleted".into()));
         assert!(!with_lines.join("audio.mp4").exists());
         assert_eq!(
@@ -589,7 +707,10 @@ mod tests {
             .await
             .unwrap();
         let folder = recording(&lib, "meeting-a", at(1, 9), 3).await;
-        lib.library.retention_sweep(&lib.roots, at(1, 10), &none()).await.unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(state(&lib, "meeting-a").await, (Some("keep".into()), "present".into()));
         assert!(folder.join("audio.mp4").exists());
     }
@@ -603,7 +724,11 @@ mod tests {
         let pieces = recording(&lib, "meeting-pieces", at(1, 9), 3).await;
         std::fs::create_dir_all(pieces.join(CHECKPOINT_DIR)).unwrap();
         std::fs::write(pieces.join(CHECKPOINT_DIR).join("chunk_00000.wav"), b"x").unwrap();
-        let r = lib.library.retention_sweep(&lib.roots, at(1, 12), &none()).await.unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(1, 12), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(r.stamped, 0);
         assert_eq!(state(&lib, "meeting-live").await.0, None);
         assert_eq!(state(&lib, "meeting-pieces").await.0, None);
@@ -625,8 +750,15 @@ mod tests {
             .execute(lib.library.writer().await.unwrap())
             .await
             .unwrap();
-        lib.library.retention_sweep(&lib.roots, at(1, 10), &none()).await.unwrap();
-        let r = lib.library.retention_sweep(&lib.roots, at(3, 10), &none()).await.unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(3, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(r.deleted, 0);
         assert_eq!(r.kept_by_rules, 2);
         assert!(outside.join("audio.mp4").exists() && shared.join("audio.mp4").exists());
@@ -640,15 +772,29 @@ mod tests {
         for i in 0..5 {
             folders.push(recording(&lib, &format!("meeting-{i}"), at(1, 9), 1).await);
         }
-        lib.library.retention_sweep(&lib.roots, at(1, 10), &none()).await.unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         // A sixth, stamped later, is not due yet when the person says yes
         let late = recording(&lib, "meeting-late", at(2, 0), 1).await;
-        lib.library.retention_sweep(&lib.roots, at(2, 1), &none()).await.unwrap();
-        let r = lib.library.retention_sweep(&lib.roots, at(2, 11), &none()).await.unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(2, 1), &none(), Guards::default())
+            .await
+            .unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(2, 11), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!((r.deleted, r.held.len()), (0, 5));
         assert!(folders.iter().all(|f| f.join("audio.mp4").exists()));
         let agreed: HashSet<String> = r.held.into_iter().collect();
-        let r = lib.library.retention_sweep(&lib.roots, at(2, 12), &agreed).await.unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(2, 12), &agreed, Guards::default())
+            .await
+            .unwrap();
         assert_eq!(r.deleted, 5);
         assert!(folders.iter().all(|f| !f.join("audio.mp4").exists()));
         assert!(late.join("audio.mp4").exists());
@@ -659,13 +805,24 @@ mod tests {
         let lib = library().await;
         lib.library.set_retention(Retention::Day).await.unwrap();
         let folder = recording(&lib, "meeting-a", at(1, 9), 1).await;
-        lib.library.retention_sweep(&lib.roots, at(10, 10), &none()).await.unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(10, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         // Stamped on the 10th; now the clock says the 5th... then the 12th... back again
-        let r = lib.library.retention_sweep(&lib.roots, at(5, 10), &none()).await.unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(5, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert!(r.clock_went_back);
         assert!(folder.join("audio.mp4").exists());
         lib.library.retention_trust_clock(at(5, 10)).await.unwrap();
-        let r = lib.library.retention_sweep(&lib.roots, at(5, 11), &none()).await.unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(5, 11), &none(), Guards::default())
+            .await
+            .unwrap();
         assert!(!r.clock_went_back);
         assert!(folder.join("audio.mp4").exists(), "stamped on the 10th: not due on the 5th");
     }
@@ -676,19 +833,152 @@ mod tests {
         lib.library.set_retention(Retention::Always).await.unwrap();
         let folder = recording(&lib, "meeting-a", at(1, 9), 1).await;
         recording(&lib, "meeting-b", at(5, 9), 1).await;
-        lib.library.retention_sweep(&lib.roots, at(6, 10), &none()).await.unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(6, 10), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(state(&lib, "meeting-a").await, (Some("keep".into()), "present".into()));
-        let preview = lib.library.retention_apply(Retention::Day, at(6, 11), false).await.unwrap();
+        // Made under Keep, so marked to keep: left alone unless the person includes them
+        let preview = lib.library.retention_apply(Retention::Day, at(6, 11), false, false).await.unwrap();
+        assert_eq!((preview.recordings, preview.kept), (0, 2));
+        let preview = lib.library.retention_apply(Retention::Day, at(6, 11), false, true).await.unwrap();
         assert_eq!((preview.recordings, preview.due_now, preview.bytes), (2, 0, 14));
         assert_eq!(
             state(&lib, "meeting-a").await.0.as_deref(),
             Some("keep"),
             "counting changes nothing"
         );
-        lib.library.retention_apply(Retention::Day, at(6, 11), true).await.unwrap();
-        lib.library.set_retention(Retention::Day).await.unwrap();
-        let r = lib.library.retention_sweep(&lib.roots, at(7, 11), &none()).await.unwrap();
+        lib.library.retention_apply(Retention::Day, at(6, 11), true, true).await.unwrap();
+        lib.library.save_retention_setting(Retention::Day).await.unwrap();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(7, 11), &none(), Guards::default())
+            .await
+            .unwrap();
         assert_eq!(r.deleted, 2);
         assert!(!folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn apply_leaves_kept_and_transcriptless_recordings_and_names_those_due_at_once() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Month).await.unwrap();
+        recording(&lib, "meeting-old", at(1, 9), 1).await;
+        recording(&lib, "meeting-new", at(8, 9), 1).await;
+        recording(&lib, "meeting-kept", at(1, 9), 1).await;
+        recording(&lib, "meeting-silent", at(1, 9), 0).await;
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(8, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        lib.library.retention_keep(&["meeting-kept".to_string()]).await.unwrap();
+        sqlx::query("UPDATE meetings SET audio_retention = 'keep', audio_expires_at = NULL WHERE id = 'meeting-silent'")
+            .execute(lib.library.writer().await.unwrap())
+            .await
+            .unwrap();
+        let p = lib.library.retention_apply(Retention::Week, at(9, 12), false, false).await.unwrap();
+        assert_eq!((p.recordings, p.kept, p.due_now), (2, 2, 1));
+        assert_eq!(p.due, vec![("meeting-old".to_string(), "Made up".to_string())]);
+        lib.library.retention_apply(Retention::Week, at(9, 12), true, false).await.unwrap();
+        assert_eq!(state(&lib, "meeting-kept").await.0.as_deref(), Some("keep"));
+        // Even when the person includes kept ones, a recording with no transcript keeps its audio
+        let p = lib.library.retention_apply(Retention::Week, at(9, 12), false, true).await.unwrap();
+        assert_eq!((p.recordings, p.due_now), (3, 2));
+        assert!(!p.due.iter().any(|(id, _)| id == "meeting-silent"));
+    }
+
+    #[tokio::test]
+    async fn leaving_keep_brings_back_no_old_deadline() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Day).await.unwrap();
+        let folder = recording(&lib, "meeting-a", at(1, 9), 1).await;
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(state(&lib, "meeting-a").await.0.as_deref(), Some("h24"));
+        // Keep for a while, then back to a day: the old deadline must not come back
+        lib.library.set_retention(Retention::Always).await.unwrap();
+        lib.library.set_retention(Retention::Day).await.unwrap();
+        assert_eq!(state(&lib, "meeting-a").await.0.as_deref(), Some("keep"));
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(9, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(r.deleted, 0);
+        assert!(folder.join("audio.mp4").exists());
+        // A recording made after applies the new setting
+        let new = recording(&lib, "meeting-b", at(9, 10), 1).await;
+        lib.library
+            .retention_sweep(&lib.roots, at(9, 11), &none(), Guards::default())
+            .await
+            .unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(10, 12), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert!(!new.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn nothing_is_touched_while_the_earlier_app_is_open_or_the_clock_leapt() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Day).await.unwrap();
+        let folder = recording(&lib, "meeting-a", at(1, 9), 1).await;
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        let open = Guards {
+            earlier_app_open: true,
+            ..Default::default()
+        };
+        let r = lib.library.retention_sweep(&lib.roots, at(3, 10), &none(), open).await.unwrap();
+        assert!(r.earlier_app_open && r.deleted == 0);
+        assert!(folder.join("audio.mp4").exists());
+        let leapt = Guards {
+            clock_jumped: true,
+            ..Default::default()
+        };
+        let r = lib.library.retention_sweep(&lib.roots, at(28, 10), &none(), leapt).await.unwrap();
+        assert!(r.clock_jumped && r.deleted == 0);
+        let (seen,): (Option<String>,) = sqlx::query_as("SELECT CAST(latest_clock_seen AS TEXT) FROM retention_state WHERE id = 1")
+            .fetch_one(lib.library.writer().await.unwrap())
+            .await
+            .unwrap();
+        assert!(
+            !seen.unwrap_or_default().starts_with("2026-12-28"),
+            "a leapt time is never kept as seen"
+        );
+        assert!(folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn a_yes_to_a_held_batch_sends_the_audio_to_the_bin() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Day).await.unwrap();
+        let folder = recording(&lib, "meeting-bin", at(1, 9), 1).await;
+        std::fs::write(folder.join("audio.mp4"), b"bin me, meeting-bin").unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        let agreed: HashSet<String> = ["meeting-bin".to_string()].into();
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(3, 10), &agreed, Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(r.deleted, 1);
+        let in_bin = std::fs::read_dir(files::test_bin())
+            .unwrap()
+            .flatten()
+            .any(|d| std::fs::read(d.path().join("audio.mp4")).is_ok_and(|b| b == b"bin me, meeting-bin"));
+        assert!(in_bin);
     }
 }

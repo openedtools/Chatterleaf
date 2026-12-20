@@ -75,7 +75,32 @@ export type PrivacyFacts = {
   allowCloud: boolean;
   /** The stored retention choice ("keep", "d7"...) */
   retention: string | null;
+  /** The address of the model server, for a server-based provider (Ollama, a custom server) */
+  endpoint: string | null;
+  /** Both the summary and the recordings settings were read */
+  loaded: boolean;
 };
+
+/** True when an address names this computer: localhost, 127.x.x.x or ::1 */
+export function isLoopback(address: string): boolean {
+  let host: string;
+  try {
+    host = new URL(address).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  host = host.replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+/** Where a server-based provider is, for the sentence */
+function hostOf(address: string): string {
+  try {
+    return new URL(address).host;
+  } catch {
+    return address;
+  }
+}
 
 const COMPANY: Record<string, string> = {
   claude: 'Anthropic',
@@ -91,20 +116,28 @@ const KEEPS: Record<string, string> = {
   d14: 'recordings keep their audio for 14 days',
   d7: 'recordings keep their audio for 7 days',
   h24: 'recordings keep their audio for 24 hours',
-  off: 'audio is deleted once the transcript is saved',
+  off: 'audio is deleted once the transcript is saved, unless speakers are still to be found or there is no transcript',
 };
 
 /** One sentence saying what leaves the computer; each part links to the setting behind it */
 export function privacySentence(f: PrivacyFacts): Part[] {
+  if (!f.loaded) {
+    return [{ text: 'Your privacy settings could not be read, so this summary is not shown. Each setting below says what it does.' }];
+  }
   const parts: Part[] = [{ text: 'Speech is turned into text ' }, { text: 'on this computer', setting: 'speech-model' }, { text: ', ' }];
+  // A model server on another computer receives the transcript, cloud switch or not
+  const remote = !f.providerCloud && f.endpoint !== null && !isLoopback(f.endpoint);
   if (!f.provider) parts.push({ text: 'summaries are not set up yet', setting: 'summary-model' });
   else if (f.providerCloud && f.allowCloud) {
     const company = COMPANY[f.provider] ?? f.providerLabel ?? 'the service';
-    parts.push({ text: `summaries are written by ${f.providerLabel ?? company}, so the transcript goes to ${company}`, setting: 'summary-model' });
+    parts.push({ text: `summaries, names, Ask and the transcript check use ${f.providerLabel ?? company}, so the transcript goes to ${company}`, setting: 'summary-model' });
   } else if (f.providerCloud) parts.push({ text: `summaries wait until cloud services are allowed`, setting: 'summary-model' });
-  else parts.push({ text: `summaries are written on this computer`, setting: 'summary-model' });
+  else if (remote) {
+    parts.push({ text: `summaries, names, Ask and the transcript check use the model server at ${hostOf(f.endpoint!)}, so the transcript leaves this computer`, setting: 'summary-model' });
+  } else parts.push({ text: `summaries are written on this computer`, setting: 'summary-model' });
   parts.push({ text: ', ' }, { text: KEEPS[f.retention ?? ''] ?? 'recordings are kept until you delete them', setting: 'retention' }, { text: ', and ' });
-  parts.push({ text: f.allowCloud ? 'cloud services are allowed' : 'nothing is sent to cloud services', setting: 'cloud' }, { text: '.' });
+  if (remote) parts.push({ text: f.allowCloud ? 'cloud services are allowed too' : 'no cloud service is used', setting: 'cloud' }, { text: '.' });
+  else parts.push({ text: f.allowCloud ? 'cloud services are allowed' : 'nothing is sent to cloud services', setting: 'cloud' }, { text: '.' });
   return parts;
 }
 

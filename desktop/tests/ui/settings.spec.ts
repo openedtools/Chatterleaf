@@ -128,13 +128,21 @@ test('keep recordings: a choice saves at once; applying to recordings kept now c
 
   await page.getByRole('button', { name: 'Keep the recordings I already have for 24 hours too' }).click();
   const ask = page.getByRole('group', { name: 'Apply to the recordings you have?' });
-  await expect(ask).toContainText('3 recordings with audio (180 MB) would keep it for 24 hours. 2 of them are already older than that');
+  await expect(ask).toContainText(
+    '3 recordings with audio (180 MB) would keep it for 24 hours. These 2 are already older than that, so their audio goes to the Bin straight away: Seed swap, Pond committee.',
+  );
+  // Recordings marked to keep are left out unless included, and then named too
+  const include = ask.getByRole('checkbox', { name: /Include the 1 recording marked to keep its audio/ });
+  await expect(include).not.toBeChecked();
+  await include.check();
+  await expect(ask).toContainText('These 3 are already older than that');
+  await expect(ask).toContainText('Heron count');
   let asked = await calls(page);
   expect(asked.some((c) => c.cmd === 'retention_apply')).toBe(false);
   await ask.getByRole('button', { name: 'Apply' }).click();
   await expect(ask).toHaveCount(0);
   asked = await calls(page);
-  expect(asked.filter((c) => c.cmd === 'retention_apply')).toEqual([{ cmd: 'retention_apply', args: { setting: 'h24' } }]);
+  expect(asked.filter((c) => c.cmd === 'retention_apply')).toEqual([{ cmd: 'retention_apply', args: { setting: 'h24', includeKept: true } }]);
 
   // Many due at once wait for a yes, named; the clock going back pauses
   await page.evaluate(() =>
@@ -147,6 +155,15 @@ test('keep recordings: a choice saves at once; applying to recordings kept now c
   await expect(held).toContainText('Seed swap, Pond committee');
   await held.getByRole('button', { name: 'Delete their audio' }).click();
   await expect(held).toHaveCount(0);
+  // Keeping a held batch keeps those recordings and leaves the setting alone
+  await page.evaluate(() =>
+    (window as unknown as { __settings: { hold: (h: [string, string][]) => void } }).__settings.hold([['meeting-c', 'Heron count']]),
+  );
+  await held.getByRole('button', { name: 'Keep these recordings' }).click();
+  await expect(held).toHaveCount(0);
+  await expect(keep.getByRole('radio', { name: /For 24 hours/ })).toBeChecked();
+  expect((await calls(page)).filter((c) => c.cmd === 'retention_set' && (c.args as { setting?: string }).setting === 'keep')).toEqual([]);
+  expect((await calls(page)).some((c) => c.cmd === 'retention_keep_held')).toBe(true);
   await page.evaluate(() => (window as unknown as { __settings: { clockBack: () => void } }).__settings.clockBack());
   const paused = page.getByRole('group', { name: 'Deleting is paused' });
   await paused.getByRole('button', { name: 'The date and time are right' }).click();
