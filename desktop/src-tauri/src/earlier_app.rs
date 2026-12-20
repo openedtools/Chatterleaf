@@ -123,7 +123,13 @@ pub fn presence() -> Presence {
         }
         return Presence::Open;
     }
-    match running(EARLIER_APP) {
+    presence_holding_lock(EARLIER_APP)
+}
+
+/// Whether the earlier app (a program named `program`) runs, for a caller that holds `app.lock`
+/// itself: the closed-app sweep, which takes the lock on its own
+pub fn presence_holding_lock(program: &str) -> Presence {
+    match running(program) {
         Ok(true) => Presence::Open,
         Ok(false) => Presence::Closed,
         Err(e) => {

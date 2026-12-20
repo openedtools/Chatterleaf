@@ -168,6 +168,14 @@ async fn bring_up_to_date_on(path: &Path, create: bool, now: DateTime<Utc>, wind
         if !create {
             bail!("The library at {} is empty, and a development build never makes one.", path.display());
         }
+        // Not while the earlier app holds it; then the empty file's journal goes with it
+        may_change()?;
+        for leftover in ["-wal", "-shm"] {
+            let file = PathBuf::from(format!("{}{leftover}", path.display()));
+            if file.exists() {
+                std::fs::remove_file(&file).context("A file left beside the empty library could not be removed.")?;
+            }
+        }
         return make_new(path, windows, true).await;
     };
     let missing = match schema::check(&applied) {
@@ -436,7 +444,16 @@ mod tests {
             let before = std::fs::read(file).unwrap();
             assert!(bring_up_to_date(file, false, Utc::now(), allow).await.is_err());
             assert_eq!(std::fs::read(file).unwrap(), before);
-            assert_eq!(bring_up_to_date(file, true, Utc::now(), refuse).await.unwrap(), Outcome::Created);
+            // Not while the earlier app holds its lock: the file stays as it is
+            assert!(bring_up_to_date(file, true, Utc::now(), refuse).await.is_err());
+            assert_eq!(std::fs::read(file).unwrap(), before);
+            // Leftovers of the empty one's journal go with it
+            let wal = PathBuf::from(format!("{}-wal", file.display()));
+            let shm = PathBuf::from(format!("{}-shm", file.display()));
+            std::fs::write(&wal, b"left over").unwrap();
+            std::fs::write(&shm, b"left over").unwrap();
+            assert_eq!(bring_up_to_date(file, true, Utc::now(), allow).await.unwrap(), Outcome::Created);
+            assert!(!wal.exists() && !shm.exists());
             assert_eq!(shape(file).await, shape(&reference).await);
             crate::library::Library::open(file).await.unwrap().close().await;
         }

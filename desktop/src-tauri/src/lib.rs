@@ -173,6 +173,9 @@ pub fn run() {
                 // copied library's settings point at
                 fence::set(&dir);
             }
+            // AE6: the earlier app's daily Windows audio check starts this program
+            #[cfg(all(windows, feature = "shipped"))]
+            retention::task::repoint_at_start();
             // A Claude Desktop entry that starts a copy of the app that is gone starts this one
             connector::repair_at_start(&dir);
             if let Err(e) = tray::start(app.handle()) {

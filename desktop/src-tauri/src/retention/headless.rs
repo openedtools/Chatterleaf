@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 
@@ -23,6 +23,8 @@ use crate::{data_dir, earlier_app};
 pub const FLAG: &str = "--retention-sweep";
 /// Ends the sweep well before the task's 10-minute limit would stop it
 const LIMIT: Duration = Duration::from_secs(8 * 60);
+/// Beyond the deadline, a call that hangs is given up after this
+const LAST_RESORT: Duration = Duration::from_secs(60);
 const IDENTIFIER: &str = "com.openedtools.notes";
 
 /// What a closed-app sweep did
@@ -48,8 +50,10 @@ pub fn run_if_asked() -> bool {
     let app_data = dirs::data_dir().map(|d| d.join(IDENTIFIER));
     let from_env = std::env::var(data_dir::DATA_DIR_VAR).ok();
     if let Ok(dir) = data_dir::choose(from_env.as_deref(), development, app_data.as_deref()) {
+        let deadline = Instant::now() + LIMIT;
         let ran = tauri::async_runtime::block_on(async {
-            tokio::time::timeout(LIMIT, sweep_closed(&dir, development, Utc::now(), || earlier_app::presence() == earlier_app::Presence::Closed))
+            // The deadline stops the sweep between recordings; this is only the last resort
+            tokio::time::timeout(LIMIT + LAST_RESORT, sweep_closed(&dir, development, Utc::now(), earlier_app::EARLIER_APP, Some(deadline)))
                 .await
                 .unwrap_or(Ran::TimedOut)
         });
@@ -58,13 +62,16 @@ pub fn run_if_asked() -> bool {
     true
 }
 
-/// One sweep of the library in `dir`, only while no copy of the app has it open
-pub async fn sweep_closed(dir: &Path, development: bool, now: DateTime<Utc>, earlier_app_closed: impl FnOnce() -> bool) -> Ran {
+/// One sweep of the library in `dir`, only while no copy of the app has it open. `program` is
+/// the earlier app's program name, looked for among the running programs; `deadline` stops the
+/// sweep between recordings.
+pub async fn sweep_closed(dir: &Path, development: bool, now: DateTime<Utc>, program: &str, deadline: Option<Instant>) -> Ran {
     // Held until the sweep ends, so the app opened meanwhile waits for it
     let Some(_lock) = earlier_app::try_take(dir) else {
         return Ran::AppOpen;
     };
-    if !earlier_app_closed() {
+    // Holding the lock, only a running earlier app (or not knowing) stops the sweep
+    if earlier_app::presence_holding_lock(program) != earlier_app::Presence::Closed {
         return Ran::EarlierAppOpen;
     }
     let path = dir.join(data_dir::DATABASE_FILE);
@@ -75,8 +82,12 @@ pub async fn sweep_closed(dir: &Path, development: bool, now: DateTime<Utc>, ear
         return Ran::NoLibrary;
     };
     let roots = crate::recording::prefs::sweep_roots(dir, development);
+    let guards = Guards {
+        deadline,
+        ..Guards::default()
+    };
     // Many due at once are held for a yes the next time the app is open, as there
-    let result = library.retention_sweep(&roots, now, &HashSet::new(), Guards::default()).await;
+    let result = library.retention_sweep(&roots, now, &HashSet::new(), guards).await;
     library.close().await;
     match result {
         Ok(report) => Ran::Swept(report),
@@ -87,14 +98,57 @@ pub async fn sweep_closed(dir: &Path, development: bool, now: DateTime<Utc>, ear
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
+    use sqlx::Connection;
 
-    async fn library_in(dir: &Path) {
-        crate::upgrade::bring_up_to_date(&dir.join(data_dir::DATABASE_FILE), true, Utc::now(), || Ok(())).await.unwrap();
+    /// No program of this name runs: the earlier app is closed, as the real check sees it
+    fn nobody() -> String {
+        format!("qnone{}", std::process::id())
+    }
+
+    fn at(day: u32, hour: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap()
+    }
+
+    fn db(dir: &Path) -> String {
+        format!("sqlite://{}", dir.join(data_dir::DATABASE_FILE).display())
+    }
+
+    /// A fictional library whose audio is kept a day, with one recording saved at `saved`
+    async fn library_with_a_recording(dir: &Path, saved: DateTime<Utc>) -> std::path::PathBuf {
+        crate::sample::create(&dir.join(data_dir::DATABASE_FILE)).await.unwrap();
+        let library = Library::open(&dir.join(data_dir::DATABASE_FILE)).await.unwrap();
+        library.set_retention(crate::retention::policy::Retention::Day).await.unwrap();
+        library.close().await;
+        let folder = dir.join(crate::recording::prefs::DEFAULT_FOLDER).join("Rec made up");
+        std::fs::create_dir_all(&folder).unwrap();
+        for f in ["audio.mp4", "metadata.json", "transcripts.json"] {
+            std::fs::write(folder.join(f), b"made up").unwrap();
+        }
+        let mut conn = sqlx::SqliteConnection::connect(&db(dir)).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, folder_path, audio_state) VALUES ('meeting-a', 'Made up', ?1, ?1, ?2, 'present')")
+            .bind(saved.to_rfc3339())
+            .bind(folder.to_string_lossy().into_owned())
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp) VALUES ('a-1', 'meeting-a', 'Made-up words', '10:00:00')")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+        folder
+    }
+
+    async fn audio_state(dir: &Path) -> String {
+        let mut conn = sqlx::SqliteConnection::connect(&db(dir)).await.unwrap();
+        let state: String = sqlx::query_scalar("SELECT audio_state FROM meetings WHERE id = 'meeting-a'").fetch_one(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+        state
     }
 
     async fn last_sweep(dir: &Path) -> Option<String> {
-        use sqlx::Connection;
-        let mut conn = sqlx::SqliteConnection::connect(&format!("sqlite://{}", dir.join(data_dir::DATABASE_FILE).display())).await.unwrap();
+        let mut conn = sqlx::SqliteConnection::connect(&db(dir)).await.unwrap();
         let seen: Option<String> = sqlx::query_scalar("SELECT CAST(last_sweep_at AS TEXT) FROM retention_state WHERE id = 1")
             .fetch_optional(&mut conn)
             .await
@@ -104,41 +158,80 @@ mod tests {
         seen
     }
 
+    /// The whole closed-app path, with the real check for the earlier app: the recording is
+    /// stamped, and a day later its audio is deleted, the transcript kept
     #[tokio::test]
-    async fn a_closed_app_sweeps_once_and_lets_go_of_the_lock() {
+    async fn a_closed_app_deletes_audio_past_its_time() {
         let dir = tempfile::tempdir().unwrap();
-        library_in(dir.path()).await;
-        assert!(matches!(sweep_closed(dir.path(), true, Utc::now(), || true).await, Ran::Swept(_)));
-        assert!(last_sweep(dir.path()).await.is_some(), "the sweep ran and noted its time");
+        let folder = library_with_a_recording(dir.path(), at(1, 9)).await;
+        let first = sweep_closed(dir.path(), true, at(1, 10), &nobody(), None).await;
+        assert!(matches!(first, Ran::Swept(ref r) if r.stamped == 1), "{first:?}");
+        assert!(folder.join("audio.mp4").exists());
+        let second = sweep_closed(dir.path(), true, at(2, 11), &nobody(), None).await;
+        assert!(matches!(second, Ran::Swept(ref r) if r.deleted == 1), "{second:?}");
+        assert!(!folder.join("audio.mp4").exists());
+        assert!(folder.join("transcripts.json").exists());
+        assert_eq!(audio_state(dir.path()).await, "deleted");
         assert!(earlier_app::try_take(dir.path()).is_some(), "the lock was let go");
     }
 
+    /// With the earlier app running (a stand-in program of the name the check looks for),
+    /// nothing is deleted or written
+    #[cfg(unix)]
     #[tokio::test]
-    async fn nothing_is_done_while_an_app_is_open() {
+    async fn nothing_is_deleted_while_the_earlier_app_runs() {
         let dir = tempfile::tempdir().unwrap();
-        library_in(dir.path()).await;
-        // The open app holds the lock
-        let held = earlier_app::try_take(dir.path()).unwrap();
-        assert_eq!(sweep_closed(dir.path(), true, Utc::now(), || true).await, Ran::AppOpen);
-        drop(held);
-        // The earlier app runs (or cannot be told not to)
-        assert_eq!(sweep_closed(dir.path(), true, Utc::now(), || false).await, Ran::EarlierAppOpen);
+        let folder = library_with_a_recording(dir.path(), at(1, 9)).await;
+        let bin = tempfile::tempdir().unwrap();
+        let name = format!("qearly{}", std::process::id() % 100_000);
+        let program = bin.path().join(&name);
+        std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
+        let mut earlier = std::process::Command::new(&program).arg("30").spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let ran = sweep_closed(dir.path(), true, at(3, 10), &name, None).await;
+        let _ = earlier.kill();
+        let _ = earlier.wait();
+        assert_eq!(ran, Ran::EarlierAppOpen);
+        assert!(folder.join("audio.mp4").exists());
         assert_eq!(last_sweep(dir.path()).await, None, "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_done_while_an_app_holds_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = library_with_a_recording(dir.path(), at(1, 9)).await;
+        let held = earlier_app::try_take(dir.path()).unwrap();
+        assert_eq!(sweep_closed(dir.path(), true, at(3, 10), &nobody(), None).await, Ran::AppOpen);
+        drop(held);
+        assert!(folder.join("audio.mp4").exists());
+        assert_eq!(last_sweep(dir.path()).await, None);
+    }
+
+    /// Past the deadline the sweep stops between recordings and closes the library
+    #[tokio::test]
+    async fn a_sweep_past_its_deadline_stops_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = library_with_a_recording(dir.path(), at(1, 9)).await;
+        sweep_closed(dir.path(), true, at(1, 10), &nobody(), None).await;
+        let ran = sweep_closed(dir.path(), true, at(2, 11), &nobody(), Some(std::time::Instant::now())).await;
+        assert!(matches!(ran, Ran::Swept(ref r) if r.stopped_early && r.deleted == 0), "{ran:?}");
+        assert!(folder.join("audio.mp4").exists());
+        assert_eq!(audio_state(dir.path()).await, "present");
     }
 
     #[tokio::test]
     async fn no_library_is_made_or_changed() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(sweep_closed(dir.path(), false, Utc::now(), || true).await, Ran::NoLibrary);
+        assert_eq!(sweep_closed(dir.path(), false, Utc::now(), &nobody(), None).await, Ran::NoLibrary);
         assert!(!dir.path().join(data_dir::DATABASE_FILE).exists());
         std::fs::write(dir.path().join(data_dir::DATABASE_FILE), b"").unwrap();
-        assert_eq!(sweep_closed(dir.path(), false, Utc::now(), || true).await, Ran::NoLibrary);
+        assert_eq!(sweep_closed(dir.path(), false, Utc::now(), &nobody(), None).await, Ran::NoLibrary);
         assert_eq!(std::fs::read(dir.path().join(data_dir::DATABASE_FILE)).unwrap(), b"");
     }
 
     #[test]
     fn the_earlier_apps_task_flag_is_the_one_honoured() {
-        // The flag the earlier app's Task Scheduler entry passes (its retention/scheduled.rs)
+        // The flag the earlier app's Task Scheduler entry passes
         assert_eq!(FLAG, "--retention-sweep");
     }
 }

@@ -96,6 +96,7 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
     let guards = Guards {
         clock_jumped: sweeper.check_clock(now, steady_now()),
         earlier_app_open: earlier,
+        deadline: None,
     };
     let result = library.retention_sweep(&roots, now, &agreed, guards).await;
     sweeper.running.store(false, Ordering::SeqCst);

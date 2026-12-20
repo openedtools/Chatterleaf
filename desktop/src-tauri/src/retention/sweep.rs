@@ -67,6 +67,8 @@ pub struct SweepReport {
     pub clock_jumped: bool,
     /// The earlier app is open: nothing was stamped or deleted
     pub earlier_app_open: bool,
+    /// The deadline came: the sweep stopped between recordings, the rest wait for the next one
+    pub stopped_early: bool,
 }
 
 /// What the sweep may do this time, from outside the library
@@ -76,6 +78,8 @@ pub struct Guards {
     pub clock_jumped: bool,
     /// The earlier app is open, or holds its lock
     pub earlier_app_open: bool,
+    /// When to stop, between recordings (the closed-app sweep must end inside its task's limit)
+    pub deadline: Option<std::time::Instant>,
 }
 
 /// What applying a setting to the recordings already kept would do
@@ -451,6 +455,10 @@ impl Library {
             .map(|a| (a, files::Way::Bin))
             .chain(due.into_iter().map(|a| (a, files::Way::Remove)));
         for (audio, way) in ways {
+            if guards.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                report.stopped_early = true;
+                break;
+            }
             match Self::remove_audio(pool, audio, roots, now, way).await? {
                 Removal::Done => report.deleted += 1,
                 Removal::Waiting => report.waiting += 1,

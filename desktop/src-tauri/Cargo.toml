@@ -57,8 +57,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json"] }
 futures-util = "0.3"
 sha2 = "0.11"
-# ONNX Runtime for Parakeet. The build downloads a prebuilt runtime and links it (as the earlier app
-# does on the Mac). Windows may need `load-dynamic` with the DLL shipped beside the app; see README.
+# ONNX Runtime for Parakeet. The build downloads pyke's prebuilt runtime and links it statically,
+# on Windows too, so there is no onnxruntime.dll to clash with System32's and no `load-dynamic`.
+# On Windows ort-sys always links DirectML (pyke's Windows builds carry it, though no `directml`
+# feature is on here), so the program imports DirectML.dll: a Windows hand check (plan AE6).
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "tls-native", "api-31"] }
 tokio-util = "0.7"
 # Compares paths without Windows' verbatim prefix
