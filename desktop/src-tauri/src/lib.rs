@@ -3,12 +3,15 @@
 pub mod data_dir;
 pub mod library;
 pub mod schema;
+pub mod speech;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
 
 use library::{Library, Listing, Meeting};
 use serde::Serialize;
+use speech::commands::Speech;
+use std::sync::Arc;
 use tauri::Manager;
 
 /// The open library, or why it could not be opened
@@ -70,6 +73,16 @@ pub fn run() {
                     std::process::exit(2);
                 }
             };
+            let models_env = std::env::var(data_dir::MODELS_DIR_VAR).ok();
+            let models = match data_dir::choose_models(models_env.as_deref(), &dir, development, app_data.as_deref()) {
+                Ok(models) => models,
+                Err(message) => {
+                    eprintln!("Chatterleaf: {message}");
+                    std::process::exit(2);
+                }
+            };
+            let settings = dir.join(speech::settings::SETTINGS_FILE);
+            app.manage(Arc::new(Speech::new(models, settings, speech::download::Downloader::default())));
             let path = dir.join(data_dir::DATABASE_FILE);
             let opened = tauri::async_runtime::block_on(Library::open(&path)).map_err(|e| format!("{e:#}"));
             if let Err(problem) = &opened {
@@ -78,7 +91,16 @@ pub fn run() {
             app.manage(State(opened));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![library_status, list_meetings, get_meeting])
+        .invoke_handler(tauri::generate_handler![
+            library_status,
+            list_meetings,
+            get_meeting,
+            speech::commands::speech_models,
+            speech::commands::speech_download,
+            speech::commands::speech_cancel_download,
+            speech::commands::speech_delete_model,
+            speech::commands::speech_select_model,
+        ])
         .run(tauri::generate_context!())
         .expect("Chatterleaf could not start");
 }

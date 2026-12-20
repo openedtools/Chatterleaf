@@ -41,14 +41,66 @@ pub fn choose(from_env: Option<&str>, development: bool, app_data: Option<&Path>
     }
 }
 
+/// The environment variable that names a models folder of its own (optional)
+pub const MODELS_DIR_VAR: &str = "CHATTERLEAF_MODELS_DIR";
+
+/// Picks the folder speech models are kept in.
+///
+/// * `from_env`: the value of `CHATTERLEAF_MODELS_DIR`, if set
+/// * `data_dir`: the data folder `choose` picked
+/// * `development` and `app_data`: as for `choose`
+///
+/// The default is `models` in the data folder, which in the shipped app is the earlier app's own
+/// models folder, so models it downloaded are used as they are. A development build never uses a
+/// folder inside the app's real data folder, so it can never write there.
+pub fn choose_models(from_env: Option<&str>, data_dir: &Path, development: bool, app_data: Option<&Path>) -> Result<PathBuf, String> {
+    let dir = match from_env.map(str::trim).filter(|v| !v.is_empty()).map(PathBuf::from) {
+        Some(dir) if !dir.is_absolute() => {
+            return Err(format!("{MODELS_DIR_VAR} must be a full path, not \"{}\".", dir.display()));
+        }
+        Some(dir) => dir,
+        None => data_dir.join("models"),
+    };
+    if development && app_data.is_some_and(|real| inside(&dir, real)) {
+        return Err(format!(
+            "The models folder {} is inside the app's real data folder. Development builds never write there: set {MODELS_DIR_VAR} to a folder elsewhere.",
+            dir.display()
+        ));
+    }
+    Ok(dir)
+}
+
+/// True when `path` is `folder` or inside it, following links where the folders exist
+fn inside(path: &Path, folder: &Path) -> bool {
+    let lower = |p: &Path| p.to_string_lossy().to_lowercase();
+    let folder = lower(&folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf()));
+    // Resolve the deepest part of the path that exists, so a link anywhere along it counts
+    let mut probe = path.to_path_buf();
+    let mut rest = Vec::new();
+    while !probe.exists() {
+        match (probe.file_name().map(|n| n.to_os_string()), probe.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                probe = parent.to_path_buf();
+            }
+            _ => break,
+        }
+    }
+    let mut full = probe.canonicalize().unwrap_or(probe);
+    for name in rest.iter().rev() {
+        full.push(name);
+    }
+    let full = lower(&full);
+    full == folder || full.starts_with(&format!("{folder}{}", std::path::MAIN_SEPARATOR))
+}
+
 /// True when both paths name the same folder, following links where the folders exist
 fn same_place(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let lower = |p: PathBuf| p.to_string_lossy().to_lowercase();
     // The folders, compared ignoring case (APFS and NTFS usually ignore it), and the library files
     // themselves, so a link to the real file inside another folder is refused too
-    lower(canon(a)) == lower(canon(b))
-        || lower(canon(&a.join(DATABASE_FILE))) == lower(canon(&b.join(DATABASE_FILE)))
+    lower(canon(a)) == lower(canon(b)) || lower(canon(&a.join(DATABASE_FILE))) == lower(canon(&b.join(DATABASE_FILE)))
 }
 
 #[cfg(test)]
@@ -98,6 +150,41 @@ mod tests {
     fn a_relative_folder_is_refused() {
         assert!(choose(Some("library"), true, Some(&real())).is_err());
         assert!(choose(Some("library"), false, Some(&real())).is_err());
+    }
+
+    #[test]
+    fn models_live_in_the_data_folder_unless_named() {
+        let data = std::env::temp_dir().join("chatterleaf-sample");
+        assert_eq!(choose_models(None, &data, true, Some(&real())).unwrap(), data.join("models"));
+        let named = std::env::temp_dir().join("chatterleaf-test-models");
+        assert_eq!(choose_models(named.to_str(), &data, true, Some(&real())).unwrap(), named);
+        assert!(choose_models(Some("models"), &data, true, Some(&real())).is_err());
+    }
+
+    #[test]
+    fn development_never_puts_models_in_the_real_data_folder() {
+        let real = std::env::temp_dir().join("chatterleaf-real-models");
+        std::fs::create_dir_all(&real).unwrap();
+        let err = choose_models(real.join("models").to_str(), &real, true, Some(&real)).unwrap_err();
+        assert!(err.contains("real data folder"), "{err}");
+        // A data folder inside the real one would put models there too
+        assert!(choose_models(None, &real.join("backups"), true, Some(&real)).is_err());
+        // The shipped app uses its own folder, as the earlier app does
+        assert_eq!(choose_models(None, &real, false, Some(&real)).unwrap(), real.join("models"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn development_refuses_a_link_into_the_real_data_folder() {
+        let real = std::env::temp_dir().join("chatterleaf-real-models-linked");
+        let other = std::env::temp_dir().join("chatterleaf-other-models-linked");
+        std::fs::create_dir_all(real.join("models")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let link = other.join("models");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(real.join("models"), &link).unwrap();
+        assert!(choose_models(link.to_str(), &other, true, Some(&real)).is_err());
+        assert!(choose_models(None, &other, true, Some(&real)).is_err());
     }
 
     #[test]

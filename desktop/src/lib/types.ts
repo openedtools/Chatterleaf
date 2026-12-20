@@ -37,3 +37,33 @@ export type Meeting = {
 };
 
 export type LibraryStatus = { ready: boolean; problem: string | null };
+
+// Speech models (desktop/src-tauri/src/speech/commands.rs)
+
+export type EngineKind = 'parakeet' | 'whisper';
+
+export type ModelState = { state: 'installed' } | { state: 'partial'; bytes: number } | { state: 'set_aside' } | { state: 'missing' };
+
+export type ModelRow = {
+  id: string;
+  engine: EngineKind;
+  label: string;
+  note: string;
+  /** Bytes to download, all files together */
+  size: number;
+  /** Language codes, or null for "about 100" */
+  languages: string[] | null;
+  downloading: boolean;
+  /** The model that transcribes */
+  chosen: boolean;
+} & ModelState;
+
+export type ModelsView = { engine: EngineKind; models: ModelRow[]; folder: string };
+
+export type DownloadEvent = {
+  model: string;
+  state: 'downloading' | 'ready' | 'cancelled' | 'failed';
+  done: number;
+  total: number;
+  message: string | null;
+};

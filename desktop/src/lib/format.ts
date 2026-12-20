@@ -102,3 +102,20 @@ export function lineAt(segments: Segment[], total: number, share: number): Segme
   for (const s of segments) if (s.start != null && s.start <= t) found = s;
   return found ?? segments[0] ?? null;
 }
+
+/** "31 MB", "652 MB", "1.5 GB" (decimal units, as download sizes are usually given) */
+export function size(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const mb = bytes / 1e6;
+  if (mb < 1) return 'under 1 MB';
+  if (mb < 1000) return `${Math.round(mb)} MB`;
+  const gb = mb / 1000;
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`;
+}
+
+/** "25 European languages", "English only", "about 100 languages" */
+export function languageReach(codes: string[] | null): string {
+  if (codes === null) return 'about 100 languages';
+  if (codes.length === 1 && codes[0] === 'en') return 'English only';
+  return `${codes.length} European languages`;
+}

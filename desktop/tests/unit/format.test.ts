@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { clock, dayDate, length, lineAt, shortDate, speakerColour, speakerLabel, stretches } from '../../src/lib/format';
+import { clock, dayDate, languageReach, length, lineAt, shortDate, size, speakerColour, speakerLabel, stretches } from '../../src/lib/format';
 import library from '../fixtures/library.json';
 import type { Meeting } from '../../src/lib/types';
 
@@ -44,5 +44,21 @@ describe('format', () => {
     expect(parts.every((p) => p.from <= p.to && p.to <= 1)).toBe(true);
     expect(lineAt(m.segments, m.length_s!, 0.5)?.start).toBe(940);
     expect(stretches(m.segments, null)).toEqual([]);
+  });
+});
+
+describe('model sizes and languages', () => {
+  test('sizes in decimal units', () => {
+    expect(size(32_152_673)).toBe('32 MB');
+    expect(size(670_619_706)).toBe('671 MB');
+    expect(size(1_624_555_275)).toBe('1.6 GB');
+    expect(size(3_095_033_483)).toBe('3.1 GB');
+    expect(size(0)).toBe('0 MB');
+  });
+
+  test('language reach', () => {
+    expect(languageReach(null)).toBe('about 100 languages');
+    expect(languageReach(['en'])).toBe('English only');
+    expect(languageReach(['de', 'fr', 'en'])).toBe('3 European languages');
   });
 });
