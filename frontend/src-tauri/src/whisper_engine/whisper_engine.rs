@@ -336,14 +336,16 @@ impl WhisperEngine {
 
                 // PERFORMANCE: Suppress verbose C library logs during model loading
                 // This hides the excessive Metal/GGML initialization logs in release builds
-                let ctx = {
-                    // let _suppressor = crate::whisper_engine::StderrSuppressor::new();
-
-                    // Load whisper context with hardware-optimized parameters
-                    WhisperContext::new_with_params(&model_info.path.to_string_lossy(), context_param)
-                        .map_err(|e| anyhow!("Failed to load model {}: {}", model_name, e))?
-                    // Suppressor dropped here, stderr restored
-                };
+                // Load whisper context with hardware-optimized parameters. The load can take a
+                // minute and may now run during a live recording, so it runs on a blocking thread,
+                // as Parakeet's does, and never stalls the async workers capturing audio.
+                let model_path = model_info.path.to_string_lossy().to_string();
+                let ctx = tokio::task::spawn_blocking(move || {
+                    WhisperContext::new_with_params(&model_path, context_param).map_err(|e| e.to_string())
+                })
+                .await
+                .map_err(|e| anyhow!("Whisper model load task failed for {}: {}", model_name, e))?
+                .map_err(|e| anyhow!("Failed to load model {}: {}", model_name, e))?;
 
                 // Update current context and model
                 *self.current_context.write().await = Some(ctx);

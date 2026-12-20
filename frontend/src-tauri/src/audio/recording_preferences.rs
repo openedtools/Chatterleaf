@@ -274,6 +274,12 @@ pub fn saves_audio(prefs: Option<&RecordingPreferences>) -> bool {
     !forced && prefs.map_or(false, |p| p.auto_save && !p.transcript_only)
 }
 
+/// Whether the recording now starting will keep audio, as `saves_audio` decides, without using up
+/// the continued-meeting override that `saves_audio` takes.
+pub fn will_save_audio(prefs: Option<&RecordingPreferences>) -> bool {
+    !crate::continuation::next_transcript_only() && prefs.map_or(false, |p| p.auto_save && !p.transcript_only)
+}
+
 /// Load recording preferences from store
 pub async fn load_recording_preferences<R: Runtime>(
     app: &AppHandle<R>,
@@ -739,6 +745,18 @@ mod tests {
         p.auto_save = false;
         assert!(!saves_audio(Some(&p)));
         assert!(!saves_audio(None), "unreadable preferences fail closed: no audio");
+    }
+
+    #[test]
+    fn the_model_check_sees_the_same_audio_choice() {
+        let mut p = RecordingPreferences::default();
+        assert!(will_save_audio(Some(&p)));
+        p.transcript_only = true;
+        assert!(!will_save_audio(Some(&p)), "Transcript only keeps no audio");
+        p.transcript_only = false;
+        p.auto_save = false;
+        assert!(!will_save_audio(Some(&p)));
+        assert!(!will_save_audio(None), "unreadable preferences fail closed: no audio");
     }
 
     #[test]
