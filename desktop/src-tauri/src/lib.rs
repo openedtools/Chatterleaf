@@ -19,6 +19,7 @@ mod command_list;
 pub mod handoff;
 pub mod import;
 pub mod notes;
+pub mod onboarding;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -231,6 +232,11 @@ pub fn run() {
             import::commands::import_status,
             handoff::copy_save_file,
             handoff::copy_save_each,
+            recording::place::recordings_folder,
+            recording::place::recordings_folder_pick,
+            recording::place::recordings_folder_set,
+            onboarding::onboarding_get,
+            onboarding::onboarding_set,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

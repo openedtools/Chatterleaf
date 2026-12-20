@@ -25,6 +25,7 @@ pub mod join;
 pub mod mixer;
 pub mod options;
 pub mod permissions;
+pub mod place;
 pub mod prefs;
 pub mod queue;
 pub mod recover;

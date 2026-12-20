@@ -75,6 +75,11 @@
     "allow-import-cancel",
     "allow-import-status",
     "allow-copy-save-file",
-    "allow-copy-save-each"
+    "allow-copy-save-each",
+    "allow-recordings-folder",
+    "allow-recordings-folder-pick",
+    "allow-recordings-folder-set",
+    "allow-onboarding-get",
+    "allow-onboarding-set"
   ]
 }

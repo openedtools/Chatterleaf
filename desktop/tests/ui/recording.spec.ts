@@ -121,8 +121,11 @@ for (const scheme of ['light', 'dark'] as const) {
     await mockCore(page, { recorder: { label: 'recorder', live: true } });
     await page.goto('/float/');
     await expect(page.getByTestId('float')).toBeVisible();
-    await rec(page, [...levels(hum(24), 0), ...levels([0.3, 0.3, 0.32], 252)]);
-    await expect(page.getByRole('timer')).toHaveText('04:12');
+    // Sent again until the window is listening (it may still be subscribing when it first shows)
+    await expect(async () => {
+      await rec(page, [...levels(hum(24), 0), ...levels([0.3, 0.3, 0.32], 252)]);
+      await expect(page.getByRole('timer')).toHaveText('04:12', { timeout: 1000 });
+    }).toPass();
     await expect(page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae4-float-rest-${scheme}.png` });
 

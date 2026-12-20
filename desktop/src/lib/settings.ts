@@ -31,6 +31,10 @@ export const SETTINGS: SettingInfo[] = [
   { id: 'retention', section: 'privacy', label: 'Keep recordings', hint: 'Only the audio is deleted. Transcripts, summaries and notes stay.', words: 'delete audio retention storage space days' },
   { id: 'reminder', section: 'privacy', label: 'Remind me to tell people', hint: 'A short note when a recording starts: let everyone know they are recorded.', words: 'consent notice law permission' },
   { id: 'claude-connector', section: 'connections', label: 'Let Claude read my meetings', hint: 'Claude Desktop can search and read your meetings. Arrives in a later step.', words: 'mcp connector anthropic assistant' },
+  // ===== AE5b =====
+  { id: 'transcript-only', section: 'recording', label: 'Transcript only: do not save audio', hint: 'Saves the words and no audio file.', words: 'no audio privacy consent words only' },
+  { id: 'save-folder', section: 'recording', label: 'Save recordings in', hint: 'The folder new recordings go into.', words: 'folder location disk storage icloud dropbox onedrive' },
+  { id: 'meeting-language', section: 'transcription', label: 'Language of your meetings', hint: 'Told to Whisper models; Parakeet finds it by itself.', words: 'language german french spanish japanese whisper' },
   { id: 'version', section: 'about', label: 'Version', hint: 'The version of Chatterleaf on this computer.', words: 'about release number' },
   { id: 'updates', section: 'about', label: 'Updates', hint: 'Asks for a newer version only when you press the button.', words: 'update upgrade new version check' },
   { id: 'licence', section: 'about', label: 'Licence', hint: 'Free software: you may read, change and share it.', words: 'license agpl open source' },

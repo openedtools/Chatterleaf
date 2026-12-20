@@ -92,6 +92,11 @@ impl Recorder {
         }
     }
 
+    /// The data folder, and whether this is a test build (which records only into its own folder)
+    pub fn data_dir(&self) -> (&std::path::Path, bool) {
+        (&self.data_dir, self.development)
+    }
+
     /// Where new recordings (and imported files) go
     pub fn recordings_root(&self) -> PathBuf {
         prefs::recordings_root(&self.data_dir, &prefs::read(&self.data_dir), self.development)

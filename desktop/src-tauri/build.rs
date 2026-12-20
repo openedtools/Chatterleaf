@@ -71,6 +71,11 @@ const COMMANDS: &[&str] = &[
     "import_status",
     "copy_save_file",
     "copy_save_each",
+    "recordings_folder",
+    "recordings_folder_pick",
+    "recordings_folder_set",
+    "onboarding_get",
+    "onboarding_set",
 ];
 
 fn main() {

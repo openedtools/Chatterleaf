@@ -19,7 +19,7 @@ describe('settings search', () => {
   test('a section name finds its settings, and the sections with matches are known', () => {
     const about = searchSettings('about');
     expect(about.map((s) => s.id)).toEqual(expect.arrayContaining(['version', 'updates', 'licence']));
-    expect([...sectionsWith(searchSettings('folder'))].sort()).toEqual(['library']);
+    expect([...sectionsWith(searchSettings('folder'))].sort()).toEqual(['library', 'recording']);
   });
 
   test('every setting has a known section, a name and one line', () => {

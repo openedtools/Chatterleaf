@@ -5,6 +5,8 @@
 import type { Page } from '@playwright/test';
 
 export type MoreOptions = {
+  /** A first run: the welcome has not been gone through */
+  firstRun?: boolean;
   /** Why Transcribe again is refused, by meeting id */
   againRefused?: Record<string, string>;
   /** The notes a meeting starts with, by meeting id */
@@ -47,9 +49,13 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
         core.listing.meetings.unshift({ ...structuredClone(row), id, title });
       },
     };
-    const ae5b = (window as unknown as { __ae5b: { pick: string | null; copied: string[]; saveTo: string | null } }).__ae5b;
+    const ae5b = (window as unknown as { __ae5b: { pick: string | null; copied: string[]; saveTo: string | null; folderPick: { path: string; cloud: string | null } | null } }).__ae5b;
     // The clipboard, kept for the test to read
     ae5b.copied = [];
+    const DEFAULT_PLACE = { path: '/fictional/Chatterleaf/recordings', default: true, cloud: null as string | null, test_build: false };
+    let place = { ...DEFAULT_PLACE };
+    let onboarding = { completed: !options.firstRun, step: 1 };
+    ae5b.folderPick = { path: '/fictional/Dropbox/Meetings', cloud: 'Dropbox' };
     ae5b.saveTo = 'Pond committee.md';
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void ae5b.copied.push(t) }, configurable: true });
     (window as unknown as { __more: unknown }).__more = (cmd: string, args: Record<string, unknown>, c: Core): [unknown] | undefined => {
@@ -74,6 +80,22 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
           return [null];
         case 'import_status':
           return [null];
+        case 'onboarding_get':
+          return [{ ...onboarding }];
+        case 'onboarding_set':
+          calls.push({ cmd, args });
+          onboarding = { completed: Boolean(args.completed), step: Number(args.step) };
+          return [{ ...onboarding }];
+        case 'recordings_folder':
+          return [structuredClone(place)];
+        case 'recordings_folder_pick':
+          return [ae5b.folderPick];
+        case 'recordings_folder_set': {
+          calls.push({ cmd, args });
+          const path = args.path as string | null;
+          place = path ? { path, default: false, cloud: /dropbox/i.test(path) ? 'Dropbox' : null, test_build: false } : { ...DEFAULT_PLACE };
+          return [structuredClone(place)];
+        }
         case 'copy_save_file':
           calls.push({ cmd, args });
           return [ae5b.saveTo];

@@ -2933,3 +2933,67 @@ a {
   display: inline-flex;
   gap: 12px;
 }
+
+.welcome {
+  position: relative;
+  z-index: 1;
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 56px 32px 40px;
+  line-height: 1.55;
+}
+
+.welcome h1 {
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 500;
+  margin: 14px 0 8px;
+}
+
+.welcome-steps {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 18px;
+}
+
+.welcome-steps span {
+  width: 28px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(var(--line));
+}
+
+.welcome-steps span[data-on] {
+  background: rgb(var(--sage));
+}
+
+.welcome-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.welcome-permissions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.welcome-permission h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.welcome-permission p {
+  margin: 2px 0;
+  color: rgb(var(--ink-muted));
+}
+
+.welcome-skip {
+  margin-top: 32px;
+  font-size: 14px;
+}
