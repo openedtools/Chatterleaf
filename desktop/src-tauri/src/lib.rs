@@ -15,6 +15,9 @@ pub mod speech;
 pub mod summary;
 pub mod writes;
 
+// AE5c: sync, the Claude connector, the Markdown export, the tray and the look
+pub mod vault;
+
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
 
@@ -74,9 +77,11 @@ async fn get_meeting(state: tauri::State<'_, State>, id: String) -> Result<Optio
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 retention::commands::on_focus(window.app_handle());
+                vault::on_focus(window.app_handle());
             }
         })
         .setup(|app| {
@@ -124,6 +129,7 @@ pub fn run() {
             app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
             app.manage(Arc::new(retention::commands::Sweeper::default()));
             app.manage(settings::DataDir(dir.clone()));
+            app.manage(Arc::new(vault::Sync::new(dir.clone(), development)));
             // The earlier app's lock, held while this app runs, so its daily check never sweeps
             // under a recording this app is making
             earlier_app::hold(dir.clone());
@@ -139,6 +145,8 @@ pub fn run() {
                 recording::commands::recover_at_start(app.handle().clone(), library.clone());
                 // Audio past its time is deleted now and every hour, by the earlier app's rules
                 retention::commands::start(app.handle().clone(), library.clone());
+                // Sync with the other devices: at launch, on focus, every few minutes, after changes
+                vault::start(app.handle().clone(), library.clone());
                 // Summaries this app was writing when it last closed: marked failed, the
                 // earlier one back. Only its own rows, and only when clearly abandoned.
                 let library = library.clone();
@@ -213,6 +221,15 @@ pub fn run() {
             settings::set_auto_name,
             settings::show_folder,
             settings::check_for_update,
+            // AE5c
+            vault::commands::sync_status,
+            vault::commands::sync_preview,
+            vault::commands::sync_turn_on,
+            vault::commands::sync_turn_off,
+            vault::commands::sync_now,
+            vault::commands::sync_remove_files,
+            vault::commands::sync_recorded_on,
+            vault::commands::choose_folder,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

@@ -1,0 +1,17 @@
+{
+  "quire": 1,
+  "note_id": "01KA0000000000000000000P0N",
+  "segments": [
+    {"id":"seg-line-00","start":0.0,"end":134.0,"speaker":1,"text":"Right, shall we get started? A quick pond committee check-in."},
+    {"id":"seg-line-01","start":134.0,"end":337.0,"speaker":2,"text":"First up, the benches. I think two would be a good number, placed by the pond."},
+    {"id":"seg-line-02","start":337.0,"end":430.0,"speaker":3,"text":"Agreed. Let's go with two benches then."},
+    {"id":"seg-line-04","start":430.0,"end":746.0,"speaker":1,"text":"Great, decision made: two benches."},
+    {"id":"seg-line-03","start":746.0,"end":903.0,"speaker":2,"text":"Next, the water tap by the gate. It's still leaking, so we should get it fixed."},
+    {"id":"seg-line-05","start":903.0,"end":940.0,"speaker":1,"text":"I can't do it myself, so Priya, could you arrange the repair?"},
+    {"id":"seg-line-06","start":940.0,"end":1211.0,"speaker":2,"text":"Yes, I'll get a quote from the usual plumber and book it in."},
+    {"id":"seg-line-07","start":1211.0,"end":1265.0,"speaker":3,"text":"And the seed swap: are we happy with the second Saturday of March?"},
+    {"id":"seg-line-08","start":1265.0,"end":1288.0,"speaker":1,"text":"That works for me."},
+    {"id":"seg-line-09","start":1288.0,"end":1330.0,"speaker":2,"text":"Yes, let's set it for Saturday 8 March."},
+    {"id":"seg-line-10","start":1330.0,"end":1920.0,"speaker":3,"text":"Perfect. I'll take care of the organising."}
+  ]
+}

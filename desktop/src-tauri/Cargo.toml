@@ -37,6 +37,10 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 # "Check for updates" in Settings (the earlier app's channel and key); installing comes with AE6
 tauri-plugin-updater = "2"
+# AE5c: the folder chooser for sync and the Markdown export
+tauri-plugin-dialog = "2"
+# AE5c: vault text is NFC on every device (sync-format.md section 3)
+unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }

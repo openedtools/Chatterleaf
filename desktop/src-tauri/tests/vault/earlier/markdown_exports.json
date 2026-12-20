@@ -1,0 +1,37 @@
+[
+  {
+    "meeting_id": "meeting-heron",
+    "rel_path": "2026-08-05 1630 Heron sighting follow-up.md",
+    "sha256": "a5d9631ff9af5862c35ad46fa944acb2f5e634c1858162f6b9c794086fba45ba"
+  },
+  {
+    "meeting_id": "meeting-lily-pads",
+    "rel_path": "Pond Watch/2026-07-19 0845 Lily pad survey.md",
+    "sha256": "218099eeb6de314650d75f834db054349e5ab36c17272e61ca6b090c30cedfac"
+  },
+  {
+    "meeting_id": "meeting-old-duckweed",
+    "rel_path": "Pond Watch/2026-09-01 1200 Old duckweed notes.md",
+    "sha256": "bfc8b86b1fbaac7a4334a67a1b93d629b46ae1a2b999831ad1a157fe13b99ea3"
+  },
+  {
+    "meeting_id": "meeting-planting-plan",
+    "rel_path": "Garden Club/2026-10-29 1815 Planting plan.md",
+    "sha256": "39dcabd76cb33679045d962ea8031d730e8eb5e64e3794c1d23914583fbd3bb8"
+  },
+  {
+    "meeting_id": "meeting-pond-committee",
+    "rel_path": "Garden Club/2026-11-12 1000 Pond committee.md",
+    "sha256": "f3a02e16546c29a888d8a14f53b34b50e09b0e1528988fb183558a786304445b"
+  },
+  {
+    "meeting_id": "meeting-show-prep",
+    "rel_path": "Garden Club/2026-10-15 1730 Show prep.md",
+    "sha256": "284d94fb924a1b386e5effc5a05b6a3f6ce14ee125bb73c96d78d563ad80d5a3"
+  },
+  {
+    "meeting_id": "meeting-thoughts",
+    "rel_path": "2026-11-20 0715 Ideas for the seed table.md",
+    "sha256": "aaa1d7207e673836ee24a417a216ea2136978d5e55cdf97754a7f9032f7c8369"
+  }
+]

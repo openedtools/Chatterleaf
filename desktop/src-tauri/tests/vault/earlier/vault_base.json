@@ -1,0 +1,65 @@
+[
+  {
+    "changed_at": "",
+    "folder_sync_id": null,
+    "kind": "filing",
+    "name": "Heron sighting follow-up",
+    "sync_id": "01KA0000000000000000000HER"
+  },
+  {
+    "changed_at": "",
+    "folder_sync_id": "01KA0000000000000000000GAR",
+    "kind": "filing",
+    "name": "Pond committee",
+    "sync_id": "01KA0000000000000000000P0N"
+  },
+  {
+    "changed_at": "",
+    "folder_sync_id": "01KA0000000000000000000GAR",
+    "kind": "filing",
+    "name": "Planting plan",
+    "sync_id": "01KA0000000000000000000P1A"
+  },
+  {
+    "changed_at": "",
+    "folder_sync_id": "01KA0000000000000000000PND",
+    "kind": "filing",
+    "name": "Lily pad survey",
+    "sync_id": "01KA0000000000000000000PAD"
+  },
+  {
+    "changed_at": "",
+    "folder_sync_id": "01KA0000000000000000000GAR",
+    "kind": "filing",
+    "name": "Show prep",
+    "sync_id": "01KA0000000000000000000SH0"
+  },
+  {
+    "changed_at": "",
+    "folder_sync_id": null,
+    "kind": "filing",
+    "name": "Ideas for the seed table",
+    "sync_id": "01KA0000000000000000000TH0"
+  },
+  {
+    "changed_at": "2026-01-02T09:00:00.000Z",
+    "folder_sync_id": null,
+    "kind": "folder",
+    "name": "Garden Club",
+    "sync_id": "01KA0000000000000000000GAR"
+  },
+  {
+    "changed_at": "2026-01-02T09:00:00.000Z",
+    "folder_sync_id": null,
+    "kind": "folder",
+    "name": "Neighbourhood",
+    "sync_id": "01KA0000000000000000000NBH"
+  },
+  {
+    "changed_at": "2026-01-02T09:00:00.000Z",
+    "folder_sync_id": null,
+    "kind": "folder",
+    "name": "Pond Watch",
+    "sync_id": "01KA0000000000000000000PND"
+  }
+]
