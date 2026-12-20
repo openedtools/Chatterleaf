@@ -3,7 +3,7 @@
 //! and the earlier app's unfinished recordings.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -46,10 +46,10 @@ fn plan(root: &Path, with_system: bool) -> Plan {
 
 type Events = Arc<Mutex<Vec<RecEvent>>>;
 
-fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) -> (Session, Sender<Feed>, Events) {
+fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) -> (Session, SyncSender<Feed>, Events) {
     let events: Events = Arc::new(Mutex::new(Vec::new()));
     let seen = events.clone();
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(session::FEED_SLOTS);
     let session = Session::start(
         plan(root, with_system),
         library,
@@ -63,7 +63,7 @@ fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) 
 }
 
 /// Speech and pauses, as a microphone at 16 kHz would send them in 10 ms blocks
-fn talk(feed: &Sender<Feed>, source: Source, parts: &[(f64, bool)]) {
+fn talk(feed: &SyncSender<Feed>, source: Source, parts: &[(f64, bool)]) {
     for (secs, speaking) in parts {
         let audio = if *speaking { voice(*secs, 0.3) } else { hum(*secs, 0.001) };
         for block in audio.chunks(SAMPLE_RATE as usize / 100) {
@@ -505,4 +505,128 @@ async fn an_earlier_app_recording_it_already_saved_is_not_made_twice() {
             .count(),
         1
     );
+}
+
+// Devices as the capture streams deliver them: rings read by the recording
+
+fn start_wav(library: Arc<Library>, root: &Path) -> (Session, SyncSender<Feed>, Events) {
+    let events: Events = Arc::new(Mutex::new(Vec::new()));
+    let seen = events.clone();
+    let (tx, rx) = sync_channel(session::FEED_SLOTS);
+    let mut plan = plan(root, false);
+    plan.ffmpeg = None;
+    let session = Session::start(
+        plan,
+        library,
+        tokio::runtime::Handle::current(),
+        counting(),
+        Arc::new(move |e| seen.lock().unwrap().push(e)),
+        (tx.clone(), rx),
+    )
+    .unwrap();
+    (session, tx, events)
+}
+
+fn fill(ring: &mut rtrb::Producer<f32>, stats: &super::capture::TapStats, value: f32, n: usize) {
+    for _ in 0..n {
+        ring.push(value).unwrap();
+    }
+    stats.last_ms.store(super::capture::now_ms(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn problems(events: &Events) -> Vec<String> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            RecEvent::Problem { message } => Some(message.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_microphone_switched_mid_recording_follows_on_in_order_with_nothing_doubled() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let (stopped, folder) = tokio::task::spawn_blocking(move || {
+        let (session, feed, _events) = start_wav(library, &root);
+        let (mut old, old_tap) = super::capture::ring(Source::Microphone, SAMPLE_RATE, "Old microphone", 4);
+        let old_stats = old_tap.stats.clone();
+        feed.send(Feed::Tap(old_tap)).unwrap();
+        fill(&mut old, &old_stats, 0.1, 8000);
+        // The new one opens before the old one closes, and sends at once
+        let (mut new, new_tap) = super::capture::ring(Source::Microphone, SAMPLE_RATE, "New microphone", 4);
+        let new_stats = new_tap.stats.clone();
+        feed.send(Feed::Tap(new_tap)).unwrap();
+        fill(&mut new, &new_stats, 0.3, 8000);
+        std::thread::sleep(Duration::from_millis(100));
+        // The old one's last samples, then it closes
+        fill(&mut old, &old_stats, 0.1, 3200);
+        old_stats.closed.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(session.snapshot().microphone.as_deref(), Some("New microphone"));
+        let folder = session.folder.clone();
+        (session.stop(), folder)
+    })
+    .await
+    .unwrap();
+    assert!(stopped.problem.is_none(), "{:?}", stopped.problem);
+    let audio = super::checkpoint::read_wav(&folder.join(join::WAV_AUDIO_FILE)).unwrap();
+    // 0.7 s of the old microphone, then 0.5 s of the new, at 48 kHz
+    assert!((audio.len() as i64 - 57_600).abs() < 200, "{}", audio.len());
+    let level = |s: &[i16]| s.iter().map(|x| *x as f64 / 32767.0).sum::<f64>() / s.len() as f64;
+    assert!((level(&audio[1000..33_000]) - 0.1).abs() < 0.01);
+    assert!((level(&audio[34_500..56_000]) - 0.3).abs() < 0.01);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sound_lost_to_a_busy_computer_or_a_quiet_device_is_told_kept_as_silence_and_noted() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let (stopped, events, folder) = tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start_wav(lib, &root);
+        let (mut mic, tap) = super::capture::ring(Source::Microphone, SAMPLE_RATE, "Desk microphone", 4);
+        let stats = tap.stats.clone();
+        feed.send(Feed::Tap(tap)).unwrap();
+        fill(&mut mic, &stats, 0.2, 16_000);
+        // A tenth of a second that found the ring full
+        stats.overruns.fetch_add(1600, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(100));
+        // Then the microphone sends nothing at all for a while
+        std::thread::sleep(Duration::from_millis(3500));
+        let seconds = session.snapshot().seconds;
+        let folder = session.folder.clone();
+        let stopped = session.stop();
+        assert!(seconds > 3.0, "the time went on: {seconds}");
+        (stopped, events, folder)
+    })
+    .await
+    .unwrap();
+    let told = problems(&events);
+    assert!(told.iter().any(|p| p.contains("too busy")), "{told:?}");
+    assert!(
+        told.iter()
+            .any(|p| p.contains("No sound is reaching Chatterleaf from the microphone")),
+        "{told:?}"
+    );
+    let meta = Metadata::read(&folder).unwrap();
+    let busy = meta.losses.iter().find(|l| l.kind == super::files::LossKind::Busy).unwrap();
+    assert!((busy.seconds - 0.1).abs() < 0.01, "{busy:?}");
+    assert!((busy.at - 1.0).abs() < 0.1, "{busy:?}");
+    let quiet = meta.losses.iter().find(|l| l.kind == super::files::LossKind::NoSound).unwrap();
+    assert!(quiet.seconds > 2.5, "{quiet:?}");
+    // The audio holds the silence in place of what was lost
+    let audio = super::checkpoint::read_wav(&folder.join(join::WAV_AUDIO_FILE)).unwrap();
+    assert!(audio.len() as f64 / 48_000.0 > 3.0, "{}", audio.len());
+    let notes = library.meeting(&stopped.meeting_id).await.unwrap().unwrap().notes_markdown.unwrap();
+    assert!(
+        notes.contains("Lost under a second of audio at 0:00 (the computer was too busy)"),
+        "{notes}"
+    );
+    assert!(notes.contains("(no sound reached Chatterleaf)"), "{notes}");
 }

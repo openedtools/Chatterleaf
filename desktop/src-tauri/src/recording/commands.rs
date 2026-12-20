@@ -155,7 +155,7 @@ pub async fn recording_start(
             return Err("Chatterleaf may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone, then press record again.".into());
         }
         let p = prefs::read(&recorder.data_dir);
-        let (tx, rx) = std::sync::mpsc::channel::<Feed>();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Feed>(super::session::FEED_SLOTS);
         let microphone = capture::open_microphone(p.microphone.as_deref(), tx.clone()).map_err(|e| {
             eprintln!("recording: microphone not opened: {e:#}");
             format!("The microphone could not be opened ({e}). Check that one is connected, or choose another.")
@@ -177,8 +177,8 @@ pub async fn recording_start(
             root: prefs::recordings_root(&recorder.data_dir, &p, recorder.development),
             title: title.unwrap_or_default(),
             devices: Devices {
-                microphone: Some(microphone.name.clone()),
-                system_audio: system.as_ref().map(|s| s.name.clone()),
+                microphone: Some(microphone.name()),
+                system_audio: system.as_ref().map(Capture::name),
             },
             with_system: system.is_some(),
             ffmpeg: super::join::find_ffmpeg(),
@@ -272,7 +272,7 @@ pub async fn recording_set_microphone(recorder: RecorderState<'_>, name: Option<
         live.microphone.take();
         match capture::open_microphone(name.as_deref(), feed) {
             Ok(c) => {
-                let opened = c.name.clone();
+                let opened = c.name();
                 if let Some(s) = live.session.as_ref() {
                     s.set_microphone(Some(opened.clone()));
                 }

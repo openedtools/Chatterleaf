@@ -122,6 +122,8 @@ pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>
         status: files::STATUS_RECORDING.into(),
         mode: None,
         bookmarks: Vec::new(),
+        losses: Vec::new(),
+        from_disk: Vec::new(),
         writer: None,
         extra: Default::default(),
     });
@@ -183,8 +185,8 @@ pub async fn recover_one(library: &Library, folder: &Path, ffmpeg: Option<&Path>
             .await?;
         added += 1;
     }
-    if !metadata.bookmarks.is_empty() {
-        library.recording_bookmarks(&meeting_id, &metadata.bookmarks).await?;
+    if !metadata.bookmarks.is_empty() || !metadata.losses.is_empty() {
+        library.recording_notes(&meeting_id, &metadata.bookmarks, &metadata.losses).await?;
     }
     let folder_owned = folder.to_path_buf();
     let ffmpeg_owned = ffmpeg.map(Path::to_path_buf);

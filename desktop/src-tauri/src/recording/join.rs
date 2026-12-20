@@ -4,10 +4,13 @@
 //! pieces are encoded once, as one stream, so there is no seam between them; the earlier app's
 //! MP4 pieces are joined without encoding again, as it joins them.
 //!
-//! Nothing is deleted until the joined file is checked: it must hold about as much audio as the
-//! pieces. When an `audio.mp4` is already there (a crash between the join and the clean-up) and it
-//! holds the pieces' audio, the pieces are simply removed; otherwise the new file gets a name of
-//! its own and both are kept. Without FFmpeg, this app's pieces are joined into `audio.wav`.
+//! Nothing is deleted until the joined file is checked: this app's pieces must come back sample
+//! for sample (allowing only the encoder's own padding, a few thousandths of a second), the
+//! earlier app's to within a second. Then only the pieces that were joined, and the list FFmpeg
+//! read, are deleted, never anything else in the folder. When an `audio.mp4` is already there (a
+//! crash between the join and the clean-up) and it holds the pieces' audio, the pieces are simply
+//! removed; otherwise the new file gets a name of its own and both are kept. Without FFmpeg, this
+//! app's pieces are copied into `audio.wav` a block at a time (RF64 past 4 GB).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -59,8 +62,16 @@ pub struct Joined {
     pub seconds: f64,
 }
 
+/// AAC adds a frame of priming and pads its last frame: at most this many samples either way
+const ENCODER_PADDING: u64 = 2 * 1024;
+
 /// Seconds of audio a file holds, read from its container (None when it cannot be read)
 pub fn media_seconds(path: &Path) -> Option<f64> {
+    media_length(path).map(|(_, secs)| secs)
+}
+
+/// Samples (at the file's own rate) and seconds a file holds
+fn media_length(path: &Path) -> Option<(Option<u64>, f64)> {
     use symphonia::core::formats::probe::Hint;
     use symphonia::core::formats::{FormatOptions, TrackType};
     use symphonia::core::io::MediaSourceStream;
@@ -80,7 +91,8 @@ pub fn media_seconds(path: &Path) -> Option<f64> {
     if let Some(frames) = track.num_frames.and_then(|f| i64::try_from(f).ok()) {
         let secs = time_base.calc_time(frames.into())?.as_secs_f64();
         if secs > 0.0 {
-            return Some(secs);
+            let samples = (secs * MIX_RATE as f64).round() as u64;
+            return Some((Some(samples), secs));
         }
     }
     // No length in the header: count the packets
@@ -90,17 +102,20 @@ pub fn media_seconds(path: &Path) -> Option<f64> {
             last = last.max(packet.pts.get() + i64::try_from(packet.dur.get()).unwrap_or(0));
         }
     }
-    Some(time_base.calc_time(last.into())?.as_secs_f64())
+    let secs = time_base.calc_time(last.into())?.as_secs_f64();
+    Some((Some((secs * MIX_RATE as f64).round() as u64), secs))
 }
 
+const CONCAT_LIST: &str = "concat_list.txt";
+
 fn concat_list(dir: &Path, pieces: &[PathBuf]) -> Result<PathBuf> {
-    let list = dir.join("concat_list.txt");
+    let list = dir.join(CONCAT_LIST);
     let mut text = String::new();
     for p in pieces {
         // FFmpeg's quoting: a single quote is closed, escaped and reopened
         text.push_str(&format!("file '{}'\n", p.display().to_string().replace('\'', "'\\''")));
     }
-    std::fs::write(&list, text)?;
+    std::io::Write::write_all(&mut super::files::create_private(&list)?, text.as_bytes())?;
     Ok(list)
 }
 
@@ -147,11 +162,25 @@ pub fn checkpoint_seconds(dir: &Path) -> f64 {
     }
 }
 
-/// True when a joined file holds the pieces' audio (allowing for encoder padding and an old
-/// piece cut off by a crash)
-fn holds(found: Option<f64>, expected: f64) -> bool {
-    let Some(found) = found else { return false };
-    found > 0.0 && found + 1.0 + expected * 0.02 >= expected
+/// What the pieces hold, to check the joined file against
+enum Expect {
+    /// This app's pieces: exactly this many samples at the mix rate
+    Samples(u64),
+    /// The earlier app's: about this many seconds (a piece cut off by a crash may be shorter)
+    About(f64),
+}
+
+/// True when a joined file holds the pieces' audio
+fn holds(path: &Path, expect: &Expect) -> bool {
+    let wav = path.extension().is_some_and(|e| e == "wav");
+    match expect {
+        // Copied, not encoded: every sample, no more and no less
+        Expect::Samples(n) if wav => checkpoint::wav_file_samples(path) == Some(*n),
+        Expect::Samples(n) => media_length(path)
+            .and_then(|(s, _)| s)
+            .is_some_and(|found| found.abs_diff(*n) <= ENCODER_PADDING),
+        Expect::About(secs) => media_seconds(path).is_some_and(|found| found > 0.0 && found + 1.0 + secs * 0.02 >= *secs),
+    }
 }
 
 /// Joins the pieces in `folder/.checkpoints` into the meeting's audio file and removes the pieces
@@ -168,30 +197,38 @@ pub fn join(folder: &Path, ffmpeg: Option<&Path>) -> Result<Option<Joined>> {
     let ours: Vec<PathBuf> = ours.into_iter().filter(|p| checkpoint::wav_samples(p) > 0).collect();
     let old = checkpoint::old_chunks(&dir);
     if ours.is_empty() && old.is_empty() {
-        remove_checkpoints(&dir);
+        // Empty pieces (cut off before any sound) and the folder, if nothing else is in it
+        remove_pieces(&dir, &checkpoint::our_chunks(&dir));
         return Ok(None);
     }
-    let expected = checkpoint_seconds(&dir);
+    let pieces: Vec<PathBuf> = if ours.is_empty() { old.clone() } else { ours.clone() };
+    let expect = if ours.is_empty() {
+        Expect::About(checkpoint_seconds(&dir))
+    } else {
+        Expect::Samples(ours.iter().map(|p| checkpoint::wav_samples(p)).sum())
+    };
+    let expected_seconds = match expect {
+        Expect::Samples(n) => n as f64 / MIX_RATE as f64,
+        Expect::About(s) => s,
+    };
     let use_wav = ffmpeg.is_none() && !ours.is_empty();
     let wanted = if use_wav { WAV_AUDIO_FILE } else { AUDIO_FILE };
     // Already joined before a crash, only the clean-up missing
-    if holds(media_seconds(&folder.join(wanted)), expected) {
-        remove_checkpoints(&dir);
+    if holds(&folder.join(wanted), &expect) {
+        remove_pieces(&dir, &pieces);
         return Ok(Some(Joined {
             file_name: wanted.to_string(),
-            seconds: media_seconds(&folder.join(wanted)).unwrap_or(expected),
+            seconds: media_seconds(&folder.join(wanted)).unwrap_or(expected_seconds),
         }));
     }
     let name = free_name(folder, wanted);
     let temp = folder.join(format!(".joining-{name}"));
     let _ = std::fs::remove_file(&temp);
     if use_wav {
-        let mut all: Vec<i16> = Vec::new();
-        for p in &ours {
-            all.extend(checkpoint::read_wav(p)?);
+        if let Err(e) = checkpoint::join_wavs(&ours, &temp, MIX_RATE) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(e);
         }
-        let count = all.len() as u64;
-        checkpoint::write_wav(&temp, MIX_RATE, all.into_iter(), count)?;
     } else {
         let ffmpeg = ffmpeg.ok_or_else(|| anyhow!("FFmpeg is needed to join the earlier app's audio pieces"))?;
         let list = concat_list(&dir, if ours.is_empty() { &old } else { &ours })?;
@@ -210,12 +247,13 @@ pub fn join(folder: &Path, ffmpeg: Option<&Path>) -> Result<Option<Joined>> {
             let _ = std::fs::remove_file(&temp);
             return Err(e);
         }
+        super::files::make_private(&temp)?;
     }
     let found = media_seconds(&temp);
-    if !holds(found, expected) {
+    if !holds(&temp, &expect) {
         let _ = std::fs::remove_file(&temp);
         bail!(
-            "the joined audio holds {:?} s of the {expected:.1} s recorded; the pieces were kept",
+            "the joined audio holds {:?} s of the {expected_seconds:.3} s recorded; the pieces were kept",
             found
         );
     }
@@ -225,17 +263,25 @@ pub fn join(folder: &Path, ffmpeg: Option<&Path>) -> Result<Option<Joined>> {
         bail!("{} appeared during the join; the pieces were kept", target.display());
     }
     std::fs::rename(&temp, &target)?;
-    remove_checkpoints(&dir);
+    remove_pieces(&dir, &pieces);
     Ok(Some(Joined {
         file_name: name,
-        seconds: found.unwrap_or(expected),
+        seconds: found.unwrap_or(expected_seconds),
     }))
 }
 
-fn remove_checkpoints(dir: &Path) {
-    if let Err(e) = std::fs::remove_dir_all(dir) {
-        eprintln!("recording: checkpoint folder not removed: {e}");
+/// Deletes the pieces that were joined and the list FFmpeg read; the checkpoint folder goes
+/// only when that leaves it empty. Anything else in it stays.
+fn remove_pieces(dir: &Path, pieces: &[PathBuf]) {
+    for piece in pieces.iter().chain(std::iter::once(&dir.join(CONCAT_LIST))) {
+        if let Err(e) = std::fs::remove_file(piece) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("recording: a joined piece was not removed: {e}");
+            }
+        }
     }
+    // Fails, harmlessly, while the folder holds something that is not ours to delete
+    let _ = std::fs::remove_dir(dir);
 }
 
 #[cfg(test)]
@@ -273,6 +319,52 @@ pub(crate) mod tests {
         assert!(!dir.path().join(CHECKPOINT_DIR).exists());
         // Joining again finds nothing to do
         assert!(join(dir.path(), Some(&ffmpeg)).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_the_joined_pieces_are_deleted_never_anything_else() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), 2.0);
+        let stranger = dir.path().join(CHECKPOINT_DIR).join("notes from someone.txt");
+        std::fs::write(&stranger, b"keep me").unwrap();
+        join(dir.path(), None).unwrap().unwrap();
+        assert_eq!(std::fs::read(&stranger).unwrap(), b"keep me");
+        assert!(checkpoint::our_chunks(&dir.path().join(CHECKPOINT_DIR)).is_empty());
+    }
+
+    #[test]
+    fn a_joined_file_short_of_even_a_few_samples_is_not_trusted() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), 2.0);
+        let n: u64 = checkpoint::our_chunks(&dir.path().join(CHECKPOINT_DIR))
+            .iter()
+            .map(|p| checkpoint::wav_samples(p))
+            .sum();
+        // A WAV left from a crash that holds all but ten samples
+        let short = dir.path().join(WAV_AUDIO_FILE);
+        std::fs::write(&short, checkpoint::file_header(MIX_RATE, (n - 10) * 2)).unwrap();
+        assert!(!holds(&short, &Expect::Samples(n)));
+        let joined = join(dir.path(), None).unwrap().unwrap();
+        assert_eq!(joined.file_name, "audio-2.wav");
+        assert_eq!(checkpoint::wav_file_samples(&dir.path().join("audio-2.wav")), Some(n));
+    }
+
+    #[test]
+    fn an_encoded_join_is_checked_to_the_sample_allowing_only_encoder_padding() {
+        let Some(ffmpeg) = ffmpeg_for_tests() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), 3.0);
+        join(dir.path(), Some(&ffmpeg)).unwrap().unwrap();
+        let (found, _) = media_length(&dir.path().join(AUDIO_FILE)).unwrap();
+        let found = found.unwrap();
+        assert!(found.abs_diff(3 * MIX_RATE as u64) <= ENCODER_PADDING, "{found}");
+        assert!(!holds(&dir.path().join(AUDIO_FILE), &Expect::Samples(3 * MIX_RATE as u64 + 10_000)));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.path().join(AUDIO_FILE)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[test]
