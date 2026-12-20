@@ -92,6 +92,11 @@ impl Recorder {
         }
     }
 
+    /// Where new recordings (and imported files) go
+    pub fn recordings_root(&self) -> PathBuf {
+        prefs::recordings_root(&self.data_dir, &prefs::read(&self.data_dir), self.development)
+    }
+
     fn live(&self) -> std::sync::MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(|p| p.into_inner())
     }

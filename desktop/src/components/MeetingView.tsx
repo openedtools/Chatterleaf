@@ -10,6 +10,7 @@ import { Menu } from './Menu';
 import { useSummaryWriter, type Writer } from './SummaryWriter';
 import { AskBox } from './AskBox';
 import { MyNotes } from './MyNotes';
+import { MeetingMore } from './MeetingMore';
 import { isSlot, Transcript } from './Transcript';
 import { listPeople, nameSpeaker, problemText } from '@/lib/api';
 import { Blocks, type OnTime } from './Markdown';
@@ -377,7 +378,10 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
             )}
           </span>
           {meeting.kind === 'thoughts' && <span>My thoughts</span>}
-          <button type="button" className="quiet-button" style={{ marginLeft: 'auto' }} onClick={() => setReading(!reading)} aria-pressed={reading}>
+          <span style={{ marginLeft: 'auto' }}>
+            <MeetingMore meeting={meeting} />
+          </span>
+          <button type="button" className="quiet-button" onClick={() => setReading(!reading)} aria-pressed={reading}>
             {reading ? <ColumnsIcon /> : <ReadIcon />}
             {reading ? 'Three columns' : 'Reading view'}
           </button>

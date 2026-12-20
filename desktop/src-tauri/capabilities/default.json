@@ -68,6 +68,11 @@
     "allow-recording-set-transcript-only",
     "allow-notes-get",
     "allow-notes-save",
-    "allow-notes-add-answer"
+    "allow-notes-add-answer",
+    "allow-import-pick",
+    "allow-import-file",
+    "allow-import-again",
+    "allow-import-cancel",
+    "allow-import-status"
   ]
 }

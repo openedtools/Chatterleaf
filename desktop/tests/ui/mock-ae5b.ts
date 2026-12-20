@@ -5,13 +5,19 @@
 import type { Page } from '@playwright/test';
 
 export type MoreOptions = {
+  /** Why Transcribe again is refused, by meeting id */
+  againRefused?: Record<string, string>;
   /** The notes a meeting starts with, by meeting id */
   notes?: Record<string, { markdown: string; editable?: boolean; reason?: string | null }>;
 };
 
 export async function mockMore(page: Page, options: MoreOptions = {}) {
   await page.addInitScript((options: MoreOptions) => {
-    type Core = { emit: (event: string, payload: unknown) => void; meetings: Record<string, { notes_markdown?: string | null; title?: string } | undefined> };
+    type Core = {
+      emit: (event: string, payload: unknown) => void;
+      meetings: Record<string, Record<string, unknown> | undefined>;
+      listing: { meetings: Record<string, unknown>[] };
+    };
     const calls: { cmd: string; args: Record<string, unknown> }[] = [];
     const notes = new Map<string, { markdown: string; editable: boolean; reason: string | null }>();
     let core: Core | null = null;
@@ -19,7 +25,7 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
       if (!notes.has(id)) {
         const given = options.notes?.[id];
         notes.set(id, {
-          markdown: given?.markdown ?? core?.meetings[id]?.notes_markdown ?? '',
+          markdown: given?.markdown ?? (core?.meetings[id]?.notes_markdown as string | null | undefined) ?? '',
           editable: given?.editable ?? true,
           reason: given?.reason ?? null,
         });
@@ -30,12 +36,39 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
       calls,
       notes,
       emit: (event: string, payload: unknown) => core?.emit(event, payload),
+      /** The file the chooser hands back (null: the person closed it) */
+      pick: '/fictional/Recordings/Heron call.m4a' as string | null,
+      /** Adds a meeting as an import would, copied from another */
+      addMeeting: (id: string, title: string, like: string) => {
+        if (!core) return;
+        const from = core.meetings[like]!;
+        core.meetings[id] = { ...structuredClone(from), id, title, summary_markdown: null, summary_status: null, notes_markdown: null };
+        const row = core.listing.meetings.find((m) => m.id === like)!;
+        core.listing.meetings.unshift({ ...structuredClone(row), id, title });
+      },
     };
+    const ae5b = (window as unknown as { __ae5b: { pick: string | null } }).__ae5b;
     (window as unknown as { __more: unknown }).__more = (cmd: string, args: Record<string, unknown>, c: Core): [unknown] | undefined => {
       core = c;
       switch (cmd) {
         case 'recording_set_transcript_only':
           calls.push({ cmd, args });
+          return [null];
+        case 'import_pick':
+          return [ae5b.pick];
+        case 'import_file':
+          calls.push({ cmd, args });
+          return ['job-1'];
+        case 'import_again': {
+          calls.push({ cmd, args });
+          const refused = options.againRefused?.[args.meetingId as string];
+          if (refused) throw new Error(refused);
+          return ['job-2'];
+        }
+        case 'import_cancel':
+          calls.push({ cmd, args });
+          return [null];
+        case 'import_status':
           return [null];
         case 'notes_get':
           return [structuredClone(notesOf(args.meetingId as string))];

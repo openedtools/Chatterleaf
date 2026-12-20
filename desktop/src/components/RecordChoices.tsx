@@ -102,12 +102,17 @@ export function PermissionWarning() {
 }
 
 /** Text links under the leaf: Record my thoughts, and the recording options in Settings */
-export function RecordLinks({ onThoughts, busy }: { onThoughts: () => void; busy: boolean }) {
+export function RecordLinks({ onThoughts, onImport, busy }: { onThoughts: () => void; onImport?: () => void; busy: boolean }) {
   return (
     <p className="home-links">
       <button type="button" className="text-link" onClick={onThoughts} disabled={busy}>
         Record my thoughts
       </button>
+      {onImport && (
+        <button type="button" className="text-link" onClick={onImport}>
+          Import a recording
+        </button>
+      )}
       <Link className="text-link" href="/settings/?section=recording">
         Recording options
       </Link>

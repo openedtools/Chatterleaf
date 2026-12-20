@@ -13,6 +13,8 @@ import { AskBox } from '@/components/AskBox';
 import { useRecorder } from '@/components/Recorder';
 import { MicrophoneChoice, RecordingNote, SystemAudioChoice } from '@/components/RecordingOptions';
 import { clock } from '@/lib/recording';
+import { startImport } from '@/components/ImportProgress';
+import { pickAudioFile } from '@/lib/importing';
 import { LanguageChoice, PermissionWarning, RecordLinks, recordOptions, TranscriptOnlyChoice } from '@/components/RecordChoices';
 
 export default function Home() {
@@ -80,7 +82,11 @@ function HomePage() {
           {r.problem && <RecordingNote text={r.problem} />}
           {!recording && (
             <div className="home-options">
-              <RecordLinks onThoughts={() => void record('thoughts')} busy={r.busy} />
+              <RecordLinks
+                onThoughts={() => void record('thoughts')}
+                onImport={() => void pickAudioFile().then((path) => (path ? startImport(path, into?.id ?? null) : undefined))}
+                busy={r.busy}
+              />
               <PermissionWarning />
               <MicrophoneChoice />
               <SystemAudioChoice />

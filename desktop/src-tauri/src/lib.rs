@@ -16,6 +16,7 @@ pub mod summary;
 pub mod writes;
 // AE5b: notes, import and transcribing again, copies and exports, onboarding, speakers and people
 mod command_list;
+pub mod import;
 pub mod notes;
 
 #[cfg(any(test, feature = "sample"))]
@@ -77,6 +78,7 @@ async fn get_meeting(state: tauri::State<'_, State>, id: String) -> Result<Optio
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 retention::commands::on_focus(window.app_handle());
@@ -221,6 +223,11 @@ pub fn run() {
             notes::notes_get,
             notes::notes_save,
             notes::notes_add_answer,
+            import::commands::import_pick,
+            import::commands::import_file,
+            import::commands::import_again,
+            import::commands::import_cancel,
+            import::commands::import_status,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

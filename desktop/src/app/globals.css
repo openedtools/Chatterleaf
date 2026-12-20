@@ -2811,3 +2811,65 @@ a {
   color: rgb(var(--ink-muted));
   font-size: 14px;
 }
+
+.import-slip {
+  position: fixed;
+  left: calc(var(--sidebar-width) + 24px);
+  bottom: 22px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 340px;
+  padding: 12px 16px 10px;
+  background: rgb(var(--sheet));
+  border: 1px solid rgb(var(--line));
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgb(var(--shadow) / 0.12);
+  font-size: 14px;
+}
+
+.import-slip p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.import-bar {
+  height: 3px;
+  background: rgb(var(--line));
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.import-bar span {
+  display: block;
+  height: 100%;
+  background: rgb(var(--sage));
+  transition: width 0.3s ease;
+}
+
+.import-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 14px;
+}
+
+.import-drop {
+  position: fixed;
+  inset: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed rgb(var(--sage));
+  border-radius: 8px;
+  background: rgb(var(--paper) / 0.82);
+  pointer-events: none;
+}
+
+.import-drop p {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  color: rgb(var(--ink));
+}

@@ -64,6 +64,11 @@ const COMMANDS: &[&str] = &[
     "notes_get",
     "notes_save",
     "notes_add_answer",
+    "import_pick",
+    "import_file",
+    "import_again",
+    "import_cancel",
+    "import_status",
 ];
 
 fn main() {
