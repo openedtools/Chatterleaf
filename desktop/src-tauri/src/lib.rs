@@ -256,6 +256,7 @@ pub fn run() {
             vault::commands::sync_turn_on,
             vault::commands::sync_turn_off,
             vault::commands::sync_now,
+            vault::commands::sync_anyway,
             vault::commands::sync_remove_files,
             vault::commands::sync_recorded_on,
             vault::commands::choose_folder,

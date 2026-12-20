@@ -11,6 +11,8 @@ export type ConnectionsMock = {
   syncOn?: boolean;
   /** Markdown files changed in another app */
   changed?: boolean;
+  /** The earlier app's state cannot be told */
+  cannotTell?: boolean;
   /** The chosen folder is not a library yet */
   notLibrary?: boolean;
   /** Two changed Markdown files instead of one */
@@ -34,7 +36,8 @@ export async function mockConnections(page: Page, options: ConnectionsMock = {})
       last_report: o.syncOn ? report : null,
       suggested_folder: '/made/up/iCloud Drive/Chatterleaf',
       last_read: o.syncOn ? { added: 2, updated: 0, removed: 0, filed: 1, waiting: 0, skipped: 0, folders_changed: false } : null,
-      last_error: null,
+      last_error: o.cannotTell ? 'Paused: this app could not tell whether the earlier Chatterleaf app is open (the running programs could not be listed). If it is closed, choose Sync anyway.' : null,
+      may_sync_anyway: !!o.cannotTell,
       devices: o.syncOn ? ['iPhone', 'iPad'] : [],
       long_path: false,
     };
@@ -74,6 +77,9 @@ export async function mockConnections(page: Page, options: ConnectionsMock = {})
           return structuredClone(sync);
         case 'sync_now':
           sync.last_run_at = new Date().toISOString();
+          return structuredClone(sync);
+        case 'sync_anyway':
+          Object.assign(sync, { last_error: null, may_sync_anyway: false, last_run_at: new Date().toISOString() });
           return structuredClone(sync);
         case 'sync_remove_files':
           Object.assign(sync, { enabled: false, folder: null });

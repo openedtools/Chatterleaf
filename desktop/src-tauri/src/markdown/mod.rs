@@ -473,6 +473,29 @@ pub async fn turn_off(pool: &SqlitePool) -> Result<(), String> {
     Ok(())
 }
 
+/// The earlier app exports to the same folder: never both at once
+fn not_with_the_earlier_app(sync: &crate::vault::Sync) -> Result<(), String> {
+    sync.other_app().map_or(Ok(()), |why| Err(why.replace("syncs", "exports").replace("library folder", "Markdown folder").replace("Sync anyway", "Sync anyway under Sync")))
+}
+
+/// A run of the export, never beside the earlier app's, and under the same lock as sync runs so
+/// that two copies of this app (a development and a release build) never export at once
+pub async fn export(sync: &crate::vault::Sync, pool: &SqlitePool, ids: Option<&[String]>, replace: bool, zone: Zone) -> Result<Option<Report>, String> {
+    not_with_the_earlier_app(sync)?;
+    let Some(_held) = sync.take_run_lock() else {
+        return Err("Another copy of Chatterleaf is syncing or exporting. Try again in a moment.".into());
+    };
+    run(pool, ids, replace, zone).await
+}
+
+/// Turns the export on and writes every file, after checking for the earlier app first, so
+/// nothing is saved while it is open
+pub async fn turn_on_and_export(sync: &crate::vault::Sync, pool: &SqlitePool, folder: &str) -> Result<Report, String> {
+    not_with_the_earlier_app(sync)?;
+    turn_on(pool, folder, sync.guard()).await?;
+    Ok(export(sync, pool, None, false, Zone::Local).await?.unwrap_or_default())
+}
+
 pub mod commands {
     use super::*;
     use std::sync::Arc;
@@ -492,17 +515,9 @@ pub mod commands {
         status(pool(&state).await?).await
     }
 
-    /// The earlier app exports to the same folder: never both at once
-    fn not_with_the_earlier_app(sync: &crate::vault::Sync) -> Result<(), String> {
-        sync.other_app().map_or(Ok(()), |why| Err(why.replace("syncs", "exports").replace("library folder", "Markdown folder")))
-    }
-
     #[tauri::command]
     pub async fn markdown_turn_on(state: Lib<'_>, sync: tauri::State<'_, Arc<crate::vault::Sync>>, folder: String) -> Result<Report, String> {
-        let p = pool(&state).await?;
-        turn_on(p, &folder, sync.guard()).await?;
-        not_with_the_earlier_app(&sync)?;
-        Ok(run(p, None, false, Zone::Local).await?.unwrap_or_default())
+        turn_on_and_export(&sync, pool(&state).await?, &folder).await
     }
 
     #[tauri::command]
@@ -514,16 +529,14 @@ pub mod commands {
 
     #[tauri::command]
     pub async fn markdown_export_all(state: Lib<'_>, sync: tauri::State<'_, Arc<crate::vault::Sync>>) -> Result<Report, String> {
-        not_with_the_earlier_app(&sync)?;
-        run(pool(&state).await?, None, false, Zone::Local).await?.ok_or_else(|| "The Markdown export is off.".to_string())
+        export(&sync, pool(&state).await?, None, false, Zone::Local).await?.ok_or_else(|| "The Markdown export is off.".to_string())
     }
 
     /// Writes this app's version over a file that was changed, after the person chose to
     #[tauri::command]
     pub async fn markdown_replace(state: Lib<'_>, sync: tauri::State<'_, Arc<crate::vault::Sync>>, meeting_id: String) -> Result<Status, String> {
-        not_with_the_earlier_app(&sync)?;
         let p = pool(&state).await?;
-        let report = run(p, Some(&[meeting_id]), true, Zone::Local).await?.ok_or_else(|| "The Markdown export is off.".to_string())?;
+        let report = export(&sync, p, Some(&[meeting_id]), true, Zone::Local).await?.ok_or_else(|| "The Markdown export is off.".to_string())?;
         if report.failed > 0 {
             return Err("That file could not be replaced.".into());
         }
@@ -565,6 +578,31 @@ mod tests {
             }
         }
         out
+    }
+
+    fn sync_with(dir: &Path, presence: crate::earlier_app::Presence) -> crate::vault::Sync {
+        crate::vault::Sync::with_gate(dir.to_path_buf(), false, Box::new(move || presence.clone()))
+    }
+
+    #[tokio::test]
+    async fn turning_on_while_the_earlier_app_is_open_saves_nothing() {
+        let (dir, pool, root) = lab().await;
+        turn_off(&pool).await.unwrap();
+        let sync = sync_with(dir.path(), crate::earlier_app::Presence::Open);
+        assert!(turn_on_and_export(&sync, &pool, &root.to_string_lossy()).await.is_err());
+        assert!(!status(&pool).await.unwrap().enabled, "the settings were not saved");
+        assert!(tree(&root).is_empty());
+    }
+
+    #[tokio::test]
+    async fn exports_never_overlap_across_copies_of_the_app() {
+        let (dir, pool, root) = lab().await;
+        let sync = sync_with(dir.path(), crate::earlier_app::Presence::Closed);
+        let held = sync.take_run_lock().unwrap();
+        assert!(export(&sync, &pool, None, false, Zone::Utc).await.is_err());
+        assert!(tree(&root).is_empty(), "nothing written while another run holds the lock");
+        drop(held);
+        assert!(export(&sync, &pool, None, false, Zone::Utc).await.unwrap().is_some_and(|r| r.written > 0));
     }
 
     #[tokio::test]

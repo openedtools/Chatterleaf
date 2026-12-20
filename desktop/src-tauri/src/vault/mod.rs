@@ -83,30 +83,29 @@ pub struct Sync {
     gate: Gate,
     /// Where `sync.lock` is taken for each run
     data_dir: PathBuf,
+    /// The person chose to sync although the earlier app's state cannot be told
+    anyway: std::sync::atomic::AtomicBool,
 }
 
-pub type Gate = Box<dyn Fn() -> Option<String> + Send + std::marker::Sync>;
+pub type Gate = Box<dyn Fn() -> crate::earlier_app::Presence + Send + std::marker::Sync>;
 
 pub const EARLIER_APP_OPEN: &str = "Paused while the earlier Chatterleaf app is open, so the two never write the library folder at once. The earlier app syncs meanwhile.";
 
-/// The earlier app writes the same files and the same records, and takes no lock for it: this
-/// app syncs only while it holds the earlier app's `app.lock` (the earlier app holds it while
-/// open) and no earlier app is running
-fn earlier_app_open() -> Option<String> {
-    (!crate::earlier_app::held() || crate::recording::recover::earlier_app_running()).then(|| EARLIER_APP_OPEN.to_string())
-}
+pub const CANNOT_TELL: &str = "Paused: this app could not tell whether the earlier Chatterleaf app is open";
 
 /// This app's own lock on a run, across its copies (a development and a release build)
 pub const RUN_LOCK_FILE: &str = "sync.lock";
 
-fn take_run_lock(dir: &Path) -> Option<std::fs::File> {
+pub fn take_run_lock(dir: &Path) -> Option<std::fs::File> {
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(RUN_LOCK_FILE)).ok()?;
     file.try_lock().ok().map(|_| file)
 }
 
 impl Sync {
     pub fn new(data_dir: PathBuf, development: bool) -> Sync {
-        Sync::with_gate(data_dir, development, Box::new(earlier_app_open))
+        // The earlier app writes the same files and records and takes no lock for it: this app
+        // syncs only while the earlier app is closed
+        Sync::with_gate(data_dir, development, Box::new(crate::earlier_app::presence))
     }
 
     pub fn with_gate(data_dir: PathBuf, development: bool, gate: Gate) -> Sync {
@@ -118,12 +117,35 @@ impl Sync {
             guard: development.then(|| data_dir.clone()),
             gate,
             data_dir,
+            anyway: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     /// Why sync and the Markdown export wait for another app, if they do
     pub fn other_app(&self) -> Option<String> {
-        (self.gate)()
+        match (self.gate)() {
+            crate::earlier_app::Presence::Closed => None,
+            crate::earlier_app::Presence::Open => Some(EARLIER_APP_OPEN.to_string()),
+            crate::earlier_app::Presence::Unknown(_) if self.anyway.load(std::sync::atomic::Ordering::SeqCst) => None,
+            crate::earlier_app::Presence::Unknown(why) => Some(format!("{CANNOT_TELL} ({why}). If it is closed, choose Sync anyway.")),
+        }
+    }
+
+    /// Whether to offer "Sync anyway": the earlier app's state cannot be told, and the person
+    /// has not said yet
+    pub fn may_sync_anyway(&self) -> bool {
+        matches!((self.gate)(), crate::earlier_app::Presence::Unknown(_)) && !self.anyway.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The person said the earlier app is closed; lasts until this app quits
+    pub fn sync_anyway(&self) {
+        self.anyway.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.soon(Duration::ZERO);
+    }
+
+    /// This app's lock on a sync or export run, across its copies
+    pub fn take_run_lock(&self) -> Option<std::fs::File> {
+        take_run_lock(&self.data_dir)
     }
 
     /// The folder a development build keeps to, if this is one
@@ -270,7 +292,7 @@ pub fn start(app: tauri::AppHandle, library: Arc<crate::library::Library>) {
                     if sync.other_app().is_some() || recording_now(&app) {
                         continue;
                     }
-                    match crate::markdown::run(pool, None, false, crate::markdown::Zone::Local).await {
+                    match crate::markdown::export(&sync, pool, None, false, crate::markdown::Zone::Local).await {
                         Ok(Some(r)) if r.written + r.removed + r.failed > 0 => {
                             eprintln!("markdown: {} written, {} removed, {} failed", r.written, r.removed, r.failed);
                         }
@@ -330,6 +352,8 @@ pub struct Status {
     pub devices: Vec<String>,
     /// The folder's path is long enough to warn about
     pub long_path: bool,
+    /// The earlier app's state cannot be told: offer "Sync anyway"
+    pub may_sync_anyway: bool,
 }
 
 fn suggestion(sync: &Sync) -> Option<String> {
@@ -354,6 +378,7 @@ pub async fn status(sync: &Sync, pool: &SqlitePool) -> Result<Status, String> {
         last_run_at: s.last_export_at,
         last_report: s.last_report.and_then(|r| serde_json::from_str(&r).ok()),
         suggested_folder: suggestion(sync),
+        may_sync_anyway: s.enabled && sync.may_sync_anyway(),
         devices,
     })
 }
@@ -563,6 +588,15 @@ pub mod commands {
 
     #[tauri::command]
     pub async fn sync_now(app: tauri::AppHandle, state: Lib<'_>, sync: tauri::State<'_, Arc<Sync>>) -> Result<Status, String> {
+        let p = pool(&state).await?;
+        sync.run(p, &|| recording_now(&app)).await?;
+        status(&sync, p).await
+    }
+
+    /// The person says the earlier app is closed, when this app cannot tell
+    #[tauri::command]
+    pub async fn sync_anyway(app: tauri::AppHandle, state: Lib<'_>, sync: tauri::State<'_, Arc<Sync>>) -> Result<Status, String> {
+        sync.sync_anyway();
         let p = pool(&state).await?;
         sync.run(p, &|| recording_now(&app)).await?;
         status(&sync, p).await

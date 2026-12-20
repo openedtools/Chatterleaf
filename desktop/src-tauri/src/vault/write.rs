@@ -422,10 +422,12 @@ fn read_back(root: &Path, files: &[(String, String, &'static str)]) -> Result<()
 }
 
 /// Sidecar file names some note points at: in the vault's notes, or in a copy kept in
-/// `_conflicts` (section 7: such a sidecar is never collected)
+/// `_conflicts` (section 7: such a sidecar is never collected), or in a note in `_trash`
 fn sidecars_in_use(root: &Path) -> HashSet<String> {
     let mut dirs: Vec<String> = vec![String::new(), "_conflicts".to_string()];
     dirs.extend(disk::folder_dirs(root));
+    // A note in _trash can be put back for 30 days, transcript and all
+    dirs.extend(disk::names(root, "_trash").into_iter().filter(|id| text::is_ulid(id)).map(|id| format!("_trash/{id}")));
     let mut names = HashSet::new();
     for dir in dirs {
         for file in disk::names(root, &dir).into_iter().filter(|n| n.ends_with(".md")) {

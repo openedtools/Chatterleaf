@@ -208,3 +208,12 @@ test('the Markdown question takes the focus when it opens', async ({ page }) => 
   await page.getByRole('switch', { name: 'Copy meetings as Markdown' }).click();
   await expect(page.getByRole('dialog', { name: 'Turn the Markdown export on' }).getByRole('button', { name: 'Write the files' })).toBeFocused();
 });
+
+test('when the earlier app cannot be told, sync says so and offers Sync anyway', async ({ page }) => {
+  await open(page, 'connections', { syncOn: true, cannotTell: true });
+  const sheet = page.getByRole('region', { name: 'Connections' });
+  await expect(sheet).toContainText('could not tell whether the earlier Chatterleaf app is open');
+  await sheet.getByRole('button', { name: 'Sync anyway' }).click();
+  await expect(sheet.getByRole('button', { name: 'Sync anyway' })).toHaveCount(0);
+  expect((await calls(page)).map((c) => c.cmd)).toContain('sync_anyway');
+});

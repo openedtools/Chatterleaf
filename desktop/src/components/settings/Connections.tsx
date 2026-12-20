@@ -19,6 +19,7 @@ import {
   onSynced,
   syncLine,
   syncNow,
+  syncAnyway,
   syncPreview,
   syncRemoveFiles,
   syncStatus,
@@ -182,6 +183,11 @@ function SyncSettings() {
           {status.enabled && (
             <button type="button" className="quiet-button" disabled={busy} onClick={() => void run(syncNow).then((s) => s && setStatus(s))}>
               Sync now
+            </button>
+          )}
+          {status.enabled && status.may_sync_anyway && (
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => void run(syncAnyway).then((s) => s && setStatus(s))}>
+              Sync anyway
             </button>
           )}
         </Setting>

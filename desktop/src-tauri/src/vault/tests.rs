@@ -639,7 +639,7 @@ async fn turned_on(lab: &Lab, gate: super::Gate) -> super::Sync {
 #[tokio::test]
 async fn a_run_waits_while_recording() {
     let lab = lab().await;
-    let sync = turned_on(&lab, Box::new(|| None)).await;
+    let sync = turned_on(&lab, Box::new(|| crate::earlier_app::Presence::Closed)).await;
     let before = tree(&lab.root);
     assert!(sync.run(&lab.pool, &|| true).await.unwrap().is_none());
     assert_eq!(tree(&lab.root), before);
@@ -650,7 +650,7 @@ async fn a_run_waits_while_recording() {
 #[tokio::test]
 async fn nothing_is_written_while_the_earlier_app_is_open() {
     let lab = lab().await;
-    let sync = turned_on(&lab, Box::new(|| Some(super::EARLIER_APP_OPEN.to_string()))).await;
+    let sync = turned_on(&lab, Box::new(|| crate::earlier_app::Presence::Open)).await;
     let before = tree(&lab.root);
     assert_eq!(sync.run(&lab.pool, &|| false).await.unwrap_err(), super::EARLIER_APP_OPEN);
     assert_eq!(tree(&lab.root), before);
@@ -660,7 +660,7 @@ async fn nothing_is_written_while_the_earlier_app_is_open() {
 #[tokio::test]
 async fn one_copy_of_this_app_syncs_at_a_time() {
     let lab = lab().await;
-    let sync = turned_on(&lab, Box::new(|| None)).await;
+    let sync = turned_on(&lab, Box::new(|| crate::earlier_app::Presence::Closed)).await;
     let held = super::take_run_lock(lab.root.parent().unwrap()).unwrap();
     assert!(sync.run(&lab.pool, &|| false).await.unwrap_err().contains("Another copy"));
     assert!(lab.get(HERON_NOTE).is_none());
@@ -707,7 +707,7 @@ async fn an_old_sidecar_a_kept_conflict_points_at_stays() {
 #[tokio::test]
 async fn a_folder_becomes_a_library_only_when_the_person_asks() {
     let lab = lab().await;
-    let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| None));
+    let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| crate::earlier_app::Presence::Closed));
     let plain = lab.root.parent().unwrap().join("Plain");
     std::fs::create_dir(&plain).unwrap();
     let folder = plain.to_string_lossy().to_string();
@@ -728,7 +728,7 @@ async fn an_empty_or_undownloaded_library_folder_is_never_made_a_new_library() {
     std::fs::create_dir(&gone).unwrap();
     let folder = gone.to_string_lossy().to_string();
     db::turn_on(&lab.pool, &folder).await.unwrap();
-    let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| None));
+    let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| crate::earlier_app::Presence::Closed));
     assert_eq!(sync.run(&lab.pool, &|| false).await.unwrap_err(), write::NOT_A_LIBRARY);
     assert!(names_in(&gone).is_empty());
     // iCloud has only a placeholder of the marker yet
@@ -737,4 +737,32 @@ async fn an_empty_or_undownloaded_library_folder_is_never_made_a_new_library() {
     assert!(super::preview(&sync, &lab.pool, &folder).await.unwrap().downloading);
     assert!(super::turn_on(&sync, &lab.pool, &lab.library_file, &folder, true).await.is_err(), "not even when asked, while it downloads");
     assert_eq!(names_in(&gone), [".quire-format.json.icloud"]);
+}
+
+#[tokio::test]
+async fn a_deleted_meeting_s_sidecar_stays_while_its_note_is_in_trash() {
+    let lab = lab().await;
+    lab.sync().await;
+    let side: String = lab.one("SELECT rel_path FROM sync_state WHERE kind = 'sidecar' AND sync_id = '01KA0000000000000000000HER'").await;
+    lab.exec("UPDATE meetings SET delete_requested_at = '2026-12-01T00:00:00Z' WHERE id = 'meeting-heron'").await;
+    lab.sync().await;
+    assert!(lab.get("_trash/01KA0000000000000000000HER/01KA0000000000000000000HER.md").is_some());
+    // Past the sidecar's own days, but inside the 30 days the note can be put back
+    lab.exec(&format!("UPDATE sync_state SET exported_at = '{}' WHERE rel_path = '{side}'", super::text::stamp(chrono::Utc::now() - chrono::Duration::days(10)))).await;
+    lab.sync().await;
+    assert!(lab.get(&side).is_some(), "kept while the note in _trash points at it");
+}
+
+#[tokio::test]
+async fn when_the_earlier_app_cannot_be_told_the_person_may_sync_anyway() {
+    let lab = lab().await;
+    let sync = turned_on(&lab, Box::new(|| crate::earlier_app::Presence::Unknown("the running programs could not be listed".into()))).await;
+    let why = sync.run(&lab.pool, &|| false).await.unwrap_err();
+    assert!(why.contains("could not tell"), "{why}");
+    assert!(sync.may_sync_anyway());
+    assert!(lab.get(HERON_NOTE).is_none());
+    sync.sync_anyway();
+    assert!(!sync.may_sync_anyway());
+    sync.run(&lab.pool, &|| false).await.unwrap();
+    assert!(lab.get(HERON_NOTE).is_some());
 }

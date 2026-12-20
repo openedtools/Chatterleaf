@@ -20,6 +20,8 @@ export type SyncStatus = {
   /** The other devices, by their general names ("iPhone") */
   devices: string[];
   long_path: boolean;
+  /** The earlier app's state cannot be told: offer "Sync anyway" */
+  may_sync_anyway: boolean;
 };
 
 export type SyncPreview = { found: boolean; to_add: number; to_share: number; to_combine: number; leaves_current: boolean; downloading: boolean };
@@ -31,6 +33,8 @@ export const syncPreview = (folder: string) => invoke<SyncPreview>('sync_preview
 export const syncTurnOn = (folder: string, startNew = false) => invoke<SyncStatus>('sync_turn_on', { folder, startNew });
 export const syncTurnOff = () => invoke<SyncStatus>('sync_turn_off');
 export const syncNow = () => invoke<SyncStatus>('sync_now');
+/** The person says the earlier app is closed, when this app cannot tell */
+export const syncAnyway = () => invoke<SyncStatus>('sync_anyway');
 export const syncRemoveFiles = () => invoke<SyncRemoved>('sync_remove_files');
 /** The device a meeting from elsewhere was recorded on ("iPhone"), or null for this computer's */
 export const recordedOn = (meetingId: string) => invoke<string | null>('sync_recorded_on', { meetingId });
