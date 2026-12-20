@@ -46,13 +46,16 @@ function useSize<T extends HTMLElement>() {
 }
 
 /** The line's height at each point: flat at the ends, rising and falling near the leaf with the voice */
-function leafLinePoints(width: number, height: number, voice: number, phase: number) {
+function leafLinePoints(width: number, height: number, leafSize: number, voice: number, phase: number) {
   const mid = height / 2;
   const center = width / 2;
-  const amplitude = height * 0.3 * voice;
+  // The square root lets ordinary speech reach most of the height; the narrow spread keeps the
+  // wave inside the leaf, like the logo
+  const amplitude = leafSize * 0.27 * Math.sqrt(voice);
+  const spread = leafSize * 0.22;
   const points: string[] = [];
   for (let x = 0; x <= width; x += 2) {
-    const d = (x - center) / 80;
+    const d = (x - center) / spread;
     const swell = amplitude * Math.exp(-d * d);
     const y = mid + swell * Math.sin(x / 6.5 + phase) * (0.7 + 0.3 * Math.sin(x / 17 - phase * 0.6));
     points.push(`${x},${y.toFixed(2)}`);
@@ -69,7 +72,7 @@ const LEAF_MASK = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='htt
  * the vein of the logo. Whole frames at 12 a second; nothing moves while silent or paused, and with
  * reduced motion the line still swells with the voice but does not travel.
  */
-export function LeafLine({ paused, height = 96, leafSize = 62 }: { paused: boolean; height?: number; leafSize?: number }) {
+export function LeafLine({ paused, height = 118, leafSize = 100 }: { paused: boolean; height?: number; leafSize?: number }) {
   const reduce = useReducedMotion();
   const [ref, { w: width }] = useSize<HTMLDivElement>();
   const clip = `leaf-line-${useId().replace(/:/g, '')}`;
@@ -100,7 +103,7 @@ export function LeafLine({ paused, height = 96, leafSize = 62 }: { paused: boole
   const mid = height / 2;
   const center = width / 2;
   const leafAt = `translate(${(center - leafSize / 2).toFixed(1)} ${(mid - leafSize / 2).toFixed(1)}) scale(${leafSize / 456}) translate(-28 -22)`;
-  const line = width > 0 ? leafLinePoints(width, height, loud, phase) : '';
+  const line = width > 0 ? leafLinePoints(width, height, leafSize, loud, phase) : '';
   return (
     <div ref={ref} data-leaf-line data-paused={paused} data-voice={loud.toFixed(2)} aria-hidden="true" className="pointer-events-none relative w-full" style={{ height }}>
       {width > 0 && (
@@ -112,7 +115,7 @@ export function LeafLine({ paused, height = 96, leafSize = 62 }: { paused: boole
           </defs>
           <polyline points={line} fill="none" style={{ stroke: 'rgb(var(--sage))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
           <path d={LEAF} transform={leafAt} style={{ fill: 'rgb(var(--accent))', filter: 'drop-shadow(1px 2px 3px rgb(0 0 0 / 0.28))' }} />
-          <polyline points={line} clipPath={`url(#${clip})`} fill="none" style={{ stroke: 'rgb(var(--paper))' }} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+          <polyline points={line} clipPath={`url(#${clip})`} fill="none" style={{ stroke: 'rgb(var(--paper))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       )}
       {/* Grain on the leaf alone, so it reads as cut paper */}
