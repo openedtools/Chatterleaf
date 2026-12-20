@@ -230,6 +230,12 @@ fn summary_word(status: &str) -> &'static str {
     }
 }
 
+/// The first of `keys` that holds a string in a JSON object stored as text
+fn json_text(stored: Option<&str>, keys: &[&str]) -> Option<String> {
+    let object: serde_json::Value = serde_json::from_str(stored?).ok()?;
+    keys.iter().find_map(|k| object.get(*k)).and_then(serde_json::Value::as_str).map(str::to_string)
+}
+
 pub async fn note_source(pool: &SqlitePool, meeting_id: &str) -> sqlx::Result<Option<NoteSource>> {
     let row: Option<MeetingFields> = sqlx::query_as(
         "SELECT m.sync_id, m.title, CAST(m.created_at AS TEXT), CAST(m.updated_at AS TEXT), f.sync_id, m.mode,
@@ -275,16 +281,8 @@ pub async fn note_source(pool: &SqlitePool, meeting_id: &str) -> sqlx::Result<Op
         Some((status, result, at, metadata)) => {
             let word = summary_word(&status);
             let done = word == "done";
-            let markdown = if done {
-                result
-                    .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
-                    .and_then(|v| v.get("markdown").and_then(|m| m.as_str()).map(str::to_string))
-            } else {
-                None
-            };
-            let model = metadata
-                .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
-                .and_then(|v| v.get("model").or_else(|| v.get("model_name")).and_then(|m| m.as_str()).map(str::to_string));
+            let markdown = if done { json_text(result.as_deref(), &["markdown"]) } else { None };
+            let model = json_text(metadata.as_deref(), &["model", "model_name"]);
             (Some(word.to_string()), if done { text::as_stamp(at.as_deref()) } else { None }, model, markdown)
         }
     };

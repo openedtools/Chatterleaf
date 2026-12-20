@@ -105,8 +105,12 @@ pub fn note_for(source: &NoteSource, device: &str) -> (Note, String) {
         .enumerate()
         .map(|(i, key)| {
             let n = i as i64 + 1;
-            let known = source.speakers.iter().find(|s| &s.key == key);
-            Speaker { slot: n, name: known.map_or_else(|| format!("Speaker {n}"), |s| s.name.clone()), person: known.and_then(|s| s.person.clone()) }
+            let named = source.speakers.iter().find(|s| s.key == *key);
+            let name = match named {
+                Some(s) => s.name.clone(),
+                None => format!("Speaker {n}"),
+            };
+            Speaker { slot: n, name, person: named.and_then(|s| s.person.clone()) }
         })
         .collect();
     let recorded = !lines.is_empty();
@@ -116,7 +120,10 @@ pub fn note_for(source: &NoteSource, device: &str) -> (Note, String) {
     } else {
         None
     };
-    let retention = source.retention.as_deref().filter(|r| RETENTIONS.contains(r)).unwrap_or("keep").to_string();
+    let retention = match source.retention.as_deref() {
+        Some(chosen) if RETENTIONS.contains(&chosen) => chosen.to_string(),
+        _ => "keep".to_string(),
+    };
     let state = if matches!(source.audio_state.as_str(), "present" | "deleted") { source.audio_state.clone() } else { "none".to_string() };
     let expires = if retention != "keep" && state == "present" { source.expires.clone() } else { None };
     let deleted_at = if state == "deleted" { source.audio_deleted_at.clone() } else { None };
@@ -133,12 +140,15 @@ pub fn note_for(source: &NoteSource, device: &str) -> (Note, String) {
         updated: source.updated.clone(),
         updated_by: device.to_string(),
         rev: 1,
-        started: recorded.then(|| source.created.clone()),
+        started: if recorded { Some(source.created.clone()) } else { None },
         ended,
         duration_s: recorded.then(|| last_end.round() as i64),
         language: None,
-        source: if recorded { "recorded" } else { "typed" }.to_string(),
-        mode: if source.mode == "transcript_only" { "transcript_only" } else { "audio" }.to_string(),
+        source: String::from(if recorded { "recorded" } else { "typed" }),
+        mode: String::from(match source.mode.as_str() {
+            "transcript_only" => "transcript_only",
+            _ => "audio",
+        }),
         speakers,
         transcript: recorded.then(|| TranscriptLink { file: files::sidecar_name(&source.sync_id, &sha), sha256: sha.clone(), segments: lines.len() as i64 }),
         summary: source.summary_status.as_ref().map(|status| SummaryInfo { status: status.clone(), generated_at: source.summary_at.clone(), model: source.summary_model.clone() }),
@@ -146,7 +156,8 @@ pub fn note_for(source: &NoteSource, device: &str) -> (Note, String) {
         other,
         body: files::compose_body(source.summary.as_deref(), source.notes.as_deref()),
     };
-    (note, if recorded { sidecar } else { String::new() })
+    let sidecar_text = if recorded { sidecar } else { String::new() };
+    (note, sidecar_text)
 }
 
 fn person_body(notes: Option<&str>) -> String {
@@ -164,7 +175,7 @@ struct Known {
 
 impl Known {
     fn of(&self, kind: &str, id: &str) -> Option<&Written> {
-        self.rows.iter().find(|r| r.kind == kind && r.sync_id == id)
+        self.rows.iter().find(|row| row.sync_id == id && row.kind == kind)
     }
     /// Records for a path, compared as Windows and macOS compare names
     fn at(&self, rel: &str) -> Vec<&Written> {
@@ -173,31 +184,49 @@ impl Known {
     }
 }
 
-/// `(rev, updated, content key)` from a file this device wrote, for when the record is gone (a
-/// folder chosen again), so `rev` never goes back
-fn said_by_file(root: &Path, rel: &str, kind: &str, id: &str, device: &str) -> Option<(i64, String, String)> {
-    let source = disk::read_text(root, rel, text::SIDECAR_LIMIT)?;
-    match kind {
-        "note" => Note::parse(&source).ok().filter(|n| n.id == id && n.updated_by == device).map(|n| (n.rev, n.updated.clone(), n.content_key())),
-        "person" => Person::parse(&source).ok().filter(|p| p.id == id && p.updated_by == device).map(|p| (p.rev, p.updated.clone(), p.content_key())),
-        "folder" => Folder::parse(&source).ok().filter(|f| f.id == id && f.updated_by == device).map(|_| (0, String::new(), String::new())),
-        _ => None,
+/// What this device last wrote for one note or person: its revision, its time, and the key
+/// of its content, to tell whether the content has changed since
+#[derive(Debug, Clone, PartialEq)]
+struct Earlier {
+    rev: i64,
+    updated: String,
+    key: String,
+}
+
+impl Earlier {
+    /// From the record this computer keeps
+    fn recorded(row: &Written) -> Earlier {
+        Earlier { rev: row.rev.unwrap_or(0), updated: row.updated.clone().unwrap_or_default(), key: row.content_key.clone().unwrap_or_default() }
+    }
+
+    /// From the file itself, when it is this device's and the record is gone (a folder chosen
+    /// again), so a revision never goes back
+    fn in_file(root: &Path, rel: &str, kind: &str, id: &str, device: &str) -> Option<Earlier> {
+        let source = disk::read_text(root, rel, text::SIDECAR_LIMIT)?;
+        let mine = |file_id: &str, by: &str| file_id == id && by == device;
+        match kind {
+            "note" => Note::parse(&source).ok().filter(|n| mine(&n.id, &n.updated_by)).map(|n| Earlier { rev: n.rev, key: n.content_key(), updated: n.updated }),
+            "person" => Person::parse(&source).ok().filter(|p| mine(&p.id, &p.updated_by)).map(|p| Earlier { rev: p.rev, key: p.content_key(), updated: p.updated }),
+            "folder" => Folder::parse(&source).ok().filter(|f| mine(&f.id, &f.updated_by)).map(|_| Earlier { rev: 0, updated: String::new(), key: String::new() }),
+            _ => None,
+        }
+    }
+
+    /// The record when there is one, else the file
+    fn of(known: &Known, root: &Path, kind: &str, id: &str, rel: &str, device: &str) -> Option<Earlier> {
+        known.of(kind, id).map(Earlier::recorded).or_else(|| Earlier::in_file(root, rel, kind, id, device))
     }
 }
 
-fn earlier_of(known: &Known, root: &Path, kind: &str, id: &str, rel: &str, device: &str) -> Option<(i64, String, String)> {
-    match known.of(kind, id) {
-        Some(r) => Some((r.rev.unwrap_or(0), r.updated.clone().unwrap_or_default(), r.content_key.clone().unwrap_or_default())),
-        None => said_by_file(root, rel, kind, id, device),
-    }
-}
-
-/// `rev` and `updated` stay while the content stays; a change raises `rev` and stamps now
-fn next_rev(earlier: Option<(i64, String, String)>, key: &str, first: &str) -> (i64, String) {
-    match earlier {
-        Some((rev, updated, k)) if k == key && !updated.is_empty() => (rev.max(1), updated),
-        Some((rev, _, _)) => (rev + 1, text::now_stamp()),
-        None => (1, first.to_string()),
+/// The revision and time to write: unchanged content keeps both; changed content takes the next
+/// revision and the time now; a first write is revision 1 at `first`
+fn revision(earlier: Option<Earlier>, key: &str, first: &str) -> (i64, String) {
+    let Some(earlier) = earlier else { return (1, first.to_string()) };
+    let unchanged = earlier.key == key && !earlier.updated.is_empty();
+    if unchanged {
+        (earlier.rev.max(1), earlier.updated)
+    } else {
+        (earlier.rev + 1, text::now_stamp())
     }
 }
 
@@ -216,7 +245,7 @@ async fn lost_notes(pool: &SqlitePool, root: &Path, device: &str, known: &HashSe
             if known.contains(&text::folded(&rel)) {
                 continue;
             }
-            let (Some((rev, updated, key)), Some(bytes)) = (said_by_file(root, &rel, "note", id, device), disk::read(root, &rel)) else { continue };
+            let (Some(Earlier { rev, updated, key }), Some(bytes)) = (Earlier::in_file(root, &rel, "note", id, device), disk::read(root, &rel)) else { continue };
             keep_if_newer(pool, root, id, device, &updated, &key, &bytes).await?;
             let note = std::str::from_utf8(&bytes).ok().and_then(|t| Note::parse(t).ok());
             if let Some(t) = note.and_then(|n| n.transcript) {
@@ -235,7 +264,8 @@ async fn lost_notes(pool: &SqlitePool, root: &Path, device: &str, known: &HashSe
 }
 
 async fn keep_if_newer(pool: &SqlitePool, root: &Path, id: &str, device: &str, updated: &str, key: &str, bytes: &[u8]) -> sqlx::Result<()> {
-    let Some(meeting) = sqlx::query_scalar::<_, String>("SELECT id FROM meetings WHERE sync_id = ?").bind(id).fetch_optional(pool).await? else { return Ok(()) };
+    let row: Option<String> = sqlx::query_scalar("SELECT id FROM meetings WHERE sync_id = ?").bind(id).fetch_optional(pool).await?;
+    let Some(meeting) = row else { return Ok(()) };
     let Some(source) = db::note_source(pool, &meeting).await? else { return Ok(()) };
     let (here, _) = note_for(&source, device);
     if here.content_key() == key || text::read_time(updated) <= text::read_time(&source.updated) {
@@ -289,9 +319,9 @@ pub type Busy<'a> = &'a (dyn Fn(&str) -> bool + Send + Sync);
 async fn plan(pool: &SqlitePool, root: &Path, device: &str, known: &Known, busy: Busy<'_>, held: &mut HashSet<String>) -> sqlx::Result<Vec<Plan>> {
     let mut out = Vec::new();
     let folders = db::folders(pool).await?;
-    let ours: HashSet<&str> = folders.iter().map(|f| f.sync_id.as_str()).collect();
-    let present = our_dirs(root, &ours, known);
-    let mut taken = their_dirs(root, &ours, device, known);
+    let folder_ids: HashSet<&str> = folders.iter().map(|f| f.sync_id.as_str()).collect();
+    let present = our_dirs(root, &folder_ids, known);
+    let mut taken = their_dirs(root, &folder_ids, device, known);
     taken.extend(present.values().filter(|(_, _, shared)| *shared).map(|(d, _, _)| d.clone()));
     let free: Vec<(String, String)> = folders.iter().filter(|f| !present.get(&f.sync_id).is_some_and(|p| p.2)).map(|f| (f.sync_id.clone(), f.name.clone())).collect();
     let mut dirs: HashMap<String, String> = files::dir_names(&free, &taken).into_iter().collect();
@@ -329,7 +359,7 @@ async fn plan(pool: &SqlitePool, root: &Path, device: &str, known: &Known, busy:
             body: person_body(p.notes.as_deref()),
         };
         let key = person.content_key();
-        let (rev, updated) = next_rev(earlier_of(known, root, "person", &p.sync_id, &rel, device), &key, &p.updated);
+        let (rev, updated) = revision(Earlier::of(known, root, "person", &p.sync_id, &rel, device), &key, &p.updated);
         person.rev = rev;
         person.updated = updated.clone();
         out.push(Plan { kind: "person", sync_id: p.sync_id, rel, bytes: person.render(), content_key: Some(key), rev: Some(rev), updated: Some(updated) });
@@ -352,7 +382,7 @@ async fn plan(pool: &SqlitePool, root: &Path, device: &str, known: &Known, busy:
         }
         let rel = format!("{dir}{}.md", note.id);
         let key = note.content_key();
-        let (rev, updated) = next_rev(earlier_of(known, root, "note", &note.id, &rel, device), &key, &source.updated);
+        let (rev, updated) = revision(Earlier::of(known, root, "note", &note.id, &rel, device), &key, &source.updated);
         note.rev = rev;
         note.updated = updated.clone();
         out.push(Plan { kind: "note", sync_id: note.id.clone(), rel, bytes: note.render(), content_key: Some(key), rev: Some(rev), updated: Some(updated) });
@@ -372,8 +402,11 @@ fn read_back(root: &Path, files: &[(String, String, &'static str)]) -> Result<()
         let ok = match *kind {
             "note" => Note::parse(bytes).ok().is_some_and(|n| {
                 n.transcript.is_none_or(|t| {
-                    let dir = rel.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
-                    by_rel.get(format!("{dir}{}", t.file).as_str()).map(|s| text::sha256(s.as_bytes())) == Some(t.sha256)
+                    let beside = match rel.rsplit_once('/') {
+                        Some((dir, _)) => format!("{dir}/{}", t.file),
+                        None => t.file.clone(),
+                    };
+                    by_rel.get(beside.as_str()).map(|s| text::sha256(s.as_bytes())) == Some(t.sha256)
                 })
             }),
             "sidecar" => files::parse_sidecar(bytes).is_ok(),
@@ -411,7 +444,7 @@ async fn to_trash(pool: &SqlitePool, root: &Path, old: &Written, folder: Option<
     if text::sha256(&bytes) != old.sha256 {
         return Ok(None);
     }
-    let name = old.rel_path.rsplit('/').next().unwrap_or_default();
+    let name = last_part(&old.rel_path);
     let kept_rel = format!("_trash/{}/{name}", old.sync_id);
     let mark_rel = format!("_trash/{}/_deleted.json", old.sync_id);
     if disk::exists(root, &kept_rel) && disk::read(root, &kept_rel).as_deref() != Some(&bytes[..]) {
@@ -431,7 +464,12 @@ async fn to_trash(pool: &SqlitePool, root: &Path, old: &Written, folder: Option<
     Ok(Some(vec![kept, marked]))
 }
 
-async fn still_on(pool: &SqlitePool, folder: &str) -> bool {
+/// The file or directory name at the end of a path in the vault
+fn last_part(rel: &str) -> &str {
+    rel.rsplit_once('/').map_or(rel, |(_, name)| name)
+}
+
+async fn still_syncing_to(pool: &SqlitePool, folder: &str) -> bool {
     db::settings(pool).await.is_ok_and(|s| s.enabled && s.folder.as_deref() == Some(folder))
 }
 
@@ -470,7 +508,7 @@ pub async fn write_vault_with(pool: &SqlitePool, folder: &str, busy: Busy<'_>) -
             if marker.min_reader > text::LEVEL {
                 return Err("This library was made by a newer Chatterleaf. Update the app to write to it.".into());
             }
-            if settings.vault_id.as_deref() != Some(marker.vault_id.as_str()) {
+            if settings.vault_id.as_ref() != Some(&marker.vault_id) {
                 db::set_vault_id(pool, &marker.vault_id).await.map_err(db_err)?;
             }
         }
@@ -513,7 +551,7 @@ pub async fn write_vault_with(pool: &SqlitePool, folder: &str, busy: Busy<'_>) -
     let mut placed: HashSet<(String, String)> = HashSet::new();
     let mut stopped = false;
     for (n, p) in plans.iter().enumerate() {
-        if watched && n % 25 == 0 && !still_on(pool, folder).await {
+        if watched && n % 25 == 0 && !still_syncing_to(pool, folder).await {
             stopped = true;
             break;
         }
@@ -538,10 +576,10 @@ pub async fn write_vault_with(pool: &SqlitePool, folder: &str, busy: Busy<'_>) -
             }
             let sha = text::sha256(bytes);
             let records = known.at(&p.rel);
-            records.iter().any(|r| r.sha256 == sha) || (records.is_empty() && said_by_file(&root, &p.rel, p.kind, &p.sync_id, &device).is_some())
+            records.iter().any(|r| r.sha256 == sha) || (records.is_empty() && Earlier::in_file(&root, &p.rel, p.kind, &p.sync_id, &device).is_some())
         };
         let go_ahead = match &there {
-            Some(bytes) if bytes == p.bytes.as_bytes() => {
+            Some(on_disk) if on_disk == p.bytes.as_bytes() => {
                 report.unchanged += 1;
                 Ok(true)
             }
@@ -584,7 +622,7 @@ pub async fn write_vault_with(pool: &SqlitePool, folder: &str, busy: Busy<'_>) -
         }
     }
 
-    if stopped || (watched && !still_on(pool, folder).await) {
+    if stopped || (watched && !still_syncing_to(pool, folder).await) {
         report.failed += 1;
         return Ok(report);
     }
@@ -613,7 +651,7 @@ pub async fn write_vault_with(pool: &SqlitePool, folder: &str, busy: Busy<'_>) -
         let mut kept = false;
         match old.kind.as_str() {
             "sidecar" => {
-                let name = old.rel_path.rsplit('/').next().unwrap_or_default();
+                let name = last_part(&old.rel_path);
                 if age >= SIDECAR_DAYS && ours && !referenced.get_or_insert_with(|| sidecars_in_use(&root)).contains(name) {
                     let _ = disk::remove(&root, &old.rel_path);
                 } else {
