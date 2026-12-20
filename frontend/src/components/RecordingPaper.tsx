@@ -1,14 +1,15 @@
 'use client';
 
-// The recording view in the same cut paper as Home (plan PAD11, after the iPhone's PAD10): torn
-// bands that rise and fall with the voice, quiet paper buttons, the newest lines on small torn
-// notes, and a vine that grows along the foot of the transcript as the meeting goes on. What moves
-// steps at 12 frames a second, like stop motion, and lies still while paused.
+// The recording view in the same cut paper as Home (plan PAD11, after the iPhone's PAD10): a flat
+// line into the app's leaf that waves near it when someone speaks, quiet paper buttons, the newest
+// lines on small torn notes, and a vine that grows along the foot of the transcript as the meeting
+// goes on. What moves steps at 12 frames a second, like stop motion, and lies still while paused.
 
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { GRAIN, hash, sheet } from './HomePaper';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { GRAIN, hash } from './HomePaper';
 import { LEAF } from '@/lib/mark.generated';
+import { peakFromLevel, VoiceGate } from '@/lib/voiceGate';
 
 const FRAME = 1000 / 12;
 const useBeforePaint = typeof window === 'undefined' ? useEffect : useLayoutEffect;
@@ -44,33 +45,49 @@ function useSize<T extends HTMLElement>() {
   return [ref, size] as const;
 }
 
-/** The bands, back to front: where the edge sits (share of height), swell, waves, phase, drift a frame, colour */
-const BANDS: { base: number; gain: number; cycles: number; phase: number; drift: number; fill: string }[] = [
-  { base: 0.3, gain: 0.75, cycles: 1.6, phase: 0.4, drift: 0.09, fill: 'rgb(var(--sage) / 0.75)' },
-  { base: 0.44, gain: 1, cycles: 2.0, phase: 2.2, drift: -0.11, fill: 'rgb(var(--accent-tint))' },
-  { base: 0.58, gain: 0.9, cycles: 1.4, phase: 4.1, drift: 0.07, fill: 'rgb(var(--accent) / 0.45)' },
-  { base: 0.72, gain: 0.65, cycles: 1.8, phase: 1.3, drift: -0.08, fill: 'rgb(var(--accent) / 0.75)' },
-];
+/** The line's height at each point: flat at the ends, rising and falling near the leaf with the voice */
+function leafLinePoints(width: number, height: number, voice: number, phase: number) {
+  const mid = height / 2;
+  const center = width / 2;
+  const amplitude = height * 0.3 * voice;
+  const points: string[] = [];
+  for (let x = 0; x <= width; x += 2) {
+    const d = (x - center) / 80;
+    const swell = amplitude * Math.exp(-d * d);
+    const y = mid + swell * Math.sin(x / 6.5 + phase) * (0.7 + 0.3 * Math.sin(x / 17 - phase * 0.6));
+    points.push(`${x},${y.toFixed(2)}`);
+  }
+  return points.join(' ');
+}
 
-const FADE = 'linear-gradient(transparent 8%, black 38%, black 78%, transparent)';
+const LEAF_MASK = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='28 22 456 456'><path d='${LEAF}'/></svg>`)}")`;
 
 /**
- * Torn paper bands that rise and fall with the voice, from the recording's loudness (the same
- * number the old waveform read). Whole frames at 12 a second, so the paper steps instead of
- * gliding; flat and still while paused; no sideways drift with reduced motion.
+ * A flat sage line running into the app's leaf (as on the iPhone, after the owner's test of its
+ * build): only around the leaf does it rise and fall, and only when someone speaks over the room's
+ * own noise (VoiceGate, fed the recording's level). Inside the leaf the line shows in paper, like
+ * the vein of the logo. Whole frames at 12 a second; nothing moves while silent or paused, and with
+ * reduced motion the line still swells with the voice but does not travel.
  */
-export function VoiceBands({ paused, height = 116 }: { paused: boolean; height?: number }) {
+export function LeafLine({ paused, height = 96, leafSize = 62 }: { paused: boolean; height?: number; leafSize?: number }) {
   const reduce = useReducedMotion();
-  const [{ frame, level }, setTick] = useState({ frame: 0, level: 0 });
+  const [ref, { w: width }] = useSize<HTMLDivElement>();
+  const clip = `leaf-line-${useId().replace(/:/g, '')}`;
+  const [{ voice, frame }, setTick] = useState({ voice: 0, frame: 0 });
   useEffect(() => {
     if (paused) {
-      setTick((t) => ({ ...t, level: 0 }));
+      setTick((t) => (t.voice === 0 ? t : { voice: 0, frame: t.frame }));
       return;
     }
+    const gate = new VoiceGate();
     let stopped = false;
     const id = window.setInterval(async () => {
-      const raw = await invoke<number>('api_recording_level').catch(() => 0);
-      if (!stopped) setTick((t) => ({ frame: t.frame + 1, level: Number.isFinite(raw) ? raw : 0 }));
+      const level = await invoke<number>('api_recording_level').catch(() => 0);
+      if (stopped) return;
+      const heard = gate.hear(peakFromLevel(level));
+      const now = Math.floor(performance.now() / FRAME);
+      // Silence after silence changes nothing, so the line lies still without redrawing
+      setTick((t) => (heard === 0 && t.voice === 0 ? t : { voice: heard, frame: now }));
     }, FRAME);
     return () => {
       stopped = true;
@@ -78,28 +95,31 @@ export function VoiceBands({ paused, height = 116 }: { paused: boolean; height?:
     };
   }, [paused]);
 
-  const W = 1200;
-  // Ordinary speech reads about 0.5; a little more than that fills the swell
-  const loud = paused ? 0 : Math.min(Math.max(level, 0) * 1.4, 1);
-  const shadow = { filter: 'drop-shadow(0 -1.5px 3px rgb(0 0 0 / 0.14))' };
+  const loud = paused ? 0 : voice;
+  const phase = reduce || loud === 0 ? 0 : (frame % 1000) * 1.3;
+  const mid = height / 2;
+  const center = width / 2;
+  const leafAt = `translate(${(center - leafSize / 2).toFixed(1)} ${(mid - leafSize / 2).toFixed(1)}) scale(${leafSize / 456}) translate(-28 -22)`;
+  const line = width > 0 ? leafLinePoints(width, height, loud, phase) : '';
   return (
-    <div data-voice-bands data-paused={paused} aria-hidden="true" className="pointer-events-none relative w-full overflow-hidden" style={{ height }}>
-      <svg focusable="false" viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
-        {BANDS.map((band, i) => {
-          const shift = paused || reduce ? 0 : (frame % 10_000) * band.drift;
-          const d = sheet(W, height, [band.base, 2.5 + 24 * loud * band.gain, band.cycles, band.phase + shift], band.phase);
-          return (
-            <g key={i} style={shadow}>
-              <path d={d} style={{ fill: 'rgb(var(--paper))' }} />
-              <path d={d} style={{ fill: band.fill }} />
-            </g>
-          );
-        })}
-        {/* The page's own paper closes the bands off below, with a torn edge rather than a cut */}
-        <path d={sheet(W, height, [0.9, 2, 2.6, 0.8])} style={{ fill: 'rgb(var(--paper))', filter: 'drop-shadow(0 -1.5px 3px rgb(0 0 0 / 0.12))' }} />
-      </svg>
-      {/* Grain on the paper, fading out above and below, so the bands have no hard edge */}
-      <div className="absolute inset-0" style={{ ...GRAIN, opacity: 0.6, maskImage: FADE, WebkitMaskImage: FADE }} />
+    <div ref={ref} data-leaf-line data-paused={paused} data-voice={loud.toFixed(2)} aria-hidden="true" className="pointer-events-none relative w-full" style={{ height }}>
+      {width > 0 && (
+        <svg focusable="false" width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="absolute inset-0 overflow-visible">
+          <defs>
+            <clipPath id={clip}>
+              <path d={LEAF} transform={leafAt} />
+            </clipPath>
+          </defs>
+          <polyline points={line} fill="none" style={{ stroke: 'rgb(var(--sage))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={LEAF} transform={leafAt} style={{ fill: 'rgb(var(--accent))', filter: 'drop-shadow(1px 2px 3px rgb(0 0 0 / 0.28))' }} />
+          <polyline points={line} clipPath={`url(#${clip})`} fill="none" style={{ stroke: 'rgb(var(--paper))' }} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+      {/* Grain on the leaf alone, so it reads as cut paper */}
+      <div
+        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+        style={{ width: leafSize, height: leafSize, ...GRAIN, opacity: 0.6, maskImage: LEAF_MASK, WebkitMaskImage: LEAF_MASK, maskSize: '100% 100%', WebkitMaskSize: '100% 100%' }}
+      />
     </div>
   );
 }

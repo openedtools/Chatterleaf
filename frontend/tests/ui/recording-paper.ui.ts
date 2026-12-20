@@ -16,11 +16,19 @@ async function open(page: Page) {
     const base = internals.invoke.bind(internals);
     let t = 0;
     let recording = false;
+    // Speaking by default; the test switches to a steady room hum with window.__speaking = false
+    (window as unknown as { __speaking: boolean }).__speaking = true;
     let paused = false;
     const extra: Record<string, () => unknown> = {
       get_recording_state: () => ({ is_recording: recording, is_paused: paused, is_active: recording && !paused, recording_duration: recording ? 754 : null, active_duration: recording ? 754 : null }),
       is_recording: () => recording,
-      api_recording_level: () => 0.3 + 0.35 * Math.abs(Math.sin((t += 0.45))),
+      api_recording_level: () => {
+        t += 0.45;
+        // A room hum (made up) a little uneven; speech is words well above it with short gaps
+        const hum = 0.12 + 0.01 * Math.sin(t * 3.1);
+        if (!(window as unknown as { __speaking: boolean }).__speaking) return hum;
+        return Math.round(t / 0.45) % 7 < 5 ? 0.5 + 0.15 * Math.abs(Math.sin(t)) : hum;
+      },
       pause_recording: () => { paused = true; setTimeout(() => w.__emit('recording-paused', {}), 20); return null; },
       resume_recording: () => { paused = false; setTimeout(() => w.__emit('recording-resumed', {}), 20); return null; },
     };
@@ -42,7 +50,7 @@ const LINES = [
   'Let us pick the second Saturday of March and tell the neighbours.',
 ];
 
-test('recording: voice bands, "Recording" then "Paused", paper buttons, notes and a vine (PAD11)', async ({ page }) => {
+test('recording: the line into the leaf, "Recording" then "Paused", paper buttons, notes and a vine (PAD11)', async ({ page }) => {
   await open(page);
   await page.getByRole('main').getByRole('button', { name: 'Start recording' }).click();
   // The reminder to tell people may come up a moment after the start
@@ -51,8 +59,11 @@ test('recording: voice bands, "Recording" then "Paused", paper buttons, notes an
 
   const live = page.getByRole('region', { name: 'Live transcript' });
   await expect(live.getByRole('heading', { name: 'Recording' })).toBeVisible();
-  await expect(live.locator('[data-voice-bands]')).toBeVisible();
-  await expect(live.locator('[data-voice-bands]')).toHaveAttribute('data-paused', 'false');
+  const line = live.locator('[data-leaf-line]');
+  await expect(line).toBeVisible();
+  await expect(line).toHaveAttribute('data-paused', 'false');
+  // Speech lifts the line near the leaf
+  await expect.poll(async () => Number(await line.getAttribute('data-voice'))).toBeGreaterThan(0.3);
   await expect(live.getByText('12:34', { exact: true })).toBeVisible();
   // The old hills and the capsule around the buttons are gone; the buttons are paper slips
   const stop = page.getByRole('button', { name: 'Stop recording' });
@@ -75,11 +86,23 @@ test('recording: voice bands, "Recording" then "Paused", paper buttons, notes an
   await expect(live.locator('[data-paper-note]').first()).toContainText(LINES[2]);
   await page.mouse.move(1200, 20);
   await page.waitForTimeout(300);
+  // Catch a frame mid-word for the picture
+  await expect.poll(async () => Number(await line.getAttribute('data-voice')), { intervals: [20] }).toBeGreaterThan(0.7);
   await page.screenshot({ path: path.join(OUT, `70-recording-paper-${test.info().project.name}.png`) });
+  await line.screenshot({ path: path.join(OUT, `72-leaf-line-speaking-${test.info().project.name}.png`) });
+
+  // A steady room hum leaves the line flat and still
+  await page.evaluate(() => { (window as unknown as { __speaking: boolean }).__speaking = false; });
+  await expect.poll(async () => line.getAttribute('data-voice'), { timeout: 5000 }).toBe('0.00');
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(OUT, `73-recording-paper-silent-${test.info().project.name}.png`) });
+  await line.screenshot({ path: path.join(OUT, `74-leaf-line-silent-${test.info().project.name}.png`) });
+  await page.evaluate(() => { (window as unknown as { __speaking: boolean }).__speaking = true; });
 
   await page.getByRole('button', { name: 'Pause recording' }).click();
   await expect(live.getByRole('heading', { name: 'Paused' })).toBeVisible();
-  await expect(live.locator('[data-voice-bands]')).toHaveAttribute('data-paused', 'true');
+  await expect(line).toHaveAttribute('data-paused', 'true');
+  await expect(line).toHaveAttribute('data-voice', '0.00');
   await expect(page.getByRole('button', { name: 'Resume recording' })).toBeVisible();
   await page.mouse.move(1200, 20);
   await page.waitForTimeout(300);

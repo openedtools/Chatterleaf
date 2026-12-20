@@ -342,7 +342,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
 
     return (
         <div ref={scrollRef} className="relative flex flex-col h-full overflow-y-auto px-4 py-2">
-            {/* "Recording" or "Paused", the time and the voice bands sit above, in TranscriptPanel (PAD11) */}
+            {/* "Recording" or "Paused", the time and the line into the leaf sit above, in TranscriptPanel (PAD11) */}
             {/* Content - add padding when recording to prevent overlap */}
             <div className={isRecording ? 'pt-2' : ''}>
             {segments.length === 0 ? (

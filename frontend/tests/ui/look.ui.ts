@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
 // The iPhone's look on the desktop (plan PL6): the home landscape, the recording view with its
-// paper voice bands (PAD11, once waveform and hills), the meeting's pill tabs and Copy buttons, and Settings, Models with the
+// line into the leaf (PAD11, once waveform, hills and torn voice bands), the meeting's pill tabs and Copy buttons, and Settings, Models with the
 // new sections. Made-up data from mock-tauri.js plus the commands added in Phase L.
 const OUT = path.join(__dirname, 'screenshots');
 const MOCK = path.join(__dirname, 'mock-tauri.js');
@@ -50,7 +50,7 @@ test('home with the landscape', async ({ page }) => {
   await shot(page, '20-look-home');
 });
 
-test('recording with the paper voice bands and vine', async ({ page }) => {
+test('recording with the line into the leaf and the vine', async ({ page }) => {
   await open(page, '/');
   await page.getByRole('main').getByRole('button', { name: 'Start recording' }).click();
   const gotIt = page.getByRole('button', { name: 'Got it' });

@@ -68,7 +68,7 @@ export const hash = (v: number) => {
 };
 
 /** One sheet: a soft wave with a slightly torn edge, filled past the bottom. In a W by H box.
- *  `seed` fixes the torn unevenness when the wave moves, so only its swell changes (the voice bands). */
+ *  `seed` fixes the torn unevenness when the wave moves, so only its swell changes. */
 export function sheet(W: number, H: number, [base, amp, cycles, phase]: readonly [number, number, number, number, ...unknown[]], seed = phase) {
   const points: string[] = [];
   for (let x = 0; x <= W + 2; x += 2) {

@@ -94,7 +94,7 @@ export function TranscriptPanel({
   return (
     <div ref={transcriptContainerRef} className={`w-full border-line bg-paper flex flex-col overflow-y-auto ${isRecording ? 'border-r' : ''}`}>
       {/* Title area - Sticky header */}
-      {/* While recording it also holds the voice bands, "Recording" or "Paused" and the time (PAD11) */}
+      {/* While recording it also holds the line into the leaf, "Recording" or "Paused" and the time (PAD11) */}
       <div className={`sticky top-0 z-10 border-line ${isRecording || transcripts.length > 0 ? 'bg-paper' : ''}`}>
         <div className="flex flex-col space-y-3 p-4">
           <div className="flex  flex-col space-y-2">
@@ -133,7 +133,7 @@ export function TranscriptPanel({
             </div>
           </div>
         </div>
-        {isRecording && <RecordingStatusBar isPaused={isPaused} bands />}
+        {isRecording && <RecordingStatusBar isPaused={isPaused} leafLine />}
       </div>
 
       {/* Permission Warning - Not needed on Linux */}
