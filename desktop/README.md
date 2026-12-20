@@ -10,6 +10,8 @@ AE3a: one connection to AI (`src-tauri/src/providers`): the built-in model (the 
 
 AE3b: Ask about one meeting or across meetings, with cited times that open the right line; the transcript check (likely mistakes, accepted at their own place, changed first, or all of a kind with one Undo); editing a line with Undo; naming speakers and moving a line to another speaker; and a People page. Edits go into the same columns and tables the earlier app uses.
 
+AE4: recording (`src-tauri/src/recording`). The leaf on Home starts it: the microphone (the choice is remembered) and, on macOS 14.6 or later, the computer's sound, mixed at 48 kHz. Speech is cut at pauses against the room's own noise and transcribed one piece at a time while the model loads; lines are written into the library and `transcripts.json` as they are heard. The recording screen and a small floating recorder that stays on top have Pause, Bookmark and Stop.
+
 Tauri 2 with a Rust core in `src-tauri/`, and a Next.js static export in `src/`, built with bun.
 
 ## Safety: development never opens the real library
@@ -35,6 +37,10 @@ The parity test (`speech::parity`) transcribes the repository's fixture recordin
 The library is read through a read-only connection; a second connection that may write is opened only when something is saved (a summary, an automatic name, the AI choice), and only into tables and columns the earlier app already reads. Keys live in the system's credential store, never in the library or a log; a development build uses its own service name (`com.openedtools.notes.development`), so it never sees real keys. Cloud services stay off until switched on.
 
 The built-in model needs the helper program (`llama-helper`) beside the app or named by `CHATTERLEAF_LLAMA_HELPER`, and a model file in `models/summary/`. Tests never reach the network: providers are tested against a small server on localhost and a stand-in helper script.
+
+## Recording and never losing audio
+
+Audio goes into WAV checkpoints in the meeting folder (`.checkpoints/chunk_00000.wav`, 30 s each), handed to the system every half second and forced to disk every 5 s. Stop encodes them once into `audio.mp4` with FFmpeg (found through `CHATTERLEAF_FFMPEG`, beside the app, on the PATH or in Homebrew's folders; without it they become `audio.wav`), checks the result holds their length and only then deletes them. At every start, unfinished recordings, this app's and the earlier app's (its `audio_chunk_NNN.mp4` pieces, only while it is not running), are put together and saved by themselves; words the transcription had not reached are transcribed from the saved audio first. Sound lost to a busy computer, a quiet device or a full disk is kept as silence, so line times stay right, and listed in the meeting's notes. A development build records into `recordings/` in its own data folder.
 
 ## Run it in development
 

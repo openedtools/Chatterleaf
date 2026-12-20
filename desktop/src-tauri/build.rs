@@ -1,3 +1,50 @@
+// The app's own commands, so each window's capability can allow only those it needs: the
+// floating recorder gets the recording controls, the main window everything (capabilities/).
+const COMMANDS: &[&str] = &[
+    "library_status",
+    "list_meetings",
+    "get_meeting",
+    "speech_models",
+    "speech_download",
+    "speech_cancel_download",
+    "speech_delete_model",
+    "speech_select_model",
+    "ai_settings",
+    "ai_choose",
+    "ai_set_key",
+    "ai_set_cloud",
+    "ai_models",
+    "summary_templates",
+    "summary_write",
+    "summary_cancel",
+    "transcript_edit_line",
+    "transcript_undo_line",
+    "transcript_fix",
+    "transcript_replace_lines",
+    "transcript_restore_lines",
+    "line_speaker",
+    "speaker_name",
+    "people_list",
+    "person_meetings",
+    "check_transcript",
+    "check_cancel",
+    "ask",
+    "ask_cancel",
+    "recorder_overview",
+    "recording_start",
+    "recording_pause",
+    "recording_resume",
+    "recording_bookmark",
+    "recording_stop",
+    "recording_set_microphone",
+    "recording_set_system_audio",
+    "open_privacy_settings",
+    "recorder_float",
+    "show_main_window",
+    "recording_stop_and_quit",
+];
+
 fn main() {
-    tauri_build::build()
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)))
+        .expect("the app's commands could not be described");
 }

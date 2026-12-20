@@ -4,6 +4,7 @@ pub mod data_dir;
 pub mod edits;
 pub mod library;
 pub mod providers;
+pub mod recording;
 pub mod schema;
 pub mod speech;
 pub mod summary;
@@ -105,6 +106,7 @@ pub fn run() {
                 Arc::new(providers::keys::SystemKeys::for_this_build()),
                 Arc::new(providers::builtin::Helper::new(helper)),
             )));
+            app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
             let path = dir.join(data_dir::DATABASE_FILE);
             let opened = tauri::async_runtime::block_on(Library::open(&path))
                 .map(Arc::new)
@@ -113,6 +115,8 @@ pub fn run() {
                 eprintln!("library: not opened: {problem}");
             }
             if let Ok(library) = &opened {
+                // Recordings that did not finish (this app's or the earlier app's) are finished
+                recording::commands::recover_at_start(app.handle().clone(), library.clone());
                 // Summaries this app was writing when it last closed: marked failed, the
                 // earlier one back. Only its own rows, and only when clearly abandoned.
                 let library = library.clone();
@@ -158,7 +162,43 @@ pub fn run() {
             summary::commands::check_cancel,
             summary::commands::ask,
             summary::commands::ask_cancel,
+            recording::commands::recorder_overview,
+            recording::commands::recording_start,
+            recording::commands::recording_pause,
+            recording::commands::recording_resume,
+            recording::commands::recording_bookmark,
+            recording::commands::recording_stop,
+            recording::commands::recording_set_microphone,
+            recording::commands::recording_set_system_audio,
+            recording::commands::open_privacy_settings,
+            recording::commands::recorder_float,
+            recording::commands::show_main_window,
+            recording::commands::recording_stop_and_quit,
         ])
-        .run(tauri::generate_context!())
-        .expect("Chatterleaf could not start");
+        .build(tauri::generate_context!())
+        .expect("Chatterleaf could not start")
+        .run(|app, event| {
+            let recorder = app.state::<Arc<recording::commands::Recorder>>();
+            match event {
+                // Quitting while saving waits for the save, then quits
+                tauri::RunEvent::ExitRequested { api, .. } if recorder.saving() && !recorder.quitting() => {
+                    api.prevent_exit();
+                    recorder.quit_after_save();
+                }
+                // Quitting while recording asks first (stop and save, or keep recording)
+                tauri::RunEvent::ExitRequested { api, .. } if recorder.is_recording() && !recorder.quitting() => {
+                    api.prevent_exit();
+                    recording::commands::ask_before_quitting(app);
+                }
+                // Closing the window while recording leaves the floating recorder
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { .. },
+                    ..
+                } if label == recording::commands::MAIN_WINDOW && recorder.is_recording() => {
+                    recording::commands::main_window_closed(app);
+                }
+                _ => {}
+            }
+        });
 }

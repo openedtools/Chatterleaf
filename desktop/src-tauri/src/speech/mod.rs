@@ -18,7 +18,7 @@ pub mod store;
 pub mod whisper;
 
 #[cfg(test)]
-mod parity;
+pub(crate) mod parity;
 
 use anyhow::Result;
 use serde::Serialize;

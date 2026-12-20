@@ -184,7 +184,7 @@ function RecordLeaf({ size }: { size: number }) {
 }
 
 /** Home's paper scene, the full width of its box, with the leaf in the middle */
-export function PaperBand({ height, leaf = 170 }: { height: number; leaf?: number }) {
+export function PaperBand({ height, leaf = 170, onLeaf, leafLabel = 'Record', busy = false }: { height: number; leaf?: number; onLeaf?: () => void; leafLabel?: string; busy?: boolean }) {
   const t = useStopMotion();
   const W = 1200;
   const sun = settle(t, 0.35, 0.6);
@@ -219,7 +219,13 @@ export function PaperBand({ height, leaf = 170 }: { height: number; leaf?: numbe
       {/* More grain on the paper than on the sky above it */}
       <div aria-hidden="true" className="grain" style={{ maskImage: 'linear-gradient(transparent 14%, black 30%)', WebkitMaskImage: 'linear-gradient(transparent 14%, black 30%)' }} />
       <div style={{ position: 'absolute', left: '50%', top: height * 0.52, transform: 'translate(-50%, -50%)' }}>
-        <RecordLeaf size={leaf} />
+        {onLeaf ? (
+          <button type="button" className="leaf-button" aria-label={leafLabel} onClick={onLeaf} disabled={busy} aria-busy={busy}>
+            <RecordLeaf size={leaf} />
+          </button>
+        ) : (
+          <RecordLeaf size={leaf} />
+        )}
       </div>
     </div>
   );
