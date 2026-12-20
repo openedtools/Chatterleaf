@@ -1,19 +1,25 @@
-//! Changes people make to a meeting: a transcript line's words (by hand or from the transcript
-//! check), and who a speaker is. Also the people list. Written the way the earlier app keeps them,
-//! in its existing tables:
+//! Changes people make to a meeting, kept the way the earlier app keeps them so both apps read
+//! the same library:
 //!
-//! * A changed line keeps its first text in `transcripts.original_text` (NULL when never changed),
-//!   so every change can be undone; changing it back to that text clears the mark.
-//! * A speaker is a slot (`meeting_speakers`, "S1", "S2") linked to a person (`people`, unique by
-//!   name ignoring case). Naming a slot names every line it spoke.
+//! * Words of a transcript line, typed or taken from the transcript check. The line's very first
+//!   text waits in `transcripts.original_text` (NULL while the line is as recorded), so a change
+//!   can always be taken back; typing the first text again clears it.
+//! * Speakers. A meeting's speakers are numbered slots ("S1", "S2") in `meeting_speakers`, each
+//!   pointing at a person in `people` (one person per name, case ignored). One line can also be
+//!   moved to another slot (`transcripts.speaker`, marked `speaker_by_hand`).
 //!
-//! Meetings recorded on another device are changed there, never here (the library refuses too).
+//! Every change is one `BEGIN IMMEDIATE` transaction that first checks the meeting may be changed:
+//! it exists, is not being deleted, and was recorded here (another device's meetings change there).
 
 use anyhow::{anyhow, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sqlx::{Sqlite, Transaction};
 
 use crate::library::Library;
 use crate::writes::now_text;
+
+/// The longest name kept, as in the earlier app
+const NAME_CHARS: usize = 120;
 
 /// One person, as the people list shows them
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -35,228 +41,348 @@ pub struct PersonMeeting {
     pub created_at: Option<String>,
 }
 
-/// True when `find` stands at `at` in `text` as whole words: an edge of `find` that is a letter or
-/// digit must not run on into another letter or digit
-fn whole_at(text: &str, at: usize, find: &str) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let starts_word = find.chars().next().is_some_and(word);
-    let ends_word = find.chars().last().is_some_and(word);
-    let before = text[..at].chars().next_back();
-    let after = text[at + find.len()..].chars().next();
-    !(starts_word && before.is_some_and(word)) && !(ends_word && after.is_some_and(word))
+/// One line changed by "accept all", with what it read before, so the batch can be taken back
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LineChange {
+    pub line_id: String,
+    pub was: String,
+    pub was_first: Option<String>,
+    pub now: String,
 }
 
-/// `text` with every whole-word `find` replaced (case sensitive); None when nothing matched
-pub fn replace_words(text: &str, find: &str, with: &str) -> Option<String> {
+// ===== Words =====
+
+/// Letters and digits glue into words
+fn glues(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Scripts usually written without spaces between words (and Korean, whose endings attach to
+/// words): there a match needs no word edge, since none can be seen
+fn unspaced(c: char) -> bool {
+    matches!(c as u32,
+        0x0E00..=0x0EFF      // Thai, Lao
+        | 0x1000..=0x109F    // Myanmar
+        | 0x1780..=0x17FF    // Khmer
+        | 0x3040..=0x30FF    // Hiragana, Katakana
+        | 0x3400..=0x4DBF    // CJK extension A
+        | 0x4E00..=0x9FFF    // CJK
+        | 0xAC00..=0xD7AF    // Hangul
+        | 0x1100..=0x11FF    // Hangul jamo
+        | 0xF900..=0xFAFF    // CJK compatibility
+        | 0x20000..=0x2FA1F) // CJK extensions
+}
+
+/// True when the `len` bytes at `at` stand on their own in `text`: on each side the two characters
+/// that meet are not both parts of one word (unless either is from a script without spaces)
+fn stands_alone(text: &str, at: usize, len: usize) -> bool {
+    let (Some(piece), true) = (text.get(at..at + len), text.is_char_boundary(at + len)) else {
+        return false;
+    };
+    let edge = |outside: Option<char>, inside: Option<char>| match (outside, inside) {
+        (Some(o), Some(i)) => !(glues(o) && glues(i)) || unspaced(o) || unspaced(i),
+        _ => true,
+    };
+    edge(text[..at].chars().next_back(), piece.chars().next()) && edge(text[at + len..].chars().next(), piece.chars().next_back())
+}
+
+/// Where `find` stands on its own in `text` (byte offsets, left to right, never overlapping)
+pub fn places(text: &str, find: &str) -> Vec<usize> {
+    let mut out = Vec::new();
     if find.is_empty() {
-        return None;
+        return out;
     }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = 0;
-    let mut changed = false;
     let mut from = 0;
-    while let Some(found) = text[from..].find(find) {
-        let at = from + found;
-        if whole_at(text, at, find) {
-            out.push_str(&text[rest..at]);
-            out.push_str(with);
-            rest = at + find.len();
-            from = rest;
-            changed = true;
+    while let Some(i) = text.get(from..).and_then(|rest| rest.find(find)) {
+        let at = from + i;
+        if stands_alone(text, at, find.len()) {
+            out.push(at);
+            from = at + find.len();
         } else {
-            // Step past this character only, so an overlapping whole-word match is still found
             from = at + text[at..].chars().next().map_or(1, char::len_utf8);
         }
     }
-    changed.then(|| {
-        out.push_str(&text[rest..]);
-        out
-    })
+    out
 }
 
-/// A name as it is kept: trimmed, inner runs of space made single, not too long
-fn tidy_name(name: &str) -> Result<String> {
+/// `text` with every `find` that stands on its own replaced (case sensitive); None if none does
+pub fn replace_words(text: &str, find: &str, with: &str) -> Option<String> {
+    let found = places(text, find);
+    if found.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut kept = 0;
+    for at in found {
+        out.push_str(&text[kept..at]);
+        out.push_str(with);
+        kept = at + find.len();
+    }
+    out.push_str(&text[kept..]);
+    Some(out)
+}
+
+/// Invisible characters that could hide in a name or turn it around
+fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// A name as it is kept: invisible characters out, spaces single, within the length limit
+fn clean_name(name: &str) -> Result<String> {
+    let name: String = name.chars().filter(|c| !invisible(*c)).collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() {
-        return Err(anyhow!("A name cannot be empty."));
+        return Err(anyhow!("Type a name first."));
     }
-    if name.chars().count() > 80 {
-        return Err(anyhow!("That name is too long (80 characters at most)."));
+    if name.chars().count() > NAME_CHARS {
+        return Err(anyhow!("Names can be up to {NAME_CHARS} characters."));
     }
     Ok(name)
 }
 
+/// A speaker slot: "S" and a number from 1, written without leading zeros
+pub fn is_slot(key: &str) -> bool {
+    key.strip_prefix('S')
+        .and_then(|n| n.parse::<u32>().ok())
+        .is_some_and(|n| n > 0 && key == format!("S{n}"))
+}
+
+// ===== Writing =====
+
+type Tx = Transaction<'static, Sqlite>;
+
+/// What a line reads now and its first text
+async fn read_line(tx: &mut Tx, meeting_id: &str, line_id: &str) -> Result<(String, Option<String>)> {
+    sqlx::query_as("SELECT transcript, original_text FROM transcripts WHERE id = ? AND meeting_id = ?")
+        .bind(line_id)
+        .bind(meeting_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| anyhow!("That line is no longer in the meeting."))
+}
+
+/// Writes a line's words, keeping its first text (cleared when the words are that text again).
+/// Returns the first text while the line stays changed.
+async fn write_line(tx: &mut Tx, meeting_id: &str, line_id: &str, now: &str, was: &str, first: Option<String>) -> Result<Option<String>> {
+    let first = first.unwrap_or_else(|| was.to_string());
+    let keep = (first != now).then_some(first);
+    sqlx::query("UPDATE transcripts SET transcript = ?, original_text = ? WHERE id = ? AND meeting_id = ?")
+        .bind(now)
+        .bind(&keep)
+        .bind(line_id)
+        .bind(meeting_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(keep)
+}
+
 impl Library {
-    /// Refuses a meeting that is gone, being deleted, or recorded on another device
-    async fn changeable(&self, meeting_id: &str) -> Result<()> {
+    /// Starts a change to a meeting: one IMMEDIATE transaction, with the meeting checked inside it
+    async fn change(&self, meeting_id: &str) -> Result<Tx> {
+        let pool = self.writer().await?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let row: Option<(bool,)> =
             sqlx::query_as("SELECT origin_device IS NOT NULL FROM meetings WHERE id = ? AND delete_requested_at IS NULL")
                 .bind(meeting_id)
-                .fetch_optional(&self.pool)
-                .await?;
-        match row {
-            None => Err(anyhow!("The meeting was not found.")),
-            Some((true,)) => Err(anyhow!("This meeting was recorded on another device; change it there.")),
-            Some((false,)) => Ok(()),
-        }
-    }
-
-    /// Sets a line's words, keeping its first text. Setting them back to that text clears the
-    /// mark. `before` is the text the page showed: if the line has changed since, nothing is
-    /// written. Returns the line's first text, if it is still marked as changed.
-    pub async fn edit_line(&self, meeting_id: &str, line_id: &str, text: &str, before: Option<&str>) -> Result<Option<String>> {
-        self.changeable(meeting_id).await?;
-        let text = text.trim();
-        if text.is_empty() {
-            return Err(anyhow!("A line cannot be empty."));
-        }
-        let pool = self.writer().await?;
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let now: Option<(String, Option<String>)> =
-            sqlx::query_as("SELECT transcript, original_text FROM transcripts WHERE id = ? AND meeting_id = ?")
-                .bind(line_id)
-                .bind(meeting_id)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let Some((current, original)) = now else {
-            return Err(anyhow!("The line was not found."));
-        };
-        if let Some(before) = before {
-            if !current.split_whitespace().eq(before.split_whitespace()) {
-                return Err(anyhow!(
-                    "This line changed while you were editing it. Open the meeting again, then make your change."
-                ));
-            }
+        match row {
+            None => Err(anyhow!("That meeting is no longer in the library.")),
+            Some((true,)) => Err(anyhow!(
+                "This meeting was recorded on another device, so it can only be changed there."
+            )),
+            Some((false,)) => Ok(tx),
         }
-        let first = original.unwrap_or(current);
-        let keep = (first != text).then_some(first);
-        sqlx::query("UPDATE transcripts SET transcript = ?, original_text = ? WHERE id = ? AND meeting_id = ?")
-            .bind(text)
-            .bind(&keep)
-            .bind(line_id)
+    }
+
+    /// Ends a change: the meeting's time moves (the earlier app syncs and exports by it)
+    async fn finish(mut tx: Tx, meeting_id: &str) -> Result<()> {
+        sqlx::query("UPDATE meetings SET updated_at = ? WHERE id = ?")
+            .bind(now_text())
             .bind(meeting_id)
             .execute(&mut *tx)
             .await?;
-        touch(&mut tx, meeting_id).await?;
         tx.commit().await?;
-        Ok(keep)
+        Ok(())
     }
 
-    /// Puts a changed line back to its first text, and returns it
+    /// Sets a line's words. `before` is what the page showed; if the line reads otherwise now,
+    /// nothing is written. Returns the line's first text while it stays changed.
+    pub async fn edit_line(&self, meeting_id: &str, line_id: &str, text: &str, before: Option<&str>) -> Result<Option<String>> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(anyhow!("A line needs some words. To hide a line, use the earlier app for now."));
+        }
+        let mut tx = self.change(meeting_id).await?;
+        let (was, first) = read_line(&mut tx, meeting_id, line_id).await?;
+        if before.is_some_and(|b| b.trim() != was.trim()) {
+            return Err(anyhow!(
+                "This line was changed somewhere else meanwhile. Open the meeting again to see it."
+            ));
+        }
+        if was.trim() == text {
+            return Ok(first);
+        }
+        let kept = write_line(&mut tx, meeting_id, line_id, text, &was, first).await?;
+        Self::finish(tx, meeting_id).await?;
+        Ok(kept)
+    }
+
+    /// Takes a line back to its first text, and returns it
     pub async fn undo_line(&self, meeting_id: &str, line_id: &str) -> Result<String> {
-        self.changeable(meeting_id).await?;
-        let pool = self.writer().await?;
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let original: Option<(Option<String>,)> = sqlx::query_as("SELECT original_text FROM transcripts WHERE id = ? AND meeting_id = ?")
-            .bind(line_id)
-            .bind(meeting_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        let Some((Some(original),)) = original else {
-            return Err(anyhow!("This line has no change to undo."));
-        };
-        sqlx::query("UPDATE transcripts SET transcript = original_text, original_text = NULL WHERE id = ? AND meeting_id = ?")
+        let mut tx = self.change(meeting_id).await?;
+        let (_, first) = read_line(&mut tx, meeting_id, line_id).await?;
+        let first = first.ok_or_else(|| anyhow!("This line reads as it was recorded; there is nothing to undo."))?;
+        sqlx::query("UPDATE transcripts SET transcript = ?, original_text = NULL WHERE id = ? AND meeting_id = ?")
+            .bind(&first)
             .bind(line_id)
             .bind(meeting_id)
             .execute(&mut *tx)
             .await?;
-        touch(&mut tx, meeting_id).await?;
-        tx.commit().await?;
-        Ok(original)
+        Self::finish(tx, meeting_id).await?;
+        Ok(first)
     }
 
-    /// One accepted suggestion: `find` becomes `with` in the line as it is now (the first place
-    /// it stands), so earlier fixes to the line stay. Fails when the words are no longer there.
-    pub async fn fix_in_line(&self, meeting_id: &str, line_id: &str, find: &str, with: &str) -> Result<String> {
-        let (find, with) = (find.trim(), with.trim());
-        if find.is_empty() || with.is_empty() {
-            return Err(anyhow!("Nothing to change."));
+    /// One accepted fix: the words `find` at byte `at` of the line become `with`. If earlier fixes
+    /// moved them, the one place they still stand on their own is used; if there is no such
+    /// place, or more than one, nothing changes. Returns the line's new words.
+    pub async fn fix_in_line(&self, meeting_id: &str, line_id: &str, find: &str, with: &str, at: Option<usize>) -> Result<String> {
+        let with = with.trim();
+        if find.trim().is_empty() || with.is_empty() {
+            return Err(anyhow!("The fix needs words to put in."));
         }
-        let current: Option<(String,)> = sqlx::query_as("SELECT transcript FROM transcripts WHERE id = ? AND meeting_id = ?")
-            .bind(line_id)
-            .bind(meeting_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        let (current,) = current.ok_or_else(|| anyhow!("The line was not found."))?;
-        let at = current
-            .find(find)
-            .ok_or_else(|| anyhow!("Those words are no longer in the line."))?;
-        let new = format!("{}{}{}", &current[..at], with, &current[at + find.len()..]);
-        self.edit_line(meeting_id, line_id, &new, Some(&current)).await?;
-        Ok(new)
+        let mut tx = self.change(meeting_id).await?;
+        let (was, first) = read_line(&mut tx, meeting_id, line_id).await?;
+        let found = places(&was, find);
+        let spot = match at {
+            Some(at) if found.contains(&at) => at,
+            _ if found.len() == 1 => found[0],
+            _ if found.is_empty() => return Err(anyhow!("The line no longer has those words, so it was left as it is.")),
+            _ => return Err(anyhow!("The line now has those words in more than one place; edit it by hand.")),
+        };
+        let now = format!("{}{}{}", &was[..spot], with, &was[spot + find.len()..]);
+        write_line(&mut tx, meeting_id, line_id, &now, &was, first).await?;
+        Self::finish(tx, meeting_id).await?;
+        Ok(now)
     }
 
-    /// Replaces `find` with `with` as whole words (case sensitive) in every line of the meeting,
-    /// each line keeping its first text. Returns the ids of the lines changed.
-    pub async fn replace_everywhere(&self, meeting_id: &str, find: &str, with: &str) -> Result<Vec<String>> {
-        self.changeable(meeting_id).await?;
-        let (find, with) = (find.trim(), with.trim());
-        if find.is_empty() || with.is_empty() || find == with {
+    /// Accept all: `find` becomes `with` wherever it stands on its own, in the given lines only.
+    /// Returns each line changed with what it read before, for `restore_lines`.
+    pub async fn replace_in_lines(&self, meeting_id: &str, find: &str, with: &str, line_ids: &[String]) -> Result<Vec<LineChange>> {
+        let with = with.trim();
+        if find.trim().is_empty() || with.is_empty() || find == with {
             return Ok(Vec::new());
         }
-        let pool = self.writer().await?;
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows: Vec<(String, String, Option<String>)> =
-            sqlx::query_as("SELECT id, transcript, original_text FROM transcripts WHERE meeting_id = ?")
-                .bind(meeting_id)
-                .fetch_all(&mut *tx)
-                .await?;
-        let mut changed = Vec::new();
-        for (id, text, original) in rows {
-            let Some(new) = replace_words(&text, find, with) else { continue };
-            let first = original.unwrap_or(text);
-            let keep = (first != new).then_some(first);
-            sqlx::query("UPDATE transcripts SET transcript = ?, original_text = ? WHERE id = ?")
-                .bind(&new)
-                .bind(&keep)
-                .bind(&id)
-                .execute(&mut *tx)
-                .await?;
-            changed.push(id);
+        let mut tx = self.change(meeting_id).await?;
+        let mut done = Vec::new();
+        for id in line_ids {
+            let Ok((was, first)) = read_line(&mut tx, meeting_id, id).await else {
+                continue;
+            };
+            let Some(now) = replace_words(&was, find, with) else { continue };
+            write_line(&mut tx, meeting_id, id, &now, &was, first.clone()).await?;
+            done.push(LineChange {
+                line_id: id.clone(),
+                was,
+                was_first: first,
+                now,
+            });
         }
-        if !changed.is_empty() {
-            touch(&mut tx, meeting_id).await?;
+        if done.is_empty() {
+            return Ok(done);
         }
-        tx.commit().await?;
-        Ok(changed)
+        Self::finish(tx, meeting_id).await?;
+        Ok(done)
     }
 
-    /// Names a speaker of a meeting: `name` finds the person with that name (ignoring case) or
-    /// adds them; None clears the name. Every line the speaker spoke follows.
-    pub async fn name_speaker(&self, meeting_id: &str, speaker_key: &str, name: Option<&str>) -> Result<Option<String>> {
-        self.changeable(meeting_id).await?;
-        let key = speaker_key.trim();
-        if key.is_empty() || key.chars().count() > 40 {
-            return Err(anyhow!("That speaker is not one of this meeting's."));
+    /// Takes back a batch from `replace_in_lines` in one go: each line that still reads as the
+    /// batch left it goes back to what it read before. Returns the lines put back.
+    pub async fn restore_lines(&self, meeting_id: &str, batch: &[LineChange]) -> Result<Vec<String>> {
+        let mut tx = self.change(meeting_id).await?;
+        let mut back = Vec::new();
+        for c in batch {
+            let Ok((now, _)) = read_line(&mut tx, meeting_id, &c.line_id).await else {
+                continue;
+            };
+            if now != c.now {
+                continue;
+            }
+            sqlx::query("UPDATE transcripts SET transcript = ?, original_text = ? WHERE id = ? AND meeting_id = ?")
+                .bind(&c.was)
+                .bind(&c.was_first)
+                .bind(&c.line_id)
+                .bind(meeting_id)
+                .execute(&mut *tx)
+                .await?;
+            back.push(c.line_id.clone());
         }
-        let name = name.map(tidy_name).transpose()?;
-        let pool = self.writer().await?;
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let spoke: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND speaker = ?")
+        if back.is_empty() {
+            return Ok(back);
+        }
+        Self::finish(tx, meeting_id).await?;
+        Ok(back)
+    }
+
+    /// Makes sure a slot exists for the meeting
+    async fn slot(tx: &mut Tx, meeting_id: &str, key: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO meeting_speakers (id, meeting_id, speaker_key, person_id, created_at) VALUES (?, ?, ?, NULL, ?)",
+        )
+        .bind(format!("speaker-{}", uuid::Uuid::new_v4()))
+        .bind(meeting_id)
+        .bind(key)
+        .bind(now_text())
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
+    /// The name of a slot's person, if it has one
+    async fn slot_name(tx: &mut Tx, meeting_id: &str, key: &str) -> Result<Option<String>> {
+        let row: Option<(Option<String>,)> = sqlx::query_as(
+            "SELECT p.name FROM meeting_speakers s LEFT JOIN people p ON p.id = s.person_id WHERE s.meeting_id = ? AND s.speaker_key = ?",
+        )
+        .bind(meeting_id)
+        .bind(key)
+        .fetch_optional(&mut **tx)
+        .await?;
+        Ok(row.and_then(|(n,)| n))
+    }
+
+    /// Names a speaker slot ("S1"): the person with that name (case ignored) or a new one; None
+    /// takes the name off. Every line of that slot follows. Returns the name as kept.
+    pub async fn name_speaker(&self, meeting_id: &str, speaker_key: &str, name: Option<&str>) -> Result<Option<String>> {
+        if !is_slot(speaker_key) {
+            return Err(anyhow!("Only numbered speakers can be named."));
+        }
+        let name = name.map(clean_name).transpose()?;
+        let mut tx = self.change(meeting_id).await?;
+        let (lines,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND speaker = ?")
             .bind(meeting_id)
-            .bind(key)
+            .bind(speaker_key)
             .fetch_one(&mut *tx)
             .await?;
-        let slot: Option<(String,)> = sqlx::query_as("SELECT id FROM meeting_speakers WHERE meeting_id = ? AND speaker_key = ?")
+        let (slots,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM meeting_speakers WHERE meeting_id = ? AND speaker_key = ?")
             .bind(meeting_id)
-            .bind(key)
-            .fetch_optional(&mut *tx)
+            .bind(speaker_key)
+            .fetch_one(&mut *tx)
             .await?;
-        if spoke.0 == 0 && slot.is_none() {
-            return Err(anyhow!("That speaker is not one of this meeting's."));
+        if lines == 0 && slots == 0 {
+            return Err(anyhow!("No one spoke as {speaker_key} in this meeting."));
         }
-        let now = now_text();
         let person = match &name {
             None => None,
             Some(name) => {
-                let found: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM people WHERE name = ? COLLATE NOCASE")
+                let known: Option<(String,)> = sqlx::query_as("SELECT id FROM people WHERE name = ? COLLATE NOCASE")
                     .bind(name)
                     .fetch_optional(&mut *tx)
                     .await?;
-                match found {
-                    Some((id, _)) => Some(id),
+                Some(match known {
+                    Some((id,)) => id,
                     None => {
                         let id = format!("person-{}", uuid::Uuid::new_v4());
+                        let now = now_text();
                         sqlx::query("INSERT INTO people (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)")
                             .bind(&id)
                             .bind(name)
@@ -264,37 +390,41 @@ impl Library {
                             .bind(&now)
                             .execute(&mut *tx)
                             .await?;
-                        Some(id)
+                        id
                     }
-                }
+                })
             }
         };
-        if slot.is_none() {
-            sqlx::query("INSERT INTO meeting_speakers (id, meeting_id, speaker_key, person_id, created_at) VALUES (?, ?, ?, NULL, ?)")
-                .bind(format!("speaker-{}", uuid::Uuid::new_v4()))
-                .bind(meeting_id)
-                .bind(key)
-                .bind(&now)
-                .execute(&mut *tx)
-                .await?;
-        }
+        Self::slot(&mut tx, meeting_id, speaker_key).await?;
         sqlx::query("UPDATE meeting_speakers SET person_id = ? WHERE meeting_id = ? AND speaker_key = ?")
             .bind(&person)
             .bind(meeting_id)
-            .bind(key)
+            .bind(speaker_key)
             .execute(&mut *tx)
             .await?;
-        touch(&mut tx, meeting_id).await?;
-        tx.commit().await?;
-        // The name as kept (an existing person keeps their own spelling)
-        Ok(match person {
-            None => None,
-            Some(id) => sqlx::query_as::<_, (String,)>("SELECT name FROM people WHERE id = ?")
-                .bind(id)
-                .fetch_optional(pool)
-                .await?
-                .map(|(n,)| n),
-        })
+        let kept = Self::slot_name(&mut tx, meeting_id, speaker_key).await?;
+        Self::finish(tx, meeting_id).await?;
+        Ok(kept)
+    }
+
+    /// Gives one line to another speaker slot ("S2"), marked as chosen by hand as the earlier app
+    /// does. Returns that slot's name, if it has one.
+    pub async fn set_line_speaker(&self, meeting_id: &str, line_id: &str, speaker_key: &str) -> Result<Option<String>> {
+        if !is_slot(speaker_key) {
+            return Err(anyhow!("Lines can only be given to numbered speakers."));
+        }
+        let mut tx = self.change(meeting_id).await?;
+        read_line(&mut tx, meeting_id, line_id).await?;
+        Self::slot(&mut tx, meeting_id, speaker_key).await?;
+        sqlx::query("UPDATE transcripts SET speaker = ?, speaker_by_hand = 1 WHERE id = ? AND meeting_id = ?")
+            .bind(speaker_key)
+            .bind(line_id)
+            .bind(meeting_id)
+            .execute(&mut *tx)
+            .await?;
+        let name = Self::slot_name(&mut tx, meeting_id, speaker_key).await?;
+        Self::finish(tx, meeting_id).await?;
+        Ok(name)
     }
 
     /// Everyone in the library, by name, with how many meetings they spoke in and the latest
@@ -346,16 +476,6 @@ impl Library {
     }
 }
 
-/// The earlier app exports and syncs meetings whose time moved
-async fn touch(tx: &mut sqlx::SqliteConnection, meeting_id: &str) -> Result<()> {
-    sqlx::query("UPDATE meetings SET updated_at = ? WHERE id = ?")
-        .bind(now_text())
-        .bind(meeting_id)
-        .execute(tx)
-        .await?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,7 +493,9 @@ mod tests {
     }
 
     #[test]
-    fn replaces_whole_words_only_and_keeps_case() {
+    fn words_stand_on_their_own_in_any_script() {
+        assert_eq!(places("That cat sat at the gate", "at"), [13]);
+        assert_eq!(replace_words("That cat sat at", "at", "by").as_deref(), Some("That cat sat by"));
         assert_eq!(
             replace_words("the heron and herons, Heron", "heron", "egret").as_deref(),
             Some("the egret and herons, Heron")
@@ -385,8 +507,27 @@ mod tests {
         assert_eq!(replace_words("ponder", "pond", "lake"), None);
         assert_eq!(replace_words("Dr. Lou", "Dr.", "Doctor").as_deref(), Some("Doctor Lou"));
         assert_eq!(replace_words("café cafés", "café", "cafe").as_deref(), Some("cafe cafés"));
+        assert_eq!(replace_words("Ölçü ölçüm", "ölçü", "x"), None);
         assert_eq!(replace_words("aa aa", "aa", "b").as_deref(), Some("b b"));
         assert_eq!(replace_words("x", "", "y"), None);
+        // No spaces between words: the words themselves are enough
+        assert_eq!(places("池の鷺は池に戻った", "池"), [0, 12]);
+        assert_eq!(replace_words("회의에서 벤치를", "벤치", "의자").as_deref(), Some("회의에서 의자를"));
+        assert_eq!(replace_words("我们在池塘边", "池塘", "湖").as_deref(), Some("我们在湖边"));
+    }
+
+    #[test]
+    fn names_are_cleaned_and_slots_are_numbered() {
+        assert_eq!(clean_name(" Dana\u{200B}  Reed\u{202E} ").unwrap(), "Dana Reed");
+        assert!(clean_name("\u{200B}\u{FEFF}").is_err());
+        assert!(clean_name(&"a".repeat(120)).is_ok());
+        assert!(clean_name(&"a".repeat(121)).is_err());
+        for good in ["S1", "S12"] {
+            assert!(is_slot(good), "{good}");
+        }
+        for bad in ["mic", "system", "S0", "S01", "s1", "S", "S1a", ""] {
+            assert!(!is_slot(bad), "{bad}");
+        }
     }
 
     #[tokio::test]
@@ -399,9 +540,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(kept.as_deref(), Some(first.text.as_str()));
-        // A second edit keeps the very first text
         library
-            .edit_line(sample::POND_MEETING, &first.id, "Right, let us begin.", None)
+            .edit_line(sample::POND_MEETING, &first.id, " Right, let us begin. ", None)
             .await
             .unwrap();
         let now = line(&library, sample::POND_MEETING, 0).await;
@@ -409,18 +549,26 @@ mod tests {
             (now.text.as_str(), now.edited_from.as_deref()),
             ("Right, let us begin.", Some(first.text.as_str()))
         );
-        // An edit made to a line as it no longer is, is refused
+        // What the page showed, give or take spaces at the ends, still counts as the same
+        library
+            .edit_line(
+                sample::POND_MEETING,
+                &first.id,
+                "Right, let us begin!",
+                Some(" Right, let us begin. "),
+            )
+            .await
+            .unwrap();
         let err = library
             .edit_line(sample::POND_MEETING, &first.id, "x", Some(&first.text))
             .await
             .unwrap_err()
             .to_string();
-        assert!(err.contains("changed while you were editing"), "{err}");
+        assert!(err.contains("changed somewhere else"), "{err}");
         assert_eq!(library.undo_line(sample::POND_MEETING, &first.id).await.unwrap(), first.text);
         let back = line(&library, sample::POND_MEETING, 0).await;
         assert_eq!((back.text, back.edited_from), (first.text.clone(), None));
         assert!(library.undo_line(sample::POND_MEETING, &first.id).await.is_err());
-        // Typing the first text back clears the mark
         library.edit_line(sample::POND_MEETING, &first.id, "changed", None).await.unwrap();
         assert_eq!(
             library.edit_line(sample::POND_MEETING, &first.id, &first.text, None).await.unwrap(),
@@ -431,29 +579,84 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_fix_lands_in_the_line_as_it_is_now_and_replace_everywhere_marks_each_line() {
+    async fn a_fix_changes_only_the_place_it_was_found() {
         let (_dir, library) = sample_library().await;
-        let tap = line(&library, sample::POND_MEETING, 4).await;
-        assert!(tap.text.contains("water tap"), "{}", tap.text);
-        let new = library
-            .fix_in_line(sample::POND_MEETING, &tap.id, "water tap", "garden tap")
+        let l = line(&library, sample::POND_MEETING, 0).await;
+        library
+            .edit_line(sample::POND_MEETING, &l.id, "That cat sat at the gate at noon", None)
             .await
             .unwrap();
-        assert!(new.contains("garden tap"));
-        assert!(library
-            .fix_in_line(sample::POND_MEETING, &tap.id, "water tap", "garden tap")
+        // "at" stands alone at 13 and 25; the fix for 25 leaves "That", "cat", "sat" and 13 alone
+        let new = library
+            .fix_in_line(sample::POND_MEETING, &l.id, "at", "by", Some(25))
             .await
-            .is_err());
+            .unwrap();
+        assert_eq!(new, "That cat sat at the gate by noon");
+        // A place that no longer holds the words: the one place left is used
+        let new = library
+            .fix_in_line(sample::POND_MEETING, &l.id, "at", "near", Some(25))
+            .await
+            .unwrap();
+        assert_eq!(new, "That cat sat near the gate by noon");
+        let err = library
+            .fix_in_line(sample::POND_MEETING, &l.id, "at", "by", None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no longer has those words"), "{err}");
+        library
+            .edit_line(sample::POND_MEETING, &l.id, "at one, at two", None)
+            .await
+            .unwrap();
+        let err = library
+            .fix_in_line(sample::POND_MEETING, &l.id, "at", "by", Some(1))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("more than one place"), "{err}");
+        let first = line(&library, sample::POND_MEETING, 0).await.edited_from;
+        assert_eq!(first.as_deref(), Some(l.text.as_str()), "the first text is kept through every fix");
+        library.close().await;
+    }
 
-        let changed = library.replace_everywhere(sample::POND_MEETING, "benches", "seats").await.unwrap();
-        assert!(changed.len() >= 2, "{changed:?}");
+    #[tokio::test]
+    async fn accept_all_changes_only_the_flagged_lines_and_comes_back_in_one_go() {
+        let (_dir, library) = sample_library().await;
         let m = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
-        for id in &changed {
-            let l = m.segments.iter().find(|s| &s.id == id).unwrap();
-            assert!(l.text.contains("seats") && l.edited_from.as_deref().unwrap().contains("benches"));
-        }
+        let with: Vec<String> = m
+            .segments
+            .iter()
+            .filter(|s| s.text.contains("benches"))
+            .map(|s| s.id.clone())
+            .collect();
+        assert!(with.len() >= 3, "{with:?}");
+        let flagged = vec![with[0].clone(), with[1].clone(), "line-gone".to_string()];
+        let batch = library
+            .replace_in_lines(sample::POND_MEETING, "benches", "seats", &flagged)
+            .await
+            .unwrap();
+        assert_eq!(batch.iter().map(|c| c.line_id.clone()).collect::<Vec<_>>(), with[..2]);
+        let after = library.meeting(sample::POND_MEETING).await.unwrap().unwrap();
+        let text = |id: &str| after.segments.iter().find(|s| s.id == id).unwrap().text.clone();
+        assert!(text(&with[0]).contains("seats") && text(&with[1]).contains("seats"));
+        assert!(text(&with[2]).contains("benches"), "an unflagged line is left alone");
+
+        // One line changed again meanwhile stays as it is; the rest go back
+        library
+            .edit_line(sample::POND_MEETING, &with[1], "Typed by hand.", None)
+            .await
+            .unwrap();
+        let back = library.restore_lines(sample::POND_MEETING, &batch).await.unwrap();
+        assert_eq!(back, [with[0].clone()]);
+        let restored = line(
+            &library,
+            sample::POND_MEETING,
+            m.segments.iter().position(|s| s.id == with[0]).unwrap(),
+        )
+        .await;
+        assert!(restored.text.contains("benches") && restored.edited_from.is_none());
         assert!(library
-            .replace_everywhere(sample::POND_MEETING, "nothing-like-this", "x")
+            .replace_in_lines(sample::POND_MEETING, "nothing-like-this", "x", &with)
             .await
             .unwrap()
             .is_empty());
@@ -463,7 +666,6 @@ mod tests {
     #[tokio::test]
     async fn naming_a_speaker_reuses_a_person_by_name_or_adds_one_and_every_line_follows() {
         let (_dir, library) = sample_library().await;
-        // The heron meeting's speaker has no name yet
         assert_eq!(
             library
                 .name_speaker(sample::HERON, "S1", Some("  priya "))
@@ -479,10 +681,9 @@ mod tests {
             .filter(|s| s.speaker_key.as_deref() == Some("S1"))
             .all(|s| s.speaker_name.as_deref() == Some("Priya")));
         assert_eq!(library.people().await.unwrap().len(), 3, "Priya was reused, not added again");
-
         assert_eq!(
             library
-                .name_speaker(sample::HERON, "S1", Some("Dana  Reed"))
+                .name_speaker(sample::HERON, "S1", Some("Dana\u{200B}  Reed"))
                 .await
                 .unwrap()
                 .as_deref(),
@@ -491,20 +692,41 @@ mod tests {
         let people = library.people().await.unwrap();
         let dana = people.iter().find(|p| p.name == "Dana Reed").unwrap();
         assert_eq!(dana.meetings, 1);
-        assert!(dana.id.starts_with("person-"));
         assert_eq!(library.person_meetings(&dana.id).await.unwrap()[0].id, sample::HERON);
-
         assert_eq!(library.name_speaker(sample::HERON, "S1", None).await.unwrap(), None);
-        assert!(library
-            .meeting(sample::HERON)
+        assert!(library.name_speaker(sample::HERON, "S9", Some("Sam")).await.is_err());
+        assert!(library.name_speaker(sample::HERON, "S1", Some(" ")).await.is_err());
+        for key in ["mic", "system"] {
+            let err = library.name_speaker(sample::HERON, key, Some("Sam")).await.unwrap_err().to_string();
+            assert!(err.contains("numbered"), "{err}");
+        }
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn one_line_can_go_to_another_speaker() {
+        let (_dir, library) = sample_library().await;
+        let first = line(&library, sample::POND_MEETING, 0).await;
+        let other = library
+            .meeting(sample::POND_MEETING)
             .await
             .unwrap()
             .unwrap()
             .segments
-            .iter()
-            .all(|s| s.speaker_name.is_none()));
-        assert!(library.name_speaker(sample::HERON, "S9", Some("Sam")).await.is_err());
-        assert!(library.name_speaker(sample::HERON, "S1", Some(" ")).await.is_err());
+            .into_iter()
+            .find(|s| s.speaker_key != first.speaker_key)
+            .unwrap();
+        let name = library
+            .set_line_speaker(sample::POND_MEETING, &first.id, other.speaker_key.as_deref().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(name, other.speaker_name);
+        let moved = line(&library, sample::POND_MEETING, 0).await;
+        assert_eq!(moved.speaker_key, other.speaker_key);
+        // A new slot is made when asked for
+        assert_eq!(library.set_line_speaker(sample::POND_MEETING, &first.id, "S7").await.unwrap(), None);
+        assert_eq!(line(&library, sample::POND_MEETING, 0).await.speaker_key.as_deref(), Some("S7"));
+        assert!(library.set_line_speaker(sample::POND_MEETING, &first.id, "mic").await.is_err());
         library.close().await;
     }
 
@@ -533,10 +755,11 @@ mod tests {
         for err in [
             library.edit_line(sample::POND_MEETING, &first.id, "x", None).await.unwrap_err(),
             library
-                .replace_everywhere(sample::POND_MEETING, "benches", "seats")
+                .replace_in_lines(sample::POND_MEETING, "benches", "seats", std::slice::from_ref(&first.id))
                 .await
                 .unwrap_err(),
             library.name_speaker(sample::POND_MEETING, "S1", Some("Dana")).await.unwrap_err(),
+            library.set_line_speaker(sample::POND_MEETING, &first.id, "S2").await.unwrap_err(),
         ] {
             assert!(err.to_string().contains("another device"), "{err}");
         }

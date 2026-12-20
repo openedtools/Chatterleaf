@@ -500,22 +500,49 @@ pub async fn transcript_fix(
     line_id: String,
     find: String,
     replace: String,
+    at: Option<usize>,
 ) -> Result<String, String> {
     library(&state)?
-        .fix_in_line(&meeting_id, &line_id, &find, &replace)
+        .fix_in_line(&meeting_id, &line_id, &find, &replace, at)
         .await
         .map_err(change_failed)
 }
 
+/// Accept all: the same fix in the lines the check flagged; returns the batch, for Undo
 #[tauri::command]
-pub async fn transcript_replace_everywhere(
+pub async fn transcript_replace_lines(
     state: tauri::State<'_, crate::State>,
     meeting_id: String,
     find: String,
     replace: String,
-) -> Result<Vec<String>, String> {
+    line_ids: Vec<String>,
+) -> Result<Vec<crate::edits::LineChange>, String> {
     library(&state)?
-        .replace_everywhere(&meeting_id, &find, &replace)
+        .replace_in_lines(&meeting_id, &find, &replace, &line_ids)
+        .await
+        .map_err(change_failed)
+}
+
+/// Undo for an "accept all" batch, in one go; returns the lines put back
+#[tauri::command]
+pub async fn transcript_restore_lines(
+    state: tauri::State<'_, crate::State>,
+    meeting_id: String,
+    batch: Vec<crate::edits::LineChange>,
+) -> Result<Vec<String>, String> {
+    library(&state)?.restore_lines(&meeting_id, &batch).await.map_err(change_failed)
+}
+
+/// Gives one line to another speaker slot; returns that slot's name
+#[tauri::command]
+pub async fn line_speaker(
+    state: tauri::State<'_, crate::State>,
+    meeting_id: String,
+    line_id: String,
+    speaker_key: String,
+) -> Result<Option<String>, String> {
+    library(&state)?
+        .set_line_speaker(&meeting_id, &line_id, &speaker_key)
         .await
         .map_err(change_failed)
 }
@@ -542,6 +569,23 @@ pub async fn people_list(state: tauri::State<'_, crate::State>) -> Result<Vec<cr
 #[tauri::command]
 pub async fn person_meetings(state: tauri::State<'_, crate::State>, person_id: String) -> Result<Vec<crate::edits::PersonMeeting>, String> {
     library(&state)?.person_meetings(&person_id).await.map_err(read_failed)
+}
+
+/// Connects for a feature (Ask, the transcript check), saying plainly what to set up when no
+/// model is ready
+async fn connect_for(ai: &Ai, choice: &AiChoice, feature: &str) -> Result<Connection, String> {
+    if choice.provider.is_none() {
+        return Err(format!(
+            "{feature} needs an AI model, and none is chosen yet. On the Models page, under \u{201c}Summaries and names\u{201d}, \
+             choose the built-in model (it works offline) or a service."
+        ));
+    }
+    ai.connect(choice).await.map_err(|e| match e {
+        AiError::NoModel(_) | AiError::NoKey(_) | AiError::CloudOff(_) | AiError::BuiltIn(_) => {
+            format!("{feature} needs a working AI model. {e}")
+        }
+        other => other.to_string(),
+    })
 }
 
 // ===== The transcript check =====
@@ -621,7 +665,7 @@ pub async fn check_transcript(
         return Err("This meeting has no transcript to check.".into());
     }
     let choice = library.ai_choice().await.map_err(read_failed)?;
-    let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
+    let connection = connect_for(&ai, &choice, "Checking the transcript").await?;
     let everyone: Vec<String> = library.people().await.map_err(read_failed)?.into_iter().map(|p| p.name).collect();
     let names = super::check::meeting_names(&meeting, &everyone);
     let cancel = CancellationToken::new();
@@ -694,7 +738,7 @@ pub async fn ask(
     }
     let library = library(&state)?.clone();
     let choice = library.ai_choice().await.map_err(read_failed)?;
-    let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
+    let connection = connect_for(&ai, &choice, "Ask").await?;
     let budget = connection.chunk_tokens();
     let (request, sources) = match &meeting_id {
         Some(id) => {
