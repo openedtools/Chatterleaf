@@ -116,8 +116,20 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
           calls.push({ cmd, args });
           const n = notesOf(args.meetingId as string);
           if (!n.editable) throw new Error(n.reason ?? 'These notes cannot be edited here.');
-          n.markdown = String(args.text).replace(/^\n+|\n+$/g, '');
+          // As the core merges: lines added since `was` that the text lacks are kept after it
+          const text = String(args.text);
+          const was = args.was == null ? '' : String(args.was);
+          if (was !== n.markdown) {
+            const seen = new Set([...was.split('\n'), ...text.split('\n')].map((l) => l.trim()));
+            const added = n.markdown.split('\n').filter((l) => l.trim() && !seen.has(l.trim()));
+            n.markdown = added.length ? `${text.replace(/\n+$/, '')}\n${added.join('\n')}` : text;
+          } else n.markdown = text;
           return [structuredClone(n)];
+        }
+        case 'notes_pending':
+        case 'notes_flushed': {
+          calls.push({ cmd, args });
+          return [null];
         }
         case 'notes_add_answer': {
           calls.push({ cmd, args });

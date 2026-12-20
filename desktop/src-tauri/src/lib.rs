@@ -225,6 +225,8 @@ pub fn run() {
             notes::notes_get,
             notes::notes_save,
             notes::notes_add_answer,
+            notes::notes_pending,
+            notes::notes_flushed,
             import::commands::import_pick,
             import::commands::import_file,
             import::commands::import_again,
@@ -258,6 +260,17 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested { api, .. } if import::commands::busy() && !import::commands::quitting() => {
                     api.prevent_exit();
                     import::commands::ask_before_quitting(app);
+                }
+                // Notes typed but not saved yet are saved first (AE5b)
+                tauri::RunEvent::ExitRequested { api, .. } if notes::hold(app, notes::Then::Quit) => {
+                    api.prevent_exit();
+                }
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if label == recording::commands::MAIN_WINDOW && !recorder.is_recording() && notes::hold(app, notes::Then::Close) => {
+                    api.prevent_close();
                 }
                 // Closing the window while recording leaves the floating recorder
                 tauri::RunEvent::WindowEvent {

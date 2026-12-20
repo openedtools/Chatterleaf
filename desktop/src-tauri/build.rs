@@ -77,6 +77,8 @@ const COMMANDS: &[&str] = &[
     "onboarding_get",
     "onboarding_set",
     "import_stop_and_quit",
+    "notes_pending",
+    "notes_flushed",
 ];
 
 fn main() {

@@ -3,14 +3,20 @@
 //! and `body_markdown`, the same as Markdown, which summaries, Ask and copies read. A blank note
 //! removes the row, as the earlier app does.
 //!
-//! This app edits notes as plain Markdown lines and turns them into blocks itself: paragraphs,
-//! headings, bulleted, numbered and checked lists (nested by two spaces), with bold, italic, code,
-//! struck-through text and links. Notes holding anything else (a picture, a table, a file) are
-//! shown but not edited here, so nothing in them is ever lost.
+//! This app edits notes as plain Markdown lines and turns them into blocks itself: paragraphs
+//! (an empty line is an empty paragraph), headings, bulleted, numbered and checked lists (nested
+//! by two spaces), with bold, italic, code, struck-through text and links; characters Markdown
+//! would read as marks are escaped. Notes are editable only when their blocks come back exactly
+//! from that Markdown (`round_trips`): anything else (a picture, a table, underline, a colour, a
+//! centred line, a mention) is shown but not edited here, so nothing in it is ever lost. Saved
+//! blocks keep the ids of the blocks they match.
 //!
 //! Two writers can meet: the person typing, and a recording adding a bookmark or Ask adding an
-//! answer. A save says what the editor started from; lines added meanwhile that the editor never
-//! saw are kept, after the person's text.
+//! answer. A save says what the editor's text grew from (the last text it saved); lines added in
+//! the library meanwhile are kept after the person's text, and lines the person removed stay
+//! removed. Pending typing is saved before the app quits or the window closes (`hold`).
+
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -19,8 +25,9 @@ use serde_json::{json, Value};
 use crate::library::Library;
 use crate::writes::now_text;
 
-/// Notes longer than this are refused rather than saved
-pub const MOST_CHARS: usize = 1_000_000;
+/// Notes longer than this (the document and the Markdown together, in bytes, as the earlier app
+/// counts) are refused rather than saved
+pub const MOST_BYTES: usize = 1_000_000;
 
 /// Notes as the editor gets them
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -33,6 +40,30 @@ pub struct Notes {
 
 // ===== Blocks to Markdown =====
 
+/// Characters Markdown would read as marks, escaped with a backslash
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '*' | '_' | '`' | '~' | '[' | ']') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A paragraph's line, escaped where its start would read as a heading or a list
+fn escape_start(line: String) -> String {
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    if line.starts_with('#') || line.starts_with("- ") || line.starts_with("+ ") || line.starts_with(' ') {
+        format!("\\{line}")
+    } else if digits > 0 && line[digits..].starts_with(". ") {
+        format!("{}\\{}", &line[..digits], &line[digits..])
+    } else {
+        line
+    }
+}
+
 fn inline_to_markdown(content: &Value) -> String {
     let Some(items) = content.as_array() else {
         return content.as_str().unwrap_or_default().to_string();
@@ -44,12 +75,13 @@ fn inline_to_markdown(content: &Value) -> String {
                 let text = item.get("text").and_then(Value::as_str).unwrap_or_default();
                 let styles = item.get("styles");
                 let on = |k: &str| styles.and_then(|s| s.get(k)).and_then(Value::as_bool).unwrap_or(false);
-                let mut t = text.to_string();
+                let code = on("code");
+                let mut t = if code { text.to_string() } else { escape(text) };
                 if t.trim().is_empty() {
                     out.push_str(&t);
                     continue;
                 }
-                if on("code") {
+                if code {
                     t = format!("`{t}`");
                 }
                 if on("strike") {
@@ -86,7 +118,7 @@ fn blocks_to_markdown(blocks: &[Value], depth: usize, out: &mut Vec<String>) -> 
             number = 0;
         }
         let line = match kind {
-            "paragraph" => text,
+            "paragraph" => escape_start(text),
             "heading" => {
                 let level = props.and_then(|p| p.get("level")).and_then(Value::as_u64).unwrap_or(1).clamp(1, 3);
                 format!("{} {text}", "#".repeat(level as usize))
@@ -117,23 +149,36 @@ fn blocks_to_markdown(blocks: &[Value], depth: usize, out: &mut Vec<String>) -> 
     Ok(())
 }
 
-/// The notes as Markdown lines from the stored document; falls back to the stored Markdown
+/// Said when the notes hold formatting this app does not edit
+const NOT_EDITABLE: &str =
+    "These notes use formatting this app cannot edit yet (such as a colour, underline or a mention). They are shown as they are.";
+
+/// The notes as Markdown lines from the stored document; falls back to the stored Markdown. They
+/// are editable only when the lines make the same blocks again.
 pub fn read_notes(blocks: Option<&str>, markdown: Option<&str>) -> Notes {
     let parsed = blocks.and_then(|b| serde_json::from_str::<Value>(b).ok());
     match parsed.as_ref().and_then(Value::as_array) {
         Some(list) => {
             let mut lines = Vec::new();
+            let shown = |reason: String| Notes {
+                markdown: markdown.unwrap_or_default().to_string(),
+                editable: false,
+                reason: Some(reason),
+            };
             match blocks_to_markdown(list, 0, &mut lines) {
-                Ok(()) => Notes {
-                    markdown: trim_blank(&lines.join("\n")),
-                    editable: true,
-                    reason: None,
-                },
-                Err(reason) => Notes {
-                    markdown: markdown.unwrap_or_default().to_string(),
-                    editable: false,
-                    reason: Some(reason),
-                },
+                Ok(()) => {
+                    let text = lines.join("\n");
+                    if round_trips(list, &text) {
+                        Notes {
+                            markdown: text,
+                            editable: true,
+                            reason: None,
+                        }
+                    } else {
+                        shown(NOT_EDITABLE.into())
+                    }
+                }
+                Err(reason) => shown(reason),
             }
         }
         None => Notes {
@@ -147,8 +192,142 @@ pub fn read_notes(blocks: Option<&str>, markdown: Option<&str>) -> Notes {
     }
 }
 
-fn trim_blank(text: &str) -> String {
-    text.trim_matches('\n').to_string()
+/// Props the editor fills in by itself when they are missing
+fn default_prop(key: &str, value: &Value) -> bool {
+    matches!(
+        (key, value),
+        ("textColor", Value::String(v)) | ("backgroundColor", Value::String(v)) if v == "default"
+    ) || matches!((key, value), ("textAlignment", Value::String(v)) if v == "left")
+        || matches!((key, value), ("isToggleable", Value::Bool(false)))
+}
+
+/// Inline content in one form: empty text dropped, false styles dropped, neighbouring text with
+/// the same styles joined
+fn normal_inline(content: &Value) -> Value {
+    let Some(items) = content.as_array() else {
+        return match content.as_str() {
+            Some(t) if !t.is_empty() => json!([{ "type": "text", "text": t, "styles": {} }]),
+            _ => json!([]),
+        };
+    };
+    let mut out: Vec<Value> = Vec::new();
+    for item in items {
+        match item.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                let text = item.get("text").and_then(Value::as_str).unwrap_or_default();
+                if text.is_empty() {
+                    continue;
+                }
+                let styles: serde_json::Map<String, Value> = item
+                    .get("styles")
+                    .and_then(Value::as_object)
+                    .map(|m| {
+                        m.iter()
+                            .filter(|(_, v)| **v != Value::Bool(false))
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Some(last) = out.last_mut() {
+                    if last["type"] == "text" && last["styles"] == Value::Object(styles.clone()) {
+                        let joined = format!("{}{}", last["text"].as_str().unwrap_or_default(), text);
+                        last["text"] = Value::String(joined);
+                        continue;
+                    }
+                }
+                out.push(json!({ "type": "text", "text": text, "styles": styles }));
+            }
+            Some("link") => out.push(json!({
+                "type": "link",
+                "href": item.get("href").cloned().unwrap_or(Value::Null),
+                "content": normal_inline(item.get("content").unwrap_or(&Value::Null)),
+            })),
+            // Anything else (a mention, a tag) is kept whole, so it never matches what the
+            // Markdown makes
+            _ => out.push(item.clone()),
+        }
+    }
+    Value::Array(out)
+}
+
+/// Blocks in one form, for comparing: no ids, default props left out
+fn normal_blocks(blocks: &[Value]) -> Value {
+    Value::Array(
+        blocks
+            .iter()
+            .map(|b| {
+                let props: serde_json::Map<String, Value> = b
+                    .get("props")
+                    .and_then(Value::as_object)
+                    .map(|m| {
+                        m.iter()
+                            .filter(|(k, v)| !default_prop(k, v))
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut extra = b.as_object().cloned().unwrap_or_default();
+                for k in ["id", "type", "props", "content", "children"] {
+                    extra.remove(k);
+                }
+                json!({
+                    "type": b.get("type").and_then(Value::as_str).unwrap_or("paragraph"),
+                    "props": props,
+                    "content": normal_inline(b.get("content").unwrap_or(&Value::Null)),
+                    "children": normal_blocks(b.get("children").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])),
+                    "extra": extra,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// True when `markdown` makes the same blocks as `blocks` (ids aside)
+pub fn round_trips(blocks: &[Value], markdown: &str) -> bool {
+    let again = markdown_to_blocks(markdown);
+    normal_blocks(blocks) == normal_blocks(again.as_array().map(Vec::as_slice).unwrap_or(&[]))
+}
+
+/// Gives the new blocks the ids of the old blocks they match (same kind and words), in order, so
+/// the editor's blocks keep who they are
+pub fn keep_ids(new: &mut Value, old: &[Value]) {
+    fn flatten<'a>(blocks: &'a [Value], out: &mut Vec<&'a Value>) {
+        for b in blocks {
+            out.push(b);
+            if let Some(c) = b.get("children").and_then(Value::as_array) {
+                flatten(c, out);
+            }
+        }
+    }
+    fn key(b: &Value) -> (String, Value) {
+        (
+            b.get("type").and_then(Value::as_str).unwrap_or("paragraph").to_string(),
+            normal_inline(b.get("content").unwrap_or(&Value::Null)),
+        )
+    }
+    let mut olds = Vec::new();
+    flatten(old, &mut olds);
+    let mut taken = vec![false; olds.len()];
+    let mut from = 0;
+    fn walk(list: &mut Value, olds: &[&Value], taken: &mut [bool], from: &mut usize) {
+        let Some(items) = list.as_array_mut() else { return };
+        for b in items {
+            let k = key(b);
+            // The next unused old block with the same kind and words, looking ahead first
+            let found = (*from..olds.len()).chain(0..*from).find(|&i| !taken[i] && key(olds[i]) == k);
+            if let Some(i) = found {
+                taken[i] = true;
+                *from = i + 1;
+                if let Some(id) = olds[i].get("id") {
+                    b["id"] = id.clone();
+                }
+            }
+            if let Some(children) = b.get_mut("children") {
+                walk(children, olds, taken, from);
+            }
+        }
+    }
+    walk(new, &olds, &mut taken, &mut from);
 }
 
 // ===== Markdown to blocks =====
@@ -166,9 +345,15 @@ pub fn inline_from_markdown(text: &str) -> Vec<Value> {
     };
     let find = |from: usize, close: &str| -> Option<usize> {
         let c: Vec<char> = close.chars().collect();
-        (from..chars.len()).find(|&k| k + c.len() <= chars.len() && chars[k..k + c.len()] == c[..] && k > from)
+        (from..chars.len()).find(|&k| k + c.len() <= chars.len() && chars[k..k + c.len()] == c[..] && k > from && chars[k - 1] != '\\')
     };
     while i < chars.len() {
+        // An escaped character is itself
+        if chars[i] == '\\' && chars.get(i + 1).is_some_and(|c| "\\*_`~[]#-+. ".contains(*c)) {
+            plain.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
         let rest: String = chars[i..].iter().collect();
         let styled = [("**", "bold"), ("~~", "strike"), ("`", "code"), ("*", "italic"), ("_", "italic")]
             .into_iter()
@@ -267,13 +452,18 @@ fn line_block(line: &str) -> Value {
 }
 
 /// The editor's document for Markdown lines: one block a line, a line indented two spaces more
-/// than a list item above it becoming its child; blank lines are left out
+/// than a block above it becoming its child; an empty line is an empty paragraph
 pub fn markdown_to_blocks(markdown: &str) -> Value {
     // (depth, block) for the path from the top to the last block
     let mut top: Vec<Value> = Vec::new();
     let mut path: Vec<usize> = Vec::new();
-    for raw in markdown.lines() {
+    for raw in markdown.split('\n') {
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
         if raw.trim().is_empty() {
+            // An empty paragraph, as the editor keeps one
+            path.clear();
+            top.push(block("paragraph", &[], ""));
+            path.push(top.len() - 1);
             continue;
         }
         let spaces = raw.chars().take_while(|c| *c == ' ').count();
@@ -367,7 +557,7 @@ impl Library {
     /// Saves the editor's text. `was` is what the editor started from: lines added meanwhile (a
     /// bookmark, an Ask answer) are kept after the text. Returns the notes as saved.
     pub async fn save_notes(&self, meeting_id: &str, text: &str, was: Option<&str>) -> Result<Notes> {
-        if text.chars().count() > MOST_CHARS {
+        if text.len() > MOST_BYTES {
             return Err(anyhow!("These notes are too long to save."));
         }
         let pool = self.writer().await?;
@@ -399,20 +589,31 @@ impl Library {
             None if !current.markdown.is_empty() => merge("", &current.markdown, text),
             _ => text.to_string(),
         };
-        let text = trim_blank(&text);
+        let text = text.replace("\r\n", "\n");
         if text.trim().is_empty() {
             sqlx::query("DELETE FROM meeting_user_notes WHERE meeting_id = ?")
                 .bind(meeting_id)
                 .execute(&mut *tx)
                 .await?;
         } else {
-            let blocks = markdown_to_blocks(&text);
+            let mut blocks = markdown_to_blocks(&text);
+            let old: Vec<Value> = row
+                .as_ref()
+                .and_then(|r| serde_json::from_str::<Value>(&r.0).ok())
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+            keep_ids(&mut blocks, &old);
+            let blocks = blocks.to_string();
+            // As the earlier app counts it: the document and the Markdown together
+            if blocks.len() + text.len() > MOST_BYTES {
+                return Err(anyhow!("These notes are too long to save."));
+            }
             sqlx::query(
                 "INSERT INTO meeting_user_notes (meeting_id, body_blocks, body_markdown, updated_at) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(meeting_id) DO UPDATE SET body_blocks = excluded.body_blocks, body_markdown = excluded.body_markdown, updated_at = excluded.updated_at",
             )
             .bind(meeting_id)
-            .bind(blocks.to_string())
+            .bind(&blocks)
             .bind(&text)
             .bind(now_text())
             .execute(&mut *tx)
@@ -485,6 +686,67 @@ pub async fn notes_add_answer(
         .append_notes(&meeting_id, &ask_answer_note(&question, &answer))
         .await
         .map_err(said)
+}
+
+// ===== Saving before quitting =====
+
+/// An editor holds typing not saved yet (it says so through `notes_pending`)
+static PENDING: AtomicBool = AtomicBool::new(false);
+/// What waits for the editor's save: 0 nothing, 1 quitting, 2 closing the window
+static WAITING: AtomicU8 = AtomicU8::new(0);
+/// Asks the window to save its notes now
+pub const FLUSH_EVENT: &str = "notes-flush";
+/// The longest a quit waits for the save
+const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What a held quit or close does once the notes are saved
+#[derive(Clone, Copy, PartialEq)]
+pub enum Then {
+    Quit = 1,
+    Close = 2,
+}
+
+/// Holds a quit or a window closing while the notes hold typing not saved yet: the window is
+/// asked to save, then it goes on (after three seconds at most). True when it was held.
+pub fn hold(app: &tauri::AppHandle, then: Then) -> bool {
+    if !PENDING.load(Ordering::SeqCst) {
+        return false;
+    }
+    if WAITING.swap(then as u8, Ordering::SeqCst) != 0 {
+        return true;
+    }
+    let _ = tauri::Emitter::emit(app, FLUSH_EVENT, ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(FLUSH_WAIT);
+        release(&app);
+    });
+    true
+}
+
+fn release(app: &tauri::AppHandle) {
+    PENDING.store(false, Ordering::SeqCst);
+    match WAITING.swap(0, Ordering::SeqCst) {
+        1 => app.exit(0),
+        2 => {
+            if let Some(w) = tauri::Manager::get_webview_window(app, crate::recording::commands::MAIN_WINDOW) {
+                let _ = w.close();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The editor has typing not saved yet (true), or has saved it all (false)
+#[tauri::command]
+pub fn notes_pending(pending: bool) {
+    PENDING.store(pending, Ordering::SeqCst);
+}
+
+/// The editor saved what it held: a quit or close waiting for it goes on
+#[tauri::command]
+pub fn notes_flushed(app: tauri::AppHandle) {
+    release(&app);
 }
 
 #[cfg(test)]
@@ -589,5 +851,150 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("another device"));
+    }
+
+    /// A document as the earlier app's editor saves it (fictional words): ids, every prop, a
+    /// heading's toggle, styles as false and true, and the empty paragraph it always ends with
+    fn earlier_document() -> Value {
+        json!([
+            { "id": "a1", "type": "heading", "props": { "textColor": "default", "backgroundColor": "default", "textAlignment": "left", "level": 2, "isToggleable": false },
+              "content": [{ "type": "text", "text": "Pond plan", "styles": {} }], "children": [] },
+            { "id": "a2", "type": "paragraph", "props": { "textColor": "default", "backgroundColor": "default", "textAlignment": "left" },
+              "content": [
+                { "type": "text", "text": "Buy ", "styles": {} },
+                { "type": "text", "text": "two", "styles": { "bold": true } },
+                { "type": "text", "text": " benches * 2_000 [maybe]", "styles": { "italic": false } }
+              ], "children": [] },
+            { "id": "a3", "type": "bulletListItem", "props": { "textColor": "default", "backgroundColor": "default", "textAlignment": "left" },
+              "content": [{ "type": "text", "text": "Sam", "styles": {} }],
+              "children": [
+                { "id": "a4", "type": "checkListItem", "props": { "textColor": "default", "backgroundColor": "default", "textAlignment": "left", "checked": true },
+                  "content": [{ "type": "text", "text": "quote from the yard", "styles": {} }], "children": [] }
+              ] },
+            { "id": "a5", "type": "paragraph", "props": { "textColor": "default", "backgroundColor": "default", "textAlignment": "left" },
+              "content": [{ "type": "text", "text": "# not a heading, 1. not a list", "styles": {} }], "children": [] },
+            { "id": "a6", "type": "paragraph", "props": { "textColor": "default", "backgroundColor": "default", "textAlignment": "left" },
+              "content": [{ "type": "text", "text": "1. still not a list", "styles": {} }], "children": [] },
+            { "id": "a7", "type": "paragraph", "props": { "textColor": "default", "backgroundColor": "default", "textAlignment": "left" },
+              "content": [], "children": [] }
+        ])
+    }
+
+    #[test]
+    fn the_earlier_apps_document_round_trips_exactly_and_keeps_its_ids() {
+        let doc = earlier_document();
+        let n = read_notes(Some(&doc.to_string()), Some("ignored"));
+        assert!(n.editable, "{:?}", n.reason);
+        assert_eq!(
+            n.markdown,
+            "## Pond plan\nBuy **two** benches \\* 2\\_000 \\[maybe\\]\n- Sam\n  - [x] quote from the yard\n\\# not a heading, 1. not a list\n1\\. still not a list\n"
+        );
+        let mut again = markdown_to_blocks(&n.markdown);
+        keep_ids(&mut again, doc.as_array().unwrap());
+        assert_eq!(normal_blocks(again.as_array().unwrap()), normal_blocks(doc.as_array().unwrap()));
+        let ids: Vec<&str> = again.as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a1", "a2", "a3", "a5", "a6", "a7"]);
+        assert_eq!(again[2]["children"][0]["id"], "a4");
+        // A line typed in between keeps the others' ids, and gets one of its own
+        let mut edited = markdown_to_blocks(&n.markdown.replacen("- Sam", "Gate first\n- Sam", 1));
+        keep_ids(&mut edited, doc.as_array().unwrap());
+        assert_eq!(edited[2]["type"], "paragraph");
+        assert_ne!(edited[2]["id"], "a3");
+        assert_eq!(edited[3]["id"], "a3");
+    }
+
+    #[test]
+    fn formatting_this_app_does_not_edit_leaves_the_notes_read_only() {
+        let with = |f: &dyn Fn(&mut Value)| {
+            let mut doc = earlier_document();
+            f(&mut doc);
+            read_notes(Some(&doc.to_string()), Some("as the earlier app wrote it"))
+        };
+        for (what, change) in [
+            (
+                "underline",
+                Box::new(|d: &mut Value| d[1]["content"][1]["styles"]["underline"] = json!(true)) as Box<dyn Fn(&mut Value)>,
+            ),
+            (
+                "a text colour",
+                Box::new(|d: &mut Value| d[1]["content"][1]["styles"]["textColor"] = json!("red")),
+            ),
+            (
+                "a block colour",
+                Box::new(|d: &mut Value| d[0]["props"]["backgroundColor"] = json!("yellow")),
+            ),
+            (
+                "centred",
+                Box::new(|d: &mut Value| d[1]["props"]["textAlignment"] = json!("center")),
+            ),
+            (
+                "a mention",
+                Box::new(|d: &mut Value| {
+                    d[1]["content"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({ "type": "mention", "props": { "user": "Sam" } }))
+                }),
+            ),
+            (
+                "a code span with a backtick",
+                Box::new(|d: &mut Value| d[1]["content"][1] = json!({ "type": "text", "text": "a`b", "styles": { "code": true } })),
+            ),
+            (
+                "a toggle heading",
+                Box::new(|d: &mut Value| d[0]["props"]["isToggleable"] = json!(true)),
+            ),
+        ] {
+            let n = with(&*change);
+            assert!(!n.editable, "{what} should not be editable");
+            assert_eq!(n.markdown, "as the earlier app wrote it", "{what}");
+            assert!(n.reason.unwrap().contains("shown as they are"), "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn typing_never_overwrites_a_bookmark_added_meanwhile() {
+        // The reported sequence: the editor opens "Agenda"; a bookmark is added; the person types
+        // (saved, with the bookmark kept); types on before seeing it; saves again
+        let (_dir, path) = sample_library().await;
+        let library = Library::open(&path).await.unwrap();
+        library
+            .recording_create("meeting-n2", "Notes test", &now_text(), None)
+            .await
+            .unwrap();
+        library.save_notes("meeting-n2", "Agenda", None).await.unwrap();
+        library
+            .save_notes("meeting-n2", "Agenda\n- Bookmark at 1:05", Some("Agenda"))
+            .await
+            .unwrap();
+        let first = library.save_notes("meeting-n2", "Agenda\nBenches", Some("Agenda")).await.unwrap();
+        assert_eq!(first.markdown, "Agenda\nBenches\n- Bookmark at 1:05");
+        // The editor grew from what it sent ("Agenda\nBenches"), not from what came back
+        let second = library
+            .save_notes("meeting-n2", "Agenda\nBenches first", Some("Agenda\nBenches"))
+            .await
+            .unwrap();
+        assert_eq!(second.markdown, "Agenda\nBenches first\n- Bookmark at 1:05");
+        // A line the person removed is not brought back
+        let third = library
+            .save_notes("meeting-n2", "Benches first", Some("Agenda\nBenches first"))
+            .await
+            .unwrap();
+        assert_eq!(third.markdown, "Benches first\n- Bookmark at 1:05");
+    }
+
+    #[tokio::test]
+    async fn the_document_counts_toward_the_limit_as_the_earlier_app_counts_it() {
+        let (_dir, path) = sample_library().await;
+        let library = Library::open(&path).await.unwrap();
+        library
+            .recording_create("meeting-n3", "Notes test", &now_text(), None)
+            .await
+            .unwrap();
+        // Under the limit as text, over it with the blocks beside it
+        let text = "- x\n".repeat(MOST_BYTES / 8);
+        assert!(text.len() < MOST_BYTES);
+        let err = library.save_notes("meeting-n3", &text, None).await.unwrap_err();
+        assert!(err.to_string().contains("too long"));
     }
 }

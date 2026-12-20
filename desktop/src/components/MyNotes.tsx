@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inApp, problemText } from '@/lib/api';
-import { addAnswer, ADD_TO_NOTE, getNotes, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
+import { addAnswer, ADD_TO_NOTE, getNotes, notesFlushed, notesPending, onNotesFlush, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
 import { parseBlocks } from '@/lib/markdown';
 import { Blocks } from './Markdown';
 
@@ -30,8 +30,15 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false 
   const [status, setStatus] = useState<Status>('idle');
   const [problem, setProblem] = useState<string | null>(null);
   const [unread, setUnread] = useState(false);
-  // What the core has: the editor's starting point for the next save
+  // What the editor's text grew from: the last text it saved (or read). The core keeps lines
+  // added since (a bookmark) and never brings back lines removed here.
   const base = useRef<string>('');
+  const pending = useRef(false);
+  const setPending = useCallback((on: boolean) => {
+    if (pending.current === on || !inApp()) return;
+    pending.current = on;
+    void notesPending(on).catch(() => {});
+  }, []);
   const latest = useRef<string>('');
   const timer = useRef<number | undefined>(undefined);
   const saving = useRef<Promise<void> | null>(null);
@@ -67,12 +74,18 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false 
     setStatus('saving');
     try {
       const n = await saveNotes(meetingId, sent, base.current);
-      base.current = n.markdown;
-      // Lines added meanwhile come back; shown only if nothing was typed since
-      if (latest.current === sent && n.markdown !== sent) {
-        latest.current = n.markdown;
-        setText(n.markdown);
+      // Lines added meanwhile come back; shown only if nothing was typed since. Otherwise the
+      // text typed since grew from what was sent, and the next save merges again from there.
+      if (latest.current === sent) {
+        base.current = n.markdown;
+        if (n.markdown !== sent) {
+          latest.current = n.markdown;
+          setText(n.markdown);
+        }
+      } else {
+        base.current = sent;
       }
+      setPending(latest.current !== base.current);
       setStatus('saved');
       setProblem(null);
     } catch (e) {
@@ -88,6 +101,20 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false 
     await p;
     saving.current = null;
   }, [save]);
+
+  // Asked by the core before the app quits or the window closes
+  useEffect(() => {
+    if (!inApp()) return;
+    const stop = onNotesFlush(() => {
+      void flush()
+        .catch(() => {})
+        .finally(() => void notesFlushed().catch(() => {}));
+    });
+    return () => {
+      void stop.then((f) => f());
+      setPending(false);
+    };
+  }, [flush, setPending]);
 
   // Saved when leaving the page too
   useEffect(
@@ -146,6 +173,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false 
             const v = e.target.value;
             latest.current = v;
             setText(v);
+            setPending(true);
             setStatus('idle');
             window.clearTimeout(timer.current);
             timer.current = window.setTimeout(() => void flush(), SAVE_AFTER_MS);

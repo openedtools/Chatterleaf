@@ -81,6 +81,8 @@
     "allow-recordings-folder-set",
     "allow-onboarding-get",
     "allow-onboarding-set",
-    "allow-import-stop-and-quit"
+    "allow-import-stop-and-quit",
+    "allow-notes-pending",
+    "allow-notes-flushed"
   ]
 }
