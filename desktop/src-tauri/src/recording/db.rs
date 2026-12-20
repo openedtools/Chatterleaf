@@ -40,6 +40,8 @@ pub struct NewLine {
 const BOOKMARK_PREFIX: &str = "Bookmark at ";
 /// How a note about lost audio begins
 pub const LOSS_PREFIX: &str = "Lost ";
+/// How a note about speech the model failed on begins
+pub const UNTRANSCRIBED_PREFIX: &str = "Could not transcribe ";
 
 /// "1:05", "1:02:03"
 pub fn clock(seconds: f64) -> String {
@@ -76,11 +78,11 @@ pub fn recording_notes(marks: &[f64], losses: &[super::files::Loss]) -> (String,
 
 /// True when the notes hold only what a recording wrote into them
 fn only_ours(markdown: &str) -> bool {
-    markdown
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .all(|l| l.starts_with(&format!("- {BOOKMARK_PREFIX}")) || l.starts_with(&format!("- {LOSS_PREFIX}")))
+    markdown.lines().map(str::trim).filter(|l| !l.is_empty()).all(|l| {
+        [BOOKMARK_PREFIX, LOSS_PREFIX, UNTRANSCRIBED_PREFIX]
+            .iter()
+            .any(|p| l.starts_with(&format!("- {p}")))
+    })
 }
 
 impl Library {
@@ -175,13 +177,20 @@ impl Library {
     }
 
     /// The lines a meeting has, by start time (for recovery: what is already in the library)
-    pub async fn recording_line_starts(&self, meeting_id: &str) -> Result<Vec<(f64, String)>> {
+    pub async fn recording_line_spans(&self, meeting_id: &str) -> Result<Vec<(f64, f64)>> {
         let pool = self.writer().await?;
-        let rows: Vec<(Option<f64>, String)> = sqlx::query_as("SELECT audio_start_time, transcript FROM transcripts WHERE meeting_id = ?")
-            .bind(meeting_id)
-            .fetch_all(pool)
-            .await?;
-        Ok(rows.into_iter().map(|(s, t)| (s.unwrap_or(0.0), t)).collect())
+        let rows: Vec<(Option<f64>, Option<f64>)> =
+            sqlx::query_as("SELECT audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ?")
+                .bind(meeting_id)
+                .fetch_all(pool)
+                .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(s, e)| {
+                let s = s.unwrap_or(0.0);
+                (s, e.unwrap_or(s).max(s))
+            })
+            .collect())
     }
 }
 

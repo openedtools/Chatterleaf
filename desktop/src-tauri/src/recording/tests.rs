@@ -11,7 +11,7 @@ use super::checkpoint::CHECKPOINT_DIR;
 use super::db::tests::{as_the_earlier_app_reads, sample_library};
 use super::files::{Metadata, TranscriptFile, STATUS_COMPLETED, STATUS_RECORDING};
 use super::join::{self, tests::ffmpeg_for_tests, AUDIO_FILE};
-use super::queue::tests::Counting;
+use super::queue::tests::{Counting, Flaky};
 use super::queue::Loader;
 use super::recover;
 use super::segmenter::tests::{hum, voice};
@@ -158,6 +158,7 @@ async fn a_recording_is_saved_whole_in_the_library_and_its_folder() {
     assert!(!session::is_live(&folder));
     assert!(!folder.join(session::LOCK_FILE).exists());
     assert!(!folder.join(CHECKPOINT_DIR).exists());
+    assert!(!folder.join(super::saved::PROGRESS_FILE).exists(), "nothing left to note");
     if ffmpeg_for_tests().is_some() {
         assert_eq!(state, "present");
         assert_eq!(meta.audio_file, AUDIO_FILE);
@@ -428,6 +429,90 @@ async fn words_a_crash_left_untranscribed_are_transcribed_from_the_saved_audio()
     assert_eq!(file.segments.len(), 2);
     assert!(file.segments[1].audio_start_time > file.segments[0].audio_start_time);
     assert!(!folder.join(super::saved::PROGRESS_FILE).exists());
+}
+
+fn flaky(fail: Vec<usize>) -> Loader {
+    Box::new(move || Ok(Box::new(Flaky { calls: 0, fail }) as Box<dyn Engine>))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn speech_the_model_fails_on_twice_is_told_and_noted_in_the_meeting() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let (stopped, events) = tokio::task::spawn_blocking(move || {
+        // The second stretch fails, and fails again when tried once more
+        let (session, feed, events) = start(lib, &root, false, flaky(vec![2, 3]));
+        talk(
+            &feed,
+            Source::Microphone,
+            &[
+                (0.5, false),
+                (2.0, true),
+                (1.0, false),
+                (2.0, true),
+                (1.0, false),
+                (2.0, true),
+                (1.0, false),
+            ],
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        (session.stop(), events)
+    })
+    .await
+    .unwrap();
+    assert_eq!(lines_of(&events).len(), 2, "the first and third stretches");
+    let told = problems(&events);
+    assert!(told.iter().any(|p| p.starts_with("Could not transcribe 0:03 to 0:0")), "{told:?}");
+    let m = library.meeting(&stopped.meeting_id).await.unwrap().unwrap();
+    let notes = m.notes_markdown.unwrap();
+    assert!(notes.contains("- Could not transcribe 0:03 to 0:0"), "{notes}");
+    let folder = PathBuf::from(&stopped.folder);
+    let meta = Metadata::read(&folder).unwrap();
+    assert_eq!(meta.status, STATUS_COMPLETED, "the stretch is noted; nothing is left to finish");
+    assert_eq!(meta.losses.len(), 1);
+    assert!(!folder.join(super::saved::PROGRESS_FILE).exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stretch_recovery_cannot_transcribe_is_told_kept_and_tried_again_next_time() {
+    let (_dir, path, root, folder) = crash(true).await;
+    let library = open(&path).await;
+    let ffmpeg = ffmpeg_for_tests();
+    // The model fails twice on the second stretch
+    let mut how = recover::Recovery::new(ffmpeg.as_deref(), SystemTime::now());
+    how.engine = Some(recover::LazyEngine::new(Some(flaky(vec![2, 3])), None));
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), &mut how).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    let r = &found[0];
+    let told = r.problem.clone().unwrap_or_default();
+    assert!(told.starts_with("Could not transcribe 0:0"), "{told}");
+    assert_eq!(r.lines, 1);
+    let kept = super::saved::progress(&folder);
+    assert!(folder.join(super::saved::PROGRESS_FILE).exists() && kept > 2.0, "{kept}");
+    assert_eq!(Metadata::read(&folder).unwrap().status, STATUS_RECORDING, "left for the next start");
+    let m = library.meeting(&r.meeting_id).await.unwrap().unwrap();
+    assert!(m.notes_markdown.unwrap_or_default().contains("Could not transcribe"));
+
+    // The next start, with the line before the failure only in the library and the note sent
+    // back to the beginning: it is heard again but not added twice
+    let mut file = TranscriptFile::read(&folder).unwrap();
+    file.segments.clear();
+    file.write(&folder).unwrap();
+    super::saved::mark_progress(&folder, 0.0).unwrap();
+    let again = recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert!(again[0].problem.is_none(), "{:?}", again[0].problem);
+    let (_, lines, _) = as_the_earlier_app_reads(&path, &r.meeting_id).await;
+    assert_eq!(lines.len(), 2, "both stretches, once each");
+    assert_eq!(Metadata::read(&folder).unwrap().status, STATUS_COMPLETED);
+    assert!(!folder.join(super::saved::PROGRESS_FILE).exists());
+    let m = library.meeting(&r.meeting_id).await.unwrap().unwrap();
+    assert!(!m.notes_markdown.unwrap_or_default().contains("Could not transcribe"));
+    // Nothing left to recover
+    let none = recover::recover_all(&library, &[root], &mut recovery(ffmpeg.as_deref())).await;
+    assert!(none.is_empty(), "{none:?}");
 }
 
 // The earlier app's unfinished recordings

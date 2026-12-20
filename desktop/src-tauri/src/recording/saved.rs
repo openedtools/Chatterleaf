@@ -47,8 +47,29 @@ pub struct Heard {
     pub text: String,
 }
 
+/// Transcribes a piece, trying once more if the engine fails
+pub fn transcribe_piece(engine: &mut dyn Engine, samples: &[f32], language: Option<&str>) -> Result<String> {
+    match engine.transcribe(samples, language) {
+        Ok(t) => Ok(t.text.trim().to_string()),
+        Err(first) => {
+            eprintln!("recording: a piece failed to transcribe, trying again: {first:#}");
+            Ok(engine.transcribe(samples, language)?.text.trim().to_string())
+        }
+    }
+}
+
+/// What a pass over saved audio did
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Outcome {
+    /// Pieces of speech gone through
+    pub pieces: usize,
+    /// Stretches that could not be transcribed, twice tried
+    pub failed: Vec<(f64, f64)>,
+}
+
 /// Cuts 16 kHz audio at pauses and transcribes each piece
 struct Cutter<'a, F: FnMut(Heard)> {
+    failed: Vec<(f64, f64)>,
     segmenter: PauseSegmenter,
     /// Where the cutter's own time 0 is in the recording
     offset: f64,
@@ -64,18 +85,20 @@ impl<F: FnMut(Heard)> Cutter<'_, F> {
         self.transcribe(pieces);
     }
 
-    fn finish(mut self) -> usize {
+    fn finish(mut self) -> Outcome {
         let rest = self.segmenter.flush();
         self.transcribe(rest);
-        self.pieces
+        Outcome {
+            pieces: self.pieces,
+            failed: self.failed,
+        }
     }
 
     fn transcribe(&mut self, pieces: impl IntoIterator<Item = AudioPiece>) {
         for piece in pieces {
             self.pieces += 1;
-            match self.engine.transcribe(&piece.samples, self.language) {
-                Ok(t) => {
-                    let text = t.text.trim().to_string();
+            match transcribe_piece(self.engine, &piece.samples, self.language) {
+                Ok(text) => {
                     if !text.is_empty() {
                         (self.heard)(Heard {
                             start: self.offset + piece.start,
@@ -84,27 +107,31 @@ impl<F: FnMut(Heard)> Cutter<'_, F> {
                         });
                     }
                 }
-                // Logged without its words; the rest go on
-                Err(e) => eprintln!(
-                    "recording: saved audio at {:.1} s was not transcribed: {e:#}",
-                    self.offset + piece.start
-                ),
+                // Logged without its words and noted; the rest go on
+                Err(e) => {
+                    eprintln!(
+                        "recording: saved audio at {:.1} s was not transcribed: {e:#}",
+                        self.offset + piece.start
+                    );
+                    self.failed.push((self.offset + piece.start, self.offset + piece.end()));
+                }
             }
         }
     }
 }
 
 /// Transcribes `[from, to)` seconds of the recording (to the end when `to` is None) from the
-/// pieces in `folder/.checkpoints`, this app's or the earlier app's. Returns the pieces of
-/// speech it went through.
+/// pieces in `folder/.checkpoints`, this app's or the earlier app's, or, once they are joined,
+/// from the joined `audio` file (read whole).
 pub fn transcribe(
     folder: &Path,
     from: f64,
     to: Option<f64>,
+    audio: Option<&Path>,
     engine: &mut dyn Engine,
     language: Option<&str>,
     heard: impl FnMut(Heard),
-) -> Result<usize> {
+) -> Result<Outcome> {
     let dir = folder.join(CHECKPOINT_DIR);
     let ours = checkpoint::our_chunks(&dir);
     let from = from.max(0.0);
@@ -115,11 +142,19 @@ pub fn transcribe(
         language,
         heard,
         pieces: 0,
+        failed: Vec::new(),
     };
+    let old = checkpoint::old_chunks(&dir);
     if !ours.is_empty() {
         read_ours(&ours, from, to, &mut cut)?;
-    } else {
-        read_earlier_apps(&checkpoint::old_chunks(&dir), from, to, &mut cut)?;
+    } else if !old.is_empty() {
+        read_earlier_apps(&old, from, to, &mut cut)?;
+    } else if let Some(audio) = audio {
+        let all = crate::speech::audio::read_file(audio)?;
+        let rate = SAMPLE_RATE as f64;
+        let a = ((from * rate) as usize).min(all.len());
+        let b = to.map_or(all.len(), |t| ((t * rate) as usize).min(all.len()));
+        cut.push(&all[a..b.max(a)]);
     }
     Ok(cut.finish())
 }
@@ -237,14 +272,14 @@ mod tests {
             delay: std::time::Duration::ZERO,
         };
         let mut lines = Vec::new();
-        transcribe(dir.path(), 10.0, None, &mut engine, None, |h| lines.push(h)).unwrap();
+        transcribe(dir.path(), 10.0, None, None, &mut engine, None, |h| lines.push(h)).unwrap();
         // Only the speech after 10 s, at its place in the recording
         // (a piece takes in the quiet before its words, as a live recording's does)
         assert!(!lines.is_empty(), "{lines:?}");
         assert!(lines[0].start >= 10.0 && lines[0].start <= 45.5, "{lines:?}");
         assert!(lines.iter().all(|l| l.end > 45.5 && l.end <= 50.0), "{lines:?}");
         let mut all = Vec::new();
-        transcribe(dir.path(), 0.0, Some(20.0), &mut engine, None, |h| all.push(h)).unwrap();
+        transcribe(dir.path(), 0.0, Some(20.0), None, &mut engine, None, |h| all.push(h)).unwrap();
         assert_eq!(all.len(), 1, "{all:?}");
         assert!(all[0].start <= 0.5 && all[0].end > 3.0 && all[0].end < 4.5, "{all:?}");
     }

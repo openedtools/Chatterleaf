@@ -149,6 +149,11 @@ fn free_name(folder: &Path, wanted: &str) -> String {
 }
 
 /// Seconds the pieces in a checkpoint folder hold (estimated for the earlier app's)
+/// The joined audio in a meeting folder, if it is there
+pub fn joined_file(folder: &Path) -> Option<PathBuf> {
+    [AUDIO_FILE, WAV_AUDIO_FILE].iter().map(|n| folder.join(n)).find(|p| p.is_file())
+}
+
 pub fn checkpoint_seconds(dir: &Path) -> f64 {
     let ours: u64 = checkpoint::our_chunks(dir).iter().map(|p| checkpoint::wav_samples(p)).sum();
     if ours > 0 {

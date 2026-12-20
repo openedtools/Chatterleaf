@@ -180,6 +180,11 @@ pub fn run() {
         .run(|app, event| {
             let recorder = app.state::<Arc<recording::commands::Recorder>>();
             match event {
+                // Quitting while saving waits for the save, then quits
+                tauri::RunEvent::ExitRequested { api, .. } if recorder.saving() && !recorder.quitting() => {
+                    api.prevent_exit();
+                    recorder.quit_after_save();
+                }
                 // Quitting while recording asks first (stop and save, or keep recording)
                 tauri::RunEvent::ExitRequested { api, .. } if recorder.is_recording() && !recorder.quitting() => {
                     api.prevent_exit();

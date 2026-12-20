@@ -41,6 +41,11 @@ pub enum WorkerEvent {
         text: String,
         side: Option<String>,
     },
+    /// A stretch the model failed on twice: noted in the meeting and on screen
+    Untranscribed {
+        start: f64,
+        end: f64,
+    },
 }
 
 pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Engine>> + Send>;
@@ -101,14 +106,16 @@ impl Transcriber {
                 };
                 // Counts every piece, so each line has a number of its own
                 let mut sequence = 0u64;
+                // Progress never passes a stretch that failed, so recovery after a crash tries it
+                // again
+                let mut stuck: Option<f64> = None;
                 for job in rx {
                     let done = match job {
                         Job::Piece(q) => {
                             let ms = (q.piece.end() - q.piece.start).max(0.0) * 1000.0;
                             if let Some(engine) = engine.as_mut() {
-                                match engine.transcribe(&q.piece.samples, language.as_deref()) {
-                                    Ok(t) => {
-                                        let text = t.text.trim().to_string();
+                                match super::saved::transcribe_piece(engine.as_mut(), &q.piece.samples, language.as_deref()) {
+                                    Ok(text) => {
                                         if !text.is_empty() {
                                             report(WorkerEvent::Line {
                                                 sequence,
@@ -119,11 +126,15 @@ impl Transcriber {
                                             });
                                         }
                                     }
-                                    // One piece failing is logged without its words, and the rest go on
-                                    Err(e) => eprintln!(
-                                        "recording: a piece at {:.1} s was not transcribed: {e:#}",
-                                        q.piece.start
-                                    ),
+                                    // Failing twice: logged without its words, noted, and the rest go on
+                                    Err(e) => {
+                                        eprintln!("recording: a piece at {:.1} s was not transcribed: {e:#}", q.piece.start);
+                                        stuck.get_or_insert(q.piece.start);
+                                        report(WorkerEvent::Untranscribed {
+                                            start: q.piece.start,
+                                            end: q.piece.end(),
+                                        });
+                                    }
                                 }
                             }
                             sequence += 1;
@@ -132,7 +143,7 @@ impl Transcriber {
                         }
                         Job::Saved { start, end } => {
                             if let (Some(engine), Some(folder)) = (engine.as_mut(), worker_folder.as_ref()) {
-                                let read = super::saved::transcribe(folder, start, Some(end), engine.as_mut(), language.as_deref(), |h| {
+                                let read = super::saved::transcribe(folder, start, Some(end), None, engine.as_mut(), language.as_deref(), |h| {
                                     report(WorkerEvent::Line {
                                         sequence,
                                         start: h.start,
@@ -142,8 +153,16 @@ impl Transcriber {
                                     });
                                     sequence += 1;
                                 });
-                                if let Err(e) = read {
-                                    eprintln!("recording: saved audio not transcribed: {e:#}");
+                                let failed = match read {
+                                    Ok(outcome) => outcome.failed,
+                                    Err(e) => {
+                                        eprintln!("recording: saved audio not transcribed: {e:#}");
+                                        vec![(start, end)]
+                                    }
+                                };
+                                for (a, b) in failed {
+                                    stuck.get_or_insert(a);
+                                    report(WorkerEvent::Untranscribed { start: a, end: b });
                                 }
                             }
                             sequence += 1;
@@ -152,7 +171,7 @@ impl Transcriber {
                     };
                     // Only once the model is there: without it nothing was transcribed
                     if let (Some(folder), true) = (worker_folder.as_ref(), engine.is_some()) {
-                        if let Err(e) = super::saved::mark_progress(folder, done) {
+                        if let Err(e) = super::saved::mark_progress(folder, stuck.unwrap_or(done)) {
                             eprintln!("recording: progress not noted: {e:#}");
                         }
                     }
@@ -257,6 +276,60 @@ pub(crate) mod tests {
                 pieces: vec![],
             })
         }
+    }
+
+    /// A stand-in engine that fails on the calls numbered in `fail` (counted from 1), and is
+    /// `Counting` otherwise
+    pub(crate) struct Flaky {
+        pub calls: usize,
+        pub fail: Vec<usize>,
+    }
+
+    impl Engine for Flaky {
+        fn model_id(&self) -> &str {
+            "flaky"
+        }
+        fn transcribe(&mut self, audio: &[f32], language: Option<&str>) -> Result<Transcript> {
+            self.calls += 1;
+            if self.fail.contains(&self.calls) {
+                anyhow::bail!("the model failed");
+            }
+            Counting { delay: Duration::ZERO }.transcribe(audio, language)
+        }
+    }
+
+    #[test]
+    fn a_piece_failing_once_is_tried_again_and_one_failing_twice_is_noted_and_holds_progress_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let t = Transcriber::start(
+            // Piece 1 fails once; piece 2 fails twice
+            Box::new(|| {
+                Ok(Box::new(Flaky {
+                    calls: 0,
+                    fail: vec![1, 3, 4],
+                }) as Box<dyn Engine>)
+            }),
+            None,
+            Some(dir.path().to_path_buf()),
+            move |e| seen.lock().unwrap().push(e),
+        );
+        t.send(piece(0.0, 16_000));
+        t.send(piece(2.0, 16_001));
+        t.send(piece(4.0, 16_002));
+        t.finish();
+        let events = events.lock().unwrap();
+        let rest: Vec<String> = events[2..]
+            .iter()
+            .map(|e| match e {
+                WorkerEvent::Line { text, .. } => text.clone(),
+                WorkerEvent::Untranscribed { start, end } => format!("failed {start:.1}-{end:.1}"),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(rest, vec!["16000 samples", "failed 2.0-3.0", "16002 samples"]);
+        assert_eq!(super::super::saved::progress(dir.path()), 2.0, "not past the piece that failed");
     }
 
     fn piece(start: f64, n: usize) -> QueuedPiece {

@@ -26,7 +26,7 @@ use serde::Serialize;
 
 use super::checkpoint::{self, CHECKPOINT_DIR};
 use super::db::{self, NewLine};
-use super::files::{self, Metadata, TranscriptFile};
+use super::files::{self, Loss, LossKind, Metadata, TranscriptFile};
 use super::join;
 use super::queue::Loader;
 use super::saved;
@@ -236,7 +236,9 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
         .unwrap_or_else(|| "Recovered recording".to_string());
     // Lines are added to a meeting this app was recording, or to one made here; a meeting the
     // earlier app already saved keeps its lines as they are (they may have been edited there)
-    let add_lines = ours || known.is_none();
+    // A progress note left behind means a stretch failed to transcribe before: tried again
+    let retrying = folder.join(saved::PROGRESS_FILE).is_file();
+    let add_lines = ours || known.is_none() || retrying;
     let meeting_id = match known {
         Some(id) => id,
         None => {
@@ -249,7 +251,7 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
         }
     };
     // Lines the library lacks (all of them for the earlier app's recordings)
-    let have = library.recording_line_starts(&meeting_id).await?;
+    let have = library.recording_line_spans(&meeting_id).await?;
     let mut added = 0;
     for seg in lines_file.segments.iter().filter(|_| add_lines) {
         let text = seg.text.trim();
@@ -278,22 +280,35 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
     }
     // Words the transcription had not reached when it stopped, from the saved audio
     let mut problem = None;
-    if add_lines && has_pieces(folder) {
+    let mut untranscribed: Vec<(f64, f64)> = Vec::new();
+    let pieces = has_pieces(folder);
+    let joined_audio = if pieces { None } else { join::joined_file(folder) };
+    if add_lines && (pieces || (retrying && joined_audio.is_some())) {
         let last_line = lines_file.segments.iter().map(|s| s.audio_end_time).fold(0.0, f64::max);
-        let from = if ours { saved::progress(folder).max(last_line) } else { last_line };
-        let left = join::checkpoint_seconds(&folder.join(CHECKPOINT_DIR)) - from;
+        // The note says where the transcription stopped, or where it first failed
+        let from = if retrying { saved::progress(folder) } else { last_line };
+        let total = match &joined_audio {
+            Some(audio) => join::media_seconds(audio).unwrap_or(0.0),
+            None => join::checkpoint_seconds(&folder.join(CHECKPOINT_DIR)),
+        };
+        let left = total - from;
         if left > 0.5 {
-            match transcribe_rest(folder, from, &mut how.engine).await {
-                Some(heard) => {
+            match transcribe_rest(folder, from, total, joined_audio.clone(), &mut how.engine).await {
+                Some(rest) => {
+                    untranscribed = rest.failed;
                     let mut next = lines_file.segments.iter().map(|s| s.sequence_id + 1).max().unwrap_or(0);
-                    let have = library.recording_line_starts(&meeting_id).await?;
-                    for h in heard {
-                        // A line already there (heard before the crash) is not added twice
-                        if have.iter().any(|(start, _)| (start - h.start).abs() < 0.01)
+                    let have = library.recording_line_spans(&meeting_id).await?;
+                    let overlaps = |a: f64, b: f64, s: f64, e: f64| a < e - 0.05 && b > s + 0.05;
+                    for h in rest.heard {
+                        // A line already there (heard before the crash, in the library or in
+                        // transcripts.json) is not added twice
+                        if have
+                            .iter()
+                            .any(|&(s, e)| (s - h.start).abs() < 0.01 || overlaps(h.start, h.end, s, e))
                             || lines_file
                                 .segments
                                 .iter()
-                                .any(|s| h.start < s.audio_end_time - 0.05 && h.end > s.audio_start_time + 0.05)
+                                .any(|s| overlaps(h.start, h.end, s.audio_start_time, s.audio_end_time))
                         {
                             continue;
                         }
@@ -337,7 +352,34 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
             }
         }
     }
-    if !metadata.bookmarks.is_empty() || !metadata.losses.is_empty() {
+    let noted_before = metadata.losses.iter().any(|l| l.kind == LossKind::Untranscribed);
+    if add_lines && retrying {
+        // Stretches noted as failed earlier were tried again just now
+        metadata.losses.retain(|l| l.kind != LossKind::Untranscribed);
+    }
+    for &(start, end) in &untranscribed {
+        metadata.losses.push(Loss {
+            at: start,
+            seconds: end - start,
+            kind: LossKind::Untranscribed,
+        });
+    }
+    metadata.losses.sort_by(|a, b| a.at.total_cmp(&b.at));
+    if let Some(&(start, end)) = untranscribed.first() {
+        // Kept, so the next start tries again from the first stretch that failed
+        if let Err(e) = saved::mark_progress(folder, start) {
+            eprintln!("recording: progress not noted: {e:#}");
+        }
+        problem = Some(format!(
+            "{}{} to {}{}. The audio is kept, and Chatterleaf tries again the next time it opens.",
+            db::UNTRANSCRIBED_PREFIX,
+            db::clock(start),
+            db::clock(end),
+            if untranscribed.len() > 1 { " and elsewhere" } else { "" }
+        ));
+    }
+    let retry_later = !untranscribed.is_empty();
+    if !metadata.bookmarks.is_empty() || !metadata.losses.is_empty() || noted_before {
         library.recording_notes(&meeting_id, &metadata.bookmarks, &metadata.losses).await?;
     }
     let folder_owned = folder.to_path_buf();
@@ -354,7 +396,10 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
     library.recording_finish(&meeting_id, audio_there, None).await?;
     if join_problem.is_none() {
         let last_line = lines_file.segments.iter().map(|s| s.audio_end_time).fold(0.0, f64::max);
-        metadata.status = files::STATUS_COMPLETED.into();
+        // Left "recording" while a stretch waits to be transcribed again
+        if !retry_later {
+            metadata.status = files::STATUS_COMPLETED.into();
+        }
         metadata.meeting_id = Some(meeting_id.clone());
         metadata.completed_at.get_or_insert_with(|| files::time_text(chrono::Utc::now()));
         metadata.duration_seconds = Some(joined.as_ref().map_or(last_line, |j| j.seconds));
@@ -363,7 +408,13 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
         }
         metadata.write(folder)?;
         let _ = std::fs::remove_file(folder.join(session::LOCK_FILE));
-        let _ = std::fs::remove_file(folder.join(saved::PROGRESS_FILE));
+        if !retry_later {
+            let _ = std::fs::remove_file(folder.join(saved::PROGRESS_FILE));
+        }
+    } else if retry_later {
+        // Noted for the next start, which also joins the pieces
+        metadata.meeting_id = Some(meeting_id.clone());
+        metadata.write(folder)?;
     }
     let problem = join_problem.or(problem);
     let lines = if ours { have.len() + added } else { added };
@@ -377,26 +428,41 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
     }))
 }
 
-/// Transcribes the saved audio after `from` seconds, loading the model if this is the first
-/// recording that needs it. None when no model can transcribe.
-async fn transcribe_rest(folder: &Path, from: f64, engine: &mut Option<LazyEngine>) -> Option<Vec<saved::Heard>> {
+/// What transcribing the rest of a recording gave
+struct Rest {
+    heard: Vec<saved::Heard>,
+    /// Stretches that could not be transcribed, twice tried
+    failed: Vec<(f64, f64)>,
+}
+
+/// Transcribes the saved audio after `from` seconds (the pieces, or the joined `audio` once
+/// they are gone), loading the model if this is the first recording that needs it. None when
+/// no model can transcribe.
+async fn transcribe_rest(folder: &Path, from: f64, total: f64, audio: Option<PathBuf>, engine: &mut Option<LazyEngine>) -> Option<Rest> {
     let mut lazy = engine.take()?;
     let folder = folder.to_path_buf();
-    let (lazy, heard) = tokio::task::spawn_blocking(move || {
+    let (lazy, rest) = tokio::task::spawn_blocking(move || {
         let language = lazy.language.clone();
-        let heard = lazy.get().map(|e| {
+        let rest = lazy.get().map(|e| {
             let mut heard = Vec::new();
-            if let Err(e) = saved::transcribe(&folder, from, None, e.as_mut(), language.as_deref(), |h| heard.push(h)) {
-                eprintln!("recording: saved audio not transcribed at recovery: {e:#}");
-            }
-            heard
+            let failed = match saved::transcribe(&folder, from, None, audio.as_deref(), e.as_mut(), language.as_deref(), |h| {
+                heard.push(h)
+            }) {
+                Ok(outcome) => outcome.failed,
+                Err(e) => {
+                    eprintln!("recording: saved audio not transcribed at recovery: {e:#}");
+                    let end = heard.last().map_or(from, |h: &saved::Heard| h.end).max(from);
+                    vec![(end, total.max(end))]
+                }
+            };
+            Rest { heard, failed }
         });
-        (lazy, heard)
+        (lazy, rest)
     })
     .await
     .ok()?;
     *engine = Some(lazy);
-    heard
+    rest
 }
 
 impl Library {

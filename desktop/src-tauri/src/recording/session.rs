@@ -311,6 +311,7 @@ impl Session {
             seconds: 0.0,
             meeting_id: meeting_id.clone(),
         });
+        let untranscribed = Arc::new(Mutex::new(Vec::new()));
         let transcriber = Transcriber::start(
             loader,
             plan.language.clone(),
@@ -322,6 +323,7 @@ impl Session {
                 meeting_id.clone(),
                 snapshot.clone(),
                 emit.clone(),
+                untranscribed.clone(),
             ),
         );
         let (feed_tx, feed_rx) = feed;
@@ -337,6 +339,7 @@ impl Session {
             scratch: Vec::new(),
             resampled: Vec::new(),
             losses: Vec::new(),
+            untranscribed,
             absent: [false, false],
             busy_told: false,
             heard_ms: now_ms(),
@@ -441,17 +444,33 @@ fn line_writer(
     meeting_id: String,
     snapshot: Arc<Mutex<Snapshot>>,
     emit: Emit,
+    untranscribed: Arc<Mutex<Vec<Loss>>>,
 ) -> impl FnMut(WorkerEvent) + Send + 'static {
     let mut file = TranscriptFile::new();
     let mut told_library = false;
     let mut told_file = false;
     move |event| match event {
+        WorkerEvent::Untranscribed { start, end } => {
+            let loss = Loss {
+                at: start,
+                seconds: end - start,
+                kind: LossKind::Untranscribed,
+            };
+            let message = format!("{}. The audio is kept; the meeting's notes say where.", loss.describe());
+            if let Ok(mut u) = untranscribed.lock() {
+                u.push(loss);
+            }
+            if let Ok(mut s) = snapshot.lock() {
+                s.problems.push(message.clone());
+            }
+            emit(RecEvent::Problem { message });
+        }
         WorkerEvent::Loading | WorkerEvent::Ready | WorkerEvent::Failed(_) => {
             let (state, message) = match event {
                 WorkerEvent::Loading => ("loading", None),
                 WorkerEvent::Ready => ("ready", None),
                 WorkerEvent::Failed(m) => ("failed", Some(m)),
-                WorkerEvent::Line { .. } => unreachable!(),
+                WorkerEvent::Line { .. } | WorkerEvent::Untranscribed { .. } => unreachable!(),
             };
             if let Ok(mut s) = snapshot.lock() {
                 s.model = state.into();
@@ -536,6 +555,8 @@ struct Mixing {
     resampled: Vec<f32>,
     /// Stretches where sound was lost, for the notes
     losses: Vec<Loss>,
+    /// Stretches the speech model failed on twice, filled in by the worker
+    untranscribed: Arc<Mutex<Vec<Loss>>>,
     /// The person was told this source went quiet (microphone, system)
     absent: [bool; 2],
     busy_told: bool,
@@ -995,7 +1016,13 @@ impl Mixing {
             t.finish();
         }
         let lines = self.snapshot.lock().map(|s| s.lines.len()).unwrap_or(0);
+        if let Ok(mut u) = self.untranscribed.lock() {
+            self.losses.append(&mut u);
+        }
+        self.losses.sort_by(|a, b| a.at.total_cmp(&b.at));
+        // Something the next start must finish (the join); a notice alone leaves the meeting done
         let mut problem = None;
+        let mut notice = None;
         let joined = match join::join(&self.folder, self.ffmpeg.as_deref()) {
             Ok(joined) => joined,
             Err(e) => {
@@ -1009,7 +1036,7 @@ impl Mixing {
         };
         let seconds = self.seconds();
         if self.checkpoints.gap() > 0 {
-            problem.get_or_insert(format!(
+            notice = Some(format!(
                 "About {} s of audio could not be saved because the disk would not take it. The transcript is complete.",
                 (self.checkpoints.gap() as f64 / MIX_RATE as f64).ceil()
             ));
@@ -1053,6 +1080,11 @@ impl Mixing {
             }
             let _ = std::fs::remove_file(self.folder.join(LOCK_FILE));
         }
+        if problem.is_none() {
+            // Everything it marked is done or noted in the meeting
+            let _ = std::fs::remove_file(self.folder.join(super::saved::PROGRESS_FILE));
+        }
+        let problem = problem.or(notice);
         let audio_file = joined.map(|j| j.file_name);
         if let Ok(mut s) = self.snapshot.lock() {
             s.phase = Phase::Saved;

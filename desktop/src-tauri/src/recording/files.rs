@@ -121,6 +121,8 @@ pub enum LossKind {
     Disk,
     /// No sound came from any device (unplugged, or stopped by the system)
     NoSound,
+    /// The sound is there, but the speech model failed on it twice
+    Untranscribed,
 }
 
 /// A stretch of a recording that holds silence instead of what was there
@@ -135,10 +137,19 @@ pub struct Loss {
 impl Loss {
     /// "Lost 2 s of audio at 4:10 (the disk was full)", for the notes and the screen
     pub fn describe(&self) -> String {
+        if self.kind == LossKind::Untranscribed {
+            return format!(
+                "{}{} to {}",
+                super::db::UNTRANSCRIBED_PREFIX,
+                super::db::clock(self.at),
+                super::db::clock(self.at + self.seconds.max(0.0))
+            );
+        }
         let why = match self.kind {
             LossKind::Busy => "the computer was too busy",
             LossKind::Disk => "the disk would not take it",
             LossKind::NoSound => "no sound reached Chatterleaf",
+            LossKind::Untranscribed => unreachable!("described above"),
         };
         let secs = self.seconds.max(0.0);
         let length = if secs < 1.0 {

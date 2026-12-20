@@ -197,30 +197,17 @@ impl CheckpointWriter {
     /// Takes samples in. An error means the disk would not take them; they are counted and the
     /// recording can go on pushing.
     pub fn push(&mut self, samples: &[f32]) -> Result<()> {
+        for s in samples {
+            self.waiting.extend_from_slice(&to_i16(*s).to_le_bytes());
+        }
+        self.total += samples.len() as u64;
         let per_chunk = (self.rate * CHUNK_SECONDS) as u64;
-        let mut rest = samples;
-        let mut failed = None;
-        while !rest.is_empty() {
-            let open = self.written + self.gap + (self.waiting.len() / 2) as u64;
-            let room = (per_chunk - open) as usize;
-            let (now, later) = rest.split_at(room.min(rest.len()));
-            for s in now {
-                self.waiting.extend_from_slice(&to_i16(*s).to_le_bytes());
-            }
-            self.total += now.len() as u64;
-            rest = later;
-            if open + now.len() as u64 >= per_chunk {
-                if let Err(e) = self.close_chunk() {
-                    failed.get_or_insert(e);
-                }
-            }
+        let open = self.written + self.gap + (self.waiting.len() / 2) as u64;
+        // A full piece is written out (and closed) at once; otherwise every half second
+        if open >= per_chunk || self.last_flush.elapsed() >= FLUSH_EVERY {
+            self.flush()?;
         }
-        if self.last_flush.elapsed() >= FLUSH_EVERY {
-            if let Err(e) = self.flush() {
-                failed.get_or_insert(e);
-            }
-        }
-        failed.map_or(Ok(()), Err)
+        Ok(())
     }
 
     fn open_chunk(&mut self) -> Result<&mut File> {
@@ -246,65 +233,79 @@ impl CheckpointWriter {
         Ok(self.file.as_mut().expect("opened above"))
     }
 
-    /// Hands what is waiting to the system and brings the header up to date. When the disk will
-    /// not take it, the samples are counted as a gap (written as silence when it takes audio
-    /// again) and the error returned.
+    /// Hands what is waiting to the system and brings the header up to date, closing each piece
+    /// as it fills. When the disk will not take it, what was not written is counted as a gap
+    /// (written as silence when the disk takes audio again, across as many pieces as it needs)
+    /// and the error returned.
     pub fn flush(&mut self) -> Result<()> {
         self.last_flush = Instant::now();
         if self.waiting.is_empty() && self.gap == 0 {
             return Ok(());
         }
-        match self.write_out() {
-            Ok(()) => {
-                self.waiting.clear();
-                Ok(())
-            }
-            Err(e) => {
-                let lost = (self.waiting.len() / 2) as u64;
-                self.gap += lost;
-                self.dropped += lost;
-                self.waiting.clear();
-                // What reached the file is kept to the last whole sample written
-                if let Some(file) = self.file.as_mut() {
-                    let _ = file.set_len(HEADER_BYTES + self.written * 2);
-                }
-                Err(e)
-            }
-        }
-    }
-
-    fn write_out(&mut self) -> Result<()> {
         let waiting = std::mem::take(&mut self.waiting);
-        let done = self.write_bytes(&waiting);
-        // Given back either way: cleared after a write, counted after a failure
+        let mut gap_left = self.gap;
+        let mut data: &[u8] = &waiting;
+        let result = self.write_stream(&mut gap_left, &mut data);
+        let unwritten = (data.len() / 2) as u64;
+        self.gap = gap_left + unwritten;
+        if result.is_err() {
+            self.dropped += unwritten;
+            // What reached the file is kept to the last whole sample written
+            if let Some(file) = self.file.as_mut() {
+                let _ = file.set_len(HEADER_BYTES + self.written * 2);
+            }
+        }
+        // The buffer is kept for its room
         self.waiting = waiting;
-        done
+        self.waiting.clear();
+        result
     }
 
-    fn write_bytes(&mut self, waiting: &[u8]) -> Result<()> {
+    /// Writes the gap's silence, then the data, into pieces, starting a new piece whenever one
+    /// is full. `gap_left` and `data` say what is still unwritten when it stops.
+    fn write_stream(&mut self, gap_left: &mut u64, data: &mut &[u8]) -> Result<()> {
+        let per_chunk = (self.rate * CHUNK_SECONDS) as u64;
         let rate = self.rate;
-        let gap_bytes = self.gap * 2;
-        let (written, gap) = (self.written, self.gap);
-        let sync = self.last_sync.elapsed() >= SYNC_EVERY;
-        let file = self.open_chunk()?;
-        file.seek(SeekFrom::End(0))?;
-        // The stretch the disk would not take, as silence, so what follows keeps its time
-        let mut left = gap_bytes;
-        while left > 0 {
-            let n = left.min(ZEROS.len() as u64) as usize;
-            file.write_all(&ZEROS[..n])?;
-            left -= n as u64;
+        while *gap_left > 0 || !data.is_empty() {
+            self.open_chunk()?;
+            let room = per_chunk.saturating_sub(self.written);
+            let file = self.file.as_mut().expect("opened above");
+            file.seek(SeekFrom::Start(HEADER_BYTES + self.written * 2))?;
+            let n = if *gap_left > 0 {
+                // The stretch the disk would not take, as silence, so what follows keeps its time
+                let n = (*gap_left).min(room);
+                let mut left = n * 2;
+                while left > 0 {
+                    let k = left.min(ZEROS.len() as u64) as usize;
+                    file.write_all(&ZEROS[..k])?;
+                    left -= k as u64;
+                }
+                *gap_left -= n;
+                n
+            } else {
+                let n = ((data.len() / 2) as u64).min(room);
+                file.write_all(&data[..n as usize * 2])?;
+                *data = &data[n as usize * 2..];
+                n
+            };
+            self.written += n;
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(&header(rate, (self.written * 2) as u32))?;
+            if self.written >= per_chunk {
+                // Full: closed for good, the next sample starts the next piece
+                let file = self.file.take().expect("open");
+                self.index += 1;
+                self.written = 0;
+                file.sync_all()?;
+                self.last_sync = Instant::now();
+            }
         }
-        file.write_all(waiting)?;
-        let data = (written + gap) * 2 + waiting.len() as u64;
-        file.seek(SeekFrom::Start(0))?;
-        file.write_all(&header(rate, data as u32))?;
-        if sync {
-            file.sync_data()?;
+        if self.last_sync.elapsed() >= SYNC_EVERY {
+            if let Some(file) = self.file.as_mut() {
+                file.sync_data()?;
+            }
             self.last_sync = Instant::now();
         }
-        self.written = data / 2;
-        self.gap = 0;
         Ok(())
     }
 
@@ -318,7 +319,6 @@ impl CheckpointWriter {
             flushed?;
             synced?;
         } else {
-            self.written = 0;
             flushed?;
         }
         if gap_left {
@@ -486,6 +486,42 @@ mod tests {
         assert!(samples[300..500].iter().all(|s| *s == 0), "the lost stretch is silence");
         assert!(samples[500..].iter().all(|s| *s == to_i16(0.5)));
         assert_eq!(w.dropped(), 200);
+    }
+
+    /// The disk refuses `secs` seconds (at 1 kHz), then takes audio again
+    fn long_gap(secs: usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = CheckpointWriter::create(dir.path(), 1000).unwrap();
+        w.push(&[0.5; 300]).unwrap();
+        w.flush().unwrap();
+        let open = w.file.take().unwrap();
+        w.file = Some(File::open(dir.path().join(chunk_name(0))).unwrap());
+        for _ in 0..secs {
+            let _ = w.push(&[0.5; 1000]);
+            let _ = w.flush();
+        }
+        assert_eq!(w.dropped(), secs as u64 * 1000);
+        w.file = Some(open);
+        w.push(&[0.25; 100]).unwrap();
+        w.finish().unwrap();
+        let chunks = our_chunks(dir.path());
+        let lengths: Vec<u64> = chunks.iter().map(|c| wav_samples(c)).collect();
+        let total = 300 + secs as u64 * 1000 + 100;
+        assert_eq!(lengths.iter().sum::<u64>(), total, "{lengths:?}");
+        assert!(
+            lengths[..lengths.len() - 1].iter().all(|l| *l == 30_000),
+            "whole pieces: {lengths:?}"
+        );
+        assert_eq!(lengths.len() as u64, total.div_ceil(30_000));
+        let last = read_wav(chunks.last().unwrap()).unwrap();
+        assert_eq!(*last.last().unwrap(), to_i16(0.25));
+        assert_eq!(last[last.len() - 101], 0, "silence just before the audio that came back");
+    }
+
+    #[test]
+    fn a_gap_longer_than_a_piece_is_split_across_pieces() {
+        long_gap(31);
+        long_gap(95);
     }
 
     #[test]
