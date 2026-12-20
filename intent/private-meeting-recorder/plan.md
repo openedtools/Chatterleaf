@@ -1497,13 +1497,19 @@ Six AMI clips, ten minutes each, four people, from the part AMI keeps back for t
     * Transcribe again keeps the first meeting's date and folder, links the audio (copies where the disk cannot link), and is refused while a recording runs; it uses the speech model chosen in Settings (no model picker in a dialog).
     * Import lives on Home ("Import a recording") and as a drop on the window, not in the sidebar.
     * Copy, More and Reading view sit together at the top of a meeting; copies and exports go in "More" and the folder's menu, so there is no row of buttons.
-    * Export refuses nothing inside the vault folder yet: that check needs AE5c's vault path, at the merge.
+    * Export refuses places inside the vault folder, read from `vault_settings` (enabled and folder), so it works before AE5c's vault code lands.
     * The leaf on Home, the recording screen and the floating recorder is torn paper, as on the iPhone (owner, 2026-12-20).
     * The welcome has three steps (what the app does, a speech model, the Mac's permissions); the summary model is chosen in Settings, not in the welcome.
     * Fixed on the way: AE5a's commands were missing from `build.rs` and the capability file, so the app refused them; a test now checks every command is listed in both.
     * `tauri-plugin-dialog` is added exactly as AE5c adds it (same lines in Cargo.toml and lib.rs), so the merge sees one change; Cargo.lock will need regenerating.
     * Playwright takes `PW_PORT` (3128 by default), so two worktrees can test at once.
-    * Not done in AE5b, left for the next step: Continue a meeting, words as they are spoken (live preview), the draggable divider beside the live transcript, speakers (voice suggestions, merge, split, add, remove), and the person page with merging, "this is me" and grouping.
+    * Record more (Continue) is in a meeting's More menu, not on Home; the part records in its own folder like any recording (checkpoints, lock, recovery) and its audio is joined onto the meeting's at Stop, or kept apart (`joined` 0, `part_folder`) with a note when FFmpeg is missing or the join fails.
+    * Words as they are spoken: the piece not cut yet is transcribed about once a second, only when no line waits; follows the earlier app's `live_preview` (no switch in Settings yet).
+    * The divider beside the live transcript keeps the transcript at 30 to 75 percent; there is no "Hide transcript", only Hide notes.
+    * Split is "From here on, a new speaker" on a line, by hand: no WeSpeaker model in this app, so the old voice stays with the first speaker and the new one has none.
+    * Sounds like compares remembered voices only; this app makes no new voiceprints (speaker detection stays in the earlier app).
+    * People: rename and remove a person, the map, topics and "Meets most with" are not built; the person's lines are the latest 200.
+    * The earlier app's copy-options key is not read: naming it would put the earlier product's name in desktop/, which the lint forbids, and its storage belongs to that app anyway.
 * **AE6 The switch.** A test build of the new app for a week of the owner's own meetings on the Mac and Windows. Then, with his yes, one release replaces the old app, and `frontend/` is deleted.
   The switch waits until every item in desktop-parity.md passes in the new app, checked by the carried-over tests or by hand where none exist.
 * **AE7 Measure.** The goal is under 5% matching lines. The owner then decides whether the inherited code's licence notice goes (only if none of its code is left) or stays as a thank-you.
