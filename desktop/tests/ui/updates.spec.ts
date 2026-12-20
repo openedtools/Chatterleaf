@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockCore } from './mock-core';
-import { mockAe6, type Ae6State } from './mock-ae6';
+import { mockAe6Release as mockAe6, type Ae6ReleaseState as Ae6State } from './mock-ae6-release';
 
 // AE6: updates install with a click and never by themselves, the daily check is off until turned
 // on, About shows the licence and the third-party notices, and the sidebar shows the real version.
 
-const state = (page: Page) => page.evaluate(() => (window as unknown as { __ae6: Ae6State }).__ae6);
+const state = (page: Page) => page.evaluate(() => (window as unknown as { __ae6Release: Ae6State }).__ae6Release);
 const checks = (page: Page) =>
   page.evaluate(() => (window as unknown as { __settings: { calls: { cmd: string }[] } }).__settings.calls.filter((c) => c.cmd === 'check_for_update').length);
 const offer = (page: Page, available: string | null) =>
@@ -87,14 +87,14 @@ test('About installs with a click, and says why it cannot during a recording', a
   await expect(updates.getByTestId('release-notes')).toContainText('tidier sidebar');
 
   await page.evaluate(() => {
-    (window as unknown as { __ae6: Ae6State }).__ae6.blocked = 'Finish the recording first. Installing restarts Chatterleaf.';
+    (window as unknown as { __ae6Release: Ae6State }).__ae6Release.blocked = 'Finish the recording first. Installing restarts Chatterleaf.';
   });
   await updates.getByRole('button', { name: 'Install and restart' }).click();
   await expect(updates.getByRole('alert')).toHaveText('Finish the recording first. Installing restarts Chatterleaf.');
   expect((await state(page)).calls.map((c) => c.cmd)).toEqual(['update_blocked']);
 
   await page.evaluate(() => {
-    const s = (window as unknown as { __ae6: Ae6State }).__ae6;
+    const s = (window as unknown as { __ae6Release: Ae6State }).__ae6Release;
     s.blocked = null;
     s.installError = 'The update could not be downloaded. Check the internet connection and try again.';
   });

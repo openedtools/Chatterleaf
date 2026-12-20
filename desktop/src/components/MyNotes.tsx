@@ -10,6 +10,7 @@ import { inApp, problemText } from '@/lib/api';
 import { addAnswer, ADD_TO_NOTE, getNotes, notesFlushed, notesPending, onNotesFlush, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
 import { parseBlocks } from '@/lib/markdown';
 import { Blocks } from './Markdown';
+import { markNotesUnsaved } from '@/lib/meetings';
 
 type Props = {
   meetingId: string;
@@ -19,11 +20,13 @@ type Props = {
   shown?: string | null;
   /** A smaller page beside the live transcript */
   live?: boolean;
+  /** AE6: a new meeting: ready to type at once */
+  focus?: boolean;
 };
 
 type Status = 'idle' | 'saving' | 'saved' | 'problem';
 
-export function MyNotes({ meetingId, locked = false, shown = null, live = false }: Props) {
+export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false }: Props) {
   const [text, setText] = useState<string | null>(null);
   const [editable, setEditable] = useState(true);
   const [reason, setReason] = useState<string | null>(null);
@@ -43,6 +46,13 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false 
   const timer = useRef<number | undefined>(undefined);
   const saving = useRef<Promise<void> | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  // AE6: once the notes are read, the page takes the typing
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focus || focused.current || text === null || !editable) return;
+    focused.current = true;
+    area.current?.focus();
+  }, [focus, text, editable]);
 
   useEffect(() => {
     if (!inApp()) return;
@@ -86,6 +96,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false 
         base.current = sent;
       }
       setPending(latest.current !== base.current);
+      markNotesUnsaved(meetingId, latest.current !== base.current);
       setStatus('saved');
       setProblem(null);
     } catch (e) {
@@ -174,6 +185,8 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false 
             latest.current = v;
             setText(v);
             setPending(true);
+            // AE6: kept from the empty-meeting tidy-up until this text is saved
+            markNotesUnsaved(meetingId, true);
             setStatus('idle');
             window.clearTimeout(timer.current);
             timer.current = window.setTimeout(() => void flush(), SAVE_AFTER_MS);

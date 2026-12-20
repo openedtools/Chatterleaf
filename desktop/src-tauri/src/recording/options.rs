@@ -34,6 +34,9 @@ pub struct StartOptions {
     /// Record more into this meeting, as a new part
     #[serde(default)]
     pub continues: Option<String>,
+    /// AE6: the first recording of a meeting made with notes only
+    #[serde(default)]
+    pub into: Option<String>,
 }
 
 impl StartOptions {
@@ -111,6 +114,7 @@ mod tests {
             transcript_only: Some(true),
             kind: Some("thoughts".into()),
             continues: None,
+            into: None,
         };
         assert_eq!(o.language().as_deref(), Some("de"));
         assert_eq!(o.kind().as_deref(), Some(THOUGHTS));

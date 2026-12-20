@@ -114,6 +114,18 @@ const COMMANDS: &[&str] = &[
     "update_install",
     "update_blocked",
     "about_texts",
+    // AE6: meetings made, renamed and deleted; the meeting page's audio, parts and pages
+    "meeting_create",
+    "meeting_rename",
+    "meeting_discard_empty",
+    "meeting_delete",
+    "meeting_open",
+    "meeting_lines",
+    "meeting_audio",
+    "meeting_keep_audio",
+    "meeting_delete_audio",
+    "meeting_show_folder",
+    "summary_save",
 ];
 
 fn main() {

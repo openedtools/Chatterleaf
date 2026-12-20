@@ -117,6 +117,17 @@
     "allow-connector-test",
     "allow-update-install",
     "allow-update-blocked",
-    "allow-about-texts"
+    "allow-about-texts",
+    "allow-meeting-create",
+    "allow-meeting-rename",
+    "allow-meeting-discard-empty",
+    "allow-meeting-delete",
+    "allow-meeting-open",
+    "allow-meeting-lines",
+    "allow-meeting-audio",
+    "allow-meeting-keep-audio",
+    "allow-meeting-delete-audio",
+    "allow-meeting-show-folder",
+    "allow-summary-save"
   ]
 }

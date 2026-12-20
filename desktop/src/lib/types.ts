@@ -181,3 +181,32 @@ export type Found = {
   snippet: Snippet | null;
   lines: number;
 };
+
+// ===== AE6: meetings made, renamed and deleted; the meeting page (desktop/src-tauri/src/meetings.rs) =====
+
+export type Made = { meeting: MeetingRow; problem: string | null };
+
+/** One continued part (the first part has none) */
+export type Part = { part: number; offset_s: number; started_at: string | null };
+
+export type AudioView = {
+  state: 'present' | 'none' | 'deleted' | string;
+  mode: 'audio' | 'transcript_only' | string;
+  retention: string | null;
+  expires_at: string | null;
+  deleted_at: string | null;
+  finalized: boolean;
+  has_folder: boolean;
+  elsewhere: boolean;
+};
+
+/** A meeting page's first look: the meeting with its first lines */
+export type Opened = { meeting: Meeting; total_lines: number; parts: Part[]; audio: AudioView; next: LineCursor | null };
+
+/** Where a page of lines ended; the next page starts after it */
+export type LineCursor = { start: number; at: string; id: string };
+export type LinePage = { lines: Segment[]; next: LineCursor | null };
+
+/** How a delete ended; `kept` lists the folders left as they are (outside the recordings folder) */
+export type MeetingDeleted = 'gone' | 'waiting' | { kept: string[] };
+export type AudioDone = { result: 'deleted' | 'waiting' | 'shared' | 'outside' | 'missing' | 'unfinished'; audio: AudioView | null };

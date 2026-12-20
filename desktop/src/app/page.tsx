@@ -15,6 +15,7 @@ import { MicrophoneChoice, RecordingNote, SystemAudioChoice } from '@/components
 import { clock } from '@/lib/recording';
 import { startImport, useImportRunning } from '@/components/ImportProgress';
 import { cancelImport, pickAudioFile } from '@/lib/importing';
+import { useNewMeeting } from '@/components/MeetingActions';
 import { LanguageChoice, PermissionWarning, RecordLinks, recordOptions, TranscriptOnlyChoice } from '@/components/RecordChoices';
 
 export default function Home() {
@@ -33,6 +34,7 @@ function HomePage() {
   const path = usePathname();
   const asked = useSearchParams().get('folder');
   const into = listing?.folders.find((f) => f.id === asked) ?? null;
+  const newMeeting = useNewMeeting();
   const [band, setBand] = useState(320);
   const [today, setToday] = useState('');
   useEffect(() => {
@@ -92,6 +94,7 @@ function HomePage() {
             <div className="home-options">
               <RecordLinks
                 onThoughts={() => void record('thoughts')}
+                onNotes={() => void newMeeting.make(into?.id ?? null)}
                 onImport={() => void pickAudioFile().then((path) => (path ? startImport(path, into?.id ?? null) : undefined))}
                 busy={r.busy}
               />

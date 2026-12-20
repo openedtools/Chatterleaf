@@ -34,6 +34,22 @@ use crate::speech::audio::SAMPLE_RATE;
 
 /// Marks a recording that is still going: held locked while it records
 pub const LOCK_FILE: &str = ".recording.lock";
+
+/// AE6: a recording into a notes-first meeting that could not start: the meeting loses the
+/// folder it was given, and the files made for it go (the folder too, if that empties it)
+pub(crate) fn undo_into(library: &Library, rt: &Handle, folder: &Path, meeting_id: &str, before: &super::db::Adopted) {
+    if let Err(e) = rt.block_on(library.recording_unadopt(meeting_id, &folder.to_string_lossy(), before)) {
+        eprintln!("recording: a meeting to record into could not be given back its Record: {e:#}");
+    }
+    for name in [LOCK_FILE, files::METADATA_FILE, files::TRANSCRIPT_FILE] {
+        let _ = std::fs::remove_file(folder.join(name));
+    }
+    let pieces = folder.join(CHECKPOINT_DIR);
+    if !crate::retention::files::is_link(&pieces) {
+        let _ = std::fs::remove_dir_all(&pieces);
+    }
+    let _ = std::fs::remove_dir(folder);
+}
 /// How this app signs the folders it records into (in metadata.json)
 pub const WRITER: &str = "chatterleaf-desktop";
 /// Level readings per second for the voice line (the line steps at 12 frames a second)
@@ -165,6 +181,8 @@ pub struct Plan {
     pub continues: Option<super::continuing::Continues>,
     /// Words shown as they are spoken, before each line is final (AE5b)
     pub live_preview: bool,
+    /// AE6: the meeting made with notes only that this recording goes into
+    pub into: Option<String>,
 }
 
 /// How a recording ended
@@ -271,9 +289,13 @@ impl Session {
         };
         let folder_name = continues.as_ref().map_or_else(|| title.clone(), super::continuing::part_title);
         let folder = files::make_meeting_folder(&plan.root, &folder_name, now)?;
-        let made = (|| -> Result<(File, String, Metadata)> {
+        let made = (|| -> Result<(File, String, Metadata, Option<super::db::Adopted>)> {
             let lock = lock(&folder)?;
-            let meeting_id = continues.as_ref().map_or_else(db::new_meeting_id, |c| c.meeting_id.clone());
+            let meeting_id = match (&continues, &plan.into) {
+                (Some(c), _) => c.meeting_id.clone(),
+                (None, Some(into)) => into.clone(),
+                (None, None) => db::new_meeting_id(),
+            };
             let mut metadata = Metadata {
                 version: "1.0".into(),
                 meeting_id: Some(meeting_id.clone()),
@@ -305,19 +327,32 @@ impl Session {
             metadata.write(&folder)?;
             TranscriptFile::new().write(&folder)?;
             let created = crate::writes::now_text();
-            if let Some(c) = &continues {
+            let adopted = if let Some(c) = &continues {
                 // A part of a meeting already there: its row says where the part is
                 rt.block_on(library.continue_begin(c, &folder, &created))
                     .context("the new part could not be noted in the meeting")?;
+                None
+            } else if plan.into.is_some() {
+                // AE6: a notes-first meeting gets its recording folder
+                let before = rt
+                    .block_on(library.recording_adopt(&meeting_id, &folder.to_string_lossy()))
+                    .context("the meeting to record into could not be given its folder")?;
+                if let Err(e) = rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, None)) {
+                    // The meeting goes back to notes only, so Record is offered again
+                    let _ = rt.block_on(library.recording_unadopt(&meeting_id, &folder.to_string_lossy(), &before));
+                    return Err(e.context("the meeting's kind could not be noted"));
+                }
+                Some(before)
             } else {
                 rt.block_on(library.recording_create(&meeting_id, &title, &created, Some(&folder.to_string_lossy())))
                     .context("the meeting could not be added to the library")?;
                 rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, plan.kind.as_deref()))
                     .context("the meeting's kind could not be noted")?;
-            }
-            Ok((lock, meeting_id, metadata))
+                None
+            };
+            Ok((lock, meeting_id, metadata, adopted))
         })();
-        let (lock, meeting_id, metadata) = match made {
+        let (lock, meeting_id, metadata, adopted) = match made {
             Ok(made) => made,
             Err(e) => {
                 // Nothing was recorded yet: the files made here go, and the folder if that
@@ -329,105 +364,114 @@ impl Session {
                 return Err(e);
             }
         };
-        // Fresh in the library from now until the save is done, so the earlier app never takes it
-        // for a recording left unfinished
-        let heartbeat = super::heartbeat::Heartbeat::start(library.clone(), rt.clone(), meeting_id.clone(), super::heartbeat::EVERY);
-        // Transcript only: nothing is written to disk but the words
-        let checkpoints = if plan.keep_audio {
-            Some(CheckpointWriter::create(&folder.join(CHECKPOINT_DIR), MIX_RATE)?)
-        } else {
-            None
-        };
-        let snapshot = Arc::new(Mutex::new(Snapshot {
-            phase: Phase::Recording,
-            meeting_id: meeting_id.clone(),
-            title: title.clone(),
-            folder: folder.to_string_lossy().into_owned(),
-            seconds: 0.0,
-            lines: Vec::new(),
-            model: "loading".into(),
-            model_message: None,
-            microphone: plan.devices.microphone.clone(),
-            system_audio: plan.devices.system_audio.clone(),
-            bookmarks: Vec::new(),
-            waiting_seconds: 0.0,
-            problems: Vec::new(),
-        }));
-        // Said first, before the model's news
-        emit(RecEvent::State {
-            phase: Phase::Recording,
-            seconds: 0.0,
-            meeting_id: meeting_id.clone(),
-        });
-        let untranscribed = Arc::new(Mutex::new(Vec::new()));
-        let transcriber = Transcriber::start(
-            loader,
-            plan.language.clone(),
-            plan.keep_audio.then(|| folder.clone()),
-            line_writer(
-                library.clone(),
-                rt.clone(),
-                folder.clone(),
-                (meeting_id.clone(), continues.as_ref().map_or(0.0, |c| c.offset)),
-                snapshot.clone(),
-                emit.clone(),
-                untranscribed.clone(),
-            ),
-        );
-        let (feed_tx, feed_rx) = feed;
-        let (control_tx, control_rx) = channel();
-        let mix = Mixing {
-            feed: feed_rx,
-            control: control_rx,
-            mixer: Mixer::new(plan.with_system),
-            with_system: plan.with_system,
-            mic_rate: None,
-            system_rate: None,
-            taps: Vec::new(),
-            scratch: Vec::new(),
-            resampled: Vec::new(),
-            losses: Vec::new(),
-            untranscribed,
-            absent: [false, false],
-            busy_told: false,
-            heard_ms: now_ms(),
-            disk_loss: None,
-            to16: Resampler::new(MIX_RATE, SAMPLE_RATE),
-            segmenter: PauseSegmenter::default(),
-            checkpoints,
-            audio_failed: false,
-            transcriber: Some(transcriber),
-            samples: 0,
-            peak: 0.0,
-            peak_count: 0,
-            bin: (0, 0.0, 0.0),
-            sides: Vec::new(),
-            mic_heard: false,
-            mic_told: false,
-            paused: false,
-            metadata,
-            folder: folder.clone(),
-            library,
-            rt,
-            emit: emit.clone(),
-            snapshot: snapshot.clone(),
-            ffmpeg: plan.ffmpeg,
-            lock: Some(lock),
-            meeting_id: meeting_id.clone(),
-            continues,
-            live_preview: plan.live_preview,
-            previewed_at: 0.0,
-        };
-        let thread = std::thread::Builder::new().name("recording-mix".into()).spawn(move || mix.run())?;
-        Ok(Session {
-            feed: feed_tx,
-            control: control_tx,
-            snapshot,
-            thread: Some(thread),
-            heartbeat: Some(heartbeat),
-            meeting_id,
-            folder,
-        })
+        // AE6: a notes-first meeting that got its folder goes back to notes only if anything
+        // below fails, so Record is offered again and no lock is left behind
+        let undo = adopted.map(|before| (library.clone(), rt.clone(), folder.clone(), meeting_id.clone(), before));
+        let started = (move || -> Result<Session> {
+            // Fresh in the library from now until the save is done, so the earlier app never takes it
+            // for a recording left unfinished
+            let heartbeat = super::heartbeat::Heartbeat::start(library.clone(), rt.clone(), meeting_id.clone(), super::heartbeat::EVERY);
+            // Transcript only: nothing is written to disk but the words
+            let checkpoints = if plan.keep_audio {
+                Some(CheckpointWriter::create(&folder.join(CHECKPOINT_DIR), MIX_RATE)?)
+            } else {
+                None
+            };
+            let snapshot = Arc::new(Mutex::new(Snapshot {
+                phase: Phase::Recording,
+                meeting_id: meeting_id.clone(),
+                title: title.clone(),
+                folder: folder.to_string_lossy().into_owned(),
+                seconds: 0.0,
+                lines: Vec::new(),
+                model: "loading".into(),
+                model_message: None,
+                microphone: plan.devices.microphone.clone(),
+                system_audio: plan.devices.system_audio.clone(),
+                bookmarks: Vec::new(),
+                waiting_seconds: 0.0,
+                problems: Vec::new(),
+            }));
+            // Said first, before the model's news
+            emit(RecEvent::State {
+                phase: Phase::Recording,
+                seconds: 0.0,
+                meeting_id: meeting_id.clone(),
+            });
+            let untranscribed = Arc::new(Mutex::new(Vec::new()));
+            let transcriber = Transcriber::start(
+                loader,
+                plan.language.clone(),
+                plan.keep_audio.then(|| folder.clone()),
+                line_writer(
+                    library.clone(),
+                    rt.clone(),
+                    folder.clone(),
+                    (meeting_id.clone(), continues.as_ref().map_or(0.0, |c| c.offset)),
+                    snapshot.clone(),
+                    emit.clone(),
+                    untranscribed.clone(),
+                ),
+            );
+            let (feed_tx, feed_rx) = feed;
+            let (control_tx, control_rx) = channel();
+            let mix = Mixing {
+                feed: feed_rx,
+                control: control_rx,
+                mixer: Mixer::new(plan.with_system),
+                with_system: plan.with_system,
+                mic_rate: None,
+                system_rate: None,
+                taps: Vec::new(),
+                scratch: Vec::new(),
+                resampled: Vec::new(),
+                losses: Vec::new(),
+                untranscribed,
+                absent: [false, false],
+                busy_told: false,
+                heard_ms: now_ms(),
+                disk_loss: None,
+                to16: Resampler::new(MIX_RATE, SAMPLE_RATE),
+                segmenter: PauseSegmenter::default(),
+                checkpoints,
+                audio_failed: false,
+                transcriber: Some(transcriber),
+                samples: 0,
+                peak: 0.0,
+                peak_count: 0,
+                bin: (0, 0.0, 0.0),
+                sides: Vec::new(),
+                mic_heard: false,
+                mic_told: false,
+                paused: false,
+                metadata,
+                folder: folder.clone(),
+                library,
+                rt,
+                emit: emit.clone(),
+                snapshot: snapshot.clone(),
+                ffmpeg: plan.ffmpeg,
+                lock: Some(lock),
+                meeting_id: meeting_id.clone(),
+                continues,
+                live_preview: plan.live_preview,
+                previewed_at: 0.0,
+            };
+            let thread = std::thread::Builder::new().name("recording-mix".into()).spawn(move || mix.run())?;
+            Ok(Session {
+                feed: feed_tx,
+                control: control_tx,
+                snapshot,
+                thread: Some(thread),
+                heartbeat: Some(heartbeat),
+                meeting_id,
+                folder,
+            })
+        })();
+        if let (Err(_), Some((library, rt, folder, id, before))) = (&started, undo) {
+            undo_into(&library, &rt, &folder, &id, &before);
+        }
+        started
     }
 
     /// Where capture streams send their audio
@@ -1081,9 +1125,10 @@ impl Mixing {
     /// ones, moved onto the meeting's timeline
     fn write_notes(&self) -> anyhow::Result<bool> {
         match &self.continues {
-            None => self
-                .rt
-                .block_on(self.library.recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses)),
+            None => self.rt.block_on(
+                self.library
+                    .recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses),
+            ),
             Some(c) => {
                 let marks: Vec<f64> = self.metadata.bookmarks.iter().map(|m| m + c.offset).collect();
                 let losses: Vec<Loss> = self

@@ -34,6 +34,9 @@ pub mod release;
 pub mod upgrade;
 pub mod log_file;
 pub mod updates;
+// AE6: meetings made, renamed and deleted; the meeting page's audio, parts and pages
+pub mod meetings;
+pub mod summary_formats;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -222,6 +225,8 @@ pub fn run() {
                 retention::commands::start(app.handle().clone(), library.clone());
                 // Sync with the other devices: at launch, on focus, every few minutes, after changes
                 vault::start(app.handle().clone(), library.clone());
+                // AE6: deletes left waiting on a file in use are tried again
+                meetings::start(app.handle().clone(), library.clone());
                 // Summaries this app was writing when it last closed: marked failed, the
                 // earlier one back. Only its own rows, and only when clearly abandoned.
                 let library = library.clone();
@@ -352,6 +357,18 @@ pub fn run() {
             updates::update_install,
             updates::update_blocked,
             release::about_texts,
+            // ===== AE6 meetings =====
+            meetings::commands::meeting_create,
+            meetings::commands::meeting_rename,
+            meetings::commands::meeting_discard_empty,
+            meetings::commands::meeting_delete,
+            meetings::commands::meeting_open,
+            meetings::commands::meeting_lines,
+            meetings::commands::meeting_audio,
+            meetings::commands::meeting_keep_audio,
+            meetings::commands::meeting_delete_audio,
+            meetings::commands::meeting_show_folder,
+            meetings::commands::summary_save,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

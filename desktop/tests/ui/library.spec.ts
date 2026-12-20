@@ -77,7 +77,7 @@ test('the timeline goes to that moment in the transcript', async ({ page }) => {
   // Halfway through the 32 minutes is 16:00: the last line started by then is Priya's at 15:40
   await band.click({ position: { x: box.width * 0.5, y: box.height / 2 } });
   await expect(page.locator('.line[data-lit="true"]')).toContainText('15:40');
-  await page.getByRole('button', { name: 'Hide' }).click();
+  await page.getByRole('button', { name: 'Hide', exact: true }).click();
   await expect(band).toBeHidden();
 });
 

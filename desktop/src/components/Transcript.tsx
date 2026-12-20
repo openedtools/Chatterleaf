@@ -11,7 +11,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { splitSpeaker } from '@/lib/speakers';
 import { cancelCheck, checkTranscript, editLine, fixLine, getMeeting, inApp, lineSpeaker, onCheck, replaceInLines, restoreLines, undoLine } from '@/lib/api';
 import { clock, speakerLabel } from '@/lib/format';
-import type { LineChange, Segment, Suggestion } from '@/lib/types';
+import type { LineChange, Part, Segment, Suggestion } from '@/lib/types';
+import { continuedLabel, readingParagraphs } from '@/lib/meetings';
 
 type Props = {
   meetingId: string;
@@ -20,6 +21,12 @@ type Props = {
   /** Read only (recorded on another device) */
   locked: boolean;
   onChange: (update: (segments: Segment[]) => Segment[]) => void;
+  /** AE6: the continued parts, each with a divider saying when it was recorded */
+  parts?: Part[];
+  /** AE6: when the meeting began, so a part on the same day says only its time */
+  createdAt?: string | null;
+  /** AE6: lines still being read in pages */
+  more?: number;
 };
 
 type Check = { state: 'idle' | 'running' | 'done'; step: string | null; problem: string | null; note: string | null; found: Suggestion[] };
@@ -110,7 +117,7 @@ function Finding({
   );
 }
 
-export function Transcript({ meetingId, segments, lit, locked, onChange }: Props) {
+export function Transcript({ meetingId, segments, lit, locked, onChange, parts = [], createdAt = null, more = 0 }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [moving, setMoving] = useState<string | null>(null);
@@ -178,6 +185,27 @@ export function Transcript({ meetingId, segments, lit, locked, onChange }: Props
     const next = `S${Math.max(0, ...[...seen.keys()].map((k) => Number(k.slice(1)))) + 1}`;
     return { list: [...seen].sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1))), next };
   }, [segments]);
+
+  // AE6: lines of one speaker with short pauses read as one paragraph
+  const paragraphs = useMemo(() => readingParagraphs(segments, parts), [segments, parts]);
+
+  /** AE6: a paragraph's speaker changed: every line in it goes to the new speaker */
+  const moveParagraph = async (lines: Segment[], key: string) => {
+    const first = lines[0];
+    if (key === SPLIT || lines.length === 1) return moveLine(first, key);
+    setMoving(null);
+    // Lines read together by name may still have their own speaker keys: each one moves
+    const moving = lines.filter((l) => l.speaker_key !== key);
+    if (moving.length === 0) return;
+    try {
+      const names = new Map<string, string | null>();
+      for (const l of moving) names.set(l.id, await lineSpeaker(meetingId, l.id, key));
+      onChange((all) => all.map((l) => (names.has(l.id) ? { ...l, speaker_key: key, speaker_name: names.get(l.id) ?? null } : l)));
+    } catch (e) {
+      setProblem(String(e));
+      await refresh().catch(() => {});
+    }
+  };
 
   const moveLine = async (s: Segment, key: string) => {
     setMoving(null);
@@ -334,19 +362,27 @@ export function Transcript({ meetingId, segments, lit, locked, onChange }: Props
       {segments.length === 0 ? (
         <p className="empty">No transcript.</p>
       ) : (
+        <>
         <ol className="lines">
-          {segments.map((s) => {
-            const who = speakerLabel(s);
-            return (
-              <li key={s.id} id={`line-${s.id}`} className="line" data-lit={lit === s.id} data-edited={!!s.edited_from}>
-                <time>{clock(s.start)}</time>
+          {paragraphs.map((p) => {
+            const s = p.lines[0];
+            const who = p.speaker;
+            return [
+              p.part && (
+                <li key={`part-${p.part.part}`} role="separator" className="part-divider">
+                  {continuedLabel(p.part.started_at, createdAt)}
+                </li>
+              ),
+              // The paragraph carries its first line's id (a later line's own span carries its id)
+              <li key={s.id} id={`line-${s.id}`} className="line paragraph" data-lit={p.lines.some((l) => l.id === lit)} data-edited={!!s.edited_from}>
+                <time>{clock(p.start)}</time>
                 {moving === s.id ? (
                   <select
                     className="line-speaker"
                     aria-label={`Speaker of the line at ${clock(s.start)}`}
                     autoFocus
                     value={s.speaker_key ?? ''}
-                    onChange={(e) => void moveLine(s, e.target.value)}
+                    onChange={(e) => void moveParagraph(p.lines, e.target.value)}
                     onBlur={() => setMoving(null)}
                     onKeyDown={(e) => e.key === 'Escape' && setMoving(null)}
                   >
@@ -370,68 +406,82 @@ export function Transcript({ meetingId, segments, lit, locked, onChange }: Props
                     {who}
                   </span>
                 )}
-                {editing === s.id ? (
-                  <input
-                    className="line-edit"
-                    aria-label="Edit line"
-                    value={draft}
-                    autoFocus
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing) return;
-                      if (e.key === 'Enter') {
-                        dropping.current = true;
-                        void save(s);
-                        backToButton(s.id);
-                      }
-                      if (e.key === 'Escape') {
-                        dropping.current = true;
-                        setEditing(null);
-                        backToButton(s.id);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (dropping.current) dropping.current = false;
-                      else void save(s);
-                    }}
-                  />
-                ) : (
-                  <span className="line-text">
-                    {s.text}
-                    {!locked && (
-                      <button
-                        type="button"
-                        className="line-pencil"
-                        ref={(el) => {
-                          if (el) editButtons.current.set(s.id, el);
-                          else editButtons.current.delete(s.id);
-                        }}
-                        aria-label={`Edit the line at ${clock(s.start)}`}
-                        onClick={() => {
-                          dropping.current = false;
-                          setDraft(s.text);
-                          setEditing(s.id);
-                        }}
-                      >
-                        Edit
-                      </button>
-                    )}
-                    {s.edited_from && (
-                      <span className="edited">
-                        <span title={`First: ${s.edited_from}`}>Edited</span>
-                        {!locked && (
-                          <button type="button" className="quiet-button" aria-label={`Undo the change at ${clock(s.start)}`} onClick={() => void undo(s)}>
-                            Undo
-                          </button>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                )}
-              </li>
-            );
+                <span className="line-text paragraph-lines">
+                  {p.lines.map((l, n) => (
+                    <span key={l.id} id={n > 0 ? `line-${l.id}` : undefined} className="paragraph-line" data-lit={p.lines.length > 1 && lit === l.id} data-edited={!!l.edited_from}>
+                      {n > 0 && ' '}
+                      {editing === l.id ? (
+                        <input
+                          className="line-edit"
+                          aria-label="Edit line"
+                          value={draft}
+                          autoFocus
+                          onChange={(e) => setDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
+                            if (e.key === 'Enter') {
+                              dropping.current = true;
+                              void save(l);
+                              backToButton(l.id);
+                            }
+                            if (e.key === 'Escape') {
+                              dropping.current = true;
+                              setEditing(null);
+                              backToButton(l.id);
+                            }
+                          }}
+                          onBlur={() => {
+                            if (dropping.current) dropping.current = false;
+                            else void save(l);
+                          }}
+                        />
+                      ) : (
+                        <>
+                          {l.text}
+                          {!locked && (
+                            <button
+                              type="button"
+                              className="line-pencil"
+                              ref={(el) => {
+                                if (el) editButtons.current.set(l.id, el);
+                                else editButtons.current.delete(l.id);
+                              }}
+                              aria-label={`Edit the line at ${clock(l.start)}`}
+                              title={p.lines.length > 1 ? `Edit the line at ${clock(l.start)}` : undefined}
+                              onClick={() => {
+                                dropping.current = false;
+                                setDraft(l.text);
+                                setEditing(l.id);
+                              }}
+                            >
+                              Edit
+                            </button>
+                          )}
+                          {l.edited_from && (
+                            <span className="edited">
+                              <span title={`First: ${l.edited_from}`}>Edited</span>
+                              {!locked && (
+                                <button type="button" className="quiet-button" aria-label={`Undo the change at ${clock(l.start)}`} onClick={() => void undo(l)}>
+                                  Undo
+                                </button>
+                              )}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </span>
+                  ))}
+                </span>
+              </li>,
+            ];
           })}
         </ol>
+        {more > 0 && (
+          <p className="lines-loading" role="status">
+            Loading {more === 1 ? 'one more line' : `${more} more lines`}…
+          </p>
+        )}
+        </>
       )}
     </section>
   );
