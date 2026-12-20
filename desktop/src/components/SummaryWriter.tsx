@@ -24,6 +24,8 @@ export type Writer = {
   setTemplate: (id: string) => void;
   write: () => void;
   stop: () => void;
+  /** AE6: a summary changed by hand */
+  replace: (text: string) => void;
 };
 
 export function useSummaryWriter(meeting: Meeting, onRenamed: (title: string) => void): Writer {
@@ -87,5 +89,7 @@ export function useSummaryWriter(meeting: Meeting, onRenamed: (title: string) =>
     setTemplate,
     write,
     stop,
+    // AE6: a summary changed by hand, shown at once
+    replace: (text: string) => setState((s) => ({ ...s, text })),
   };
 }

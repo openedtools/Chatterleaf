@@ -102,9 +102,15 @@ export function PermissionWarning() {
 }
 
 /** Text links under the leaf: Record my thoughts, and the recording options in Settings */
-export function RecordLinks({ onThoughts, onImport, busy }: { onThoughts: () => void; onImport?: () => void; busy: boolean }) {
+export function RecordLinks({ onThoughts, onImport, onNotes, busy }: { onThoughts: () => void; onImport?: () => void; onNotes?: () => void; busy: boolean }) {
   return (
     <p className="home-links">
+      {/* AE6: a meeting with notes only, recorded into later */}
+      {onNotes && (
+        <button type="button" className="text-link" onClick={onNotes}>
+          New meeting
+        </button>
+      )}
       <button type="button" className="text-link" onClick={onThoughts} disabled={busy}>
         Record my thoughts
       </button>

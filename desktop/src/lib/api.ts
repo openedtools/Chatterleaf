@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Found, Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
+import type { AudioDone, AudioView, Made, Opened, Segment } from './types';
 
 /** True inside the app's window; false in a plain browser */
 export function inApp(): boolean {
@@ -235,3 +236,19 @@ export function problemText(e: unknown): string {
 
 /** Meetings whose title or transcript holds the words, newest first */
 export const searchMeetings = (query: string) => invoke<Found[]>('search_meetings', { query });
+
+// ===== AE6: meetings made, renamed and deleted; the meeting page's audio, parts and pages =====
+
+export const createMeeting = (title: string, folderId: string | null) => invoke<Made>('meeting_create', { title, folderId });
+export const renameMeeting = (meetingId: string, title: string) => invoke<string>('meeting_rename', { meetingId, title });
+/** Takes a new meeting away again if nothing was put in it; true when it went */
+export const discardEmptyMeeting = (meetingId: string, title: string) => invoke<boolean>('meeting_discard_empty', { meetingId, title });
+/** "gone", or "waiting" while a file is in use (the meeting is hidden and tried again later) */
+export const deleteMeeting = (meetingId: string) => invoke<'gone' | 'waiting'>('meeting_delete', { meetingId });
+export const openMeeting = (meetingId: string, first?: number) => invoke<Opened | null>('meeting_open', { meetingId, first: first ?? null });
+export const meetingLines = (meetingId: string, offset: number, limit: number) => invoke<Segment[]>('meeting_lines', { meetingId, offset, limit });
+export const meetingAudio = (meetingId: string) => invoke<AudioView | null>('meeting_audio', { meetingId });
+export const keepAudio = (meetingId: string) => invoke<AudioView | null>('meeting_keep_audio', { meetingId });
+export const deleteAudioNow = (meetingId: string) => invoke<AudioDone>('meeting_delete_audio', { meetingId });
+export const showMeetingFolder = (meetingId: string) => invoke<void>('meeting_show_folder', { meetingId });
+export const saveSummary = (meetingId: string, markdown: string) => invoke<string>('summary_save', { meetingId, markdown });

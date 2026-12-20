@@ -107,7 +107,7 @@ async function fullMeetings(ids: string[]): Promise<Meeting[]> {
 }
 
 /** A meeting's More menu: the whole meeting for an AI, copied or saved */
-export function meetingItems(meeting: Meeting): MenuItem[] {
+export function meetingItems(meeting: Pick<Meeting, 'id' | 'title' | 'created_at'>): MenuItem[] {
   return [
     {
       key: 'bundle',

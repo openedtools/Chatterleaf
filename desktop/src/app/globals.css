@@ -3342,3 +3342,284 @@ kbd {
   font-size: 12.5px;
   white-space: nowrap;
 }
+
+/* ===== AE6: meetings in the sidebar, and the saved meeting page ===== */
+
+/* The sidebar's edge, dragged to make it wider or narrower */
+.side-resize {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  z-index: 5;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.side-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.side-resize:hover::after,
+.side-resize:focus-visible::after {
+  background: rgb(var(--accent) / 0.45);
+}
+
+.side-resize:focus-visible {
+  outline: none;
+}
+
+.new-meeting-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* A meeting in the list, with its "..." on the right */
+.meeting-item {
+  position: relative;
+}
+
+.meeting-item .meeting-row {
+  padding-right: 30px;
+}
+
+.meeting-more {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  visibility: hidden;
+}
+
+.meeting-item:hover .meeting-more,
+.meeting-item:focus-within .meeting-more,
+.meeting-more:has([aria-expanded='true']) {
+  visibility: visible;
+}
+
+.sidebar[data-dragging] .meeting-more {
+  display: none;
+}
+
+.meeting-name-form {
+  padding: 3px 4px 5px;
+}
+
+/* The saved meeting page: transcript and notes side by side, the line between them moved */
+/* The shares are set on the element (--notes-fr, --transcript-fr) as the line is moved */
+.columns.split {
+  grid-template-columns: minmax(0, var(--notes-fr, 52fr)) 14px minmax(0, var(--transcript-fr, 48fr));
+  column-gap: 8px;
+}
+
+@media (max-width: 980px) {
+  .columns.split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .columns.split .split-bar {
+    display: none;
+  }
+}
+
+.columns.split.transcript-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.split-bar {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.split-bar {
+  align-self: stretch;
+}
+
+.split-bar::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 6px;
+  width: 1px;
+  background: rgb(var(--line));
+}
+
+.split-bar:hover::after,
+.split-bar:focus-visible::after {
+  width: 2px;
+  background: rgb(var(--accent) / 0.55);
+}
+
+.split-bar:focus-visible {
+  outline: none;
+}
+
+.transcript-toggle {
+  margin-left: auto;
+}
+
+/* Lines read as paragraphs: one time and speaker, each line still its own */
+.paragraph-lines {
+  margin: 0;
+}
+
+.paragraph-line {
+  position: relative;
+  border-radius: 3px;
+}
+
+.paragraph-line:hover {
+  background: rgb(var(--surface-hover) / 0.6);
+}
+
+.paragraph-line[data-lit='true'] {
+  background: rgb(var(--accent-tint));
+}
+
+/* In a paragraph the pencil shows on the line under the pointer only */
+.line.paragraph:hover .line-pencil {
+  opacity: 0;
+}
+
+.line.paragraph .paragraph-line:hover .line-pencil,
+.line.paragraph .line-pencil:focus-visible {
+  opacity: 1;
+}
+
+.paragraph-line .line-edit {
+  display: block;
+  margin: 2px 0;
+}
+
+/* A continued part: when it was recorded */
+.part-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+  font-size: 12px;
+  color: rgb(var(--ink-muted));
+  list-style: none;
+}
+
+.part-divider::before,
+.part-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed rgb(var(--line-strong) / 0.5);
+}
+
+.lines-loading {
+  margin: 10px 0;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+/* The audio, in words, under the title */
+.audio-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.audio-ask {
+  /* Below the line of facts, not in the middle of it */
+  order: 10;
+  flex-basis: 100%;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-left: 2px solid rgb(var(--accent) / 0.6);
+  background: rgb(var(--accent-tint) / 0.6);
+  font-size: 13px;
+}
+
+.audio-ask p {
+  margin: 0 0 8px;
+}
+
+.audio-ask .buttons {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+/* A meeting with notes and no recording yet */
+.no-recording {
+  margin: 8px 0 16px;
+  padding: 18px 20px;
+  border: 1px dashed rgb(var(--line-strong) / 0.45);
+  border-radius: 8px;
+  background: rgb(var(--sheet) / 0.5);
+}
+
+.no-recording h3 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.no-recording p {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.no-recording .why {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+}
+
+/* A summary changed by hand */
+.summary-edit textarea {
+  width: 100%;
+  min-height: 260px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--line-strong) / 0.4);
+  border-radius: 6px;
+  background: rgb(var(--paper));
+  color: rgb(var(--ink));
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.summary-edit .buttons {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+/* A hidden pencil in a paragraph takes no room (it can still be reached by Tab) */
+.line.paragraph .paragraph-line:not(:hover) .line-pencil:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* A meeting with notes only: one calm column, the notes page given room */
+.columns.notes-first {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 760px;
+}
+
+.columns.notes-first .notes-page {
+  min-height: 320px;
+}

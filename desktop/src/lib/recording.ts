@@ -74,6 +74,8 @@ export type StartOptions = {
   kind?: 'thoughts' | null;
   /** Record more into this meeting, as a new part */
   continues?: string | null;
+  /** AE6: the first recording of a meeting made with notes only */
+  into?: string | null;
 };
 
 export const startRecording = (title?: string, options?: StartOptions) => invoke<Snapshot>('recording_start', { title: title ?? null, options: options ?? null });
