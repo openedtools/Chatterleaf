@@ -2598,3 +2598,207 @@ a {
   opacity: 0.55;
   cursor: default;
 }
+
+/* ===== AE5c: the look chosen in Settings, and Connections ===== */
+
+/* Light or dark chosen in Settings wins over the system's choice */
+:root[data-theme='light'] {
+  --paper: 250 246 238;
+  --surface: 242 235 221;
+  --surface-hover: 238 230 215;
+  --sheet: 247 241 229;
+  --line: 228 218 202;
+  --line-strong: 137 125 109;
+  --ink: 43 38 34;
+  --ink-muted: 107 97 85;
+  --accent: 196 98 63;
+  --accent-strong: 169 78 43;
+  --accent-tint: 249 234 225;
+  --peach: 245 216 196;
+  --sage: 107 108 84;
+  --sage-leaf: 130 146 98;
+  --sage-tint: 229 232 216;
+  --warning: 138 90 0;
+  --speaker-1: 150 79 44;
+  --speaker-2: 77 98 128;
+  --speaker-3: 93 103 66;
+  --speaker-4: 138 66 84;
+  --speaker-5: 126 94 37;
+  --speaker-6: 148 68 56;
+  --speaker-7: 107 102 46;
+  --speaker-8: 125 98 18;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --paper: 31 27 23;
+  --surface: 42 37 32;
+  --surface-hover: 53 47 40;
+  --sheet: 39 34 29;
+  --line: 58 51 43;
+  --line-strong: 133 122 107;
+  --ink: 239 232 220;
+  --ink-muted: 168 157 142;
+  --accent: 224 138 102;
+  --accent-strong: 224 138 102;
+  --accent-tint: 61 43 34;
+  --peach: 72 49 38;
+  --sage: 169 179 147;
+  --sage-leaf: 122 138 92;
+  --sage-tint: 49 53 40;
+  --warning: 224 176 90;
+  --speaker-1: 204 150 123;
+  --speaker-2: 148 163 184;
+  --speaker-3: 164 173 138;
+  --speaker-4: 194 147 159;
+  --speaker-5: 198 165 108;
+  --speaker-6: 201 149 141;
+  --speaker-7: 186 180 120;
+  --speaker-8: 214 184 92;
+  color-scheme: dark;
+}
+
+/* Text size: the whole window drawn larger or smaller, still filling the window */
+:root[data-text-size='small'] {
+  --look-zoom: 0.92;
+}
+:root[data-text-size='large'] {
+  --look-zoom: 1.12;
+}
+:root[data-text-size='larger'] {
+  --look-zoom: 1.25;
+}
+:root[data-text-size] body {
+  zoom: var(--look-zoom);
+}
+:root[data-text-size] .shell {
+  height: calc(100vh / var(--look-zoom));
+}
+
+/* Less motion, chosen here even when the system does not ask */
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] *::before,
+:root[data-motion='reduce'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Visible focus everywhere a key can reach */
+:focus-visible {
+  outline: 2px solid rgb(var(--accent-strong));
+  outline-offset: 2px;
+}
+
+/* Connections */
+.connection-heading {
+  margin: 26px 0 4px;
+  font-size: 13px;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(var(--ink-muted));
+}
+
+.connection-heading:first-child {
+  margin-top: 0;
+}
+
+.connection-confirm {
+  margin: 4px 0 12px;
+  padding: 14px 18px;
+  border: 1px solid rgb(var(--line));
+  border-left: 3px solid rgb(var(--accent));
+  background: rgb(var(--paper));
+  font-size: 14px;
+}
+
+.connection-confirm p {
+  margin: 0 0 10px;
+}
+
+.connection-folder {
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.connection-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.connection-config {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid rgb(var(--line));
+  border-radius: 4px;
+  background: rgb(var(--paper));
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.connection-list {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connection-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgb(var(--line));
+  font-size: 14px;
+}
+
+.recorded-on {
+  font-size: 12.5px;
+  color: rgb(var(--sage));
+}
+
+.app-notice {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 50;
+  max-width: 360px;
+  padding: 10px 14px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 4px;
+  background: rgb(var(--sheet));
+  box-shadow: 0 2px 10px rgb(var(--shadow) / 0.12);
+  font-size: 14px;
+}
+
+.release-notes {
+  width: 100%;
+  max-height: 240px;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid rgb(var(--line));
+  background: rgb(var(--paper));
+  font-size: 13.5px;
+  white-space: pre-wrap;
+}
+
+kbd {
+  padding: 1px 7px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 3px;
+  background: rgb(var(--paper));
+  font-family: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
