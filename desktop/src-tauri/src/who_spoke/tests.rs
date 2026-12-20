@@ -498,7 +498,7 @@ fn widest(a: &[f32], b: &[f32]) -> f32 {
 /// The bar: every voiceprint value within 0.0005 of the earlier app's. Measured 2026-12-20: the two
 /// decoders' samples agree to 2.4e-7 and the sound features are bit for bit the same, but the
 /// apps run the model on different ONNX Runtime builds (the earlier app's ort 2.0.0-rc.10, this
-/// app's rc.15), which moves values by up to 2.5e-4. The stored values are rounded to 5e-7.
+/// app's rc.15), which moves values by about 2.5e-4 (measured 2.47e-4 on two voices, 2.53e-4 on three). The stored values are rounded to 5e-7.
 const PARITY_BAR: f32 = 5e-4;
 
 /// `tests/speakers/<name>.expected.json` is what the earlier app's own code made of the fixture
@@ -526,6 +526,7 @@ fn matches_the_earlier_app(name: &str) {
     let mut model = VoiceModel::load(&file).unwrap();
     let measured = super::detect::measure(&audio, &lines, &mut model, &mut |_| Ok(())).unwrap();
     let mut wide = 0.0f32;
+    assert_eq!(measured.len(), earlier.prints.len(), "{name}: one voiceprint per stretch");
     for (mine, theirs) in measured.iter().zip(&earlier.prints) {
         match (&mine.print, theirs) {
             (Some(mine), Some(theirs)) => wide = wide.max(widest(mine, theirs)),

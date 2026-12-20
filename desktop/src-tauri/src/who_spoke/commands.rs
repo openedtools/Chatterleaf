@@ -41,6 +41,16 @@ pub fn pending(meeting_id: &str) -> bool {
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|m| m == meeting_id)
 }
 
+/// True while any meeting waits for detection on save
+pub fn any_pending() -> bool {
+    !PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// The speaker model is downloaded, so detection on save can run
+pub fn can_detect(app: &tauri::AppHandle) -> bool {
+    app.try_state::<Arc<Detector>>().is_some_and(|d| d.models.ready(VOICES).is_some())
+}
+
 /// A meeting waiting for detection on save; no longer pending when dropped
 pub struct Pending(String);
 
@@ -488,10 +498,10 @@ pub fn after_save(app: &tauri::AppHandle, meeting_id: &str) {
             }
         };
         let roots = app.state::<Arc<Recorder>>().roots();
-        match library
-            .stamp_after_detection(&meeting_id, &roots, chrono::Utc::now(), detected)
-            .await
-        {
+        let now = chrono::Utc::now();
+        // The sweep's guards: while one blocks, a later sweep stamps it
+        let guards = crate::retention::commands::guards(&app, now).await;
+        match library.stamp_after_detection(&meeting_id, &roots, now, detected, guards).await {
             Ok(Some(why)) => {
                 let _ = app.emit(NOTE_EVENT, why);
             }

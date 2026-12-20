@@ -82,6 +82,19 @@ async fn earlier_app_not_closed() -> bool {
     tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() != crate::earlier_app::Presence::Closed).await.unwrap_or(true)
 }
 
+/// What deleting must wait for now: the earlier app open, or not known to be closed; the clock
+/// leapt ahead. Also whether detection on save cut short can run again (AE6 package 5).
+pub async fn guards(app: &tauri::AppHandle, now: chrono::DateTime<chrono::Utc>) -> Guards {
+    let sweeper = app.state::<Arc<Sweeper>>().inner().clone();
+    let earlier = earlier_app_not_closed().await;
+    sweeper.earlier_app_open.store(earlier, Ordering::SeqCst);
+    Guards {
+        clock_jumped: sweeper.check_clock(now, steady_now()),
+        earlier_app_open: earlier,
+        detect_again: crate::who_spoke::commands::can_detect(app),
+    }
+}
+
 /// One sweep, unless one is going. `agreed` covers meetings the person said yes to.
 pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashSet<String>) -> Option<SweepReport> {
     let sweeper = app.state::<Arc<Sweeper>>().inner().clone();
@@ -95,13 +108,7 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
     }
     let roots = app.state::<Arc<Recorder>>().roots();
     let now = chrono::Utc::now();
-    // Open, or not known to be closed: no audio is deleted
-    let earlier = earlier_app_not_closed().await;
-    sweeper.earlier_app_open.store(earlier, Ordering::SeqCst);
-    let guards = Guards {
-        clock_jumped: sweeper.check_clock(now, steady_now()),
-        earlier_app_open: earlier,
-    };
+    let guards = guards(app, now).await;
     let result = library.retention_sweep(&roots, now, &agreed, guards).await;
     sweeper.running.store(false, Ordering::SeqCst);
     match result {
@@ -112,6 +119,16 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
             }
             if report.deleted > 0 || !report.held.is_empty() || report.clock_went_back || report.clock_jumped {
                 let _ = app.emit(EVENT, &report);
+            }
+            // AE6 package 5: detection on save cut short by a quit runs again, one at a time,
+            // or, without the model, the person is told why the audio was kept
+            if report.detection_kept > 0 {
+                let _ = app.emit(crate::who_spoke::commands::NOTE_EVENT, super::sweep::DETECTION_KEPT);
+            }
+            if let Some(id) = report.detect_again.first() {
+                if !crate::who_spoke::commands::detecting() && !crate::who_spoke::commands::any_pending() {
+                    crate::who_spoke::commands::after_save(app, id);
+                }
             }
             Some(report)
         }
