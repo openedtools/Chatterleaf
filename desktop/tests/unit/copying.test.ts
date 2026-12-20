@@ -57,6 +57,7 @@ describe('copying a transcript', () => {
   test('for another AI: the prompt, the notes, the transcript and the word count', () => {
     const { text, words } = forAnotherAI(pond, pond.notes_markdown, zone);
     expect(text.indexOf('<my_notes>')).toBeLessThan(text.indexOf('<transcript>'));
+    expect(text.indexOf(REFERENCE_ONLY)).toBeLessThan(text.indexOf('<my_notes>'));
     expect(text).toContain('- Benches: sturdy');
     expect(text).toContain('[0:09] Priya: Two, by the pond.');
     expect(words).toBe(text.split(/\s+/).filter(Boolean).length);

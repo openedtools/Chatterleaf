@@ -5,7 +5,7 @@
 // that is lighter at the top right and deeper at the foot, fine grain and a soft shadow. Drawn in
 // the mark's 456 unit frame, inside an <svg> or a transformed <g>; everything is still, made once.
 
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import { fibres, tornLeafPath } from '@/lib/tornLeaf';
 
 /** The pale core, which shows where coloured paper tears; the same in light and dark */
@@ -26,7 +26,7 @@ export function tornLeafClip(size: number, seed = 0) {
  * The leaf as torn paper, without its vein. `size` is how wide it shows on screen, in pixels, so
  * the tear and the fibres keep their size on small leaves.
  */
-export function PaperLeaf({ size, seed = 0, colour = 'rgb(var(--accent))', transform }: { size: number; seed?: number; colour?: string; transform?: string }) {
+export const PaperLeaf = memo(function PaperLeaf({ size, seed = 0, colour = 'rgb(var(--accent))', transform }: { size: number; seed?: number; colour?: string; transform?: string }) {
   const id = useId().replace(/:/g, '');
   const small = size < 60;
   const leaf = tornLeafPath(seed, small ? 2.5 : 4);
@@ -64,4 +64,4 @@ export function PaperLeaf({ size, seed = 0, colour = 'rgb(var(--accent))', trans
       </g>
     </g>
   );
-}
+});
