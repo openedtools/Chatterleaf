@@ -173,7 +173,27 @@ pub fn run() {
             recording::commands::open_privacy_settings,
             recording::commands::recorder_float,
             recording::commands::show_main_window,
+            recording::commands::recording_stop_and_quit,
         ])
-        .run(tauri::generate_context!())
-        .expect("Chatterleaf could not start");
+        .build(tauri::generate_context!())
+        .expect("Chatterleaf could not start")
+        .run(|app, event| {
+            let recorder = app.state::<Arc<recording::commands::Recorder>>();
+            match event {
+                // Quitting while recording asks first (stop and save, or keep recording)
+                tauri::RunEvent::ExitRequested { api, .. } if recorder.is_recording() && !recorder.quitting() => {
+                    api.prevent_exit();
+                    recording::commands::ask_before_quitting(app);
+                }
+                // Closing the window while recording leaves the floating recorder
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { .. },
+                    ..
+                } if label == recording::commands::MAIN_WINDOW && recorder.is_recording() => {
+                    recording::commands::main_window_closed(app);
+                }
+                _ => {}
+            }
+        });
 }

@@ -181,6 +181,29 @@ pub struct Session {
     pub folder: PathBuf,
 }
 
+/// A recording's controls, apart from the session itself
+#[derive(Clone)]
+pub struct Controls {
+    control: Sender<Control>,
+}
+
+impl Controls {
+    pub fn pause(&self) {
+        let _ = self.control.send(Control::Pause);
+    }
+
+    pub fn resume(&self) {
+        let _ = self.control.send(Control::Resume);
+    }
+
+    /// Marks this moment; returns its time in the recording
+    pub fn bookmark(&self) -> Option<f64> {
+        let (tx, rx) = channel();
+        self.control.send(Control::Bookmark(tx)).ok()?;
+        rx.recv_timeout(Duration::from_secs(5)).ok()
+    }
+}
+
 /// The default name for a new recording, as the other apps name theirs
 pub fn default_title(now: chrono::DateTime<Local>) -> String {
     format!("Meeting, {}", now.format("%-d %b %Y %H:%M"))
@@ -368,19 +391,25 @@ impl Session {
         self.snapshot.lock().map(|s| s.clone()).unwrap_or_else(|p| p.into_inner().clone())
     }
 
+    /// Pause, resume and bookmark, usable without holding the session (they never wait on a
+    /// device being opened)
+    pub fn controls(&self) -> Controls {
+        Controls {
+            control: self.control.clone(),
+        }
+    }
+
     pub fn pause(&self) {
-        let _ = self.control.send(Control::Pause);
+        self.controls().pause();
     }
 
     pub fn resume(&self) {
-        let _ = self.control.send(Control::Resume);
+        self.controls().resume();
     }
 
     /// Marks this moment; returns its time in the recording
     pub fn bookmark(&self) -> Option<f64> {
-        let (tx, rx) = channel();
-        self.control.send(Control::Bookmark(tx)).ok()?;
-        rx.recv_timeout(Duration::from_secs(5)).ok()
+        self.controls().bookmark()
     }
 
     /// Ends the recording and waits until it is saved: the last words transcribed, the audio

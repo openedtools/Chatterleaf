@@ -1751,3 +1751,65 @@ a {
 .float-hide:hover {
   background: rgb(var(--surface));
 }
+
+/* Asked before quitting while recording */
+
+.quit-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.32);
+}
+
+.quit-question {
+  width: min(440px, calc(100vw - 48px));
+  padding: 22px 24px 18px;
+  border-radius: 10px;
+  background: rgb(var(--paper));
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+}
+
+.quit-question h2 {
+  margin: 0 0 8px;
+  font-size: 21px;
+  font-weight: 400;
+}
+
+.quit-question p {
+  margin: 0;
+  color: rgb(var(--ink-muted));
+}
+
+.quit-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.quit-buttons button {
+  padding: 7px 14px;
+  border: 1px solid rgb(var(--line));
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.quit-keep {
+  background: rgb(var(--surface));
+  color: rgb(var(--ink));
+}
+
+.quit-stop {
+  border-color: transparent;
+  background: rgb(var(--accent));
+  color: rgb(var(--paper));
+}
+
+.quit-buttons button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

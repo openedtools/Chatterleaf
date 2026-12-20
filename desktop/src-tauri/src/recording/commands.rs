@@ -1,6 +1,7 @@
 //! What the window can ask of the recorder, and the `recording` event it listens to.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -32,6 +33,10 @@ pub struct Recorder {
     recovered: Mutex<Vec<Recovered>>,
     /// The floating recorder is wanted (the person can hide it)
     float_wanted: Mutex<bool>,
+    /// A recording is being started: a second start is refused meanwhile
+    starting: AtomicBool,
+    /// The person chose to quit; the app may exit
+    quitting: AtomicBool,
 }
 
 impl Recorder {
@@ -42,7 +47,19 @@ impl Recorder {
             live: Mutex::new(Live::default()),
             recovered: Mutex::new(Vec::new()),
             float_wanted: Mutex::new(true),
+            starting: AtomicBool::new(false),
+            quitting: AtomicBool::new(false),
         }
+    }
+
+    /// True while a recording is going (or starting)
+    pub fn is_recording(&self) -> bool {
+        self.starting.load(Ordering::SeqCst) || self.live().session.is_some()
+    }
+
+    /// True once the person chose to quit
+    pub fn quitting(&self) -> bool {
+        self.quitting.load(Ordering::SeqCst)
     }
 
     /// The folders recordings may be in: the chosen one and the default
@@ -156,6 +173,15 @@ pub async fn recording_start(
     let speech = speech.inner().clone();
     let rt = tokio::runtime::Handle::current();
     let app2 = app.clone();
+    // One start at a time: a second press while the first is opening devices is refused
+    if recorder
+        .starting
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("A recording is already starting.".into());
+    }
+    let starting = recorder.clone();
     let snapshot = tauri::async_runtime::spawn_blocking(move || -> Result<Snapshot, String> {
         if recorder.live().session.is_some() {
             return Err("A recording is already going.".into());
@@ -212,8 +238,9 @@ pub async fn recording_start(
         live.system = system;
         Ok(snapshot)
     })
-    .await
-    .map_err(|e| e.to_string())??;
+    .await;
+    starting.starting.store(false, Ordering::SeqCst);
+    let snapshot = snapshot.map_err(|e| e.to_string())??;
     let wanted = *float_wanted.float_wanted.lock().unwrap_or_else(|p| p.into_inner());
     if wanted {
         if let Err(e) = show_float(&app) {
@@ -223,28 +250,31 @@ pub async fn recording_start(
     Ok(snapshot)
 }
 
+impl Recorder {
+    /// The recording's controls, taken without holding the lock while they are used
+    fn controls(&self) -> Result<super::session::Controls, String> {
+        Ok(self.live().session.as_ref().ok_or("Nothing is recording.")?.controls())
+    }
+}
+
 #[tauri::command]
 pub fn recording_pause(recorder: RecorderState<'_>) -> Result<(), String> {
-    recorder.live().session.as_ref().ok_or("Nothing is recording.")?.pause();
+    recorder.controls()?.pause();
     Ok(())
 }
 
 #[tauri::command]
 pub fn recording_resume(recorder: RecorderState<'_>) -> Result<(), String> {
-    recorder.live().session.as_ref().ok_or("Nothing is recording.")?.resume();
+    recorder.controls()?.resume();
     Ok(())
 }
 
 #[tauri::command]
 pub async fn recording_bookmark(recorder: RecorderState<'_>) -> Result<f64, String> {
-    let recorder = recorder.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let live = recorder.live();
-        let session = live.session.as_ref().ok_or("Nothing is recording.")?;
-        session.bookmark().ok_or_else(|| "The bookmark was not saved.".to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let controls = recorder.controls()?;
+    tauri::async_runtime::spawn_blocking(move || controls.bookmark().ok_or_else(|| "The bookmark was not saved.".to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -276,25 +306,30 @@ pub async fn recording_set_microphone(recorder: RecorderState<'_>, name: Option<
             eprintln!("recording: microphone choice not saved: {e:#}");
             "The choice could not be saved.".to_string()
         })?;
-        let mut live = recorder.live();
-        let Some(session) = live.session.as_ref() else { return Ok(name) };
-        let feed = session.feeder();
-        // The old stream stops before the new one starts; what it sent stays in the recording
-        live.microphone.take();
-        match capture::open_microphone(name.as_deref(), feed) {
-            Ok(c) => {
-                let opened = c.name();
-                if let Some(s) = live.session.as_ref() {
-                    s.set_microphone(Some(opened.clone()));
+        // The device opens without the recording held, so pause and stop never wait on it
+        let Some(feed) = recorder.live().session.as_ref().map(Session::feeder) else {
+            return Ok(name);
+        };
+        // The new one opens before the old one closes; the recording reads the old one's last
+        // samples, then the new one's
+        let opened = capture::open_microphone(name.as_deref(), feed).map_err(|e| {
+            eprintln!("recording: microphone not switched: {e:#}");
+            "That microphone could not be opened. Choose another; the recording goes on.".to_string()
+        })?;
+        let shown = opened.name();
+        let old = {
+            let mut live = recorder.live();
+            match live.session.as_ref() {
+                Some(s) => {
+                    s.set_microphone(Some(shown.clone()));
+                    live.microphone.replace(opened)
                 }
-                live.microphone = Some(c);
-                Ok(Some(opened))
+                // Stopped meanwhile: the new one is not needed
+                None => Some(opened),
             }
-            Err(e) => {
-                eprintln!("recording: microphone not switched: {e:#}");
-                Err("That microphone could not be opened. Choose another; the recording goes on.".into())
-            }
-        }
+        };
+        drop(old);
+        Ok(Some(shown))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -377,12 +412,53 @@ pub fn recorder_float(app: tauri::AppHandle, recorder: RecorderState<'_>, show: 
     Ok(())
 }
 
-/// Brings the main window forward (from the floating recorder)
+/// Brings the main window forward, making it again if it was closed (from the floating
+/// recorder, and when the app asks before quitting)
 #[tauri::command]
-pub fn show_main_window(app: tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+pub fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    let window = match app.get_webview_window(MAIN_WINDOW) {
+        Some(w) => w,
+        None => tauri::WebviewWindowBuilder::new(&app, MAIN_WINDOW, tauri::WebviewUrl::default())
+            .title("Chatterleaf")
+            .inner_size(1100.0, 720.0)
+            .min_inner_size(720.0, 480.0)
+            .build()
+            .map_err(|e| e.to_string())?,
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+pub const MAIN_WINDOW: &str = "main";
+
+/// The person asked to quit while recording: the main window asks whether to stop and save
+/// first or keep recording
+pub fn ask_before_quitting(app: &tauri::AppHandle) {
+    if let Err(e) = show_main_window(app.clone()) {
+        eprintln!("recording: main window not shown to ask about quitting: {e}");
     }
+    let _ = app.emit(EVENT, serde_json::json!({ "kind": "quit_asked" }));
+}
+
+/// The main window was closed while recording: the floating recorder stays, so the recording
+/// can still be seen and stopped, and its leaf brings the window back
+pub fn main_window_closed(app: &tauri::AppHandle) {
+    if let Err(e) = show_float(app) {
+        eprintln!("recording: floating recorder not shown after the window closed: {e}");
+    }
+}
+
+/// Stops the recording, saves it whole (every queued piece transcribed, the audio joined), and
+/// quits
+#[tauri::command]
+pub async fn recording_stop_and_quit(app: tauri::AppHandle, recorder: RecorderState<'_>) -> Result<(), String> {
+    let r = recorder.inner().clone();
+    if r.live().session.is_some() {
+        recording_stop(app.clone(), recorder).await?;
+    }
+    r.quitting.store(true, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
 }

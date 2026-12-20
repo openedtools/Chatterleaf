@@ -28,6 +28,9 @@ type Recorder = {
   refresh: () => Promise<void>;
   /** Calls `fn` with each level reading; returns a function that stops */
   onLevel: (fn: (peak: number) => void) => () => void;
+  /** The person tried to quit while recording: the window asks what to do */
+  quitAsked: boolean;
+  answerQuit: (stop: boolean) => Promise<void>;
 };
 
 const Context = createContext<Recorder | null>(null);
@@ -42,6 +45,7 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
   const [saved, setSaved] = useState<rec.Stopped | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [quitAsked, setQuitAsked] = useState(false);
   const levels = useRef(new Set<(peak: number) => void>());
   const liveId = useRef<string | null>(null);
   useEffect(() => {
@@ -66,6 +70,7 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
     rec
       .onRecording((e) => {
         if (e.kind === 'level') levels.current.forEach((fn) => fn(e.peak));
+        if (e.kind === 'quit_asked') setQuitAsked(true);
         if (e.kind === 'recovered') setInfo((i) => (i ? { ...i, recovered: e.meetings } : i));
         // Another window started the recording: fetch it whole
         if (e.kind === 'state' && e.phase === 'recording' && liveId.current !== e.meeting_id) void refresh();
@@ -153,6 +158,17 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
       setInfo((i) => (i ? { ...i, float_wanted: show } : i));
     },
     onLevel,
+    quitAsked,
+    answerQuit: async (stop) => {
+      if (!stop) {
+        setQuitAsked(false);
+        return;
+      }
+      setLive((l) => (l ? { ...l, phase: 'saving' } : l));
+      // Saves everything (the last words transcribed, the audio joined), then the app quits
+      await act(rec.stopAndQuit);
+      setQuitAsked(false);
+    },
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
@@ -161,4 +177,31 @@ export function useRecorder(): Recorder {
   const r = useContext(Context);
   if (!r) throw new Error('useRecorder outside RecorderProvider');
   return r;
+}
+
+/** Asked when the person quits while recording: stop and save first, or keep recording */
+export function QuitQuestion() {
+  const { quitAsked, answerQuit, busy, live } = useRecorder();
+  if (!quitAsked) return null;
+  const saving = live?.phase === 'saving';
+  return (
+    <div className="quit-backdrop">
+      <div className="quit-question" role="alertdialog" aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-text">
+        <h2 id="quit-title">A recording is going</h2>
+        <p id="quit-text">
+          {saving
+            ? 'Saving the recording: the last words are being written out and the audio put together. Chatterleaf quits when it is done.'
+            : 'Quitting now would stop it. Stop and save it first, or keep recording?'}
+        </p>
+        <div className="quit-buttons">
+          <button type="button" className="quit-keep" onClick={() => void answerQuit(false)} disabled={busy || saving} autoFocus>
+            Keep recording
+          </button>
+          <button type="button" className="quit-stop" onClick={() => void answerQuit(true)} disabled={busy || saving}>
+            Stop, save and quit
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
