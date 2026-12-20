@@ -47,3 +47,9 @@ export const ColumnsIcon = () => (
     <path d="M5.6 2.6v10.8M10.2 2.6v10.8" />
   </svg>
 );
+
+export const WaveIcon = () => (
+  <svg {...base}>
+    <path d="M2 8h1.2M4.6 5.4v5.2M7 3v10M9.4 5.6v4.8M11.8 4.4v7.2M14 8h0" />
+  </svg>
+);

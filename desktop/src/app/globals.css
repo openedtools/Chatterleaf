@@ -727,3 +727,133 @@ a {
     transition: none;
   }
 }
+
+/* ===== Speech models (a plain page until Settings arrives in AE5) ===== */
+
+.models {
+  position: relative;
+  z-index: 1;
+  max-width: 760px;
+  padding: 26px 30px 48px;
+}
+
+.models h1 {
+  font-size: 30px;
+  line-height: 1.15;
+  font-weight: 500;
+}
+
+.models .lede,
+.models .about,
+.models .folder {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: rgb(var(--ink-muted));
+}
+
+.models .folder {
+  margin-top: 28px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.models .engine {
+  margin-top: 28px;
+}
+
+.model-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid rgb(var(--line));
+}
+
+.model {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 10px;
+  border-bottom: 1px solid rgb(var(--line));
+}
+
+.model[data-chosen='true'] {
+  background: rgb(var(--sage-tint));
+}
+
+.model-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.model-name {
+  font-family: var(--font-serif);
+  font-size: 16px;
+}
+
+.model-note,
+.model-status {
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
+.model[data-chosen='true'] .model-status {
+  color: rgb(var(--sage));
+  font-weight: 600;
+}
+
+.model-problem {
+  font-size: 13px;
+  color: rgb(var(--warning));
+}
+
+.progress {
+  display: block;
+  height: 4px;
+  margin-top: 4px;
+  max-width: 320px;
+  background: rgb(var(--line));
+}
+
+.progress > span {
+  display: block;
+  height: 100%;
+  background: rgb(var(--accent));
+  transition: width 200ms linear;
+}
+
+.model-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.model-actions .ask {
+  font-size: 13px;
+}
+
+.paper-button {
+  padding: 4px 12px;
+  border: 1px solid rgb(var(--line-strong) / 0.6);
+  border-radius: 4px;
+  background: rgb(var(--sheet));
+  font: inherit;
+  font-size: 13px;
+  color: rgb(var(--ink));
+  box-shadow: 0 1px 0 rgb(var(--shadow) / 0.06);
+  cursor: default;
+}
+
+.paper-button:hover {
+  border-color: rgb(var(--accent-strong));
+  color: rgb(var(--accent-strong));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress > span {
+    transition: none;
+  }
+}

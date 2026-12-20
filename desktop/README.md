@@ -4,11 +4,27 @@ The new Chatterleaf desktop app, written from scratch (plan Phase AE in `intent/
 
 Built so far (AE1): the window, the sidebar with folders and meetings, and a page that shows a saved meeting (summary, notes, transcript, who spoke when, a reading view). It reads and writes the existing library through its own code and never changes the library's schema. No recording yet, and no installers.
 
+AE2: speech to text behind one interface (`src-tauri/src/speech`), with two engines, both optional downloads: Parakeet (ONNX Runtime through `ort`, the default, 25 European languages) and Whisper (whisper.cpp through `whisper-rs`, Metal on the Mac, about 100 languages). A plain Speech models page lists the models with size and languages, downloads them with progress (resume, cancel), deletes them, and chooses the one that transcribes. Recording, which uses it, comes in AE4.
+
 Tauri 2 with a Rust core in `src-tauri/`, and a Next.js static export in `src/`, built with bun.
 
 ## Safety: development never opens the real library
 
 A development build will not start unless `CHATTERLEAF_DATA_DIR` names a folder holding a test library (`meeting_minutes.sqlite`), and it refuses the app's real data folder. The library is opened as it is: the app refuses a missing file (it never creates one), a database that is not a Chatterleaf library, and a library at a schema version it does not know (a newer or an older app's), with a message saying why.
+
+## Speech models
+
+The catalogue is `src-tauri/speech-models.json`: every file pinned to a source revision, a size and a SHA-256 (the same pins as the earlier app). A download goes to `<file>.part`, resumes from its own part file, and takes its real name only after its size and hash match (a shorter file under the real name, perhaps the earlier app still downloading, is never touched before then); a lock file per model keeps two running copies of the app from downloading or deleting it at once. Engines take pieces of at most 30 s; a model is checked again before it loads, and a file that fails is set aside as `<file>.unverified`. Passing files are remembered by size and time in `.chatterleaf-verified.json`, so later checks are instant.
+
+Models live where the earlier app keeps them, so its downloads are reused: `models/` in the app's data folder, a Whisper model as one file at the top (`ggml-small-q5_1.bin`), a Parakeet model as a folder (`parakeet/parakeet-tdt-0.6b-v3-int8/`). In development the folder is `models/` inside `CHATTERLEAF_DATA_DIR`, or `CHATTERLEAF_MODELS_DIR` when set; a development build refuses any models folder inside the app's real data folder. The chosen engine and model are saved in `speech-settings.json` in the data folder.
+
+Try a model on an audio file (development only; it reads the folder you name):
+
+```sh
+(cd src-tauri && cargo run --release --example transcribe -- <models folder> parakeet-tdt-0.6b-v3-int8 <file.m4a>)
+```
+
+The parity test (`speech::parity`) transcribes the repository's fixture recordings with every model already on this computer, from `CHATTERLEAF_TEST_MODELS` or the earlier app's models folder, always through a copy in a temporary folder, and compares the words with the earlier app's (`src-tauri/tests/speech/expected.json`). Without a model it says so and passes. Tests never download: downloads are tested against a small server on localhost.
 
 ## Run it in development
 
@@ -36,4 +52,4 @@ To try a copy of a real library, copy `meeting_minutes.sqlite` to a new folder a
 
 ## Windows
 
-Not built or tested on Windows yet. The code uses Tauri's path API and `Path` joins, nothing Mac-only. The schema check compares versions, not checksums, so a Windows library (whose schema files were checked out with CRLF line endings) passes the same way.
+Not built or tested on Windows yet. The code uses Tauri's path API and `Path` joins, nothing Mac-only. For speech on Windows: `ort` downloads and links a prebuilt ONNX Runtime at build time here; if that clashes with another copy of `onnxruntime.dll` on the PC (the earlier app switched to `load-dynamic` with the DLL shipped beside the app), do the same and call `ort::init_from` before the first session. Whisper builds whisper.cpp for the processor there (no GPU yet); the earlier app's Vulkan build is the model if one is wanted. The parity test looks for the earlier app's models in `%APPDATA%\com.openedtools.notes\models`. The schema check compares versions, not checksums, so a Windows library (whose schema files were checked out with CRLF line endings) passes the same way.

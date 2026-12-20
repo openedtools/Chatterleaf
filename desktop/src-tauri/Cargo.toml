@@ -5,7 +5,7 @@ description = "Chatterleaf, a private meeting recorder (the new desktop app)"
 authors = ["openedtools"]
 license = "AGPL-3.0-only"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 
 # Its own workspace: this app keeps its own Cargo.lock, apart from the old app's
 [workspace]
@@ -26,6 +26,10 @@ shipped = []
 name = "sample_library"
 required-features = ["sample"]
 
+# Development only: transcribe an audio file with a downloaded model
+[[example]]
+name = "transcribe"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -36,7 +40,25 @@ serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 anyhow = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "net"] }
+# Speech (plan AE2): downloads, checks and the two engines
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+futures-util = "0.3"
+sha2 = "0.11"
+# ONNX Runtime for Parakeet. The build downloads a prebuilt runtime and links it (as the earlier app
+# does on the Mac). Windows may need `load-dynamic` with the DLL shipped beside the app; see README.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "tls-native", "api-31"] }
+tokio-util = "0.7"
+# Compares paths without Windows' verbatim prefix
+dunce = "1"
+ndarray = "0.17"
+symphonia = { version = "0.6", default-features = false, features = ["aac", "isomp4", "wav", "pcm", "mp3", "flac"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = "0.16"
 
 [dev-dependencies]
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate"] }

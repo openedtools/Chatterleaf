@@ -1,0 +1,79 @@
+{
+  "engine": "parakeet",
+  "folder": "/tmp/chatterleaf-sample/models",
+  "models": [
+    {
+      "id": "parakeet-tdt-0.6b-v3-int8",
+      "engine": "parakeet",
+      "label": "Parakeet v3",
+      "note": "Recommended.",
+      "size": 670619706,
+      "languages": [
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "en",
+        "et",
+        "fi",
+        "fr",
+        "de",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "es",
+        "sv",
+        "ru",
+        "uk"
+      ],
+      "state": "installed",
+      "downloading": false,
+      "chosen": true
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2-int8",
+      "engine": "parakeet",
+      "label": "Parakeet v2",
+      "note": "The earlier version.",
+      "size": 661331448,
+      "languages": [
+        "en"
+      ],
+      "state": "missing",
+      "downloading": false,
+      "chosen": false
+    },
+    {
+      "id": "base-q5_1",
+      "engine": "whisper",
+      "label": "Whisper base, compressed",
+      "note": "Base at half the size.",
+      "size": 59707625,
+      "languages": null,
+      "state": "missing",
+      "downloading": false,
+      "chosen": false
+    },
+    {
+      "id": "small-q5_1",
+      "engine": "whisper",
+      "label": "Whisper small, compressed",
+      "note": "Small at under half the size.",
+      "size": 190085487,
+      "languages": null,
+      "state": "partial",
+      "bytes": 47600000,
+      "downloading": false,
+      "chosen": false
+    }
+  ]
+}

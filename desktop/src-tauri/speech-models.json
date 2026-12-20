@@ -1,0 +1,277 @@
+{
+  "european_languages": [
+    "bg",
+    "hr",
+    "cs",
+    "da",
+    "nl",
+    "en",
+    "et",
+    "fi",
+    "fr",
+    "de",
+    "el",
+    "hu",
+    "it",
+    "lv",
+    "lt",
+    "mt",
+    "pl",
+    "pt",
+    "ro",
+    "sk",
+    "sl",
+    "es",
+    "sv",
+    "ru",
+    "uk"
+  ],
+  "models": [
+    {
+      "id": "parakeet-tdt-0.6b-v3-int8",
+      "engine": "parakeet",
+      "label": "Parakeet v3",
+      "languages": "european",
+      "note": "Recommended.",
+      "files": [
+        {
+          "name": "encoder-model.int8.onnx",
+          "bytes": 652183999,
+          "sha256": "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
+          "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/encoder-model.int8.onnx"
+        },
+        {
+          "name": "decoder_joint-model.int8.onnx",
+          "bytes": 18202004,
+          "sha256": "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
+          "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/decoder_joint-model.int8.onnx"
+        },
+        {
+          "name": "nemo128.onnx",
+          "bytes": 139764,
+          "sha256": "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
+          "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/nemo128.onnx"
+        },
+        {
+          "name": "vocab.txt",
+          "bytes": 93939,
+          "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+          "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/vocab.txt"
+        }
+      ]
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2-int8",
+      "engine": "parakeet",
+      "label": "Parakeet v2",
+      "languages": "english",
+      "note": "The earlier version.",
+      "files": [
+        {
+          "name": "encoder-model.int8.onnx",
+          "bytes": 652184014,
+          "sha256": "3e0581fda6ab843888b51e56d7ee78b6d5bc3237ec113af1f732d1d5286aa155",
+          "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85/encoder-model.int8.onnx"
+        },
+        {
+          "name": "decoder_joint-model.int8.onnx",
+          "bytes": 8998286,
+          "sha256": "a449f49acd68979d418651dd2dcb737cc0f1bf0225e009e29ee326354edbf7d3",
+          "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85/decoder_joint-model.int8.onnx"
+        },
+        {
+          "name": "nemo128.onnx",
+          "bytes": 139764,
+          "sha256": "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
+          "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85/nemo128.onnx"
+        },
+        {
+          "name": "vocab.txt",
+          "bytes": 9384,
+          "sha256": "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
+          "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85/vocab.txt"
+        }
+      ]
+    },
+    {
+      "id": "tiny",
+      "engine": "whisper",
+      "label": "Whisper tiny",
+      "languages": "many",
+      "note": "Smallest and fastest, least accurate.",
+      "files": [
+        {
+          "name": "ggml-tiny.bin",
+          "bytes": 77691713,
+          "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin"
+        }
+      ]
+    },
+    {
+      "id": "base",
+      "engine": "whisper",
+      "label": "Whisper base",
+      "languages": "many",
+      "note": "Small and fast.",
+      "files": [
+        {
+          "name": "ggml-base.bin",
+          "bytes": 147951465,
+          "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin"
+        }
+      ]
+    },
+    {
+      "id": "small",
+      "engine": "whisper",
+      "label": "Whisper small",
+      "languages": "many",
+      "note": "A good balance for most computers.",
+      "files": [
+        {
+          "name": "ggml-small.bin",
+          "bytes": 487601967,
+          "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin"
+        }
+      ]
+    },
+    {
+      "id": "medium",
+      "engine": "whisper",
+      "label": "Whisper medium",
+      "languages": "many",
+      "note": "More accurate, slower.",
+      "files": [
+        {
+          "name": "ggml-medium.bin",
+          "bytes": 1533763059,
+          "sha256": "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-medium.bin"
+        }
+      ]
+    },
+    {
+      "id": "large-v3-turbo",
+      "engine": "whisper",
+      "label": "Whisper large v3 turbo",
+      "languages": "many",
+      "note": "Close to the best, much faster than large v3.",
+      "files": [
+        {
+          "name": "ggml-large-v3-turbo.bin",
+          "bytes": 1624555275,
+          "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin"
+        }
+      ]
+    },
+    {
+      "id": "large-v3",
+      "engine": "whisper",
+      "label": "Whisper large v3",
+      "languages": "many",
+      "note": "The most accurate, and the slowest.",
+      "files": [
+        {
+          "name": "ggml-large-v3.bin",
+          "bytes": 3095033483,
+          "sha256": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3.bin"
+        }
+      ]
+    },
+    {
+      "id": "tiny-q5_1",
+      "engine": "whisper",
+      "label": "Whisper tiny, compressed",
+      "languages": "many",
+      "note": "Tiny at half the size.",
+      "files": [
+        {
+          "name": "ggml-tiny-q5_1.bin",
+          "bytes": 32152673,
+          "sha256": "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin"
+        }
+      ]
+    },
+    {
+      "id": "base-q5_1",
+      "engine": "whisper",
+      "label": "Whisper base, compressed",
+      "languages": "many",
+      "note": "Base at half the size.",
+      "files": [
+        {
+          "name": "ggml-base-q5_1.bin",
+          "bytes": 59707625,
+          "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+        }
+      ]
+    },
+    {
+      "id": "small-q5_1",
+      "engine": "whisper",
+      "label": "Whisper small, compressed",
+      "languages": "many",
+      "note": "Small at under half the size.",
+      "files": [
+        {
+          "name": "ggml-small-q5_1.bin",
+          "bytes": 190085487,
+          "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin"
+        }
+      ]
+    },
+    {
+      "id": "medium-q5_0",
+      "engine": "whisper",
+      "label": "Whisper medium, compressed",
+      "languages": "many",
+      "note": "Medium at a third of the size.",
+      "files": [
+        {
+          "name": "ggml-medium-q5_0.bin",
+          "bytes": 539212467,
+          "sha256": "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-medium-q5_0.bin"
+        }
+      ]
+    },
+    {
+      "id": "large-v3-turbo-q5_0",
+      "engine": "whisper",
+      "label": "Whisper large v3 turbo, compressed",
+      "languages": "many",
+      "note": "Large v3 turbo at a third of the size.",
+      "files": [
+        {
+          "name": "ggml-large-v3-turbo-q5_0.bin",
+          "bytes": 574041195,
+          "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin"
+        }
+      ]
+    },
+    {
+      "id": "large-v3-q5_0",
+      "engine": "whisper",
+      "label": "Whisper large v3, compressed",
+      "languages": "many",
+      "note": "Large v3 at a third of the size.",
+      "files": [
+        {
+          "name": "ggml-large-v3-q5_0.bin",
+          "bytes": 1081140203,
+          "sha256": "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-q5_0.bin"
+        }
+      ]
+    }
+  ]
+}
