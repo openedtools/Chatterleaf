@@ -112,7 +112,7 @@ pub struct Opened {
 #[serde(rename_all = "snake_case")]
 pub enum AudioDeleted {
     Deleted,
-    /// A file is in use, or the drive is not attached: tried again by the sweep
+    /// A file is in use, or the drive is not attached: nothing changed; the person tries again
     Waiting,
     /// Another meeting uses the same recording folder
     Shared,
@@ -143,9 +143,24 @@ pub fn remove_recording(folder: &Path) -> Removal {
     if !marked {
         return report;
     }
-    let mut targets: Vec<PathBuf> = files::audio_files(folder).into_iter().map(|(p, _)| p).collect();
-    targets.extend(files::MARKERS.iter().map(|m| folder.join(m)));
-    for path in targets {
+    remove_files(files::audio_files(folder).into_iter().map(|(p, _)| p), &mut report);
+    // The markers stay while any audio is left, so a later try still knows the folder as ours
+    if report.failed > 0 {
+        return report;
+    }
+    remove_files(files::MARKERS.iter().map(|m| folder.join(m)), &mut report);
+    let pieces = folder.join(crate::recording::checkpoint::CHECKPOINT_DIR);
+    if !files::is_link(&pieces) {
+        let _ = std::fs::remove_dir(&pieces);
+    }
+    if report.failed == 0 && std::fs::remove_dir(folder).is_ok() {
+        report.removed += 1;
+    }
+    report
+}
+
+fn remove_files(paths: impl IntoIterator<Item = PathBuf>, report: &mut Removal) {
+    for path in paths {
         let present = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() || m.file_type().is_symlink());
         if !present {
             continue;
@@ -155,14 +170,6 @@ pub fn remove_recording(folder: &Path) -> Removal {
             Err(_) => report.failed += 1,
         }
     }
-    let pieces = folder.join(crate::recording::checkpoint::CHECKPOINT_DIR);
-    if !files::is_link(&pieces) {
-        let _ = std::fs::remove_dir(&pieces);
-    }
-    if report.failed == 0 && std::fs::remove_dir(folder).is_ok() {
-        report.removed += 1;
-    }
-    report
 }
 
 /// Something is still writing into this folder: a recording, its save, an import. (Pieces left
@@ -279,11 +286,31 @@ impl Library {
         if self.meeting_busy(id, folder.as_deref()).await? {
             return Err(anyhow!(BUSY));
         }
+        let before: Option<(Option<String>,)> = sqlx::query_as("SELECT CAST(delete_requested_at AS TEXT) FROM meetings WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
         sqlx::query("UPDATE meetings SET delete_requested_at = COALESCE(delete_requested_at, ?) WHERE id = ?")
             .bind(now_text())
             .bind(id)
             .execute(pool)
             .await?;
+        // Once marked, nothing new starts in it; something that started just before is checked
+        // again with the folder as it is now
+        let now: Option<(Option<String>,)> = sqlx::query_as("SELECT folder_path FROM meetings WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+        let folder = now.and_then(|(f,)| f).filter(|f| !f.trim().is_empty());
+        if self.meeting_busy(id, folder.as_deref()).await? {
+            if before.and_then(|(b,)| b).is_none() {
+                sqlx::query("UPDATE meetings SET delete_requested_at = NULL WHERE id = ?")
+                    .bind(id)
+                    .execute(pool)
+                    .await?;
+            }
+            return Err(anyhow!(BUSY));
+        }
 
         // The meeting's own folder, and any part kept apart in a folder of its own
         let mut folders: Vec<String> = folder.into_iter().collect();
@@ -468,17 +495,17 @@ impl Library {
             return Err(anyhow!(BUSY));
         }
         let shared = Self::shared(pool, id, &folder).await?;
-        let roots = roots.to_vec();
+        let first_roots = roots.to_vec();
         let path = PathBuf::from(&folder);
         let done = on_disk(
-            move || files::delete_audio(&path, &roots, shared, files::Way::Bin),
+            move || files::delete_audio(&path, &first_roots, shared, files::Way::Bin),
             files::Deletion {
                 refused: Some(Refusal::Unreachable),
                 ..Default::default()
             },
         )
         .await;
-        let outcome = match done.refused {
+        let mut outcome = match done.refused {
             Some(Refusal::Missing) => AudioDeleted::Missing,
             Some(Refusal::Unreachable) => AudioDeleted::Waiting,
             Some(Refusal::Shared) => AudioDeleted::Shared,
@@ -487,6 +514,36 @@ impl Library {
             None if done.complete() => AudioDeleted::Deleted,
             None => AudioDeleted::Waiting,
         };
+        // A part kept apart in a folder of its own has audio too
+        if outcome == AudioDeleted::Deleted {
+            let apart: Vec<(String,)> = sqlx::query_as(
+                "SELECT part_folder FROM meeting_parts WHERE meeting_id = ? AND part_folder IS NOT NULL AND TRIM(part_folder) <> ''",
+            )
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+            for (part,) in apart {
+                let shared = Self::shared(pool, id, &part).await?;
+                let roots = roots.to_vec();
+                let path = PathBuf::from(&part);
+                let more = on_disk(
+                    move || files::delete_audio(&path, &roots, shared, files::Way::Bin),
+                    files::Deletion {
+                        refused: Some(Refusal::Unreachable),
+                        ..Default::default()
+                    },
+                )
+                .await;
+                match more.refused {
+                    // Gone already, or not this meeting's alone to delete: nothing to do there
+                    Some(Refusal::Missing | Refusal::Shared | Refusal::Link | Refusal::NotOurs | Refusal::Elsewhere) => {}
+                    Some(Refusal::Recording) => return Err(anyhow!(BUSY)),
+                    Some(Refusal::Unreachable) => outcome = AudioDeleted::Waiting,
+                    None if more.complete() => {}
+                    None => outcome = AudioDeleted::Waiting,
+                }
+            }
+        }
         let now = now_text();
         match outcome {
             AudioDeleted::Deleted => {
@@ -505,17 +562,9 @@ impl Library {
                     .execute(pool)
                     .await?;
             }
-            AudioDeleted::Waiting => {
-                // Due now: the sweep finishes it once the file is free
-                sqlx::query(
-                    "UPDATE meetings SET audio_expires_at = ?1, audio_retention = 'off', finalized_at = COALESCE(finalized_at, ?1) WHERE id = ?2",
-                )
-                .bind(&now)
-                .bind(id)
-                .execute(pool)
-                .await?;
-            }
-            AudioDeleted::Shared | AudioDeleted::Outside => {}
+            // A file in use (or a drive not there) is said to the person, who tries again; nothing
+            // is noted, so the meeting still shows its audio as it is
+            AudioDeleted::Waiting | AudioDeleted::Shared | AudioDeleted::Outside => {}
         }
         Ok(outcome)
     }
@@ -545,6 +594,10 @@ impl Library {
         let text = markdown.replace("\r\n", "\n").trim().to_string();
         if text.is_empty() {
             return Err(anyhow!("A summary cannot be empty. To make a new one, use Write again."));
+        }
+        // Both apps hide a summary holding a model's thinking marks: it would vanish once saved
+        if crate::summary_formats::readable(&serde_json::json!({ "markdown": text }).to_string()).is_none() {
+            return Err(anyhow!("A summary cannot hold <think> marks. Take them out, then save."));
         }
         let pool = self.writer().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;

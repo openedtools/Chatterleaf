@@ -319,8 +319,11 @@ impl Session {
                 // AE6: a notes-first meeting gets its recording folder
                 rt.block_on(library.recording_adopt(&meeting_id, &folder.to_string_lossy()))
                     .context("the meeting to record into could not be given its folder")?;
-                rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, None))
-                    .context("the meeting's kind could not be noted")?;
+                if let Err(e) = rt.block_on(library.recording_mark(&meeting_id, plan.keep_audio, None)) {
+                    // The meeting goes back to notes only, so Record is offered again
+                    let _ = rt.block_on(library.recording_unadopt(&meeting_id, &folder.to_string_lossy()));
+                    return Err(e.context("the meeting's kind could not be noted"));
+                }
             } else {
                 rt.block_on(library.recording_create(&meeting_id, &title, &created, Some(&folder.to_string_lossy())))
                     .context("the meeting could not be added to the library")?;

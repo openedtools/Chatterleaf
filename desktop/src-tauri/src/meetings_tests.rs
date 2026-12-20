@@ -283,6 +283,8 @@ async fn a_file_in_use_leaves_the_meeting_being_deleted_and_hidden_until_tried_a
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
     assert_eq!(lib.library.meeting_delete(sample::SHOW_PREP).await.unwrap(), Deleted::Waiting);
     assert_eq!(count(&lib, "meetings", sample::SHOW_PREP).await, 1);
+    // The audio and the markers that say the folder is ours are both still there for the retry
+    assert!(folder.join("audio.mp4").exists() && folder.join("metadata.json").exists());
     assert!(lib
         .library
         .listing()
@@ -376,6 +378,52 @@ async fn keep_this_one_and_delete_audio_now() {
 }
 
 #[tokio::test]
+async fn delete_audio_now_takes_a_part_kept_apart_too() {
+    let lib = lib().await;
+    let folder = recording_folder(&lib.roots[0], "Lily");
+    let apart = recording_folder(&lib.roots[0], "Lily, part 2");
+    give_folder(&lib, sample::LILY_PADS, &folder).await;
+    sqlx::query("INSERT INTO meeting_parts (meeting_id, part, offset_s, started_at, joined, silence_before, part_folder) VALUES (?, 2, 540, '2026-07-19T10:00:00Z', 0, 0, ?)")
+        .bind(sample::LILY_PADS)
+        .bind(apart.to_string_lossy().to_string())
+        .execute(lib.library.writer().await.unwrap())
+        .await
+        .unwrap();
+    std::fs::write(apart.join("metadata.json"), r#"{"version":"1.0","meeting_id":null,"meeting_name":null,"created_at":"2026-07-19T10:00:00Z","completed_at":null,"duration_seconds":null,"devices":{"microphone":null,"system_audio":null},"audio_file":"audio.mp4","transcript_file":"transcripts.json","sample_rate":48000,"status":"completed"}"#).unwrap();
+    assert_eq!(
+        lib.library.meeting_delete_audio(sample::LILY_PADS, &lib.roots).await.unwrap(),
+        AudioDeleted::Deleted
+    );
+    assert!(!folder.join("audio.mp4").exists());
+    assert!(!apart.join("audio.mp4").exists());
+    assert!(apart.join("transcripts.json").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_audio_now_with_a_file_in_use_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let lib = lib().await;
+    let folder = recording_folder(&lib.roots[0], "Lily");
+    give_folder(&lib, sample::LILY_PADS, &folder).await;
+    exec(
+        &lib,
+        "UPDATE meetings SET audio_retention = 'keep', audio_expires_at = NULL WHERE id = 'meeting-lily-pads'",
+    )
+    .await;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let outcome = lib.library.meeting_delete_audio(sample::LILY_PADS, &lib.roots).await.unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(outcome, AudioDeleted::Waiting);
+    let audio = lib.library.meeting_audio(sample::LILY_PADS).await.unwrap().unwrap();
+    assert_eq!(
+        (audio.state.as_str(), audio.retention.as_deref(), audio.expires_at.as_deref()),
+        ("present", Some("keep"), None)
+    );
+    assert!(folder.join("audio.mp4").exists());
+}
+
+#[tokio::test]
 async fn delete_audio_now_keeps_to_the_folder_rules() {
     let lib = lib().await;
     let shared = recording_folder(&lib.roots[0], "Shared");
@@ -437,6 +485,8 @@ async fn an_edited_summary_is_saved_as_markdown_from_any_old_shape() {
         .await
         .unwrap();
     assert_eq!(saved, "## Agenda\n\n- Herons and egrets");
+    // Thinking marks would hide it in both apps: refused, nothing changed
+    assert!(lib.library.summary_save(sample::HERON, "<think>hmm</think> Herons").await.is_err());
     let (result, status): (String, String) = sqlx::query_as("SELECT result, status FROM summary_processes WHERE meeting_id = ?")
         .bind(sample::HERON)
         .fetch_one(lib.library.writer().await.unwrap())

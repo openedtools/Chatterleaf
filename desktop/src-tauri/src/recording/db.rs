@@ -153,6 +153,17 @@ impl Library {
         Ok(())
     }
 
+    /// AE6: undoes `recording_adopt` when the recording could not start after all
+    pub async fn recording_unadopt(&self, id: &str, folder_path: &str) -> Result<()> {
+        let pool = self.writer().await?;
+        sqlx::query("UPDATE meetings SET folder_path = NULL WHERE id = ? AND folder_path = ?")
+            .bind(id)
+            .bind(folder_path)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
     /// True when the meeting is in the library (and not waiting to be deleted)
     pub async fn meeting_exists(&self, id: &str) -> Result<bool> {
         let pool = self.writer().await?;

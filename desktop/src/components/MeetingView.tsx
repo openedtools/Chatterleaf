@@ -351,11 +351,16 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
         });
         setRead((n) => n + page.length);
       })
-      .catch(() => live && setRead(total));
+      .catch((e) => {
+        if (!live) return;
+        setRead(total);
+        setPageProblem(`Only the first ${read} lines could be read: ${problemText(e)}. Open the meeting again to read the rest.`);
+      });
     return () => {
       live = false;
     };
   }, [loaded.id, read, total]);
+  const [pageProblem, setPageProblem] = useState<string | null>(null);
   const [audio, setAudio] = useState<AudioView | null>(firstAudio);
   const [editingSummary, setEditingSummary] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -495,6 +500,11 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
         onNamed={(key, name) => setSegments((all) => all.map((s) => (s.speaker_key === key ? { ...s, speaker_name: name } : s)))}
         onChanged={() => void getMeeting(meeting.id).then((fresh) => fresh && setSegments(fresh.segments))}
       />
+      {pageProblem && (
+        <p className="summary-problem" role="alert">
+          {pageProblem}
+        </p>
+      )}
       {notesOnly ? (
         <div className="columns notes-first">
           <div className="middle">

@@ -228,7 +228,7 @@ export function audioWords(a: AudioView | null, now = new Date(), timeZone?: str
 /** What Delete audio now did, said to the person */
 export const AUDIO_DELETED: Record<string, string> = {
   deleted: 'Audio deleted. The transcript, notes and summary stay.',
-  waiting: 'A file is in use. The audio is deleted as soon as it is free.',
+  waiting: 'Not deleted: a file is in use, or its drive is not attached. Close the program using it and try again.',
   shared: 'Not deleted: another meeting uses the same recording folder.',
   outside: 'Not deleted: the recording is outside your recordings folder.',
   missing: 'The recording folder is not there any more, so there was no audio to delete.',

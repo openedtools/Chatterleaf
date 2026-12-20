@@ -194,10 +194,12 @@ export function Transcript({ meetingId, segments, lit, locked, onChange, parts =
     const first = lines[0];
     if (key === SPLIT || lines.length === 1) return moveLine(first, key);
     setMoving(null);
-    if (key === first.speaker_key) return;
+    // Lines read together by name may still have their own speaker keys: each one moves
+    const moving = lines.filter((l) => l.speaker_key !== key);
+    if (moving.length === 0) return;
     try {
       const names = new Map<string, string | null>();
-      for (const l of lines) names.set(l.id, await lineSpeaker(meetingId, l.id, key));
+      for (const l of moving) names.set(l.id, await lineSpeaker(meetingId, l.id, key));
       onChange((all) => all.map((l) => (names.has(l.id) ? { ...l, speaker_key: key, speaker_name: names.get(l.id) ?? null } : l)));
     } catch (e) {
       setProblem(String(e));
