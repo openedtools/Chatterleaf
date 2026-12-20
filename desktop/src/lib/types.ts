@@ -22,6 +22,8 @@ export type Segment = {
   end: number | null;
   speaker_key: string | null;
   speaker_name: string | null;
+  /** The line's first text, when it was changed */
+  edited_from?: string | null;
 };
 
 export type Meeting = {
@@ -34,6 +36,12 @@ export type Meeting = {
   summary_markdown: string | null;
   notes_markdown: string | null;
   segments: Segment[];
+  /** Recorded on another device: read only here */
+  elsewhere: boolean;
+  /** "completed", "pending", "failed", "cancelled"; null when none was asked for */
+  summary_status: string | null;
+  summary_error: string | null;
+  decision_times: DecisionTime[];
 };
 
 export type LibraryStatus = { ready: boolean; problem: string | null };
@@ -67,3 +75,67 @@ export type DownloadEvent = {
   total: number;
   message: string | null;
 };
+
+// Summaries and AI (desktop/src-tauri/src/summary, providers)
+
+export type DecisionTime = { text: string; at: number };
+
+export type TemplateInfo = { id: string; name: string; description: string };
+
+export type SummaryEvent = {
+  meeting_id: string;
+  state: 'reading' | 'writing' | 'text' | 'done' | 'failed' | 'cancelled' | 'renamed';
+  part?: number;
+  parts?: number;
+  /** A piece while writing; the whole summary when done */
+  text?: string;
+  message?: string;
+  decision_times?: DecisionTime[];
+  title?: string;
+};
+
+export type ProviderKind = 'built_in' | 'open_ai' | 'claude';
+
+export type ProviderRow = { id: string; label: string; kind: ProviderKind; cloud: boolean; needs_key: boolean; has_key: boolean };
+
+export type BuiltInRow = { id: string; label: string; size_mb: number; downloaded: boolean };
+
+export type CustomServer = { endpoint: string; model: string; maxTokens?: number; temperature?: number; topP?: number; contextSize?: number };
+
+export type AiView = {
+  provider: string | null;
+  model: string;
+  ollama_endpoint: string;
+  custom: CustomServer | null;
+  allow_cloud: boolean;
+  providers: ProviderRow[];
+  built_in: BuiltInRow[];
+  helper_found: boolean;
+  claude_models: string[];
+};
+
+export type ChoiceForm = { provider: string; model?: string; endpoint?: string | null; context_size?: number | null };
+
+// Transcript check, Ask and people (AE3b)
+
+export type Suggestion = { line_id: string; start: number | null; line_text: string; lead: string; at: number; find: string; replace: string; reason: string };
+
+/** A line changed by "accept all", kept so the batch can be undone at once */
+export type LineChange = { line_id: string; was: string; was_first: string | null; now: string };
+
+export type CheckEvent = {
+  meeting_id: string;
+  state: 'reading' | 'done' | 'failed' | 'cancelled';
+  part?: number;
+  parts?: number;
+  message?: string;
+  suggestions?: Suggestion[];
+};
+
+export type AskSource = { n: number; meeting_id: string; title: string; created_at: string | null; starts: number[] };
+
+export type AskEvent = { ask_id: string; state: 'text' | 'done' | 'failed' | 'cancelled'; text?: string; message?: string; sources?: AskSource[] };
+
+export type Person = { id: string; name: string; meetings: number; last_met: string | null; is_me: boolean };
+
+export type PersonMeeting = { id: string; title: string; created_at: string | null };

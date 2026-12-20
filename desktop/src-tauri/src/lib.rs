@@ -1,9 +1,13 @@
 //! Chatterleaf's new desktop app. The UI talks to this core only through the commands below.
 
 pub mod data_dir;
+pub mod edits;
 pub mod library;
+pub mod providers;
 pub mod schema;
 pub mod speech;
+pub mod summary;
+pub mod writes;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -14,8 +18,11 @@ use speech::commands::Speech;
 use std::sync::Arc;
 use tauri::Manager;
 
+/// A summary this app started that is still "being written" this long after is abandoned
+const STALE_SUMMARY_MINUTES: i64 = 30;
+
 /// The open library, or why it could not be opened
-struct State(Result<Library, String>);
+pub struct State(pub Result<Arc<Library>, String>);
 
 /// Whether the library is open, for the UI to show a message when it is not
 #[derive(Serialize)]
@@ -39,7 +46,7 @@ fn library_status(state: tauri::State<'_, State>) -> LibraryStatus {
 }
 
 fn open_library<'a>(state: &'a tauri::State<'_, State>) -> Result<&'a Library, String> {
-    state.0.as_ref().map_err(Clone::clone)
+    state.0.as_ref().map(|l| l.as_ref()).map_err(Clone::clone)
 }
 
 #[tauri::command]
@@ -82,11 +89,41 @@ pub fn run() {
                 }
             };
             let settings = dir.join(speech::settings::SETTINGS_FILE);
-            app.manage(Arc::new(Speech::new(models, settings, speech::download::Downloader::default())));
+            app.manage(Arc::new(Speech::new(
+                models.clone(),
+                settings,
+                speech::download::Downloader::default(),
+            )));
+            let helper_env = std::env::var(providers::builtin::HELPER_VAR).ok();
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+            let helper = providers::builtin::find_helper(helper_env.as_deref(), exe_dir.as_deref());
+            app.manage(Arc::new(summary::commands::Ai::new(
+                dir.clone(),
+                models,
+                Arc::new(providers::keys::SystemKeys::for_this_build()),
+                Arc::new(providers::builtin::Helper::new(helper)),
+            )));
             let path = dir.join(data_dir::DATABASE_FILE);
-            let opened = tauri::async_runtime::block_on(Library::open(&path)).map_err(|e| format!("{e:#}"));
+            let opened = tauri::async_runtime::block_on(Library::open(&path))
+                .map(Arc::new)
+                .map_err(|e| format!("{e:#}"));
             if let Err(problem) = &opened {
                 eprintln!("library: not opened: {problem}");
+            }
+            if let Ok(library) = &opened {
+                // Summaries this app was writing when it last closed: marked failed, the
+                // earlier one back. Only its own rows, and only when clearly abandoned.
+                let library = library.clone();
+                tauri::async_runtime::spawn(async move {
+                    let cutoff = chrono::Utc::now() - chrono::Duration::minutes(STALE_SUMMARY_MINUTES);
+                    match library.summary_clean_stale(cutoff).await {
+                        Ok(0) => {}
+                        Ok(n) => eprintln!("summary: {n} left unfinished by an earlier run marked failed"),
+                        Err(e) => eprintln!("summary: clean-up failed: {e:#}"),
+                    }
+                });
             }
             app.manage(State(opened));
             Ok(())
@@ -100,6 +137,27 @@ pub fn run() {
             speech::commands::speech_cancel_download,
             speech::commands::speech_delete_model,
             speech::commands::speech_select_model,
+            summary::commands::ai_settings,
+            summary::commands::ai_choose,
+            summary::commands::ai_set_key,
+            summary::commands::ai_set_cloud,
+            summary::commands::ai_models,
+            summary::commands::summary_templates,
+            summary::commands::summary_write,
+            summary::commands::summary_cancel,
+            summary::commands::transcript_edit_line,
+            summary::commands::transcript_undo_line,
+            summary::commands::transcript_fix,
+            summary::commands::transcript_replace_lines,
+            summary::commands::transcript_restore_lines,
+            summary::commands::line_speaker,
+            summary::commands::speaker_name,
+            summary::commands::people_list,
+            summary::commands::person_meetings,
+            summary::commands::check_transcript,
+            summary::commands::check_cancel,
+            summary::commands::ask,
+            summary::commands::ask_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("Chatterleaf could not start");

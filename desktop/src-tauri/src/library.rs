@@ -1,12 +1,17 @@
 //! The meeting library: an existing SQLite database, opened as it is. This module never creates a
 //! database and never runs or changes schema migrations; it refuses a library at a schema version
 //! it does not know (see `schema`).
+//!
+//! Reading uses a read-only connection. The few things the app writes (summaries, automatic
+//! names, the AI choice: `writes`) go through a second connection opened only when the first
+//! write happens, and only into tables and columns the earlier app already has, in the shapes it
+//! reads.
 
 use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 use crate::schema;
@@ -51,6 +56,8 @@ pub struct Segment {
     pub speaker_key: Option<String>,
     /// The person linked to the speaker slot, when one was named
     pub speaker_name: Option<String>,
+    /// The line's first text when it was changed (by hand or by the transcript check)
+    pub edited_from: Option<String>,
 }
 
 /// One saved meeting, whole
@@ -65,11 +72,30 @@ pub struct Meeting {
     pub summary_markdown: Option<String>,
     pub notes_markdown: Option<String>,
     pub segments: Vec<Segment>,
+    /// Recorded on another device and synced here: read only (the library refuses changes)
+    pub elsewhere: bool,
+    /// The summary's state: "completed", "pending" (being written), "failed", "cancelled"; None
+    /// when none was ever asked for
+    pub summary_status: Option<String>,
+    /// Why the last summary failed
+    pub summary_error: Option<String>,
+    /// When each decision in the summary was made, where the summary says
+    pub decision_times: Vec<DecisionTime>,
+}
+
+/// A decision and the time in the recording it was made
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DecisionTime {
+    pub text: String,
+    /// Seconds from the start of the recording
+    pub at: f64,
 }
 
 /// An open library
 pub struct Library {
-    pool: SqlitePool,
+    pub(crate) pool: SqlitePool,
+    pub(crate) path: std::path::PathBuf,
+    pub(crate) writer: tokio::sync::OnceCell<SqlitePool>,
 }
 
 /// Meetings waiting to be deleted are never shown
@@ -102,11 +128,18 @@ impl Library {
             pool.close().await;
             return Err(problem);
         }
-        Ok(Library { pool })
+        Ok(Library {
+            pool,
+            path: path.to_path_buf(),
+            writer: tokio::sync::OnceCell::new(),
+        })
     }
 
     pub async fn close(self) {
         self.pool.close().await;
+        if let Some(writer) = self.writer.get() {
+            writer.close().await;
+        }
     }
 
     /// Folders by name, and the meetings to show, newest first
@@ -147,27 +180,45 @@ impl Library {
 
     /// One meeting with its summary, notes and transcript; None when there is no such meeting to show
     pub async fn meeting(&self, id: &str) -> Result<Option<Meeting>> {
-        type Row = (String, String, String, Option<String>, Option<f64>, Option<String>, Option<String>);
+        type Row = (
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<f64>,
+            Option<String>,
+            Option<String>,
+            bool,
+        );
         let row: Option<Row> = sqlx::query_as(&format!(
-            "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.kind, {LENGTH}, f.id, f.name
+            "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.kind, {LENGTH}, f.id, f.name, m.origin_device IS NOT NULL
              FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id
              WHERE m.id = ? AND {SHOWN}"
         ))
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
-        let Some((id, title, created, kind, length_s, folder_id, folder_name)) = row else {
+        let Some((id, title, created, kind, length_s, folder_id, folder_name, elsewhere)) = row else {
             return Ok(None);
         };
 
         // While a new summary is being made, or after one failed, the earlier summary waits in the
         // backup column, and that is the one to show
-        let summary: Option<(Option<String>,)> =
-            sqlx::query_as("SELECT COALESCE(result_backup, result) FROM summary_processes WHERE meeting_id = ?")
+        let summary: Option<(Option<String>, String, Option<String>)> =
+            sqlx::query_as("SELECT COALESCE(result_backup, result), status, error FROM summary_processes WHERE meeting_id = ?")
                 .bind(&id)
                 .fetch_optional(&self.pool)
                 .await?;
-        let summary_markdown = summary.and_then(|(json,)| json).as_deref().and_then(summary_text);
+        let (summary_json, summary_status, summary_error) = match summary {
+            Some((json, status, error)) => {
+                let status = status.to_ascii_lowercase();
+                let error = (status == "failed").then_some(error).flatten();
+                (json, Some(status), error)
+            }
+            None => (None, None, None),
+        };
+        let summary_markdown = summary_json.as_deref().and_then(summary_text);
+        let decision_times = summary_json.as_deref().map(decision_times).unwrap_or_default();
 
         let notes: Option<(String,)> = sqlx::query_as("SELECT body_markdown FROM meeting_user_notes WHERE meeting_id = ?")
             .bind(&id)
@@ -175,9 +226,17 @@ impl Library {
             .await?;
         let notes_markdown = notes.map(|(n,)| n).filter(|n| !n.trim().is_empty());
 
-        type Line = (String, String, Option<f64>, Option<f64>, Option<String>, Option<String>);
+        type Line = (
+            String,
+            String,
+            Option<f64>,
+            Option<f64>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
         let lines: Vec<Line> = sqlx::query_as(
-            "SELECT t.id, t.transcript, t.audio_start_time, t.audio_end_time, t.speaker, p.name
+            "SELECT t.id, t.transcript, t.audio_start_time, t.audio_end_time, t.speaker, p.name, t.original_text
              FROM transcripts t
              LEFT JOIN meeting_speakers s ON s.meeting_id = t.meeting_id AND s.speaker_key = t.speaker
              LEFT JOIN people p ON p.id = s.person_id
@@ -189,13 +248,14 @@ impl Library {
         .await?;
         let segments = lines
             .into_iter()
-            .map(|(id, text, start, end, speaker_key, speaker_name)| Segment {
+            .map(|(id, text, start, end, speaker_key, speaker_name, edited_from)| Segment {
                 id,
                 text,
                 start,
                 end,
                 speaker_key: speaker_key.filter(|k| !k.trim().is_empty()),
                 speaker_name: speaker_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
+                edited_from,
             })
             .collect();
 
@@ -209,6 +269,10 @@ impl Library {
             summary_markdown,
             notes_markdown,
             segments,
+            elsewhere,
+            summary_status,
+            summary_error,
+            decision_times,
         }))
     }
 }
@@ -235,6 +299,21 @@ fn summary_text(json: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_string())
 }
 
+/// The decision times this app stores beside the summary (`decision_times`, a key the earlier
+/// app does not read); none when absent or unreadable
+fn decision_times(json: &str) -> Vec<DecisionTime> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    value
+        .get(crate::summary::DECISION_TIMES_KEY)
+        .and_then(|v| serde_json::from_value::<Vec<DecisionTime>>(v.clone()).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.at.is_finite() && d.at >= 0.0)
+        .collect()
+}
+
 /// Stored times come in a few shapes: RFC 3339, or a date and time with a space, with or without
 /// an offset. A time without an offset is UTC.
 pub fn parse_time(text: &str) -> Option<DateTime<Utc>> {
@@ -255,7 +334,7 @@ pub fn parse_time(text: &str) -> Option<DateTime<Utc>> {
     None
 }
 
-fn format_time(t: DateTime<Utc>) -> String {
+pub fn format_time(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
@@ -473,8 +552,16 @@ mod tests {
             let m = library.meeting(&row.id).await.unwrap().unwrap();
             meetings.insert(row.id.clone(), serde_json::to_value(m).unwrap());
         }
+        let people = library.people().await.unwrap();
+        let mut met = serde_json::Map::new();
+        for p in &people {
+            met.insert(
+                p.id.clone(),
+                serde_json::to_value(library.person_meetings(&p.id).await.unwrap()).unwrap(),
+            );
+        }
         library.close().await;
-        let fixture = serde_json::json!({ "listing": listing, "meetings": meetings });
+        let fixture = serde_json::json!({ "listing": listing, "meetings": meetings, "people": people, "person_meetings": met });
         let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/library.json");
         if std::env::var("UPDATE_FIXTURE").is_ok_and(|v| v == "1") {
@@ -483,5 +570,29 @@ mod tests {
         }
         let saved = std::fs::read_to_string(&file).expect("run once with UPDATE_FIXTURE=1 to write the fixture");
         assert_eq!(saved, text, "the UI fixture is out of date: run the tests with UPDATE_FIXTURE=1");
+    }
+}
+
+#[cfg(test)]
+pub mod tests_support {
+    use super::Meeting;
+
+    /// A meeting with nothing in it, for tests to fill in
+    pub fn empty_meeting() -> Meeting {
+        Meeting {
+            id: "meeting-test".into(),
+            title: "Test".into(),
+            created_at: None,
+            folder: None,
+            kind: None,
+            length_s: None,
+            summary_markdown: None,
+            notes_markdown: None,
+            segments: Vec::new(),
+            elsewhere: false,
+            summary_status: None,
+            summary_error: None,
+            decision_times: Vec::new(),
+        }
     }
 }

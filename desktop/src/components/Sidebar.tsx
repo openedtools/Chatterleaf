@@ -6,7 +6,7 @@
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useLibrary } from './Library';
-import { FolderIcon, HomeIcon, StackIcon, WaveIcon } from './Icons';
+import { FolderIcon, HomeIcon, PeopleIcon, StackIcon, WaveIcon } from './Icons';
 import { LeafMark, SidebarEdge } from './Paper';
 import { length, shortDate } from '@/lib/format';
 
@@ -37,7 +37,11 @@ export function Sidebar() {
         </Link>
         <Link href="/models/" className="row" aria-current={path.startsWith('/models') ? 'page' : undefined}>
           <WaveIcon />
-          Speech models
+          Models
+        </Link>
+        <Link href="/people/" className="row" aria-current={path.startsWith('/people') ? 'page' : undefined}>
+          <PeopleIcon />
+          People
         </Link>
 
         <h2 className="side-heading">Folders</h2>

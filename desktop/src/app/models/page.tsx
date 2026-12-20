@@ -1,11 +1,13 @@
 'use client';
 
-// Speech models: list, download, cancel, delete and choose the one that transcribes. A plain,
-// temporary page: the finished Settings design comes in AE5.
+// Models: speech models (list, download, cancel, delete, choose the one that transcribes) and the
+// model that writes summaries and names. A plain, temporary page: the finished Settings design
+// comes in AE5.
 
 import { useCallback, useEffect, useState } from 'react';
 import { cancelDownload, deleteModel, downloadModel, inApp, onDownload, selectModel, speechModels } from '@/lib/api';
 import { languageReach, size } from '@/lib/format';
+import { AiSection } from '@/components/AiSection';
 import type { DownloadEvent, EngineKind, ModelRow, ModelsView } from '@/lib/types';
 
 type Live = Record<string, DownloadEvent>;
@@ -62,7 +64,7 @@ export default function ModelsPage() {
 
   return (
     <div className="models" data-testid="models">
-      <h1>Speech models</h1>
+      <h1>Models</h1>
       <p className="lede">Speech is turned into text on this computer. Download a model once; nothing you say leaves the computer.</p>
       {problem && (
         <p className="problem" role="alert">
@@ -84,6 +86,7 @@ export default function ModelsPage() {
           </section>
         ))}
       {view && <p className="folder">Kept in {view.folder}</p>}
+      {view && <AiSection />}
     </div>
   );
 }

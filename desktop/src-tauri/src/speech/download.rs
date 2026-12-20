@@ -230,7 +230,14 @@ impl Downloader {
                 next = body.next() => next,
             };
             let Some(chunk) = next else { break };
-            let chunk = chunk.map_err(|e| failed(format!("The download stopped: {}. Start it again to resume.", without_url(&e))))?;
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(e) => {
+                    // Land what was received, so the next start resumes from the right place
+                    let _ = out.flush().await;
+                    return Err(failed(format!("The download stopped: {}. Start it again to resume.", without_url(&e))));
+                }
+            };
             if have + chunk.len() as u64 > file.bytes {
                 drop(out);
                 let _ = tokio::fs::remove_file(part).await;

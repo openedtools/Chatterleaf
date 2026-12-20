@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView } from './types';
+import type { AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
 
 /** True inside the app's window; false in a plain browser */
 export function inApp(): boolean {
@@ -49,4 +49,115 @@ export async function selectModel(model: string): Promise<ModelsView> {
 /** Calls `handler` with each download's progress; returns a function that stops listening */
 export async function onDownload(handler: (event: DownloadEvent) => void): Promise<() => void> {
   return listen<DownloadEvent>('speech-download', (e) => handler(e.payload));
+}
+
+// Summaries and the AI choice
+
+export async function summaryTemplates(): Promise<TemplateInfo[]> {
+  return invoke<TemplateInfo[]>('summary_templates');
+}
+
+/** Starts writing a summary; it reports through `onSummary` */
+export async function writeSummary(meetingId: string, templateId: string | null): Promise<void> {
+  return invoke('summary_write', { meetingId, templateId });
+}
+
+/** Stops a summary being written; true when one was */
+export async function cancelSummary(meetingId: string): Promise<boolean> {
+  return invoke<boolean>('summary_cancel', { meetingId });
+}
+
+export async function onSummary(handler: (event: SummaryEvent) => void): Promise<() => void> {
+  return listen<SummaryEvent>('summary', (e) => handler(e.payload));
+}
+
+export async function aiSettings(): Promise<AiView> {
+  return invoke<AiView>('ai_settings');
+}
+
+export async function aiChoose(choice: ChoiceForm): Promise<AiView> {
+  return invoke<AiView>('ai_choose', { choice });
+}
+
+/** Saves a key; an empty one removes it. Keys never come back to the window. */
+export async function aiSetKey(provider: string, key: string): Promise<AiView> {
+  return invoke<AiView>('ai_set_key', { provider, key });
+}
+
+export async function aiSetCloud(allow: boolean): Promise<AiView> {
+  return invoke<AiView>('ai_set_cloud', { allow });
+}
+
+export async function aiModels(provider: string): Promise<string[]> {
+  return invoke<string[]>('ai_models', { provider });
+}
+
+// Transcript changes, the check, Ask and people
+
+/** Sets a line's words; returns its first text while it stays changed */
+export async function editLine(meetingId: string, lineId: string, text: string, before: string | null): Promise<string | null> {
+  return invoke<string | null>('transcript_edit_line', { meetingId, lineId, text, before });
+}
+
+/** Puts a changed line back; returns its first text */
+export async function undoLine(meetingId: string, lineId: string): Promise<string> {
+  return invoke<string>('transcript_undo_line', { meetingId, lineId });
+}
+
+/** One accepted fix at its own place in the line; returns the line's new text */
+export async function fixLine(meetingId: string, lineId: string, find: string, replace: string, at: number | null): Promise<string> {
+  return invoke<string>('transcript_fix', { meetingId, lineId, find, replace, at });
+}
+
+/** The same fix in the given lines; returns what changed, for undoing it at once */
+export async function replaceInLines(meetingId: string, find: string, replace: string, lineIds: string[]): Promise<LineChange[]> {
+  return invoke<LineChange[]>('transcript_replace_lines', { meetingId, find, replace, lineIds });
+}
+
+/** Undoes a batch from `replaceInLines`; returns the lines put back */
+export async function restoreLines(meetingId: string, batch: LineChange[]): Promise<string[]> {
+  return invoke<string[]>('transcript_restore_lines', { meetingId, batch });
+}
+
+/** Gives one line to another numbered speaker; returns that speaker's name */
+export async function lineSpeaker(meetingId: string, lineId: string, speakerKey: string): Promise<string | null> {
+  return invoke<string | null>('line_speaker', { meetingId, lineId, speakerKey });
+}
+
+/** Names a speaker (null clears it); returns the name as kept */
+export async function nameSpeaker(meetingId: string, speakerKey: string, name: string | null): Promise<string | null> {
+  return invoke<string | null>('speaker_name', { meetingId, speakerKey, name });
+}
+
+export async function listPeople(): Promise<Person[]> {
+  return invoke<Person[]>('people_list');
+}
+
+export async function personMeetings(personId: string): Promise<PersonMeeting[]> {
+  return invoke<PersonMeeting[]>('person_meetings', { personId });
+}
+
+export async function checkTranscript(meetingId: string): Promise<void> {
+  return invoke('check_transcript', { meetingId });
+}
+
+export async function cancelCheck(meetingId: string): Promise<boolean> {
+  return invoke<boolean>('check_cancel', { meetingId });
+}
+
+export async function onCheck(handler: (event: CheckEvent) => void): Promise<() => void> {
+  return listen<CheckEvent>('check', (e) => handler(e.payload));
+}
+
+/** Asks about one meeting, or (no meeting) across the library; answers come through `onAsk` */
+export async function ask(askId: string, question: string, meetingId: string | null): Promise<void> {
+  return invoke('ask', { askId, question, meetingId });
+}
+
+export async function cancelAsk(askId: string): Promise<boolean> {
+  return invoke<boolean>('ask_cancel', { askId });
+}
+
+export async function onAsk(handler: (event: AskEvent) => void): Promise<() => void> {
+  return listen<AskEvent>('ask', (e) => handler(e.payload));
 }

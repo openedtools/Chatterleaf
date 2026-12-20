@@ -4,18 +4,60 @@
 // cream sheet, my notes on a peach slip, and the transcript beside them as a quiet document.
 // The reading view folds the sidebar away and puts everything in one centred column.
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLibrary } from './Library';
-import { Blocks } from './Markdown';
+import { useSummaryWriter, type Writer } from './SummaryWriter';
+import { AskBox } from './AskBox';
+import { isSlot, Transcript } from './Transcript';
+import { listPeople, nameSpeaker } from '@/lib/api';
+import { Blocks, type OnTime } from './Markdown';
 import { CalendarIcon, ClockIcon, ColumnsIcon, FolderIcon, ReadIcon } from './Icons';
 import { LeafMark, Torn } from './Paper';
-import { clock, dayDate, length, lineAt, speakerLabel, stretches } from '@/lib/format';
+import { clock, dayDate, length, lineAt, speakerColour, speakerLabel, stretches } from '@/lib/format';
 import { parseBlocks, sectionKind, sections, type Section } from '@/lib/markdown';
-import type { Meeting, Segment } from '@/lib/types';
+import type { DecisionTime, Meeting, Person, Segment } from '@/lib/types';
 
 const speakerFill = (n: number, share = 0.5) => `color-mix(in srgb, rgb(var(--speaker-${n})) ${Math.round(share * 100)}%, rgb(var(--paper)))`;
 
-function Summary({ text }: { text: string | null }) {
+/** Write summary or Write again, the template, Stop while it writes, and why it failed */
+function SummaryControls({ writer, has, elsewhere }: { writer: Writer; has: boolean; elsewhere: boolean }) {
+  const busy = writer.phase === 'starting' || writer.phase === 'reading' || writer.phase === 'writing';
+  if (elsewhere) return <p className="summary-note">Recorded on another device; its summary is written there.</p>;
+  return (
+    <div className="summary-controls">
+      {busy ? (
+        <>
+          <span className="summary-step" role="status">
+            {writer.step ?? (writer.phase === 'writing' ? 'Writing' : 'Starting')}
+          </span>
+          <button type="button" className="quiet-button" onClick={writer.stop}>
+            Stop
+          </button>
+        </>
+      ) : (
+        <>
+          {writer.templates.length > 0 && (
+            <label className="template-pick">
+              <span className="visually-hidden">Template</span>
+              <select value={writer.template} onChange={(e) => writer.setTemplate(e.target.value)} aria-label="Template">
+                {writer.templates.map((t) => (
+                  <option key={t.id} value={t.id} title={t.description}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button type="button" className="paper-button" onClick={writer.write}>
+            {has ? 'Write again' : 'Write summary'}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Summary({ text, writer, elsewhere, onTime }: { text: string | null; writer: Writer; elsewhere: boolean; onTime?: OnTime }) {
   const parts = useMemo(() => (text ? sections(parseBlocks(text)) : []), [text]);
   const intro = parts.filter((p) => p.title === null);
   const titled = parts.filter((p) => p.title !== null);
@@ -25,17 +67,25 @@ function Summary({ text }: { text: string | null }) {
   const pair = decisions && actions ? [decisions, actions] : [];
   const rest = titled.filter((p) => !pair.includes(p));
   const part = (p: Section) => (
-    <div key={p.title}>
+    <div key={`${parts.indexOf(p)}-${p.title}`}>
       <h3 className="part-title">{p.title}</h3>
-      <Blocks blocks={p.blocks} style={sectionKind(p.title) === 'decisions' ? 'dots' : sectionKind(p.title) === 'actions' ? 'tasks' : 'plain'} />
+      <Blocks blocks={p.blocks} onTime={onTime} style={sectionKind(p.title) === 'decisions' ? 'dots' : sectionKind(p.title) === 'actions' ? 'tasks' : 'plain'} />
     </div>
   );
   return (
     <Torn tone="sheet" seed={2} label="Summary">
-      <h2 className="section-title">Summary</h2>
-      {!text && <p className="empty">No summary yet.</p>}
+      <div className="summary-head">
+        <h2 className="section-title">Summary</h2>
+        <SummaryControls writer={writer} has={!!writer.text} elsewhere={elsewhere} />
+      </div>
+      {writer.phase === 'failed' && writer.problem && (
+        <p className="summary-problem" role="alert">
+          {writer.problem}
+        </p>
+      )}
+      {!text && writer.phase !== 'writing' && <p className="empty">No summary yet.</p>}
       {intro.map((p, i) => (
-        <Blocks key={i} blocks={p.blocks} />
+        <Blocks key={i} blocks={p.blocks} onTime={onTime} />
       ))}
       {pair.length > 0 && <div className="summary-parts pair">{pair.map(part)}</div>}
       {rest.length > 0 && <div className="summary-parts">{rest.map(part)}</div>}
@@ -53,40 +103,97 @@ function Notes({ text }: { text: string | null }) {
   );
 }
 
-function Transcript({ segments, lit }: { segments: Segment[]; lit: string | null }) {
+/** Naming a speaker: type a name or pick someone already known; every line they spoke follows */
+function SpeakerNamer({
+  meetingId,
+  speakerKey,
+  current,
+  label,
+  onDone,
+}: {
+  meetingId: string;
+  speakerKey: string;
+  current: string | null;
+  label: string;
+  /** The new name (null when cleared), or undefined when nothing changed */
+  onDone: (name: string | null | undefined) => void;
+}) {
+  const [name, setName] = useState(current ?? '');
+  const [people, setPeople] = useState<Person[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    listPeople()
+      .then(setPeople)
+      .catch(() => setPeople([]));
+  }, []);
+  const save = async (value: string | null) => {
+    try {
+      onDone(await nameSpeaker(meetingId, speakerKey, value));
+    } catch (e) {
+      setProblem(String(e));
+    }
+  };
   return (
-    <section className="transcript" aria-label="Transcript">
-      <h2 className="section-title">Transcript</h2>
-      {segments.length === 0 ? (
-        <p className="empty">No transcript.</p>
-      ) : (
-        <ol className="lines">
-          {segments.map((s) => {
-            const who = speakerLabel(s);
-            return (
-              <li key={s.id} id={`line-${s.id}`} className="line" data-lit={lit === s.id}>
-                <time>{clock(s.start)}</time>
-                <span className="who" title={who ?? undefined}>{who}</span>
-                <span>{s.text}</span>
-              </li>
-            );
-          })}
-        </ol>
+    <form
+      className="speaker-namer"
+      aria-label={`Name ${label}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) void save(name.trim());
+      }}
+    >
+      <label htmlFor="speaker-name">Who is {label}?</label>
+      <input id="speaker-name" list="people-names" value={name} autoFocus autoComplete="off" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && onDone(undefined)} />
+      <datalist id="people-names">
+        {people.map((p) => (
+          <option key={p.id} value={p.name} />
+        ))}
+      </datalist>
+      <button type="submit" className="paper-button" disabled={!name.trim()}>
+        Save
+      </button>
+      {current && (
+        <button type="button" className="quiet-button" onClick={() => void save(null)}>
+          Clear name
+        </button>
       )}
-    </section>
+      <button type="button" className="quiet-button" onClick={() => onDone(undefined)}>
+        Cancel
+      </button>
+      {problem && (
+        <span className="summary-problem" role="alert">
+          {problem}
+        </span>
+      )}
+    </form>
   );
 }
 
 /** Who spoke when, across the whole meeting; a click goes to that moment in the transcript */
-function Timeline({ meeting, onPick }: { meeting: Meeting; onPick: (s: Segment) => void }) {
+function Timeline({
+  meeting,
+  decisions,
+  onPick,
+  onNamed,
+}: {
+  meeting: Meeting;
+  decisions: DecisionTime[];
+  onPick: (s: Segment) => void;
+  onNamed: (key: string, name: string | null) => void;
+}) {
   const [open, setOpen] = useState(true);
+  const [naming, setNaming] = useState<string | null>(null);
   const total = meeting.length_s;
   const parts = useMemo(() => stretches(meeting.segments, total), [meeting.segments, total]);
+  // Each speaker once, by their slot, with how they are called now
   const legend = useMemo(() => {
-    const seen = new Map<string, number>();
-    for (const p of parts) if (p.label && !seen.has(p.label)) seen.set(p.label, p.colour);
+    const seen = new Map<string, { label: string; colour: number }>();
+    for (const s of meeting.segments) {
+      const label = speakerLabel(s);
+      if (s.speaker_key && label && !seen.has(s.speaker_key)) seen.set(s.speaker_key, { label, colour: speakerColour(s.speaker_key) });
+    }
     return [...seen];
-  }, [parts]);
+  }, [meeting.segments]);
   if (!total || parts.length === 0) return null;
   return (
     <section className="timeline" aria-label="Who spoke when">
@@ -97,17 +204,59 @@ function Timeline({ meeting, onPick }: { meeting: Meeting; onPick: (s: Segment) 
         </button>
         {open && (
           <span className="legend">
-            {legend.map(([label, colour]) => (
-              <span key={label}>
-                <i style={{ background: speakerFill(colour) }} />
-                {label}
-              </span>
-            ))}
+            {legend.map(([key, { label, colour }]) =>
+              meeting.elsewhere || !isSlot(key) ? (
+                <span key={key}>
+                  <i style={{ background: speakerFill(colour) }} />
+                  {label}
+                </span>
+              ) : (
+                <button key={key} type="button" className="legend-name" aria-label={`Name ${label}`} aria-expanded={naming === key} onClick={() => setNaming(naming === key ? null : key)}>
+                  <i style={{ background: speakerFill(colour) }} />
+                  {label}
+                </button>
+              ),
+            )}
           </span>
         )}
       </div>
+      {open && naming && (
+        <SpeakerNamer
+          key={naming}
+          meetingId={meeting.id}
+          speakerKey={naming}
+          current={meeting.segments.find((s) => s.speaker_key === naming)?.speaker_name ?? null}
+          label={legend.find(([k]) => k === naming)?.[1].label ?? naming}
+          onDone={(name) => {
+            if (name !== undefined) onNamed(naming, name);
+            setNaming(null);
+          }}
+        />
+      )}
       {open && (
         <>
+          {decisions.length > 0 && (
+            <div className="decision-marks" aria-label="Decisions">
+              {decisions
+                .filter((d) => d.at <= total)
+                .map((d, i) => (
+                  <button
+                    key={`${d.at}-${i}`}
+                    type="button"
+                    className="decision-mark"
+                    style={{ left: `${(d.at / total) * 100}%` }}
+                    title={`${d.text} (${clock(d.at)})`}
+                    aria-label={`Decision at ${clock(d.at)}: ${d.text}`}
+                    onClick={() => {
+                      const line = lineAt(meeting.segments, total, d.at / total);
+                      if (line) onPick(line);
+                    }}
+                  >
+                    <LeafMark size={14} colour="rgb(var(--sage-leaf))" vein={false} />
+                  </button>
+                ))}
+            </div>
+          )}
           <button
             type="button"
             className="band"
@@ -133,9 +282,17 @@ function Timeline({ meeting, onPick }: { meeting: Meeting; onPick: (s: Segment) 
   );
 }
 
-export function MeetingView({ meeting }: { meeting: Meeting }) {
-  const { reading, setReading } = useLibrary();
+export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: number | null }) {
+  const { reading, setReading, renameMeeting } = useLibrary();
+  // The lines change as they are edited and their speakers named
+  const [segments, setSegments] = useState(loaded.segments);
+  const meeting = useMemo(() => ({ ...loaded, segments }), [loaded, segments]);
   const [lit, setLit] = useState<string | null>(null);
+  const [title, setTitle] = useState(meeting.title);
+  const writer = useSummaryWriter(meeting, (t) => {
+    setTitle(t);
+    renameMeeting(meeting.id, t);
+  });
   const timer = useRef<number | undefined>(undefined);
   const facts = [dayDate(meeting.created_at), length(meeting.length_s)];
 
@@ -145,11 +302,22 @@ export function MeetingView({ meeting }: { meeting: Meeting }) {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setLit(null), 1800);
   };
+  // A time in the summary or an answer: the line spoken then (the last one started by that moment)
+  const goToTime = (seconds: number) => {
+    const line = lineAt(meeting.segments, 1, Math.max(0, seconds));
+    if (line) pick(line);
+  };
+  const goTo = meeting.segments.length ? { go: (seconds: number | null) => seconds != null && goToTime(seconds) } : undefined;
+  // Opened at a moment (from an answer across meetings)
+  useEffect(() => {
+    if (at != null) window.setTimeout(() => goToTime(at), 50);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at]);
 
   return (
     <article className="meeting" data-reading={reading}>
       <header className="meeting-head">
-        <h1>{meeting.title}</h1>
+        <h1>{title}</h1>
         <div className="meta">
           {facts[0] && (
             <span>
@@ -177,13 +345,19 @@ export function MeetingView({ meeting }: { meeting: Meeting }) {
           </button>
         </div>
       </header>
-      <Timeline meeting={meeting} onPick={pick} />
+      <Timeline
+        meeting={meeting}
+        decisions={writer.decisionTimes}
+        onPick={pick}
+        onNamed={(key, name) => setSegments((all) => all.map((s) => (s.speaker_key === key ? { ...s, speaker_name: name } : s)))}
+      />
       <div className="columns">
         <div className="middle">
-          <Summary text={meeting.summary_markdown} />
+          <Summary text={writer.text} writer={writer} elsewhere={meeting.elsewhere} onTime={goTo} />
+          <AskBox meetingId={meeting.id} segments={meeting.segments} onLine={goToTime} />
           <Notes text={meeting.notes_markdown} />
         </div>
-        <Transcript segments={meeting.segments} lit={lit} />
+        <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} />
       </div>
     </article>
   );

@@ -1,10 +1,12 @@
 'use client';
 
-// Home: the title, today's date and the paper scene with the leaf. Recording comes in a later phase.
+// Home: the title, today's date, the paper scene with the leaf, and Ask across meetings.
+// Recording comes in a later phase.
 
 import { useEffect, useState } from 'react';
 import { useLibrary } from '@/components/Library';
 import { PaperBand } from '@/components/Paper';
+import { AskBox } from '@/components/AskBox';
 
 export default function Home() {
   const { status } = useLibrary();
@@ -25,6 +27,11 @@ export default function Home() {
         <PaperBand height={band} />
       </div>
       <p className="later">Recording arrives in a later build of this app.</p>
+      {status?.ready && (
+        <div className="home-ask">
+          <AskBox meetingId={null} />
+        </div>
+      )}
       {status && !status.ready && <p className="problem" role="alert">{status.problem}</p>}
     </div>
   );

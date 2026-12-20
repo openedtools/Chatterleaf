@@ -6,6 +6,10 @@ Built so far (AE1): the window, the sidebar with folders and meetings, and a pag
 
 AE2: speech to text behind one interface (`src-tauri/src/speech`), with two engines, both optional downloads: Parakeet (ONNX Runtime through `ort`, the default, 25 European languages) and Whisper (whisper.cpp through `whisper-rs`, Metal on the Mac, about 100 languages). A plain Speech models page lists the models with size and languages, downloads them with progress (resume, cancel), deletes them, and chooses the one that transcribes. Recording, which uses it, comes in AE4.
 
+AE3a: one connection to AI (`src-tauri/src/providers`): the built-in model (the earlier app's helper process), any OpenAI-compatible service (OpenAI, Groq, OpenRouter, Gemini, Ollama, LM Studio or a custom address) and Claude, with streaming, Stop and model lists. Summaries (`src-tauri/src/summary`) are written from the transcript with a template, in parts for long meetings, stream into the meeting page, and are saved so the earlier app shows them; decisions get leaf marks on the who-spoke-when band, and meetings with a default title get a name. The Models page has a plain section to choose the model, enter a key and allow cloud services.
+
+AE3b: Ask about one meeting or across meetings, with cited times that open the right line; the transcript check (likely mistakes, accepted at their own place, changed first, or all of a kind with one Undo); editing a line with Undo; naming speakers and moving a line to another speaker; and a People page. Edits go into the same columns and tables the earlier app uses.
+
 Tauri 2 with a Rust core in `src-tauri/`, and a Next.js static export in `src/`, built with bun.
 
 ## Safety: development never opens the real library
@@ -25,6 +29,12 @@ Try a model on an audio file (development only; it reads the folder you name):
 ```
 
 The parity test (`speech::parity`) transcribes the repository's fixture recordings with every model already on this computer, from `CHATTERLEAF_TEST_MODELS` or the earlier app's models folder, always through a copy in a temporary folder, and compares the words with the earlier app's (`src-tauri/tests/speech/expected.json`). Without a model it says so and passes. Tests never download: downloads are tested against a small server on localhost.
+
+## Summaries and AI
+
+The library is read through a read-only connection; a second connection that may write is opened only when something is saved (a summary, an automatic name, the AI choice), and only into tables and columns the earlier app already reads. Keys live in the system's credential store, never in the library or a log; a development build uses its own service name (`com.openedtools.notes.development`), so it never sees real keys. Cloud services stay off until switched on.
+
+The built-in model needs the helper program (`llama-helper`) beside the app or named by `CHATTERLEAF_LLAMA_HELPER`, and a model file in `models/summary/`. Tests never reach the network: providers are tested against a small server on localhost and a stand-in helper script.
 
 ## Run it in development
 
@@ -49,6 +59,7 @@ To try a copy of a real library, copy `meeting_minutes.sqlite` to a new folder a
 - `bun run build` (the static export in `out/`) and `cargo build`.
 - `bun run mark` writes `src/lib/mark.generated.ts` from `brand/source/mark.svg`; a unit test fails when it is out of date.
 - The repository lint (`cd frontend && pnpm lint`) checks `desktop/` too: no em dashes, no personal data, no trace of the inherited project's name, and no code taken from `frontend/src` or `frontend/src-tauri/src`.
+- Where the code comes from: inherited code is never copied. Chatterleaf's own earlier code (in `frontend/`) is rewritten rather than copied, in this app's own structure and words, so the old folder can be deleted cleanly. The old app is read only to learn facts: what the library stores and how a feature behaves.
 
 ## Windows
 

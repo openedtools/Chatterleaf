@@ -4,32 +4,52 @@
 import { Fragment, type ReactNode } from 'react';
 import type { Block, Inline } from '@/lib/markdown';
 
-function inline(nodes: Inline[]): ReactNode {
+/** Goes to a moment of a meeting (seconds from the start; null for the meeting as a whole).
+ *  `source` is the meeting's number in an answer across meetings. Returns false when the time
+ *  is not one this page can go to, and it then stays plain text. */
+export type OnTime = { go: (at: number | null, source?: number) => void; can?: (at: number | null, source?: number) => boolean; label?: (text: string, source?: number) => string };
+
+function inline(nodes: Inline[], onTime?: OnTime): ReactNode {
   return nodes.map((n, i) => {
     switch (n.kind) {
       case 'text':
         return <Fragment key={i}>{n.text}</Fragment>;
       case 'strong':
-        return <strong key={i}>{inline(n.children)}</strong>;
+        return <strong key={i}>{inline(n.children, onTime)}</strong>;
       case 'em':
-        return <em key={i}>{inline(n.children)}</em>;
+        return <em key={i}>{inline(n.children, onTime)}</em>;
       case 'code':
         return <code key={i}>{n.text}</code>;
+      case 'time':
+        // A small quiet link to that moment in the transcript; plain text where there is none
+        return onTime && (onTime.can?.(n.at, n.source) ?? true) ? (
+          <button
+            key={i}
+            type="button"
+            className="time-link"
+            aria-label={onTime.label?.(n.text, n.source) ?? `Go to ${n.text} in the transcript`}
+            onClick={() => onTime.go(n.at, n.source)}
+          >
+            {n.text}
+          </button>
+        ) : (
+          <Fragment key={i}>[{n.text}]</Fragment>
+        );
     }
   });
 }
 
-export function Blocks({ blocks, style = 'plain' }: { blocks: Block[]; style?: 'plain' | 'dots' | 'tasks' }) {
+export function Blocks({ blocks, style = 'plain', onTime }: { blocks: Block[]; style?: 'plain' | 'dots' | 'tasks'; onTime?: OnTime }) {
   return (
     <div className="md">
       {blocks.map((b, i) => {
         switch (b.kind) {
           case 'heading':
-            return b.level <= 3 ? <h3 key={i}>{inline(b.children)}</h3> : <h4 key={i}>{inline(b.children)}</h4>;
+            return b.level <= 3 ? <h3 key={i}>{inline(b.children, onTime)}</h3> : <h4 key={i}>{inline(b.children, onTime)}</h4>;
           case 'paragraph':
-            return <p key={i}>{inline(b.children)}</p>;
+            return <p key={i}>{inline(b.children, onTime)}</p>;
           case 'quote':
-            return <blockquote key={i}>{inline(b.children)}</blockquote>;
+            return <blockquote key={i}>{inline(b.children, onTime)}</blockquote>;
           case 'rule':
             return <hr key={i} />;
           case 'list': {
@@ -38,7 +58,7 @@ export function Blocks({ blocks, style = 'plain' }: { blocks: Block[]; style?: '
             const items = b.items.map((it, j) => (
               <li key={j}>
                 {tasks && <span className="box" data-done={it.done} role="img" aria-label={it.done ? 'Done' : 'To do'} />}
-                <span>{inline(it.children)}</span>
+                <span>{inline(it.children, onTime)}</span>
               </li>
             ));
             return b.ordered && !tasks ? <ol key={i}>{items}</ol> : <ul key={i} className={className}>{items}</ul>;

@@ -1,6 +1,9 @@
 // Stands in for the app's core in a browser: answers the commands from the fixtures, keeps the
-// speech models' state in memory, and lets a test send download events
-// (`window.__speech.emit(event)`) as the core would.
+// speech models' and the AI choice's state in memory, and lets a test send download events
+// (`window.__speech.emit(event)`) and summary events (`window.__summary.emit(event)`) as the core
+// would. `window.__summary.calls` lists the summaries asked for. Transcript edits and speaker
+// names change an in-memory copy of the meetings; `window.__check` and `window.__ask` send the
+// transcript check's and Ask's events, and list what was asked.
 
 import type { Page } from '@playwright/test';
 import library from '../fixtures/library.json' with { type: 'json' };
@@ -12,7 +15,7 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
       type Row = (typeof models.models)[number] & { bytes?: number };
       const view = structuredClone(models) as typeof models & { models: Row[] };
       const callbacks = new Map<number, (e: unknown) => void>();
-      const listeners: { event: string; handler: number }[] = [];
+      const listeners: { event: string; handler: number; id: number }[] = [];
       let next = 1;
       const row = (id?: string) => {
         const m = view.models.find((r) => r.id === id);
@@ -34,6 +37,67 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
         emit('speech-download', { message: null, ...e });
       };
       (window as unknown as { __speech: unknown }).__speech = { emit: speechEmit };
+      const summaryCalls: unknown[] = [];
+      const running = new Set<string>();
+      const summaryEmit = (e: { meeting_id: string; state: string }) => {
+        if (['done', 'failed', 'cancelled'].includes(e.state)) running.delete(e.meeting_id);
+        emit('summary', e);
+      };
+      (window as unknown as { __summary: unknown }).__summary = { emit: summaryEmit, calls: summaryCalls };
+
+      // The AI choice: nothing chosen yet, cloud off, the earlier app's built-in model on disk
+      const ai = {
+        provider: null as string | null,
+        model: '',
+        ollama_endpoint: 'http://localhost:11434',
+        custom: null as unknown,
+        allow_cloud: false,
+        providers: [
+          { id: 'builtin-ai', label: 'Built-in model', kind: 'built_in', cloud: false, needs_key: false, has_key: false },
+          { id: 'ollama', label: 'Ollama', kind: 'open_ai', cloud: false, needs_key: false, has_key: false },
+          { id: 'custom-openai', label: 'LM Studio or another server', kind: 'open_ai', cloud: false, needs_key: false, has_key: false },
+          { id: 'claude', label: 'Claude', kind: 'claude', cloud: true, needs_key: true, has_key: false },
+          { id: 'openai', label: 'OpenAI', kind: 'open_ai', cloud: true, needs_key: true, has_key: false },
+          { id: 'gemini', label: 'Gemini', kind: 'open_ai', cloud: true, needs_key: true, has_key: false },
+          { id: 'groq', label: 'Groq', kind: 'open_ai', cloud: true, needs_key: true, has_key: false },
+          { id: 'openrouter', label: 'OpenRouter', kind: 'open_ai', cloud: true, needs_key: true, has_key: false },
+        ],
+        built_in: [
+          { id: 'qwen3.5:2b', label: 'Qwen 3.5 2B, balanced', size_mb: 1221, downloaded: false },
+          { id: 'qwen3.5:4b', label: 'Qwen 3.5 4B, best quality', size_mb: 2614, downloaded: true },
+          { id: 'gemma3:4b', label: 'Gemma 3 4B, balanced', size_mb: 2374, downloaded: false },
+          { id: 'gemma3:1b', label: 'Gemma 3 1B, fastest', size_mb: 1019, downloaded: false },
+        ],
+        helper_found: true,
+        claude_models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
+      };
+      const keys = new Map<string, string>();
+
+      // The meetings as edits leave them
+      type Line = { id: string; text: string; start: number | null; speaker_key: string | null; speaker_name: string | null; edited_from?: string | null };
+      type M = { id: string; elsewhere: boolean; segments: Line[] };
+      const meetings = structuredClone(library.meetings) as unknown as Record<string, M>;
+      const people = structuredClone(library.people);
+      const lineOf = (meetingId: string, lineId: string) => {
+        const m = meetings[meetingId];
+        if (!m) throw new Error('The meeting was not found.');
+        if (m.elsewhere) throw new Error('This meeting was recorded on another device; change it there.');
+        const l = m.segments.find((x) => x.id === lineId);
+        if (!l) throw new Error('The line was not found.');
+        return l;
+      };
+      const setText = (l: Line, text: string) => {
+        const first = l.edited_from ?? l.text;
+        l.text = text;
+        l.edited_from = first === text ? null : first;
+      };
+      const checkCalls: unknown[] = [];
+      const askCalls: unknown[] = [];
+      (window as unknown as { __check: unknown }).__check = { emit: (e: unknown) => emit('check', e), calls: checkCalls };
+      const askCancelled: unknown[] = [];
+      (window as unknown as { __ask: unknown }).__ask = { emit: (e: unknown) => emit('ask', e), calls: askCalls, cancelled: askCancelled };
+      const aiView = () => structuredClone({ ...ai, providers: ai.providers.map((p) => ({ ...p, has_key: keys.has(p.id) })) });
+      (window as unknown as { __keys: unknown }).__keys = keys;
 
       const answer = (cmd: string, args: Record<string, unknown>) => {
         switch (cmd) {
@@ -42,7 +106,7 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
           case 'list_meetings':
             return library.listing;
           case 'get_meeting':
-            return (library.meetings as Record<string, unknown>)[(args.id as string) ?? ''] ?? null;
+            return structuredClone(meetings[(args.id as string) ?? ''] ?? null);
           case 'speech_models':
             return structuredClone(view);
           case 'speech_download': {
@@ -69,11 +133,144 @@ export async function mockCore(page: Page, { problem }: { problem?: string } = {
             view.engine = m.engine;
             return structuredClone(view);
           }
-          case 'plugin:event|listen':
-            listeners.push({ event: args.event as string, handler: args.handler as number });
-            return listeners.length;
-          case 'plugin:event|unlisten':
+          case 'summary_templates':
+            return [
+              { id: 'standard_meeting', name: 'Standard meeting', description: 'For most meetings.' },
+              { id: 'daily_standup', name: 'Daily standup', description: 'Done, next, in the way.' },
+              { id: 'thought_prompt', name: 'Prompt from my thoughts', description: 'One clear prompt.' },
+            ];
+          case 'summary_write': {
+            const id = args.meetingId as string;
+            if (running.has(id)) throw new Error('A summary for this meeting is already being written.');
+            running.add(id);
+            summaryCalls.push({ meetingId: id, templateId: args.templateId });
             return null;
+          }
+          case 'summary_cancel': {
+            const id = args.meetingId as string;
+            const was = running.has(id);
+            if (was) setTimeout(() => summaryEmit({ meeting_id: id, state: 'cancelled' }), 10);
+            return was;
+          }
+          case 'ai_settings':
+            return aiView();
+          case 'ai_choose': {
+            const c = args.choice as { provider: string; model?: string; endpoint?: string | null };
+            const p = ai.providers.find((r) => r.id === c.provider);
+            if (!p) throw new Error('That provider is not one this app knows.');
+            ai.provider = c.provider;
+            ai.model = c.model || (c.provider === 'claude' ? 'claude-sonnet-5-5' : c.provider === 'builtin-ai' ? 'qwen3.5:2b' : '');
+            if (c.provider === 'ollama' && c.endpoint) ai.ollama_endpoint = c.endpoint;
+            return aiView();
+          }
+          case 'ai_set_key': {
+            const key = String(args.key ?? '').trim();
+            if (key) keys.set(args.provider as string, key);
+            else keys.delete(args.provider as string);
+            return aiView();
+          }
+          case 'ai_set_cloud':
+            ai.allow_cloud = Boolean(args.allow);
+            return aiView();
+          case 'ai_models':
+            if (args.provider === 'claude') return ai.claude_models;
+            if (args.provider === 'ollama') return ['llama3.2', 'qwen2.5'];
+            throw new Error('The server could not be reached. Check the address and that it is running, or the internet connection.');
+          case 'transcript_edit_line': {
+            const l = lineOf(args.meetingId as string, args.lineId as string);
+            setText(l, String(args.text).trim());
+            return l.edited_from ?? null;
+          }
+          case 'transcript_undo_line': {
+            const l = lineOf(args.meetingId as string, args.lineId as string);
+            if (!l.edited_from) throw new Error('This line has no change to undo.');
+            l.text = l.edited_from;
+            l.edited_from = null;
+            return l.text;
+          }
+          case 'transcript_fix': {
+            const l = lineOf(args.meetingId as string, args.lineId as string);
+            const find = args.find as string;
+            const at = args.at as number | null;
+            // The page sends UTF-8 byte places from the core; the fixtures are plain ASCII here
+            const spot = at != null && l.text.slice(at, at + find.length) === find ? at : l.text.indexOf(find);
+            if (spot < 0) throw new Error('The line no longer has those words, so it was left as it is.');
+            setText(l, l.text.slice(0, spot) + String(args.replace) + l.text.slice(spot + find.length));
+            return l.text;
+          }
+          case 'transcript_replace_lines': {
+            const m = meetings[args.meetingId as string];
+            const word = new RegExp(`\\b${String(args.find).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
+            const changes: unknown[] = [];
+            for (const id of args.lineIds as string[]) {
+              const l = m.segments.find((x) => x.id === id);
+              if (!l || !l.text.match(word)) continue;
+              const was = l.text;
+              const wasFirst = l.edited_from ?? null;
+              setText(l, l.text.replace(word, args.replace as string));
+              changes.push({ line_id: id, was, was_first: wasFirst, now: l.text });
+            }
+            return changes;
+          }
+          case 'transcript_restore_lines': {
+            const m = meetings[args.meetingId as string];
+            const back: string[] = [];
+            for (const c of args.batch as { line_id: string; was: string; was_first: string | null; now: string }[]) {
+              const l = m.segments.find((x) => x.id === c.line_id);
+              if (!l || l.text !== c.now) continue;
+              l.text = c.was;
+              l.edited_from = c.was_first;
+              back.push(c.line_id);
+            }
+            return back;
+          }
+          case 'line_speaker': {
+            const l = lineOf(args.meetingId as string, args.lineId as string);
+            const key = args.speakerKey as string;
+            if (!/^S[1-9]\d*$/.test(key)) throw new Error('Lines can only be given to numbered speakers.');
+            const m = meetings[args.meetingId as string];
+            l.speaker_key = key;
+            l.speaker_name = m.segments.find((x) => x.speaker_key === key && x !== l)?.speaker_name ?? null;
+            return l.speaker_name;
+          }
+          case 'speaker_name': {
+            if (!/^S[1-9]\d*$/.test(args.speakerKey as string)) throw new Error('Only numbered speakers can be named.');
+            const m = meetings[args.meetingId as string];
+            const name = (args.name as string | null)?.trim() || null;
+            let kept = name;
+            if (name) {
+              const known = people.find((p) => p.name.toLowerCase() === name.toLowerCase());
+              if (known) kept = known.name;
+              else people.push({ id: `person-${people.length + 1}`, name, meetings: 1, last_met: "2026-12-01T10:00:00.000Z", is_me: false });
+            }
+            for (const l of m.segments) if (l.speaker_key === args.speakerKey) l.speaker_name = kept;
+            return kept;
+          }
+          case 'people_list':
+            return structuredClone(people);
+          case 'person_meetings':
+            return (library.person_meetings as Record<string, unknown>)[args.personId as string] ?? [];
+          case 'check_transcript':
+            checkCalls.push(args.meetingId);
+            return null;
+          case 'check_cancel':
+            setTimeout(() => emit('check', { meeting_id: args.meetingId, state: 'cancelled' }), 10);
+            return true;
+          case 'ask':
+            askCalls.push({ askId: args.askId, question: args.question, meetingId: args.meetingId });
+            return null;
+          case 'ask_cancel':
+            askCancelled.push(args.askId);
+            setTimeout(() => emit('ask', { ask_id: args.askId, state: 'cancelled' }), 10);
+            return true;
+          case 'plugin:event|listen':
+            listeners.push({ event: args.event as string, handler: args.handler as number, id: next });
+            return next++;
+          case 'plugin:event|unlisten': {
+            const at = listeners.findIndex((l) => l.id === args.eventId);
+            if (at >= 0) listeners.splice(at, 1);
+            return null;
+          }
           default:
             throw new Error(`no such command: ${cmd}`);
         }
