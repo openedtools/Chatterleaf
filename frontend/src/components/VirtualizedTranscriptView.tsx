@@ -47,6 +47,8 @@ export interface VirtualizedTranscriptViewProps {
     enableStreaming?: boolean;
     /** Words as they are spoken (plan PP6), shown after the last line until the final text arrives */
     livePreview?: LivePreview | null;
+    /** The speech model is still getting ready and its own note shows instead of "Listening for speech..." */
+    modelLoading?: boolean;
     /** Continued parts of the meeting: a divider shows where each starts (2026-12-01) */
     parts?: MeetingPart[];
     /** Show confidence indicators */
@@ -193,6 +195,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     isStopping = false,
     enableStreaming = false,
     livePreview = null,
+    modelLoading = false,
     parts,
     showConfidence = true,
     disableAutoScroll = false,
@@ -356,7 +359,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         <>
                             {livePreview && !isPaused ? (
                                 <div className="text-left"><LivePreviewLine preview={livePreview} /></div>
-                            ) : (
+                            ) : modelLoading && !isPaused ? null : (
                             <>
                             <p className="text-sm text-ink-muted">
                                 {isPaused ? 'Recording paused' : 'Listening for speech...'}

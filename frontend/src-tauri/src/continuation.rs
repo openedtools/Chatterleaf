@@ -23,6 +23,11 @@ pub fn take_next_transcript_only() -> bool {
     NEXT_TRANSCRIPT_ONLY.swap(false, Ordering::SeqCst)
 }
 
+/// Whether the recording being started is forced to transcript only, without using it up.
+pub fn next_transcript_only() -> bool {
+    NEXT_TRANSCRIPT_ONLY.load(Ordering::SeqCst)
+}
+
 /// Held by the start command: sets the override when asked, and clears it when the command ends,
 /// however it ends.
 pub struct ForceTranscriptOnly;
@@ -431,6 +436,15 @@ mod tests {
             let _held = ForceTranscriptOnly::set(true);
         }
         assert!(!take_next_transcript_only(), "a later recording is never transcript only by mistake");
+    }
+
+    #[test]
+    fn looking_at_the_override_does_not_use_it_up() {
+        let _held = ForceTranscriptOnly::set(true);
+        // The speech model check looks first (owner report 2026-12-19); the start still sees it
+        assert!(next_transcript_only());
+        assert!(!crate::audio::recording_preferences::will_save_audio(Some(&Default::default())));
+        assert!(take_next_transcript_only(), "still there for the start");
     }
 
     async fn pool() -> SqlitePool {
