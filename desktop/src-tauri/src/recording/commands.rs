@@ -403,7 +403,13 @@ pub async fn recording_stop(app: tauri::AppHandle, recorder: RecorderState<'_>) 
     hide_float(&app);
     recorder.saving.store(false, Ordering::SeqCst);
     // A quit asked just before saving ended is not missed
-    quit_if_asked();
+    if quit_if_asked() {
+        return stopped;
+    }
+    // AE6 package 5: "Detect speakers when a recording ends"
+    if let Ok(saved) = &stopped {
+        crate::who_spoke::commands::after_save(&app, &saved.meeting_id);
+    }
     stopped
 }
 

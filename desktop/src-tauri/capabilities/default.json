@@ -114,6 +114,14 @@
     "allow-connector-status",
     "allow-connector-add",
     "allow-connector-remove",
-    "allow-connector-test"
+    "allow-connector-test",
+    "allow-speaker-detection",
+    "allow-speaker-models",
+    "allow-speaker-model-download",
+    "allow-speaker-model-cancel",
+    "allow-speakers-detect",
+    "allow-speakers-detect-stop",
+    "allow-speaker-two-people",
+    "allow-speakers-set-detect-on-save"
   ]
 }

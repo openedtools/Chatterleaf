@@ -88,6 +88,11 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
     if sweeper.running.swap(true, Ordering::SeqCst) {
         return None;
     }
+    // AE6 package 5: a speaker detection is reading a meeting's audio; the next sweep goes ahead
+    if crate::who_spoke::commands::detecting() {
+        sweeper.running.store(false, Ordering::SeqCst);
+        return None;
+    }
     let roots = app.state::<Arc<Recorder>>().roots();
     let now = chrono::Utc::now();
     // Open, or not known to be closed: no audio is deleted
