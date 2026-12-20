@@ -430,3 +430,62 @@ async fn the_whole_path_on_the_fixture_writes_two_speakers_whose_voices_suggest_
         );
     }
 }
+
+// ===== Parity with the earlier app =====
+
+#[derive(serde::Deserialize)]
+struct Earlier {
+    samples: usize,
+    labels: Vec<usize>,
+    labels_two: Vec<usize>,
+    prints: Vec<Option<Vec<f32>>>,
+    voices: Vec<Option<EarlierVoice>>,
+}
+
+#[derive(serde::Deserialize)]
+struct EarlierVoice {
+    print: Vec<f32>,
+    lines: usize,
+}
+
+/// `tests/speakers/expected.json` is what the earlier app's own code made of the fixture (its
+/// decoder, voice model code and grouping). The same lines must get the same speakers, each line's
+/// voiceprint must be the same to within rounding, and so must the voices kept for each speaker.
+#[test]
+fn the_fixture_gives_what_the_earlier_app_gives() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(file) = model_copy(VOICES, dir.path()) else {
+        eprintln!("skipped: the speaker model is not on this computer (set CHATTERLEAF_TEST_MODELS)");
+        return;
+    };
+    let earlier: Earlier = serde_json::from_str(&std::fs::read_to_string(fixture_dir().join("expected.json")).unwrap()).unwrap();
+    let audio = crate::speech::audio::read_file(&fixture_dir().join("two-voices.m4a")).unwrap();
+    // Both decoders give the same number of 16 kHz samples, give or take a few at the end
+    assert!(
+        audio.len().abs_diff(earlier.samples) < 160,
+        "{} against {}",
+        audio.len(),
+        earlier.samples
+    );
+    let lines = fixture_lines();
+    let mut model = VoiceModel::load(&file).unwrap();
+    let measured = super::detect::measure(&audio, &lines, &mut model, &mut |_| Ok(())).unwrap();
+    let mut least = 1.0f32;
+    for (mine, theirs) in measured.iter().zip(&earlier.prints) {
+        let (Some(mine), Some(theirs)) = (&mine.print, theirs) else {
+            panic!("a line was measured by one app and not the other");
+        };
+        least = least.min(super::voice::dot(mine, theirs));
+    }
+    assert!(least > 0.9999, "the voiceprints differ: least similarity {least}");
+    let labels = |people| -> Vec<usize> { super::label::find_speakers(&measured, people).of_line };
+    assert_eq!(labels(None), earlier.labels);
+    assert_eq!(labels(Some(2)), earlier.labels_two);
+    let found = super::label::find_speakers(&measured, None);
+    for (mine, theirs) in found.voices.iter().zip(&earlier.voices) {
+        let ((print, lines), theirs) = (mine.as_ref().unwrap(), theirs.as_ref().unwrap());
+        assert_eq!(*lines, theirs.lines);
+        assert!(super::voice::dot(print, &theirs.print) > 0.9999);
+    }
+    eprintln!("parity: least line similarity {least:.5}");
+}
