@@ -4,14 +4,14 @@
 use std::path::Path;
 
 use anyhow::{anyhow, Result};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 use super::{Engine, Piece, Transcript};
 
 pub struct Whisper {
     id: String,
-    /// Holds the loaded model itself
-    state: WhisperState,
+    /// The loaded model
+    context: WhisperContext,
 }
 
 impl Whisper {
@@ -22,10 +22,11 @@ impl Whisper {
             ..Default::default()
         };
         let context = WhisperContext::new_with_params(file, params).map_err(|e| anyhow!("could not load the Whisper model: {e}"))?;
-        let state = context
+        // Starting once here catches a model that loads but cannot run
+        context
             .create_state()
             .map_err(|e| anyhow!("could not start the Whisper model: {e}"))?;
-        Ok(Self { id: id.to_string(), state })
+        Ok(Self { id: id.to_string(), context })
     }
 }
 
@@ -57,12 +58,21 @@ impl Engine for Whisper {
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
+        // As the earlier app: a little readier to call a quiet stretch speech (whisper.cpp's default is 0.6)
+        params.set_no_speech_thold(0.55);
 
-        self.state
+        // A fresh state for every piece, as the earlier app did. A reused one keeps the random
+        // generator whisper.cpp falls back to on hard audio, so a piece's words would depend on
+        // the pieces before it.
+        let mut state = self
+            .context
+            .create_state()
+            .map_err(|e| anyhow!("could not start the Whisper model: {e}"))?;
+        state
             .full(params, audio)
             .map_err(|e| anyhow!("Whisper could not transcribe: {e}"))?;
         let mut pieces = Vec::new();
-        for segment in self.state.as_iter() {
+        for segment in state.as_iter() {
             let text = segment.to_str_lossy().map_err(|e| anyhow!("Whisper gave unreadable text: {e}"))?;
             let text = text.trim();
             if text.is_empty() {
