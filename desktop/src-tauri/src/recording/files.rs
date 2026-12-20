@@ -8,6 +8,10 @@
 //!   bookmarks; fields it does not know are kept as they are.
 //! * `transcripts.json`: every line so far, rewritten whole (through a temporary file) as each
 //!   line arrives, so a crash keeps every line already shown.
+//!
+//! What was said is private: the folder is the person's alone (0700) and every file in it,
+//! audio and transcript, is readable by them alone (0600). On Windows the files inherit the
+//! user's own profile folder's permissions, which other users cannot read.
 
 use std::path::{Path, PathBuf};
 
@@ -40,6 +44,33 @@ pub fn sanitize(title: &str) -> String {
     }
 }
 
+/// Opens a new file only its owner may read or write (truncating one already there)
+pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    make_private(path)?;
+    Ok(file)
+}
+
+/// Makes a file (or, for a folder, the folder) its owner's alone
+pub fn make_private(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if path.is_dir() { 0o700 } else { 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 /// Makes a new, empty folder for a recording inside `root`
 pub fn make_meeting_folder(root: &Path, title: &str, now: DateTime<Utc>) -> Result<PathBuf> {
     std::fs::create_dir_all(root).with_context(|| format!("make the recordings folder {}", root.display()))?;
@@ -49,7 +80,10 @@ pub fn make_meeting_folder(root: &Path, title: &str, now: DateTime<Utc>) -> Resu
         let tag = uuid::Uuid::new_v4().simple().to_string();
         let path = root.join(format!("{stem}_{}", &tag[..6]));
         match std::fs::create_dir(&path) {
-            Ok(()) => return Ok(path),
+            Ok(()) => {
+                make_private(&path)?;
+                return Ok(path);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
             Err(e) => return Err(e).with_context(|| format!("make {}", path.display())),
         }
@@ -65,7 +99,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let temp = path.with_file_name(format!(".{name}.tmp"));
     {
         use std::io::Write;
-        let mut f = std::fs::File::create(&temp).with_context(|| format!("write {}", temp.display()))?;
+        let mut f = create_private(&temp).with_context(|| format!("write {}", temp.display()))?;
         f.write_all(bytes)?;
         f.sync_data()?;
     }
@@ -75,6 +109,60 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 pub fn time_text(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+/// Why a stretch of a recording holds silence instead of sound
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LossKind {
+    /// The computer was too busy to take the sound from the device in time
+    Busy,
+    /// The disk would not take the audio (full, or gone)
+    Disk,
+    /// No sound came from any device (unplugged, or stopped by the system)
+    NoSound,
+    /// The sound is there, but the speech model failed on it twice
+    Untranscribed,
+}
+
+/// A stretch of a recording that holds silence instead of what was there
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Loss {
+    /// Seconds into the recording
+    pub at: f64,
+    pub seconds: f64,
+    pub kind: LossKind,
+}
+
+impl Loss {
+    /// "Lost 2 s of audio at 4:10 (the disk was full)", for the notes and the screen
+    pub fn describe(&self) -> String {
+        if self.kind == LossKind::Untranscribed {
+            return format!(
+                "{}{} to {}",
+                super::db::UNTRANSCRIBED_PREFIX,
+                super::db::clock(self.at),
+                super::db::clock(self.at + self.seconds.max(0.0))
+            );
+        }
+        let why = match self.kind {
+            LossKind::Busy => "the computer was too busy",
+            LossKind::Disk => "the disk would not take it",
+            LossKind::NoSound => "no sound reached Chatterleaf",
+            LossKind::Untranscribed => unreachable!("described above"),
+        };
+        let secs = self.seconds.max(0.0);
+        let length = if secs < 1.0 {
+            "under a second".to_string()
+        } else {
+            format!("{} s", secs.round())
+        };
+        format!(
+            "{}{length} of audio at {} ({why})",
+            super::db::LOSS_PREFIX,
+            super::db::clock(self.at)
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -101,6 +189,9 @@ pub struct Metadata {
     /// Seconds into the recording the person marked (this app's; the earlier app ignores it)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bookmarks: Vec<f64>,
+    /// Stretches of silence where sound was lost (this app's; the earlier app ignores it)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub losses: Vec<Loss>,
     /// Which app is recording into the folder (this app's; the earlier app ignores it)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer: Option<String>,

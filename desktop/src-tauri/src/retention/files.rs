@@ -46,8 +46,17 @@ pub enum Refusal {
     Elsewhere,
     /// Another meeting points at the same folder
     Shared,
-    /// A recording is going on in it
+    /// A recording is going on in it, or is still being saved or finished (its lock or its
+    /// transcription progress note is still there)
     Recording,
+}
+
+/// Live, or not yet saved whole: a stop removes the lock and the transcription progress note
+/// only once everything is saved, and recovery still needs the audio for speech not transcribed
+pub fn still_recording(folder: &Path) -> bool {
+    crate::recording::session::is_live(folder)
+        || folder.join(crate::recording::session::LOCK_FILE).exists()
+        || folder.join(crate::recording::saved::PROGRESS_FILE).exists()
 }
 
 /// A link, or on Windows a reparse point that is not a cloud placeholder
@@ -98,7 +107,7 @@ pub fn check(folder: &Path, roots: &[PathBuf], shared: bool) -> Result<(), Refus
     if shared {
         return Err(Refusal::Shared);
     }
-    if crate::recording::session::is_live(folder) {
+    if still_recording(folder) {
         return Err(Refusal::Recording);
     }
     Ok(())
@@ -309,7 +318,20 @@ mod tests {
             Some(Refusal::Recording)
         );
         assert!(folder.join("audio.mp4").exists());
+        // Stopped but not saved whole: the lock file stays until the save finishes
         drop(lock);
+        assert_eq!(
+            delete_audio(&folder, &[root.path().to_path_buf()], false).refused,
+            Some(Refusal::Recording)
+        );
+        std::fs::remove_file(folder.join(crate::recording::session::LOCK_FILE)).unwrap();
+        // Speech still waiting to be transcribed from the audio on disk
+        crate::recording::saved::mark_progress(&folder, 12.0).unwrap();
+        assert_eq!(
+            delete_audio(&folder, &[root.path().to_path_buf()], false).refused,
+            Some(Refusal::Recording)
+        );
+        std::fs::remove_file(folder.join(crate::recording::saved::PROGRESS_FILE)).unwrap();
         assert!(delete_audio(&folder, &[root.path().to_path_buf()], false).complete());
     }
 

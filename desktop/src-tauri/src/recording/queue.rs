@@ -2,10 +2,16 @@
 //! spoken. The model loads on the worker while the recording has already started (a first load
 //! can take seconds), so pieces wait in the queue meanwhile and nothing is lost. If the model
 //! cannot load, the pieces are dropped with one message; the audio is still saved.
+//!
+//! The queue in memory is bounded: when more than `MAX_WAITING` seconds of speech wait, what comes
+//! next is not kept in memory but noted as a stretch to transcribe from the saved audio (`saved`),
+//! in its place in the order. After each piece the worker notes how far it got in the meeting
+//! folder, so after a crash recovery transcribes from there and no words are lost.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use anyhow::Result;
@@ -35,24 +41,49 @@ pub enum WorkerEvent {
         text: String,
         side: Option<String>,
     },
+    /// A stretch the model failed on twice: noted in the meeting and on screen
+    Untranscribed {
+        start: f64,
+        end: f64,
+    },
 }
 
 pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Engine>> + Send>;
 
+/// Seconds of speech that may wait in memory before the rest waits on disk
+pub const MAX_WAITING: f64 = 300.0;
+
 enum Job {
     Piece(QueuedPiece),
+    /// A stretch of the recording to transcribe from the saved audio
+    Saved {
+        start: f64,
+        end: f64,
+    },
 }
 
 pub struct Transcriber {
     tx: Option<Sender<Job>>,
     handle: Option<JoinHandle<()>>,
-    /// Seconds of speech waiting, in thousandths
+    /// Seconds of speech waiting in memory, in thousandths
     waiting_ms: Arc<AtomicU64>,
+    /// The stretch being kept on disk instead of in memory, while the worker is far behind
+    held: Mutex<Option<(f64, f64)>>,
+    limit: f64,
+    /// The meeting folder, where the saved audio and the progress note are (None: memory only)
+    folder: Option<PathBuf>,
 }
 
 impl Transcriber {
-    /// Starts the worker; `report` is called on the worker's thread
-    pub fn start(load: Loader, language: Option<String>, mut report: impl FnMut(WorkerEvent) + Send + 'static) -> Self {
+    /// Starts the worker; `report` is called on the worker's thread. With a meeting `folder`, the
+    /// worker can read the saved audio and notes how far it got there.
+    pub fn start(
+        load: Loader,
+        language: Option<String>,
+        folder: Option<PathBuf>,
+        mut report: impl FnMut(WorkerEvent) + Send + 'static,
+    ) -> Self {
+        let worker_folder = folder.clone();
         let (tx, rx) = channel::<Job>();
         let waiting_ms = Arc::new(AtomicU64::new(0));
         let waiting = waiting_ms.clone();
@@ -73,28 +104,77 @@ impl Transcriber {
                         None
                     }
                 };
-                for (sequence, job) in (0u64..).zip(rx) {
-                    let Job::Piece(q) = job;
-                    let ms = (q.piece.end() - q.piece.start).max(0.0) * 1000.0;
-                    if let Some(engine) = engine.as_mut() {
-                        match engine.transcribe(&q.piece.samples, language.as_deref()) {
-                            Ok(t) => {
-                                let text = t.text.trim().to_string();
-                                if !text.is_empty() {
-                                    report(WorkerEvent::Line {
-                                        sequence,
-                                        start: q.piece.start,
-                                        end: q.piece.end(),
-                                        text,
-                                        side: q.side.clone(),
-                                    });
+                // Counts every piece, so each line has a number of its own
+                let mut sequence = 0u64;
+                // Progress never passes a stretch that failed, so recovery after a crash tries it
+                // again
+                let mut stuck: Option<f64> = None;
+                for job in rx {
+                    let done = match job {
+                        Job::Piece(q) => {
+                            let ms = (q.piece.end() - q.piece.start).max(0.0) * 1000.0;
+                            if let Some(engine) = engine.as_mut() {
+                                match super::saved::transcribe_piece(engine.as_mut(), &q.piece.samples, language.as_deref()) {
+                                    Ok(text) => {
+                                        if !text.is_empty() {
+                                            report(WorkerEvent::Line {
+                                                sequence,
+                                                start: q.piece.start,
+                                                end: q.piece.end(),
+                                                text,
+                                                side: q.side.clone(),
+                                            });
+                                        }
+                                    }
+                                    // Failing twice: logged without its words, noted, and the rest go on
+                                    Err(e) => {
+                                        eprintln!("recording: a piece at {:.1} s was not transcribed: {e:#}", q.piece.start);
+                                        stuck.get_or_insert(q.piece.start);
+                                        report(WorkerEvent::Untranscribed {
+                                            start: q.piece.start,
+                                            end: q.piece.end(),
+                                        });
+                                    }
                                 }
                             }
-                            // One piece failing is logged without its words, and the rest go on
-                            Err(e) => eprintln!("recording: a piece at {:.1} s was not transcribed: {e:#}", q.piece.start),
+                            sequence += 1;
+                            waiting.fetch_sub((ms as u64).min(waiting.load(Ordering::Relaxed)), Ordering::Relaxed);
+                            q.piece.end()
+                        }
+                        Job::Saved { start, end } => {
+                            if let (Some(engine), Some(folder)) = (engine.as_mut(), worker_folder.as_ref()) {
+                                let read = super::saved::transcribe(folder, start, Some(end), None, engine.as_mut(), language.as_deref(), |h| {
+                                    report(WorkerEvent::Line {
+                                        sequence,
+                                        start: h.start,
+                                        end: h.end,
+                                        text: h.text,
+                                        side: None,
+                                    });
+                                    sequence += 1;
+                                });
+                                let failed = match read {
+                                    Ok(outcome) => outcome.failed,
+                                    Err(e) => {
+                                        eprintln!("recording: saved audio not transcribed: {e:#}");
+                                        vec![(start, end)]
+                                    }
+                                };
+                                for (a, b) in failed {
+                                    stuck.get_or_insert(a);
+                                    report(WorkerEvent::Untranscribed { start: a, end: b });
+                                }
+                            }
+                            sequence += 1;
+                            end
+                        }
+                    };
+                    // Only once the model is there: without it nothing was transcribed
+                    if let (Some(folder), true) = (worker_folder.as_ref(), engine.is_some()) {
+                        if let Err(e) = super::saved::mark_progress(folder, stuck.unwrap_or(done)) {
+                            eprintln!("recording: progress not noted: {e:#}");
                         }
                     }
-                    waiting.fetch_sub((ms as u64).min(waiting.load(Ordering::Relaxed)), Ordering::Relaxed);
                 }
             })
             .expect("start the transcription worker");
@@ -102,14 +182,46 @@ impl Transcriber {
             tx: Some(tx),
             handle: Some(handle),
             waiting_ms,
+            held: Mutex::new(None),
+            limit: MAX_WAITING,
+            folder,
         }
     }
 
-    pub fn send(&self, piece: QueuedPiece) {
+    /// The most speech that may wait in memory (tests use a small one)
+    pub fn with_limit(mut self, seconds: f64) -> Self {
+        self.limit = seconds;
+        self
+    }
+
+    /// Queues a piece. Returns true when this piece started a stretch kept on disk (the worker
+    /// is far behind), so the person can be told once.
+    pub fn send(&self, piece: QueuedPiece) -> bool {
+        let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        let behind = self.waiting_seconds() > self.limit;
+        if self.folder.is_some() && (held.is_some() || behind) {
+            // Still far behind: the piece stays on disk, its stretch noted in order
+            if held.is_some() && self.waiting_seconds() < self.limit / 2.0 {
+                self.release(&mut held);
+            } else {
+                let started = held.is_none();
+                let (start, _) = held.get_or_insert((piece.piece.start, piece.piece.end()));
+                *held = Some((*start, piece.piece.end()));
+                return started;
+            }
+        }
         let ms = ((piece.piece.end() - piece.piece.start).max(0.0) * 1000.0) as u64;
         self.waiting_ms.fetch_add(ms, Ordering::Relaxed);
         if let Some(tx) = &self.tx {
             let _ = tx.send(Job::Piece(piece));
+        }
+        false
+    }
+
+    /// Sends the stretch kept on disk, in its place in the order
+    fn release(&self, held: &mut Option<(f64, f64)>) {
+        if let (Some((start, end)), Some(tx)) = (held.take(), &self.tx) {
+            let _ = tx.send(Job::Saved { start, end });
         }
     }
 
@@ -118,8 +230,11 @@ impl Transcriber {
         self.waiting_ms.load(Ordering::Relaxed) as f64 / 1000.0
     }
 
-    /// Waits until every piece sent is transcribed and reported
+    /// Waits until every piece sent is transcribed and reported, the stretch kept on disk too
+    /// (the saved audio must be written by then)
     pub fn finish(mut self) {
+        let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner()).take();
+        self.release(&mut held);
         self.tx.take();
         if let Some(h) = self.handle.take() {
             let _ = h.join();
@@ -163,6 +278,60 @@ pub(crate) mod tests {
         }
     }
 
+    /// A stand-in engine that fails on the calls numbered in `fail` (counted from 1), and is
+    /// `Counting` otherwise
+    pub(crate) struct Flaky {
+        pub calls: usize,
+        pub fail: Vec<usize>,
+    }
+
+    impl Engine for Flaky {
+        fn model_id(&self) -> &str {
+            "flaky"
+        }
+        fn transcribe(&mut self, audio: &[f32], language: Option<&str>) -> Result<Transcript> {
+            self.calls += 1;
+            if self.fail.contains(&self.calls) {
+                anyhow::bail!("the model failed");
+            }
+            Counting { delay: Duration::ZERO }.transcribe(audio, language)
+        }
+    }
+
+    #[test]
+    fn a_piece_failing_once_is_tried_again_and_one_failing_twice_is_noted_and_holds_progress_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let t = Transcriber::start(
+            // Piece 1 fails once; piece 2 fails twice
+            Box::new(|| {
+                Ok(Box::new(Flaky {
+                    calls: 0,
+                    fail: vec![1, 3, 4],
+                }) as Box<dyn Engine>)
+            }),
+            None,
+            Some(dir.path().to_path_buf()),
+            move |e| seen.lock().unwrap().push(e),
+        );
+        t.send(piece(0.0, 16_000));
+        t.send(piece(2.0, 16_001));
+        t.send(piece(4.0, 16_002));
+        t.finish();
+        let events = events.lock().unwrap();
+        let rest: Vec<String> = events[2..]
+            .iter()
+            .map(|e| match e {
+                WorkerEvent::Line { text, .. } => text.clone(),
+                WorkerEvent::Untranscribed { start, end } => format!("failed {start:.1}-{end:.1}"),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(rest, vec!["16000 samples", "failed 2.0-3.0", "16002 samples"]);
+        assert_eq!(super::super::saved::progress(dir.path()), 2.0, "not past the piece that failed");
+    }
+
     fn piece(start: f64, n: usize) -> QueuedPiece {
         QueuedPiece {
             piece: AudioPiece {
@@ -184,6 +353,7 @@ pub(crate) mod tests {
                     delay: Duration::from_millis(5),
                 }) as Box<dyn Engine>)
             }),
+            None,
             None,
             move |e| seen.lock().unwrap().push(e),
         );
@@ -212,7 +382,7 @@ pub(crate) mod tests {
     fn a_model_that_fails_to_load_says_so_once_and_drops_the_pieces() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let seen = events.clone();
-        let t = Transcriber::start(Box::new(|| Err(anyhow::anyhow!("no such file"))), None, move |e| {
+        let t = Transcriber::start(Box::new(|| Err(anyhow::anyhow!("no such file"))), None, None, move |e| {
             seen.lock().unwrap().push(e)
         });
         t.send(piece(0.0, 100));
@@ -229,6 +399,7 @@ pub(crate) mod tests {
         let seen = events.clone();
         let t = Transcriber::start(
             Box::new(|| Ok(Box::new(Counting { delay: Duration::ZERO }) as Box<dyn Engine>)),
+            None,
             None,
             move |e| seen.lock().unwrap().push(e),
         );

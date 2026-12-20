@@ -1,7 +1,20 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "recorder",
-  "description": "The floating recorder: the app's own commands, the core defaults, and growing or shrinking and moving its own window",
-  "windows": ["recorder"],
-  "permissions": ["core:default", "core:window:allow-set-size", "core:window:allow-start-dragging"]
+  "description": "The floating recorder: the recording controls it shows, resizing and moving its own window, nothing else",
+  "windows": [
+    "recorder"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-size",
+    "core:window:allow-start-dragging",
+    "allow-recorder-overview",
+    "allow-recording-pause",
+    "allow-recording-resume",
+    "allow-recording-bookmark",
+    "allow-recording-stop",
+    "allow-recorder-float",
+    "allow-show-main-window"
+  ]
 }

@@ -245,7 +245,7 @@ impl Library {
             move || {
                 (
                     files::reach(&path),
-                    crate::recording::session::is_live(&path),
+                    files::still_recording(&path),
                     has_pieces(&path),
                     !files::audio_files(&path).is_empty(),
                     files::recorded_mode(&path),

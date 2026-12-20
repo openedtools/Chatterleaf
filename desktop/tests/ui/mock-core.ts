@@ -440,6 +440,10 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
           case 'recording_bookmark':
             recCalls.push({ cmd, args });
             return 65;
+          case 'recording_stop_and_quit':
+            recCalls.push({ cmd, args });
+            live = null;
+            return null;
           case 'recording_stop': {
             recCalls.push({ cmd, args });
             const id = live?.meeting_id ?? 'meeting-recording-test';

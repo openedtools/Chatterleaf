@@ -5,7 +5,7 @@
 import { Suspense, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { LibraryProvider, useLibrary } from './Library';
-import { RecorderProvider } from './Recorder';
+import { QuitQuestion, RecorderProvider } from './Recorder';
 import { Corner } from './Paper';
 import { Sidebar } from './Sidebar';
 
@@ -35,6 +35,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <LibraryProvider>
       <RecorderProvider>
         <Frame>{children}</Frame>
+        <QuitQuestion />
       </RecorderProvider>
     </LibraryProvider>
   );

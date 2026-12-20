@@ -45,6 +45,15 @@ impl Mixer {
         }
     }
 
+    /// Samples waiting from one side (the microphone when `system` is false)
+    pub fn queued(&self, system: bool) -> usize {
+        if system {
+            self.system.len()
+        } else {
+            self.mic.len()
+        }
+    }
+
     /// What can be mixed now
     pub fn take(&mut self) -> Mixed {
         if !self.with_system {

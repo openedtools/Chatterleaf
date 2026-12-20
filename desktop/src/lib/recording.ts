@@ -56,7 +56,8 @@ export type RecEvent =
   | { kind: 'model'; state: string; message: string | null }
   | { kind: 'problem'; message: string }
   | { kind: 'saved'; meeting_id: string; audio_file: string | null; problem: string | null }
-  | { kind: 'recovered'; meetings: Recovered[] };
+  | { kind: 'recovered'; meetings: Recovered[] }
+  | { kind: 'quit_asked' };
 
 export const overview = () => invoke<Overview>('recorder_overview');
 export const startRecording = (title?: string) => invoke<Snapshot>('recording_start', { title: title ?? null });
@@ -69,6 +70,7 @@ export const setSystemAudio = (on: boolean) => invoke<void>('recording_set_syste
 export const openPrivacySettings = (which: 'microphone' | 'system_audio') => invoke<void>('open_privacy_settings', { which });
 export const showFloat = (show: boolean) => invoke<void>('recorder_float', { show });
 export const showMainWindow = () => invoke<void>('show_main_window');
+export const stopAndQuit = () => invoke<void>('recording_stop_and_quit');
 
 export async function onRecording(handler: (event: RecEvent) => void): Promise<() => void> {
   return listen<RecEvent>('recording', (e) => handler(e.payload));
@@ -76,7 +78,7 @@ export async function onRecording(handler: (event: RecEvent) => void): Promise<(
 
 /** Folds one event into the live recording (null when none is going) */
 export function apply(live: Snapshot | null, e: RecEvent): Snapshot | null {
-  if (e.kind === 'recovered') return live;
+  if (e.kind === 'recovered' || e.kind === 'quit_asked') return live;
   if (!live) return live;
   switch (e.kind) {
     case 'state':

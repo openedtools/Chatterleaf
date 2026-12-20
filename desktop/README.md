@@ -40,7 +40,7 @@ The built-in model needs the helper program (`llama-helper`) beside the app or n
 
 ## Recording and never losing audio
 
-Audio goes into WAV checkpoints in the meeting folder (`.checkpoints/chunk_00000.wav`, 30 s each), handed to the system every half second and forced to disk every 5 s. Stop encodes them once into `audio.mp4` with FFmpeg (found through `CHATTERLEAF_FFMPEG`, beside the app, on the PATH or in Homebrew's folders; without it they become `audio.wav`), checks the result holds their length and only then deletes them. At every start, unfinished recordings, this app's and the earlier app's (its `audio_chunk_NNN.mp4` pieces), are put together and saved by themselves. A development build records into `recordings/` in its own data folder.
+Audio goes into WAV checkpoints in the meeting folder (`.checkpoints/chunk_00000.wav`, 30 s each), handed to the system every half second and forced to disk every 5 s. Stop encodes them once into `audio.mp4` with FFmpeg (found through `CHATTERLEAF_FFMPEG`, beside the app, on the PATH or in Homebrew's folders; without it they become `audio.wav`), checks the result holds their length and only then deletes them. At every start, unfinished recordings, this app's and the earlier app's (its `audio_chunk_NNN.mp4` pieces, only while it is not running), are put together and saved by themselves; words the transcription had not reached are transcribed from the saved audio first. Sound lost to a busy computer, a quiet device or a full disk is kept as silence, so line times stay right, and listed in the meeting's notes. A development build records into `recordings/` in its own data folder.
 
 ## Run it in development
 

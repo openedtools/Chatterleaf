@@ -144,3 +144,19 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect.poll(async () => (await calls(page)).some((c) => c.cmd === 'show_main_window')).toBe(true);
   });
 }
+
+test('quitting while recording asks first: keep recording, or stop, save and quit', async ({ page }) => {
+  await mockCore(page, { recorder: { live: true } });
+  await page.goto('/record/');
+  await expect(page.getByRole('heading', { name: 'Recording' })).toBeVisible();
+  await rec(page, [{ kind: 'quit_asked' }]);
+  const ask = page.getByRole('alertdialog', { name: 'A recording is going' });
+  await expect(ask).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae4-quit-light.png` });
+  await ask.getByRole('button', { name: 'Keep recording' }).click();
+  await expect(ask).toHaveCount(0);
+  expect((await calls(page)).some((c) => c.cmd === 'recording_stop_and_quit')).toBe(false);
+  await rec(page, [{ kind: 'quit_asked' }]);
+  await page.getByRole('button', { name: 'Stop, save and quit' }).click();
+  await expect.poll(async () => (await calls(page)).some((c) => c.cmd === 'recording_stop_and_quit')).toBe(true);
+});

@@ -27,6 +27,7 @@ pub mod prefs;
 pub mod queue;
 pub mod recover;
 pub mod resample;
+pub mod saved;
 pub mod segmenter;
 pub mod session;
 

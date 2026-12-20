@@ -8,8 +8,9 @@
 //! * `transcripts`: one row per line as it arrives (`transcript-<uuid>`, the text, the wall clock
 //!   time "HH:MM:SS", and the line's start, end and length in the recording). `speaker` is left
 //!   empty, as the earlier app leaves it: it holds speaker slots found later, not audio sources.
-//! * `meeting_user_notes`: bookmarks, as a list in the notes ("Bookmark at 1:05"), only while the
-//!   notes hold nothing else.
+//! * `meeting_user_notes`: bookmarks, as a list in the notes ("Bookmark at 1:05"), and any
+//!   stretch where sound was lost ("Lost 2 s of audio at 4:10 (the disk would not take it)"), only
+//!   while the notes hold nothing else.
 
 use anyhow::Result;
 
@@ -37,6 +38,10 @@ pub struct NewLine {
 }
 
 const BOOKMARK_PREFIX: &str = "Bookmark at ";
+/// How a note about lost audio begins
+pub const LOSS_PREFIX: &str = "Lost ";
+/// How a note about speech the model failed on begins
+pub const UNTRANSCRIBED_PREFIX: &str = "Could not transcribe ";
 
 /// "1:05", "1:02:03"
 pub fn clock(seconds: f64) -> String {
@@ -48,9 +53,13 @@ pub fn clock(seconds: f64) -> String {
     }
 }
 
-/// The notes for a list of bookmarks: Markdown, and the same as the editor's blocks
-pub fn bookmark_notes(marks: &[f64]) -> (String, String) {
-    let lines: Vec<String> = marks.iter().map(|m| format!("{BOOKMARK_PREFIX}{}", clock(*m))).collect();
+/// The notes for the bookmarks and any lost audio: Markdown, and the same as the editor's blocks
+pub fn recording_notes(marks: &[f64], losses: &[super::files::Loss]) -> (String, String) {
+    let lines: Vec<String> = marks
+        .iter()
+        .map(|m| format!("{BOOKMARK_PREFIX}{}", clock(*m)))
+        .chain(losses.iter().map(super::files::Loss::describe))
+        .collect();
     let markdown = lines.iter().map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n");
     let blocks: Vec<serde_json::Value> = lines
         .iter()
@@ -67,12 +76,13 @@ pub fn bookmark_notes(marks: &[f64]) -> (String, String) {
     (markdown, serde_json::Value::Array(blocks).to_string())
 }
 
-fn only_bookmarks(markdown: &str) -> bool {
-    markdown
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .all(|l| l.starts_with(&format!("- {BOOKMARK_PREFIX}")))
+/// True when the notes hold only what a recording wrote into them
+fn only_ours(markdown: &str) -> bool {
+    markdown.lines().map(str::trim).filter(|l| !l.is_empty()).all(|l| {
+        [BOOKMARK_PREFIX, LOSS_PREFIX, UNTRANSCRIBED_PREFIX]
+            .iter()
+            .any(|p| l.starts_with(&format!("- {p}")))
+    })
 }
 
 impl Library {
@@ -123,19 +133,19 @@ impl Library {
         Ok(())
     }
 
-    /// Writes the bookmarks into the meeting's notes, unless the notes hold anything else.
-    /// Returns false when they were left alone.
-    pub async fn recording_bookmarks(&self, meeting_id: &str, marks: &[f64]) -> Result<bool> {
+    /// Writes the bookmarks and any lost audio into the meeting's notes, unless the notes hold
+    /// anything else. Returns false when they were left alone.
+    pub async fn recording_notes(&self, meeting_id: &str, marks: &[f64], losses: &[super::files::Loss]) -> Result<bool> {
         let pool = self.writer().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let existing: Option<(String,)> = sqlx::query_as("SELECT body_markdown FROM meeting_user_notes WHERE meeting_id = ?")
             .bind(meeting_id)
             .fetch_optional(&mut *tx)
             .await?;
-        if existing.as_ref().is_some_and(|(md,)| !only_bookmarks(md)) {
+        if existing.as_ref().is_some_and(|(md,)| !only_ours(md)) {
             return Ok(false);
         }
-        let (markdown, blocks) = bookmark_notes(marks);
+        let (markdown, blocks) = recording_notes(marks, losses);
         sqlx::query(
             "INSERT INTO meeting_user_notes (meeting_id, body_blocks, body_markdown, updated_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(meeting_id) DO UPDATE SET body_blocks = excluded.body_blocks, body_markdown = excluded.body_markdown, updated_at = excluded.updated_at",
@@ -167,13 +177,20 @@ impl Library {
     }
 
     /// The lines a meeting has, by start time (for recovery: what is already in the library)
-    pub async fn recording_line_starts(&self, meeting_id: &str) -> Result<Vec<(f64, String)>> {
+    pub async fn recording_line_spans(&self, meeting_id: &str) -> Result<Vec<(f64, f64)>> {
         let pool = self.writer().await?;
-        let rows: Vec<(Option<f64>, String)> = sqlx::query_as("SELECT audio_start_time, transcript FROM transcripts WHERE meeting_id = ?")
-            .bind(meeting_id)
-            .fetch_all(pool)
-            .await?;
-        Ok(rows.into_iter().map(|(s, t)| (s.unwrap_or(0.0), t)).collect())
+        let rows: Vec<(Option<f64>, Option<f64>)> =
+            sqlx::query_as("SELECT audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ?")
+                .bind(meeting_id)
+                .fetch_all(pool)
+                .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(s, e)| {
+                let s = s.unwrap_or(0.0);
+                (s, e.unwrap_or(s).max(s))
+            })
+            .collect())
     }
 }
 
@@ -264,10 +281,26 @@ pub(crate) mod tests {
         let library = Library::open(&path).await.unwrap();
         let id = new_meeting_id();
         library.recording_create(&id, "Pond", &now_text(), None).await.unwrap();
-        assert!(library.recording_bookmarks(&id, &[65.2]).await.unwrap());
-        assert!(library.recording_bookmarks(&id, &[65.2, 3725.0]).await.unwrap());
+        assert!(library.recording_notes(&id, &[65.2], &[]).await.unwrap());
+        assert!(library.recording_notes(&id, &[65.2, 3725.0], &[]).await.unwrap());
         let m = library.meeting(&id).await.unwrap().unwrap();
         assert_eq!(m.notes_markdown.as_deref(), Some("- Bookmark at 1:05\n- Bookmark at 1:02:05"));
+        // Lost audio is told in the same list, and the list can still be rewritten after it
+        let lost = super::super::files::Loss {
+            at: 250.0,
+            seconds: 2.4,
+            kind: super::super::files::LossKind::Disk,
+        };
+        assert!(library
+            .recording_notes(&id, &[65.2, 3725.0], std::slice::from_ref(&lost))
+            .await
+            .unwrap());
+        assert!(library.recording_notes(&id, &[65.2, 3725.0], &[lost]).await.unwrap());
+        let m = library.meeting(&id).await.unwrap().unwrap();
+        assert_eq!(
+            m.notes_markdown.as_deref(),
+            Some("- Bookmark at 1:05\n- Bookmark at 1:02:05\n- Lost 2 s of audio at 4:10 (the disk would not take it)")
+        );
         let pool = raw(&path).await;
         let (blocks,): (String,) = sqlx::query_as("SELECT body_blocks FROM meeting_user_notes WHERE meeting_id = ?")
             .bind(&id)
@@ -282,6 +315,6 @@ pub(crate) mod tests {
             .await
             .unwrap();
         pool.close().await;
-        assert!(!library.recording_bookmarks(&id, &[1.0]).await.unwrap());
+        assert!(!library.recording_notes(&id, &[1.0], &[]).await.unwrap());
     }
 }

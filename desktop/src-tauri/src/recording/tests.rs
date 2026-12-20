@@ -3,7 +3,7 @@
 //! and the earlier app's unfinished recordings.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -11,7 +11,7 @@ use super::checkpoint::CHECKPOINT_DIR;
 use super::db::tests::{as_the_earlier_app_reads, sample_library};
 use super::files::{Metadata, TranscriptFile, STATUS_COMPLETED, STATUS_RECORDING};
 use super::join::{self, tests::ffmpeg_for_tests, AUDIO_FILE};
-use super::queue::tests::Counting;
+use super::queue::tests::{Counting, Flaky};
 use super::queue::Loader;
 use super::recover;
 use super::segmenter::tests::{hum, voice};
@@ -30,6 +30,13 @@ fn counting() -> Loader {
     })
 }
 
+/// Recovery with a stand-in model for what a crash left untranscribed
+fn recovery(ffmpeg: Option<&Path>) -> recover::Recovery<'_> {
+    let mut how = recover::Recovery::new(ffmpeg, SystemTime::now());
+    how.engine = Some(recover::LazyEngine::new(Some(counting()), None));
+    how
+}
+
 fn plan(root: &Path, with_system: bool) -> Plan {
     Plan {
         root: root.to_path_buf(),
@@ -46,10 +53,10 @@ fn plan(root: &Path, with_system: bool) -> Plan {
 
 type Events = Arc<Mutex<Vec<RecEvent>>>;
 
-fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) -> (Session, Sender<Feed>, Events) {
+fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) -> (Session, SyncSender<Feed>, Events) {
     let events: Events = Arc::new(Mutex::new(Vec::new()));
     let seen = events.clone();
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(session::FEED_SLOTS);
     let session = Session::start(
         plan(root, with_system),
         library,
@@ -63,7 +70,7 @@ fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) 
 }
 
 /// Speech and pauses, as a microphone at 16 kHz would send them in 10 ms blocks
-fn talk(feed: &Sender<Feed>, source: Source, parts: &[(f64, bool)]) {
+fn talk(feed: &SyncSender<Feed>, source: Source, parts: &[(f64, bool)]) {
     for (secs, speaking) in parts {
         let audio = if *speaking { voice(*secs, 0.3) } else { hum(*secs, 0.001) };
         for block in audio.chunks(SAMPLE_RATE as usize / 100) {
@@ -151,6 +158,7 @@ async fn a_recording_is_saved_whole_in_the_library_and_its_folder() {
     assert!(!session::is_live(&folder));
     assert!(!folder.join(session::LOCK_FILE).exists());
     assert!(!folder.join(CHECKPOINT_DIR).exists());
+    assert!(!folder.join(super::saved::PROGRESS_FILE).exists(), "nothing left to note");
     if ffmpeg_for_tests().is_some() {
         assert_eq!(state, "present");
         assert_eq!(meta.audio_file, AUDIO_FILE);
@@ -160,7 +168,11 @@ async fn a_recording_is_saved_whole_in_the_library_and_its_folder() {
         assert_eq!(meta.audio_file, join::WAV_AUDIO_FILE);
     }
     // Nothing left to recover
-    assert!(recover::recover_all(&library, &[root], None, SystemTime::now()).await.is_empty());
+    assert!(
+        recover::recover_all(&library, &[root], &mut recover::Recovery::new(None, SystemTime::now()))
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -294,6 +306,8 @@ async fn the_fixture_recording_played_as_a_microphone_is_transcribed_by_a_real_m
 
 const CRASH_LIBRARY: &str = "CHATTERLEAF_TEST_CRASH_LIBRARY";
 const CRASH_ROOT: &str = "CHATTERLEAF_TEST_CRASH_ROOT";
+/// The child's model never finishes loading, so nothing is transcribed before the crash
+const CRASH_SLOW: &str = "CHATTERLEAF_TEST_CRASH_SLOW";
 
 /// Runs only as the child of the crash test: records until it is killed
 #[tokio::test(flavor = "multi_thread")]
@@ -303,15 +317,25 @@ async fn crash_child() {
     };
     let library = open(Path::new(&library_path)).await;
     let root = PathBuf::from(root);
+    let slow = std::env::var_os(CRASH_SLOW).is_some();
     tokio::task::spawn_blocking(move || {
-        let (session, feed, events) = start(library, &root, false, counting());
+        let loader: Loader = if slow {
+            Box::new(|| {
+                std::thread::sleep(Duration::from_secs(600));
+                Err(anyhow::anyhow!("never"))
+            })
+        } else {
+            counting()
+        };
+        let (session, feed, events) = start(library, &root, false, loader);
         session.bookmark();
         talk(&feed, Source::Microphone, &[(3.0, true), (1.0, false), (3.0, true), (1.0, false)]);
-        // Until two lines are written and the audio has been handed to the system
-        while lines_of(&events).len() < 2 {
+        // Until two lines are written (or, with the slow model, none can be) and the audio has
+        // been handed to the system
+        while !slow && lines_of(&events).len() < 2 {
             std::thread::sleep(Duration::from_millis(20));
         }
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(Duration::from_millis(1200));
         std::fs::write(root.join("ready"), b"").unwrap();
         std::thread::sleep(Duration::from_secs(600));
         drop(session);
@@ -320,8 +344,8 @@ async fn crash_child() {
     .unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_recording_killed_midway_is_recovered_with_its_lines_and_all_but_a_second_of_audio() {
+/// Records in a child process and kills it; `slow`: before any line was transcribed
+async fn crash(slow: bool) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
     let (dir, path) = sample_library().await;
     let root = dir.path().join("recordings");
     std::fs::create_dir_all(&root).unwrap();
@@ -329,6 +353,7 @@ async fn a_recording_killed_midway_is_recovered_with_its_lines_and_all_but_a_sec
         .args(["--exact", "recording::tests::crash_child", "--nocapture", "--test-threads=1"])
         .env(CRASH_LIBRARY, &path)
         .env(CRASH_ROOT, &root)
+        .env(if slow { CRASH_SLOW } else { "CHATTERLEAF_TEST_NOTHING" }, "1")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -351,10 +376,16 @@ async fn a_recording_killed_midway_is_recovered_with_its_lines_and_all_but_a_sec
         .unwrap();
     assert_eq!(Metadata::read(&folder).unwrap().status, STATUS_RECORDING);
     assert!(folder.join(CHECKPOINT_DIR).exists());
+    (dir, path, root, folder)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_killed_midway_is_recovered_with_its_lines_and_all_but_a_second_of_audio() {
+    let (_dir, path, root, folder) = crash(false).await;
 
     let library = open(&path).await;
     let ffmpeg = ffmpeg_for_tests();
-    let found = recover::recover_all(&library, std::slice::from_ref(&root), ffmpeg.as_deref(), SystemTime::now()).await;
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
     assert_eq!(found.len(), 1, "{found:?}");
     let r = &found[0];
     assert!(!r.from_earlier_app);
@@ -371,9 +402,117 @@ async fn a_recording_killed_midway_is_recovered_with_its_lines_and_all_but_a_sec
     let m = library.meeting(&r.meeting_id).await.unwrap().unwrap();
     assert!(m.notes_markdown.unwrap().contains("Bookmark at 0:00"));
     // Done once: a second look finds nothing
-    assert!(recover::recover_all(&library, &[root], ffmpeg.as_deref(), SystemTime::now())
-        .await
-        .is_empty());
+    assert!(
+        recover::recover_all(&library, &[root], &mut recover::Recovery::new(ffmpeg.as_deref(), SystemTime::now()))
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_a_crash_left_untranscribed_are_transcribed_from_the_saved_audio() {
+    let (_dir, path, root, folder) = crash(true).await;
+    let library = open(&path).await;
+    assert!(
+        TranscriptFile::read(&folder).unwrap().segments.is_empty(),
+        "nothing was heard before the crash"
+    );
+    let ffmpeg = ffmpeg_for_tests();
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    let r = &found[0];
+    assert!(r.problem.is_none(), "{:?}", r.problem);
+    assert_eq!(r.lines, 2, "both stretches of speech: {r:?}");
+    let (_, lines, _) = as_the_earlier_app_reads(&path, &r.meeting_id).await;
+    assert_eq!(lines.len(), 2);
+    let file = TranscriptFile::read(&folder).unwrap();
+    assert_eq!(file.segments.len(), 2);
+    assert!(file.segments[1].audio_start_time > file.segments[0].audio_start_time);
+    assert!(!folder.join(super::saved::PROGRESS_FILE).exists());
+}
+
+fn flaky(fail: Vec<usize>) -> Loader {
+    Box::new(move || Ok(Box::new(Flaky { calls: 0, fail }) as Box<dyn Engine>))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn speech_the_model_fails_on_twice_is_told_and_noted_in_the_meeting() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let (stopped, events) = tokio::task::spawn_blocking(move || {
+        // The second stretch fails, and fails again when tried once more
+        let (session, feed, events) = start(lib, &root, false, flaky(vec![2, 3]));
+        talk(
+            &feed,
+            Source::Microphone,
+            &[
+                (0.5, false),
+                (2.0, true),
+                (1.0, false),
+                (2.0, true),
+                (1.0, false),
+                (2.0, true),
+                (1.0, false),
+            ],
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        (session.stop(), events)
+    })
+    .await
+    .unwrap();
+    assert_eq!(lines_of(&events).len(), 2, "the first and third stretches");
+    let told = problems(&events);
+    assert!(told.iter().any(|p| p.starts_with("Could not transcribe 0:03 to 0:0")), "{told:?}");
+    let m = library.meeting(&stopped.meeting_id).await.unwrap().unwrap();
+    let notes = m.notes_markdown.unwrap();
+    assert!(notes.contains("- Could not transcribe 0:03 to 0:0"), "{notes}");
+    let folder = PathBuf::from(&stopped.folder);
+    let meta = Metadata::read(&folder).unwrap();
+    assert_eq!(meta.status, STATUS_COMPLETED, "the stretch is noted; nothing is left to finish");
+    assert_eq!(meta.losses.len(), 1);
+    assert!(!folder.join(super::saved::PROGRESS_FILE).exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stretch_recovery_cannot_transcribe_is_told_kept_and_tried_again_next_time() {
+    let (_dir, path, root, folder) = crash(true).await;
+    let library = open(&path).await;
+    let ffmpeg = ffmpeg_for_tests();
+    // The model fails twice on the second stretch
+    let mut how = recover::Recovery::new(ffmpeg.as_deref(), SystemTime::now());
+    how.engine = Some(recover::LazyEngine::new(Some(flaky(vec![2, 3])), None));
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), &mut how).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    let r = &found[0];
+    let told = r.problem.clone().unwrap_or_default();
+    assert!(told.starts_with("Could not transcribe 0:0"), "{told}");
+    assert_eq!(r.lines, 1);
+    let kept = super::saved::progress(&folder);
+    assert!(folder.join(super::saved::PROGRESS_FILE).exists() && kept > 2.0, "{kept}");
+    assert_eq!(Metadata::read(&folder).unwrap().status, STATUS_RECORDING, "left for the next start");
+    let m = library.meeting(&r.meeting_id).await.unwrap().unwrap();
+    assert!(m.notes_markdown.unwrap_or_default().contains("Could not transcribe"));
+
+    // The next start, with the line before the failure only in the library and the note sent
+    // back to the beginning: it is heard again but not added twice
+    let mut file = TranscriptFile::read(&folder).unwrap();
+    file.segments.clear();
+    file.write(&folder).unwrap();
+    super::saved::mark_progress(&folder, 0.0).unwrap();
+    let again = recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert!(again[0].problem.is_none(), "{:?}", again[0].problem);
+    let (_, lines, _) = as_the_earlier_app_reads(&path, &r.meeting_id).await;
+    assert_eq!(lines.len(), 2, "both stretches, once each");
+    assert_eq!(Metadata::read(&folder).unwrap().status, STATUS_COMPLETED);
+    assert!(!folder.join(super::saved::PROGRESS_FILE).exists());
+    let m = library.meeting(&r.meeting_id).await.unwrap().unwrap();
+    assert!(!m.notes_markdown.unwrap_or_default().contains("Could not transcribe"));
+    // Nothing left to recover
+    let none = recover::recover_all(&library, &[root], &mut recovery(ffmpeg.as_deref())).await;
+    assert!(none.is_empty(), "{none:?}");
 }
 
 // The earlier app's unfinished recordings
@@ -426,18 +565,37 @@ async fn the_earlier_apps_unfinished_recording_becomes_a_meeting() {
     let ffmpeg = ffmpeg_for_tests();
     let folder = old_app_folder(&root, ffmpeg.as_deref());
     // Touched a moment ago: the earlier app may still be recording, so it is left alone
-    assert!(
-        recover::recover_all(&library, std::slice::from_ref(&root), ffmpeg.as_deref(), SystemTime::now())
-            .await
-            .is_empty()
-    );
+    assert!(recover::recover_all(
+        &library,
+        std::slice::from_ref(&root),
+        &mut recover::Recovery::new(ffmpeg.as_deref(), SystemTime::now())
+    )
+    .await
+    .is_empty());
     age_files(&folder, Duration::from_secs(600));
-    let found = recover::recover_all(&library, std::slice::from_ref(&root), ffmpeg.as_deref(), SystemTime::now()).await;
+    // Untouched for long, but the earlier app is running: still left alone
+    let mut running = recovery(ffmpeg.as_deref());
+    running.earlier_app_running = true;
+    assert!(recover::recover_all(&library, std::slice::from_ref(&root), &mut running)
+        .await
+        .is_empty());
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
     assert_eq!(found.len(), 1);
     let r = &found[0];
     assert!(r.from_earlier_app);
     assert_eq!(r.title, "Heron watch planning");
-    assert_eq!(r.lines, 2);
+    assert!(r.problem.is_none(), "{:?}", r.problem);
+    if ffmpeg.is_some() {
+        // Its two lines, and what its audio held after the last of them
+        assert!(r.lines > 2, "{r:?}");
+        let file = TranscriptFile::read(&folder).unwrap();
+        assert!(file.segments[2..]
+            .iter()
+            .all(|s| s.audio_start_time >= 33.0 - 14.0 && s.audio_end_time > 33.0));
+        assert_eq!(file.segments[2].sequence_id, 2);
+    } else {
+        assert_eq!(r.lines, 2);
+    }
     let (title, lines, state) = as_the_earlier_app_reads(&path, &r.meeting_id).await;
     assert_eq!(title, "Heron watch planning");
     assert_eq!(lines[0].0, "Welcome to the pond committee.");
@@ -455,9 +613,11 @@ async fn the_earlier_apps_unfinished_recording_becomes_a_meeting() {
         assert!(!folder.join(CHECKPOINT_DIR).exists());
     }
     // Recovered once, never twice
-    assert!(recover::recover_all(&library, &[root], ffmpeg.as_deref(), SystemTime::now())
-        .await
-        .is_empty());
+    assert!(
+        recover::recover_all(&library, &[root], &mut recover::Recovery::new(ffmpeg.as_deref(), SystemTime::now()))
+            .await
+            .is_empty()
+    );
     assert_eq!(
         library
             .listing()
@@ -490,7 +650,7 @@ async fn an_earlier_app_recording_it_already_saved_is_not_made_twice() {
         )
         .await
         .unwrap();
-    let found = recover::recover_all(&library, &[root], ffmpeg.as_deref(), SystemTime::now()).await;
+    let found = recover::recover_all(&library, &[root], &mut recovery(ffmpeg.as_deref())).await;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].meeting_id, id);
     assert_eq!(found[0].lines, 0, "its lines are left as the earlier app saved them");
@@ -505,4 +665,128 @@ async fn an_earlier_app_recording_it_already_saved_is_not_made_twice() {
             .count(),
         1
     );
+}
+
+// Devices as the capture streams deliver them: rings read by the recording
+
+fn start_wav(library: Arc<Library>, root: &Path) -> (Session, SyncSender<Feed>, Events) {
+    let events: Events = Arc::new(Mutex::new(Vec::new()));
+    let seen = events.clone();
+    let (tx, rx) = sync_channel(session::FEED_SLOTS);
+    let mut plan = plan(root, false);
+    plan.ffmpeg = None;
+    let session = Session::start(
+        plan,
+        library,
+        tokio::runtime::Handle::current(),
+        counting(),
+        Arc::new(move |e| seen.lock().unwrap().push(e)),
+        (tx.clone(), rx),
+    )
+    .unwrap();
+    (session, tx, events)
+}
+
+fn fill(ring: &mut rtrb::Producer<f32>, stats: &super::capture::TapStats, value: f32, n: usize) {
+    for _ in 0..n {
+        ring.push(value).unwrap();
+    }
+    stats.last_ms.store(super::capture::now_ms(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn problems(events: &Events) -> Vec<String> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            RecEvent::Problem { message } => Some(message.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_microphone_switched_mid_recording_follows_on_in_order_with_nothing_doubled() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let (stopped, folder) = tokio::task::spawn_blocking(move || {
+        let (session, feed, _events) = start_wav(library, &root);
+        let (mut old, old_tap) = super::capture::ring(Source::Microphone, SAMPLE_RATE, "Old microphone", 4);
+        let old_stats = old_tap.stats.clone();
+        feed.send(Feed::Tap(old_tap)).unwrap();
+        fill(&mut old, &old_stats, 0.1, 8000);
+        // The new one opens before the old one closes, and sends at once
+        let (mut new, new_tap) = super::capture::ring(Source::Microphone, SAMPLE_RATE, "New microphone", 4);
+        let new_stats = new_tap.stats.clone();
+        feed.send(Feed::Tap(new_tap)).unwrap();
+        fill(&mut new, &new_stats, 0.3, 8000);
+        std::thread::sleep(Duration::from_millis(100));
+        // The old one's last samples, then it closes
+        fill(&mut old, &old_stats, 0.1, 3200);
+        old_stats.closed.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(session.snapshot().microphone.as_deref(), Some("New microphone"));
+        let folder = session.folder.clone();
+        (session.stop(), folder)
+    })
+    .await
+    .unwrap();
+    assert!(stopped.problem.is_none(), "{:?}", stopped.problem);
+    let audio = super::checkpoint::read_wav(&folder.join(join::WAV_AUDIO_FILE)).unwrap();
+    // 0.7 s of the old microphone, then 0.5 s of the new, at 48 kHz
+    assert!((audio.len() as i64 - 57_600).abs() < 200, "{}", audio.len());
+    let level = |s: &[i16]| s.iter().map(|x| *x as f64 / 32767.0).sum::<f64>() / s.len() as f64;
+    assert!((level(&audio[1000..33_000]) - 0.1).abs() < 0.01);
+    assert!((level(&audio[34_500..56_000]) - 0.3).abs() < 0.01);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sound_lost_to_a_busy_computer_or_a_quiet_device_is_told_kept_as_silence_and_noted() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let (stopped, events, folder) = tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start_wav(lib, &root);
+        let (mut mic, tap) = super::capture::ring(Source::Microphone, SAMPLE_RATE, "Desk microphone", 4);
+        let stats = tap.stats.clone();
+        feed.send(Feed::Tap(tap)).unwrap();
+        fill(&mut mic, &stats, 0.2, 16_000);
+        // A tenth of a second that found the ring full
+        stats.overruns.fetch_add(1600, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(100));
+        // Then the microphone sends nothing at all for a while
+        std::thread::sleep(Duration::from_millis(3500));
+        let seconds = session.snapshot().seconds;
+        let folder = session.folder.clone();
+        let stopped = session.stop();
+        assert!(seconds > 3.0, "the time went on: {seconds}");
+        (stopped, events, folder)
+    })
+    .await
+    .unwrap();
+    let told = problems(&events);
+    assert!(told.iter().any(|p| p.contains("too busy")), "{told:?}");
+    assert!(
+        told.iter()
+            .any(|p| p.contains("No sound is reaching Chatterleaf from the microphone")),
+        "{told:?}"
+    );
+    let meta = Metadata::read(&folder).unwrap();
+    let busy = meta.losses.iter().find(|l| l.kind == super::files::LossKind::Busy).unwrap();
+    assert!((busy.seconds - 0.1).abs() < 0.01, "{busy:?}");
+    assert!((busy.at - 1.0).abs() < 0.1, "{busy:?}");
+    let quiet = meta.losses.iter().find(|l| l.kind == super::files::LossKind::NoSound).unwrap();
+    assert!(quiet.seconds > 2.5, "{quiet:?}");
+    // The audio holds the silence in place of what was lost
+    let audio = super::checkpoint::read_wav(&folder.join(join::WAV_AUDIO_FILE)).unwrap();
+    assert!(audio.len() as f64 / 48_000.0 > 3.0, "{}", audio.len());
+    let notes = library.meeting(&stopped.meeting_id).await.unwrap().unwrap().notes_markdown.unwrap();
+    assert!(
+        notes.contains("Lost under a second of audio at 0:00 (the computer was too busy)"),
+        "{notes}"
+    );
+    assert!(notes.contains("(no sound reached Chatterleaf)"), "{notes}");
 }

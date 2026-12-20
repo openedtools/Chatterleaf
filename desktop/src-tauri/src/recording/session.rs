@@ -9,7 +9,8 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -19,9 +20,10 @@ use chrono::{Local, Utc};
 use serde::Serialize;
 use tokio::runtime::Handle;
 
+use super::capture::{now_ms, Tap};
 use super::checkpoint::{CheckpointWriter, CHECKPOINT_DIR};
 use super::db::{self, NewLine};
-use super::files::{self, Devices, Metadata, SegmentFile, TranscriptFile};
+use super::files::{self, Devices, Loss, LossKind, Metadata, SegmentFile, TranscriptFile};
 use super::join;
 use super::mixer::{Mixed, Mixer, MIX_RATE};
 use super::queue::{Loader, QueuedPiece, Transcriber, WorkerEvent};
@@ -40,6 +42,13 @@ const LEVELS_PER_SECOND: usize = 12;
 const SIDE_BIN: usize = MIX_RATE as usize / 10;
 /// After this long of nothing but digital silence from the microphone, the person is told
 const SILENT_MIC_SECONDS: f64 = 6.0;
+/// A device that has sent nothing for this long is treated as gone quiet: the person is told,
+/// and when no device sends anything the time goes on as silence
+const ABSENT_MS: u64 = 2000;
+/// A device switched to waits at most this long for the one before it to close
+const HANDOVER_MS: u64 = 1000;
+/// How many messages may wait between the capture streams and the recording
+pub const FEED_SLOTS: usize = 256;
 
 /// Where a block of audio came from
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -52,15 +61,13 @@ pub enum Source {
 /// Audio and news from the capture streams: mono samples at the device's rate
 #[derive(Debug)]
 pub enum Feed {
-    Audio {
-        source: Source,
-        rate: u32,
-        samples: Vec<f32>,
-    },
+    /// A block of audio (a file played as a device, and tests)
+    Audio { source: Source, rate: u32, samples: Vec<f32> },
+    /// A device's stream opened: its ring, read from now on (a later one for the same source
+    /// takes over once the earlier has closed)
+    Tap(Tap),
     /// A stream stopped (a device unplugged, or refused)
-    Lost {
-        source: Source,
-    },
+    Lost { source: Source },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -166,12 +173,35 @@ enum Control {
 }
 
 pub struct Session {
-    feed: Sender<Feed>,
+    feed: SyncSender<Feed>,
     control: Sender<Control>,
     snapshot: Arc<Mutex<Snapshot>>,
     thread: Option<JoinHandle<()>>,
     pub meeting_id: String,
     pub folder: PathBuf,
+}
+
+/// A recording's controls, apart from the session itself
+#[derive(Clone)]
+pub struct Controls {
+    control: Sender<Control>,
+}
+
+impl Controls {
+    pub fn pause(&self) {
+        let _ = self.control.send(Control::Pause);
+    }
+
+    pub fn resume(&self) {
+        let _ = self.control.send(Control::Resume);
+    }
+
+    /// Marks this moment; returns its time in the recording
+    pub fn bookmark(&self) -> Option<f64> {
+        let (tx, rx) = channel();
+        self.control.send(Control::Bookmark(tx)).ok()?;
+        rx.recv_timeout(Duration::from_secs(5)).ok()
+    }
 }
 
 /// The default name for a new recording, as the other apps name theirs
@@ -180,7 +210,7 @@ pub fn default_title(now: chrono::DateTime<Local>) -> String {
 }
 
 pub(crate) fn lock(folder: &Path) -> Result<File> {
-    let file = File::create(folder.join(LOCK_FILE))?;
+    let file = files::create_private(&folder.join(LOCK_FILE))?;
     file.try_lock()
         .map_err(|e| anyhow::anyhow!("the recording's lock was not taken: {e}"))?;
     Ok(file)
@@ -210,7 +240,7 @@ impl Session {
         rt: Handle,
         loader: Loader,
         emit: Emit,
-        feed: (Sender<Feed>, Receiver<Feed>),
+        feed: (SyncSender<Feed>, Receiver<Feed>),
     ) -> Result<Session> {
         let now = Utc::now();
         let title = if plan.title.trim().is_empty() {
@@ -236,6 +266,7 @@ impl Session {
                 status: files::STATUS_RECORDING.into(),
                 mode: Some("audio".into()),
                 bookmarks: Vec::new(),
+                losses: Vec::new(),
                 writer: Some(WRITER.into()),
                 extra: Default::default(),
             };
@@ -249,8 +280,12 @@ impl Session {
         let (lock, meeting_id, metadata) = match made {
             Ok(made) => made,
             Err(e) => {
-                // Nothing was recorded yet: leave no empty folder behind
-                let _ = std::fs::remove_dir_all(&folder);
+                // Nothing was recorded yet: the files made here go, and the folder if that
+                // empties it
+                for name in [LOCK_FILE, files::METADATA_FILE, files::TRANSCRIPT_FILE] {
+                    let _ = std::fs::remove_file(folder.join(name));
+                }
+                let _ = std::fs::remove_dir(&folder);
                 return Err(e);
             }
         };
@@ -270,9 +305,17 @@ impl Session {
             waiting_seconds: 0.0,
             problems: Vec::new(),
         }));
+        // Said first, before the model's news
+        emit(RecEvent::State {
+            phase: Phase::Recording,
+            seconds: 0.0,
+            meeting_id: meeting_id.clone(),
+        });
+        let untranscribed = Arc::new(Mutex::new(Vec::new()));
         let transcriber = Transcriber::start(
             loader,
             plan.language.clone(),
+            Some(folder.clone()),
             line_writer(
                 library.clone(),
                 rt.clone(),
@@ -280,6 +323,7 @@ impl Session {
                 meeting_id.clone(),
                 snapshot.clone(),
                 emit.clone(),
+                untranscribed.clone(),
             ),
         );
         let (feed_tx, feed_rx) = feed;
@@ -291,6 +335,15 @@ impl Session {
             with_system: plan.with_system,
             mic_rate: None,
             system_rate: None,
+            taps: Vec::new(),
+            scratch: Vec::new(),
+            resampled: Vec::new(),
+            losses: Vec::new(),
+            untranscribed,
+            absent: [false, false],
+            busy_told: false,
+            heard_ms: now_ms(),
+            disk_loss: None,
             to16: Resampler::new(MIX_RATE, SAMPLE_RATE),
             segmenter: PauseSegmenter::default(),
             checkpoints,
@@ -314,11 +367,6 @@ impl Session {
             lock: Some(lock),
             meeting_id: meeting_id.clone(),
         };
-        emit(RecEvent::State {
-            phase: Phase::Recording,
-            seconds: 0.0,
-            meeting_id: meeting_id.clone(),
-        });
         let thread = std::thread::Builder::new().name("recording-mix".into()).spawn(move || mix.run())?;
         Ok(Session {
             feed: feed_tx,
@@ -331,7 +379,7 @@ impl Session {
     }
 
     /// Where capture streams send their audio
-    pub fn feeder(&self) -> Sender<Feed> {
+    pub fn feeder(&self) -> SyncSender<Feed> {
         self.feed.clone()
     }
 
@@ -346,19 +394,25 @@ impl Session {
         self.snapshot.lock().map(|s| s.clone()).unwrap_or_else(|p| p.into_inner().clone())
     }
 
+    /// Pause, resume and bookmark, usable without holding the session (they never wait on a
+    /// device being opened)
+    pub fn controls(&self) -> Controls {
+        Controls {
+            control: self.control.clone(),
+        }
+    }
+
     pub fn pause(&self) {
-        let _ = self.control.send(Control::Pause);
+        self.controls().pause();
     }
 
     pub fn resume(&self) {
-        let _ = self.control.send(Control::Resume);
+        self.controls().resume();
     }
 
     /// Marks this moment; returns its time in the recording
     pub fn bookmark(&self) -> Option<f64> {
-        let (tx, rx) = channel();
-        self.control.send(Control::Bookmark(tx)).ok()?;
-        rx.recv_timeout(Duration::from_secs(5)).ok()
+        self.controls().bookmark()
     }
 
     /// Ends the recording and waits until it is saved: the last words transcribed, the audio
@@ -390,17 +444,33 @@ fn line_writer(
     meeting_id: String,
     snapshot: Arc<Mutex<Snapshot>>,
     emit: Emit,
+    untranscribed: Arc<Mutex<Vec<Loss>>>,
 ) -> impl FnMut(WorkerEvent) + Send + 'static {
     let mut file = TranscriptFile::new();
     let mut told_library = false;
     let mut told_file = false;
     move |event| match event {
+        WorkerEvent::Untranscribed { start, end } => {
+            let loss = Loss {
+                at: start,
+                seconds: end - start,
+                kind: LossKind::Untranscribed,
+            };
+            let message = format!("{}. The audio is kept; the meeting's notes say where.", loss.describe());
+            if let Ok(mut u) = untranscribed.lock() {
+                u.push(loss);
+            }
+            if let Ok(mut s) = snapshot.lock() {
+                s.problems.push(message.clone());
+            }
+            emit(RecEvent::Problem { message });
+        }
         WorkerEvent::Loading | WorkerEvent::Ready | WorkerEvent::Failed(_) => {
             let (state, message) = match event {
                 WorkerEvent::Loading => ("loading", None),
                 WorkerEvent::Ready => ("ready", None),
                 WorkerEvent::Failed(m) => ("failed", Some(m)),
-                WorkerEvent::Line { .. } => unreachable!(),
+                WorkerEvent::Line { .. } | WorkerEvent::Untranscribed { .. } => unreachable!(),
             };
             if let Ok(mut s) = snapshot.lock() {
                 s.model = state.into();
@@ -470,8 +540,30 @@ fn line_writer(
     }
 }
 
+/// A device's ring as the recording reads it
+struct TapState {
+    tap: Tap,
+    resampler: Resampler,
+    overruns_seen: u64,
+    opened_ms: u64,
+}
+
 struct Mixing {
     feed: Receiver<Feed>,
+    taps: Vec<TapState>,
+    scratch: Vec<f32>,
+    resampled: Vec<f32>,
+    /// Stretches where sound was lost, for the notes
+    losses: Vec<Loss>,
+    /// Stretches the speech model failed on twice, filled in by the worker
+    untranscribed: Arc<Mutex<Vec<Loss>>>,
+    /// The person was told this source went quiet (microphone, system)
+    absent: [bool; 2],
+    busy_told: bool,
+    /// When sound last came from any device, or silence was last put in its place
+    heard_ms: u64,
+    /// The disk stretch being lost now: its index in `losses`
+    disk_loss: Option<usize>,
     control: Receiver<Control>,
     mixer: Mixer,
     with_system: bool,
@@ -559,7 +651,7 @@ impl Mixing {
                     _ => {}
                 }
             }
-            match self.feed.recv_timeout(Duration::from_millis(40)) {
+            match self.feed.recv_timeout(Duration::from_millis(20)) {
                 Ok(feed) => {
                     self.take(feed);
                     while let Ok(feed) = self.feed.try_recv() {
@@ -567,11 +659,16 @@ impl Mixing {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_millis(40)),
+                Err(RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_millis(20)),
             }
+            self.read_taps();
+            self.watch_devices();
             if !self.paused {
                 let mixed = self.mixer.take();
                 self.process(mixed);
+                // Audio already taken in reaches the disk within half a second even when no
+                // more arrives
+                self.save(&[]);
             }
         }
     }
@@ -593,6 +690,21 @@ impl Mixing {
                     }
                 }
             }
+            Feed::Tap(tap) => {
+                if let Ok(mut s) = self.snapshot.lock() {
+                    match tap.source {
+                        Source::Microphone => s.microphone = Some(tap.name.clone()),
+                        Source::System => s.system_audio = Some(tap.name.clone()),
+                    }
+                }
+                self.taps.push(TapState {
+                    resampler: Resampler::new(tap.rate, MIX_RATE),
+                    // A new ring: anything it could not hold, even before this, was lost
+                    overruns_seen: 0,
+                    opened_ms: now_ms(),
+                    tap,
+                });
+            }
             Feed::Lost { source } => self.problem(match source {
                 Source::Microphone => "The microphone stopped sending sound (perhaps it was unplugged). Choose another microphone to go on; what was recorded is kept.",
                 Source::System => "The computer's sound stopped reaching Chatterleaf. The microphone is still recorded.",
@@ -600,17 +712,170 @@ impl Mixing {
         }
     }
 
+    /// Into the checkpoints. When the disk will not take it, the person is told, the stretch is
+    /// counted as lost (and later written as silence, so times stay right), and the recording
+    /// goes on.
+    fn save(&mut self, samples: &[f32]) {
+        let at = self.seconds();
+        let result = self.checkpoints.push(samples);
+        let dropped = self.checkpoints.dropped();
+        if let Err(e) = result {
+            if !self.audio_failed {
+                self.audio_failed = true;
+                eprintln!("recording: audio not written: {e:#}");
+                self.problem(DISK_FULL);
+                self.losses.push(Loss {
+                    at,
+                    seconds: 0.0,
+                    kind: LossKind::Disk,
+                });
+                self.disk_loss = Some(self.losses.len() - 1);
+            }
+        }
+        if let Some(i) = self.disk_loss {
+            let before: f64 = self.losses[..i]
+                .iter()
+                .filter(|l| l.kind == LossKind::Disk)
+                .map(|l| l.seconds)
+                .sum();
+            self.losses[i].seconds = dropped as f64 / MIX_RATE as f64 - before;
+            if self.checkpoints.gap() == 0 && self.audio_failed {
+                self.audio_failed = false;
+                self.disk_loss = None;
+                self.problem(DISK_BACK);
+            }
+        }
+    }
+
+    /// Reads every device's ring into the mix. A device switched to waits until the one before
+    /// it has closed and emptied, so their sound follows on in order.
+    fn read_taps(&mut self) {
+        let now = now_ms();
+        for source in [Source::Microphone, Source::System] {
+            while let Some(i) = self.taps.iter().position(|t| t.tap.source == source) {
+                let newer = self.taps.iter().skip(i + 1).find(|t| t.tap.source == source).map(|t| t.opened_ms);
+                self.read_tap(i);
+                let t = &self.taps[i];
+                let done = t.tap.stats.closed.load(Ordering::Relaxed) && t.tap.ring.is_empty();
+                let handed_over = newer.is_some_and(|opened| now.saturating_sub(opened) > HANDOVER_MS);
+                if done || handed_over {
+                    // Its last samples are in; the next one takes over
+                    self.taps.remove(i);
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    fn read_tap(&mut self, i: usize) {
+        let paused = self.paused;
+        let t = &mut self.taps[i];
+        let n = t.tap.ring.slots();
+        self.scratch.clear();
+        if let Ok(chunk) = t.tap.ring.read_chunk(n) {
+            let (a, b) = chunk.as_slices();
+            if !paused {
+                self.scratch.extend_from_slice(a);
+                self.scratch.extend_from_slice(b);
+            }
+            chunk.commit_all();
+        }
+        // Samples that found the ring full: silence in their place, so the time stays right
+        let overruns = t.tap.stats.overruns.load(Ordering::Relaxed);
+        let lost = overruns.saturating_sub(t.overruns_seen);
+        t.overruns_seen = overruns;
+        let rate = t.tap.rate.max(1);
+        let source = t.tap.source;
+        if lost > 0 && !paused {
+            self.scratch.extend(std::iter::repeat_n(0.0, lost as usize));
+        }
+        if self.scratch.is_empty() {
+            return;
+        }
+        self.heard_ms = now_ms();
+        self.resampled.clear();
+        let t = &mut self.taps[i];
+        t.resampler.push_into(&self.scratch, &mut self.resampled);
+        match source {
+            Source::Microphone => self.mixer.push_mic(&self.resampled),
+            Source::System => self.mixer.push_system(&self.resampled),
+        }
+        if lost > 0 && !paused {
+            // The silence went in at the end of what was just read
+            let queued = self.mixer.queued(source == Source::System) as f64 / MIX_RATE as f64;
+            let secs = lost as f64 / rate as f64;
+            self.lose_at(LossKind::Busy, self.seconds() + queued - secs, secs);
+            if !self.busy_told {
+                self.busy_told = true;
+                self.problem(TOO_BUSY);
+            }
+        }
+    }
+
+    /// Adds to the stretch of this kind being lost now, or starts one
+    fn lose(&mut self, kind: LossKind, seconds: f64) {
+        self.lose_at(kind, self.seconds(), seconds);
+    }
+
+    fn lose_at(&mut self, kind: LossKind, at: f64, seconds: f64) {
+        let at = at.max(0.0);
+        if let Some(last) = self.losses.iter_mut().rev().find(|l| l.kind == kind) {
+            // Within a few seconds of the last: the same stretch
+            if at - (last.at + last.seconds) < 5.0 {
+                last.seconds += seconds;
+                return;
+            }
+        }
+        self.losses.push(Loss { at, seconds, kind });
+    }
+
+    /// A device that sends nothing is never waited on in silence: the person is told, and when
+    /// no device sends anything the time goes on, the stretch kept as silence
+    fn watch_devices(&mut self) {
+        if self.taps.is_empty() || self.paused {
+            self.heard_ms = now_ms();
+            return;
+        }
+        let now = now_ms();
+        let mut all_quiet = true;
+        for (k, source) in [Source::Microphone, Source::System].into_iter().enumerate() {
+            let last = self
+                .taps
+                .iter()
+                .filter(|t| t.tap.source == source)
+                .map(|t| t.tap.stats.last_ms.load(Ordering::Relaxed).max(t.opened_ms))
+                .max();
+            let Some(last) = last else { continue };
+            let quiet = now.saturating_sub(last) > ABSENT_MS;
+            if !quiet {
+                all_quiet = false;
+            }
+            if quiet && !self.absent[k] {
+                self.absent[k] = true;
+                self.problem(match source {
+                    Source::Microphone => MIC_QUIET,
+                    Source::System => SYSTEM_QUIET,
+                });
+            } else if !quiet && self.absent[k] {
+                self.absent[k] = false;
+            }
+        }
+        // Once every device is quiet, the time goes on with them, as silence
+        if all_quiet && now > self.heard_ms {
+            let ms = now - self.heard_ms;
+            let n = (ms * MIX_RATE as u64 / 1000) as usize;
+            self.mixer.push_mic(&vec![0.0; n]);
+            self.heard_ms = now;
+            self.lose(LossKind::NoSound, ms as f64 / 1000.0);
+        }
+    }
+
     fn process(&mut self, mixed: Mixed) {
         if mixed.samples.is_empty() {
             return;
         }
-        if let Err(e) = self.checkpoints.push(&mixed.samples) {
-            if !self.audio_failed {
-                self.audio_failed = true;
-                eprintln!("recording: audio not written: {e:#}");
-                self.problem("The audio could not be written to the disk (is it full?). The transcript goes on.");
-            }
-        }
+        self.save(&mixed.samples);
         for (i, s) in mixed.samples.iter().enumerate() {
             self.peak = self.peak.max(s.abs());
             self.peak_count += 1;
@@ -652,8 +917,9 @@ impl Mixing {
     fn send(&mut self, pieces: impl IntoIterator<Item = AudioPiece>) {
         for piece in pieces {
             let side = self.side_of(&piece);
-            if let Some(t) = &self.transcriber {
-                t.send(QueuedPiece { piece, side });
+            let behind = self.transcriber.as_ref().is_some_and(|t| t.send(QueuedPiece { piece, side }));
+            if behind {
+                self.problem(BEHIND);
             }
         }
     }
@@ -709,6 +975,9 @@ impl Mixing {
         // again when the recording resumes
         self.mic_rate = None;
         self.system_rate = None;
+        for t in &mut self.taps {
+            t.resampler = Resampler::new(t.tap.rate, MIX_RATE);
+        }
         self.to16 = Resampler::new(MIX_RATE, SAMPLE_RATE);
         self.paused = true;
         self.set_phase(Phase::Paused);
@@ -719,10 +988,10 @@ impl Mixing {
         if let Err(e) = self.metadata.write(&self.folder) {
             eprintln!("recording: bookmark not written to metadata.json: {e:#}");
         }
-        if let Err(e) = self
-            .rt
-            .block_on(self.library.recording_bookmarks(&self.meeting_id, &self.metadata.bookmarks))
-        {
+        if let Err(e) = self.rt.block_on(
+            self.library
+                .recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses),
+        ) {
             eprintln!("recording: bookmark not written to the library: {e:#}");
         }
         if let Ok(mut s) = self.snapshot.lock() {
@@ -736,6 +1005,7 @@ impl Mixing {
             while let Ok(feed) = self.feed.try_recv() {
                 self.take(feed);
             }
+            self.read_taps();
             self.settle();
         }
         self.set_phase(Phase::Saving);
@@ -746,7 +1016,13 @@ impl Mixing {
             t.finish();
         }
         let lines = self.snapshot.lock().map(|s| s.lines.len()).unwrap_or(0);
+        if let Ok(mut u) = self.untranscribed.lock() {
+            self.losses.append(&mut u);
+        }
+        self.losses.sort_by(|a, b| a.at.total_cmp(&b.at));
+        // Something the next start must finish (the join); a notice alone leaves the meeting done
         let mut problem = None;
+        let mut notice = None;
         let joined = match join::join(&self.folder, self.ffmpeg.as_deref()) {
             Ok(joined) => joined,
             Err(e) => {
@@ -759,6 +1035,21 @@ impl Mixing {
             }
         };
         let seconds = self.seconds();
+        if self.checkpoints.gap() > 0 {
+            notice = Some(format!(
+                "About {} s of audio could not be saved because the disk would not take it. The transcript is complete.",
+                (self.checkpoints.gap() as f64 / MIX_RATE as f64).ceil()
+            ));
+        }
+        self.metadata.losses = self.losses.clone();
+        if !self.losses.is_empty() {
+            if let Err(e) = self.rt.block_on(
+                self.library
+                    .recording_notes(&self.meeting_id, &self.metadata.bookmarks, &self.losses),
+            ) {
+                eprintln!("recording: lost audio not noted: {e:#}");
+            }
+        }
         self.metadata.status = files::STATUS_COMPLETED.into();
         self.metadata.completed_at = Some(files::time_text(Utc::now()));
         self.metadata.duration_seconds = Some(joined.as_ref().map_or(seconds, |j| j.seconds));
@@ -789,6 +1080,11 @@ impl Mixing {
             }
             let _ = std::fs::remove_file(self.folder.join(LOCK_FILE));
         }
+        if problem.is_none() {
+            // Everything it marked is done or noted in the meeting
+            let _ = std::fs::remove_file(self.folder.join(super::saved::PROGRESS_FILE));
+        }
+        let problem = problem.or(notice);
         let audio_file = joined.map(|j| j.file_name);
         if let Ok(mut s) = self.snapshot.lock() {
             s.phase = Phase::Saved;
@@ -808,3 +1104,11 @@ impl Mixing {
         }
     }
 }
+
+const BEHIND: &str = "Transcription has fallen behind the recording. Nothing is lost: the rest is transcribed from the saved audio, and the lines arrive later.";
+const DISK_FULL: &str = "The disk is full, so the audio is not being saved just now. Free some space and saving carries on by itself; the missing stretch is kept as silence so the transcript's times stay right. The transcript goes on.";
+const DISK_BACK: &str = "The disk takes the audio again. The stretch that was missed is kept as silence and noted in the meeting.";
+const TOO_BUSY: &str =
+    "The computer was too busy to keep up for a moment, so a little sound was lost. It is kept as silence and noted in the meeting.";
+const MIC_QUIET: &str = "No sound is reaching Chatterleaf from the microphone (it may have been unplugged or switched off). The time goes on and the gap is kept as silence; choose another microphone to carry on.";
+const SYSTEM_QUIET: &str = "The computer's sound stopped reaching Chatterleaf. The microphone is still recorded.";
