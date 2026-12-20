@@ -53,8 +53,8 @@ test('Stop ends an answer, and a failure says why', async ({ page }) => {
   await expect(box.getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
   await box.getByRole('button', { name: 'Ask', exact: true }).click();
   const asked = (await calls(page, '__ask')) as { askId: string }[];
-  await send(page, '__ask', { ask_id: asked[1].askId, state: 'failed', message: 'Claude needs an API key. Add one on the Models page.' });
-  await expect(box.getByRole('alert')).toHaveText('Claude needs an API key. Add one on the Models page.');
+  await send(page, '__ask', { ask_id: asked[1].askId, state: 'failed', message: 'Claude needs an API key. Add one in Settings, Summaries.' });
+  await expect(box.getByRole('alert')).toHaveText('Claude needs an API key. Add one in Settings, Summaries.');
 });
 
 for (const scheme of ['light', 'dark'] as const) {

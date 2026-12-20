@@ -151,6 +151,31 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
         emit('recording', e);
       };
       (window as unknown as { __rec: unknown }).__rec = { emit: recEmit, calls: recCalls };
+      // Settings: the smaller choices and retention; `window.__settings` lets a test hold
+      // recordings back, set the clock back, or see what was asked
+      const settingsCalls: { cmd: string; args: unknown }[] = [];
+      const prefs = {
+        reminder: true,
+        auto_name: true,
+        version: '0.1.0',
+        recordings_folder: '/Made Up/Chatterleaf/recordings',
+        models_folder: '/Made Up/Chatterleaf/models',
+        library_file: '/Made Up/Chatterleaf/meeting_minutes.sqlite',
+      };
+      const retention = { setting: 'd7', held: [] as [string, string][], clock_went_back: false };
+      (window as unknown as { __settings: unknown }).__settings = {
+        calls: settingsCalls,
+        hold: (held: [string, string][]) => {
+          retention.held = held;
+          emit('retention', { held: held.map(([id]) => id) });
+        },
+        clockBack: () => {
+          retention.clock_went_back = true;
+          emit('retention', { clock_went_back: true });
+        },
+        update: null as null | { available: string | null; notes: string | null },
+      };
+      const settingsState = (window as unknown as { __settings: { update: null | { available: string | null; notes: string | null } } }).__settings;
       const aiView = () => structuredClone({ ...ai, providers: ai.providers.map((p) => ({ ...p, has_key: keys.has(p.id) })) });
       (window as unknown as { __keys: unknown }).__keys = keys;
 
@@ -360,6 +385,44 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
           case 'plugin:window|set_size':
             recCalls.push({ cmd, args });
             return null;
+          case 'preferences':
+            return structuredClone(prefs);
+          case 'set_reminder_on':
+            settingsCalls.push({ cmd, args });
+            prefs.reminder = Boolean(args.on);
+            return null;
+          case 'set_auto_name':
+            settingsCalls.push({ cmd, args });
+            prefs.auto_name = Boolean(args.on);
+            return null;
+          case 'show_folder':
+            settingsCalls.push({ cmd, args });
+            return null;
+          case 'check_for_update':
+            settingsCalls.push({ cmd, args });
+            return { current: '0.1.0', available: settingsState.update?.available ?? null, notes: settingsState.update?.notes ?? null };
+          case 'retention_view':
+            return structuredClone(retention);
+          case 'retention_set':
+            settingsCalls.push({ cmd, args });
+            retention.setting = args.setting as string;
+            if (retention.setting === 'keep') retention.held = [];
+            return structuredClone(retention);
+          case 'retention_preview':
+            settingsCalls.push({ cmd, args });
+            return { recordings: 3, bytes: 180_000_000, due_now: args.setting === 'h24' ? 2 : 0 };
+          case 'retention_apply':
+            settingsCalls.push({ cmd, args });
+            retention.setting = args.setting as string;
+            return structuredClone(retention);
+          case 'retention_confirm':
+            settingsCalls.push({ cmd, args });
+            retention.held = [];
+            return structuredClone(retention);
+          case 'retention_trust_clock':
+            settingsCalls.push({ cmd, args });
+            retention.clock_went_back = false;
+            return structuredClone(retention);
           case 'plugin:event|listen':
             listeners.push({ event: args.event as string, handler: args.handler as number, id: next });
             return next++;

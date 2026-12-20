@@ -1,0 +1,325 @@
+//! Deleting one recording's audio and nothing else. A recording folder is checked first (it must be
+//! there, be a real folder, hold the app's marker files, sit directly inside a known recordings
+//! folder, belong to no other meeting and not be recording now); then each audio file is removed
+//! on its own and checked to be gone. `transcripts.json` and `metadata.json` always stay. Files are
+//! removed, not moved to the bin, as the earlier app removes them.
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use crate::recording::checkpoint::CHECKPOINT_DIR;
+
+/// A folder is one of ours only when it holds at least one of these
+pub const MARKERS: [&str; 2] = ["metadata.json", "transcripts.json"];
+/// Audio files by their extension, in any letter case
+const AUDIO: [&str; 10] = ["mp4", "m4a", "wav", "mp3", "flac", "ogg", "aac", "mkv", "webm", "wma"];
+/// The earlier app's temporary decode files
+const DECODE_PREFIX: &str = ".quire_decode_";
+
+/// Whether a folder can be looked at now
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    Here,
+    /// Its parent is there and it is not: it was removed
+    Gone,
+    /// A drive that is not attached, a share that is offline, a permission problem
+    Unreachable,
+}
+
+pub fn reach(folder: &Path) -> Reach {
+    match std::fs::symlink_metadata(folder) {
+        Ok(_) => Reach::Here,
+        Err(e) if e.kind() == ErrorKind::NotFound && folder.parent().is_some_and(Path::is_dir) => Reach::Gone,
+        Err(_) => Reach::Unreachable,
+    }
+}
+
+/// Why a folder was left alone
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    Missing,
+    Unreachable,
+    /// A link (or a Windows junction) where the folder should be
+    Link,
+    NotOurs,
+    /// Not directly inside one of the recordings folders
+    Elsewhere,
+    /// Another meeting points at the same folder
+    Shared,
+    /// A recording is going on in it
+    Recording,
+}
+
+/// A link, or on Windows a reparse point that is not a cloud placeholder
+pub fn is_link(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        let attributes = meta.file_attributes();
+        let reparse = attributes & 0x400 != 0;
+        let placeholder = attributes & 0x0040_0000 != 0;
+        if reparse && !placeholder {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks a recording folder before anything in it is deleted
+pub fn check(folder: &Path, roots: &[PathBuf], shared: bool) -> Result<(), Refusal> {
+    match reach(folder) {
+        Reach::Gone => return Err(Refusal::Missing),
+        Reach::Unreachable => return Err(Refusal::Unreachable),
+        Reach::Here => {}
+    }
+    if is_link(folder) {
+        return Err(Refusal::Link);
+    }
+    if !folder.is_dir() {
+        return Err(Refusal::Missing);
+    }
+    let marked = MARKERS
+        .iter()
+        .any(|m| std::fs::symlink_metadata(folder.join(m)).is_ok_and(|x| x.is_file()));
+    if !marked {
+        return Err(Refusal::NotOurs);
+    }
+    let parent = folder.parent().and_then(|p| dunce::canonicalize(p).ok());
+    let inside = parent.is_some_and(|p| roots.iter().filter_map(|r| dunce::canonicalize(r).ok()).any(|r| r == p));
+    if !inside {
+        return Err(Refusal::Elsewhere);
+    }
+    if shared {
+        return Err(Refusal::Shared);
+    }
+    if crate::recording::session::is_live(folder) {
+        return Err(Refusal::Recording);
+    }
+    Ok(())
+}
+
+fn plain_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() || m.file_type().is_symlink())
+}
+
+fn is_audio(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The audio in a folder: audio files at the top, the earlier app's decode files, and every file
+/// in the checkpoints folder. Each with a short name (never a full path: paths carry titles).
+pub fn audio_files(folder: &Path) -> Vec<(PathBuf, String)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        if plain_file(&path) && (is_audio(&name) || name.starts_with(DECODE_PREFIX)) {
+            found.push((path, name));
+        }
+    }
+    let pieces = folder.join(CHECKPOINT_DIR);
+    if pieces.is_dir() && !is_link(&pieces) {
+        for entry in std::fs::read_dir(&pieces).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if plain_file(&path) {
+                found.push((path, format!("{CHECKPOINT_DIR}/{}", entry.file_name().to_string_lossy())));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    found
+}
+
+/// What deleting one folder's audio did
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Deletion {
+    pub refused: Option<Refusal>,
+    pub removed: usize,
+    /// Files that stayed (in use, no permission): tried again at the next sweep
+    pub stayed: usize,
+}
+
+impl Deletion {
+    /// No audio is left
+    pub fn complete(&self) -> bool {
+        self.refused.is_none() && self.stayed == 0
+    }
+}
+
+/// Deletes the audio in a recording folder, after `check`
+pub fn delete_audio(folder: &Path, roots: &[PathBuf], shared: bool) -> Deletion {
+    if let Err(refusal) = check(folder, roots, shared) {
+        return Deletion {
+            refused: Some(refusal),
+            ..Default::default()
+        };
+    }
+    let mut done = Deletion::default();
+    for (path, _) in audio_files(folder) {
+        let gone = match std::fs::remove_file(&path) {
+            Ok(()) => std::fs::symlink_metadata(&path).is_err(),
+            Err(e) => e.kind() == ErrorKind::NotFound,
+        };
+        if gone {
+            done.removed += 1;
+        } else {
+            done.stayed += 1;
+        }
+    }
+    let pieces = folder.join(CHECKPOINT_DIR);
+    if !is_link(&pieces) {
+        // Only when empty
+        let _ = std::fs::remove_dir(&pieces);
+    }
+    done
+}
+
+/// How a recording was made, from its `metadata.json`: "audio" or "transcript_only"
+pub fn recorded_mode(folder: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(folder.join("metadata.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("mode")?.as_str().map(str::to_string)
+}
+
+/// Bytes of audio in a folder
+pub fn audio_bytes(folder: &Path) -> u64 {
+    audio_files(folder)
+        .iter()
+        .filter_map(|(p, _)| std::fs::symlink_metadata(p).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A finished recording: audio, a piece left in checkpoints, transcript and metadata
+    pub(crate) fn recording(root: &Path, name: &str) -> PathBuf {
+        let folder = root.join(name);
+        std::fs::create_dir_all(folder.join(CHECKPOINT_DIR)).unwrap();
+        for f in [
+            "audio.mp4",
+            "metadata.json",
+            "transcripts.json",
+            "notes.txt",
+            ".checkpoints/chunk_00000.wav",
+        ] {
+            std::fs::write(folder.join(f), b"made up").unwrap();
+        }
+        folder
+    }
+
+    #[test]
+    fn only_audio_goes_and_the_transcript_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = recording(root.path(), "Pond meeting");
+        std::fs::write(folder.join("Extra.WAV"), b"x").unwrap();
+        std::fs::write(folder.join(".quire_decode_1.pcm"), b"x").unwrap();
+        let names: Vec<String> = audio_files(&folder).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(
+            names,
+            [".checkpoints/chunk_00000.wav", ".quire_decode_1.pcm", "Extra.WAV", "audio.mp4"]
+        );
+        let done = delete_audio(&folder, &[root.path().to_path_buf()], false);
+        assert!(done.complete(), "{done:?}");
+        assert_eq!(done.removed, 4);
+        for kept in ["metadata.json", "transcripts.json", "notes.txt"] {
+            assert!(folder.join(kept).exists(), "{kept} stays");
+        }
+        assert!(!folder.join(CHECKPOINT_DIR).exists());
+        assert!(!folder.join("audio.mp4").exists());
+    }
+
+    #[test]
+    fn folders_that_are_not_clearly_ours_are_never_touched() {
+        let root = tempfile::tempdir().unwrap();
+        let roots = [root.path().join("recordings")];
+        std::fs::create_dir_all(&roots[0]).unwrap();
+
+        // Outside the recordings folders
+        let elsewhere = recording(root.path(), "Elsewhere");
+        assert_eq!(delete_audio(&elsewhere, &roots, false).refused, Some(Refusal::Elsewhere));
+        assert!(elsewhere.join("audio.mp4").exists());
+
+        // Inside, but without the marker files (someone's music)
+        let music = roots[0].join("Music");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::write(music.join("song.mp3"), b"x").unwrap();
+        assert_eq!(delete_audio(&music, &roots, false).refused, Some(Refusal::NotOurs));
+        assert!(music.join("song.mp3").exists());
+
+        // Shared with another meeting
+        let shared = recording(&roots[0], "Shared");
+        assert_eq!(delete_audio(&shared, &roots, true).refused, Some(Refusal::Shared));
+        assert!(shared.join("audio.mp4").exists());
+
+        // Gone, and on a drive that is not attached
+        assert_eq!(check(&roots[0].join("Gone"), &roots, false), Err(Refusal::Missing));
+        assert_eq!(
+            check(Path::new("/Volumes/Not Attached 4f1e/recordings/A"), &roots, false),
+            Err(Refusal::Unreachable)
+        );
+
+        // A folder two levels down is not directly inside a recordings folder
+        let deep = recording(&roots[0].join("Nested"), "Deeper");
+        assert_eq!(check(&deep, &roots, false), Err(Refusal::Elsewhere));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_refused_and_never_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let recordings = root.path().join("recordings");
+        std::fs::create_dir_all(&recordings).unwrap();
+        let real = recording(root.path(), "Real");
+        let link = recordings.join("Linked");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(
+            delete_audio(&link, std::slice::from_ref(&recordings), false).refused,
+            Some(Refusal::Link)
+        );
+        assert!(real.join("audio.mp4").exists());
+
+        // A link named like audio inside a real folder is removed itself, its target kept
+        let folder = recording(&recordings, "WithLink");
+        let target = root.path().join("keep-me.mp3");
+        std::fs::write(&target, b"x").unwrap();
+        std::os::unix::fs::symlink(&target, folder.join("other.mp3")).unwrap();
+        assert!(delete_audio(&folder, &[recordings], false).complete());
+        assert!(target.exists(), "a link's target is never deleted");
+    }
+
+    #[test]
+    fn a_folder_being_recorded_into_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = recording(root.path(), "Live");
+        let lock = crate::recording::session::lock(&folder).unwrap();
+        assert_eq!(
+            delete_audio(&folder, &[root.path().to_path_buf()], false).refused,
+            Some(Refusal::Recording)
+        );
+        assert!(folder.join("audio.mp4").exists());
+        drop(lock);
+        assert!(delete_audio(&folder, &[root.path().to_path_buf()], false).complete());
+    }
+
+    #[test]
+    fn the_mode_and_size_are_read() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = recording(root.path(), "M");
+        assert_eq!(recorded_mode(&folder), None);
+        std::fs::write(folder.join("metadata.json"), r#"{"mode":"transcript_only"}"#).unwrap();
+        assert_eq!(recorded_mode(&folder).as_deref(), Some("transcript_only"));
+        assert_eq!(audio_bytes(&folder), 14);
+    }
+}

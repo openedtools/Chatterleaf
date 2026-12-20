@@ -8,7 +8,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useLibrary } from './Library';
 import { useRecorder } from './Recorder';
 import { clock } from '@/lib/recording';
-import { FolderIcon, HomeIcon, PeopleIcon, StackIcon, WaveIcon } from './Icons';
+import { FolderIcon, GearIcon, HomeIcon, PeopleIcon, StackIcon } from './Icons';
 import { LeafMark, SidebarEdge } from './Paper';
 import { length, shortDate } from '@/lib/format';
 
@@ -45,13 +45,13 @@ export function Sidebar() {
             <span className="count">{clock(live.seconds)}</span>
           </Link>
         )}
-        <Link href="/models/" className="row" aria-current={path.startsWith('/models') ? 'page' : undefined}>
-          <WaveIcon />
-          Models
-        </Link>
         <Link href="/people/" className="row" aria-current={path.startsWith('/people') ? 'page' : undefined}>
           <PeopleIcon />
           People
+        </Link>
+        <Link href="/settings/" className="row" aria-current={path.startsWith('/settings') ? 'page' : undefined}>
+          <GearIcon />
+          Settings
         </Link>
 
         <h2 className="side-heading">Folders</h2>

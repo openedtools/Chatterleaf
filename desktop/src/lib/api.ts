@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
+import type { ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
 
 /** True inside the app's window; false in a plain browser */
 export function inApp(): boolean {
@@ -160,4 +160,57 @@ export async function cancelAsk(askId: string): Promise<boolean> {
 
 export async function onAsk(handler: (event: AskEvent) => void): Promise<() => void> {
   return listen<AskEvent>('ask', (e) => handler(e.payload));
+}
+
+// Settings
+
+export async function preferences(): Promise<Preferences> {
+  return invoke<Preferences>('preferences');
+}
+
+export async function setReminder(on: boolean): Promise<void> {
+  return invoke('set_reminder_on', { on });
+}
+
+export async function setAutoName(on: boolean): Promise<void> {
+  return invoke('set_auto_name', { on });
+}
+
+/** Shows "recordings", "models" or "library" in Finder or Explorer */
+export async function showFolder(which: 'recordings' | 'models' | 'library'): Promise<void> {
+  return invoke('show_folder', { which });
+}
+
+/** Asks the release address for a newer version (only when the person presses the button) */
+export async function checkForUpdate(): Promise<UpdateCheck> {
+  return invoke<UpdateCheck>('check_for_update');
+}
+
+export async function retentionView(): Promise<RetentionView> {
+  return invoke<RetentionView>('retention_view');
+}
+
+export async function setRetention(setting: RetentionChoice): Promise<RetentionView> {
+  return invoke<RetentionView>('retention_set', { setting });
+}
+
+export async function retentionPreview(setting: RetentionChoice): Promise<ApplyPreview> {
+  return invoke<ApplyPreview>('retention_preview', { setting });
+}
+
+export async function retentionApply(setting: RetentionChoice): Promise<RetentionView> {
+  return invoke<RetentionView>('retention_apply', { setting });
+}
+
+/** Yes to deleting the audio of the recordings held back */
+export async function retentionConfirm(): Promise<RetentionView> {
+  return invoke<RetentionView>('retention_confirm');
+}
+
+export async function retentionTrustClock(): Promise<RetentionView> {
+  return invoke<RetentionView>('retention_trust_clock');
+}
+
+export async function onRetention(handler: () => void): Promise<() => void> {
+  return listen('retention', () => handler());
 }

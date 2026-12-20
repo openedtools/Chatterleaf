@@ -179,7 +179,7 @@ pub fn default_title(now: chrono::DateTime<Local>) -> String {
     format!("Meeting, {}", now.format("%-d %b %Y %H:%M"))
 }
 
-fn lock(folder: &Path) -> Result<File> {
+pub(crate) fn lock(folder: &Path) -> Result<File> {
     let file = File::create(folder.join(LOCK_FILE))?;
     file.try_lock()
         .map_err(|e| anyhow::anyhow!("the recording's lock was not taken: {e}"))?;

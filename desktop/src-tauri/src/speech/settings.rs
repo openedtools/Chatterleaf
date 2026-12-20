@@ -81,7 +81,7 @@ impl SpeechSettings {
         match store.state(spec) {
             ModelState::Installed => Ok(spec),
             ModelState::SetAside => Err(format!("{} failed its check and needs downloading again.", spec.label)),
-            _ => Err(format!("{} is not downloaded yet. Download it on the Models page.", spec.label)),
+            _ => Err(format!("{} is not downloaded yet. Download it in Settings, Transcription.", spec.label)),
         }
     }
 }

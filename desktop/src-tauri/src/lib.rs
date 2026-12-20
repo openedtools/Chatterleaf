@@ -5,7 +5,9 @@ pub mod edits;
 pub mod library;
 pub mod providers;
 pub mod recording;
+pub mod retention;
 pub mod schema;
+pub mod settings;
 pub mod speech;
 pub mod summary;
 pub mod writes;
@@ -68,6 +70,12 @@ async fn get_meeting(state: tauri::State<'_, State>, id: String) -> Result<Optio
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
+                retention::commands::on_focus(window.app_handle());
+            }
+        })
         .setup(|app| {
             // Every build is guarded until the switch (AE6) turns on the `shipped` feature
             let development = !cfg!(feature = "shipped");
@@ -107,6 +115,8 @@ pub fn run() {
                 Arc::new(providers::builtin::Helper::new(helper)),
             )));
             app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
+            app.manage(Arc::new(retention::commands::Sweeper::default()));
+            app.manage(settings::DataDir(dir.clone()));
             let path = dir.join(data_dir::DATABASE_FILE);
             let opened = tauri::async_runtime::block_on(Library::open(&path))
                 .map(Arc::new)
@@ -117,6 +127,8 @@ pub fn run() {
             if let Ok(library) = &opened {
                 // Recordings that did not finish (this app's or the earlier app's) are finished
                 recording::commands::recover_at_start(app.handle().clone(), library.clone());
+                // Audio past its time is deleted now and every hour, by the earlier app's rules
+                retention::commands::start(app.handle().clone(), library.clone());
                 // Summaries this app was writing when it last closed: marked failed, the
                 // earlier one back. Only its own rows, and only when clearly abandoned.
                 let library = library.clone();
@@ -173,6 +185,17 @@ pub fn run() {
             recording::commands::open_privacy_settings,
             recording::commands::recorder_float,
             recording::commands::show_main_window,
+            retention::commands::retention_view,
+            retention::commands::retention_set,
+            retention::commands::retention_preview,
+            retention::commands::retention_apply,
+            retention::commands::retention_confirm,
+            retention::commands::retention_trust_clock,
+            settings::preferences,
+            settings::set_reminder_on,
+            settings::set_auto_name,
+            settings::show_folder,
+            settings::check_for_update,
         ])
         .run(tauri::generate_context!())
         .expect("Chatterleaf could not start");

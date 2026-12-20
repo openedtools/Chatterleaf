@@ -139,3 +139,27 @@ export type AskEvent = { ask_id: string; state: 'text' | 'done' | 'failed' | 'ca
 export type Person = { id: string; name: string; meetings: number; last_met: string | null; is_me: boolean };
 
 export type PersonMeeting = { id: string; title: string; created_at: string | null };
+
+// Settings (desktop/src-tauri/src/settings.rs, retention)
+
+export type Preferences = {
+  reminder: boolean;
+  auto_name: boolean;
+  version: string;
+  recordings_folder: string;
+  models_folder: string;
+  library_file: string;
+};
+
+export type RetentionChoice = 'off' | 'h24' | 'd7' | 'd14' | 'd30' | 'keep';
+
+export type RetentionView = {
+  setting: RetentionChoice;
+  /** Recordings due at once, waiting for a yes: [meeting id, title] */
+  held: [string, string][];
+  clock_went_back: boolean;
+};
+
+export type ApplyPreview = { recordings: number; bytes: number; due_now: number };
+
+export type UpdateCheck = { current: string; available: string | null; notes: string | null };

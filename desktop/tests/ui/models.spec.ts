@@ -12,8 +12,9 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await mockCore(page);
     await page.goto('/');
-    await page.getByRole('navigation', { name: 'Library' }).getByRole('link', { name: 'Models' }).click();
-    await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Library' }).getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Transcription' }).click();
+    await expect(page.getByRole('heading', { level: 2, name: 'Transcription' })).toBeVisible();
 
     const parakeet = page.getByRole('region', { name: 'Parakeet' });
     const v3 = parakeet.getByRole('listitem', { name: 'Parakeet v3' });
@@ -27,13 +28,13 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(small).toContainText('190 MB, about 100 languages.');
     await expect(small.getByRole('status')).toHaveText('Paused at 25%');
     await expect(small.getByRole('button', { name: 'Resume' })).toBeVisible();
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae2-models-${scheme}.png`, fullPage: true });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae5-transcription-${scheme}.png`, fullPage: true });
   });
 }
 
 test('download with progress, cancel, finish, then use the model', async ({ page }) => {
   await mockCore(page);
-  await page.goto('/models/');
+  await page.goto('/settings/?section=transcription');
   const base = page.getByRole('listitem', { name: 'Whisper base, compressed' });
   await base.getByRole('button', { name: 'Download' }).click();
   await emit(page, { model: 'base-q5_1', state: 'downloading', done: 30_000_000, total: 59_707_625 });
@@ -54,7 +55,7 @@ test('download with progress, cancel, finish, then use the model', async ({ page
 
 test('a failed download says why, and deleting asks first', async ({ page }) => {
   await mockCore(page);
-  await page.goto('/models/');
+  await page.goto('/settings/?section=transcription');
   const v2 = page.getByRole('listitem', { name: 'Parakeet v2' });
   await v2.getByRole('button', { name: 'Download' }).click();
   await emit(page, {

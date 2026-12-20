@@ -1,4 +1,4 @@
-//! What the window can ask of the AI side: the provider choice and keys (the Models page), the
+//! What the window can ask of the AI side: the provider choice and keys (Settings, Summaries), the
 //! templates, and writing or stopping a summary. Summaries report through `summary` events.
 
 use std::collections::HashMap;
@@ -62,10 +62,10 @@ impl Ai {
     /// The chosen model, ready to answer, or why it cannot be used
     pub async fn connect(&self, choice: &AiChoice) -> Result<Connection, AiError> {
         let Some(id) = choice.provider.as_deref() else {
-            return Err(AiError::Other("Choose how summaries are written on the Models page.".into()));
+            return Err(AiError::Other("Choose how summaries are written in Settings, Summaries.".into()));
         };
         let info = providers::provider(id)
-            .ok_or_else(|| AiError::Other("The saved summary model is not one this app knows. Choose one on the Models page.".into()))?;
+            .ok_or_else(|| AiError::Other("The saved summary model is not one this app knows. Choose one in Settings, Summaries.".into()))?;
         if info.cloud && !choice.allow_cloud {
             return Err(AiError::CloudOff(info.label.into()));
         }
@@ -97,7 +97,7 @@ impl Ai {
                     .custom
                     .clone()
                     .filter(|c| !c.endpoint.trim().is_empty())
-                    .ok_or_else(|| AiError::Other("Enter the server's address on the Models page.".into()))?;
+                    .ok_or_else(|| AiError::Other("Enter the server's address in Settings, Summaries.".into()))?;
                 if !providers::is_local_address(&custom.endpoint) && !choice.allow_cloud {
                     return Err(AiError::CloudOff("A server on another computer".into()));
                 }
@@ -158,7 +158,7 @@ pub fn custom_chunk_tokens(context: Option<u32>, max_tokens: Option<u32>) -> usi
     window.saturating_sub(answer).saturating_sub(1_200).max(512)
 }
 
-/// One provider as the Models page shows it
+/// One provider as Settings shows it
 #[derive(Debug, Clone, Serialize)]
 pub struct ProviderRow {
     pub id: &'static str,
@@ -169,7 +169,7 @@ pub struct ProviderRow {
     pub has_key: bool,
 }
 
-/// One built-in model as the Models page shows it
+/// One built-in model as Settings shows it
 #[derive(Debug, Clone, Serialize)]
 pub struct BuiltInRow {
     pub id: &'static str,
@@ -178,7 +178,7 @@ pub struct BuiltInRow {
     pub downloaded: bool,
 }
 
-/// Everything the Models page's AI section shows. Keys are never in it, only whether one is saved.
+/// Everything Settings shows about summaries. Keys are never in it, only whether one is saved.
 #[derive(Debug, Clone, Serialize)]
 pub struct AiView {
     pub provider: Option<String>,
@@ -193,7 +193,7 @@ pub struct AiView {
     pub claude_models: Vec<&'static str>,
 }
 
-/// What a choice on the Models page sends
+/// What a choice in Settings sends
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChoiceForm {
     pub provider: String,
@@ -576,7 +576,7 @@ pub async fn person_meetings(state: tauri::State<'_, crate::State>, person_id: S
 async fn connect_for(ai: &Ai, choice: &AiChoice, feature: &str) -> Result<Connection, String> {
     if choice.provider.is_none() {
         return Err(format!(
-            "{feature} needs an AI model, and none is chosen yet. On the Models page, under \u{201c}Summaries and names\u{201d}, \
+            "{feature} needs an AI model, and none is chosen yet. In Settings, Summaries, \
              choose the built-in model (it works offline) or a service."
         ));
     }
@@ -852,7 +852,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string()
-            .contains("Models page"));
+            .contains("Settings, Summaries"));
     }
 
     #[tokio::test]

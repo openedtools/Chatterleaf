@@ -1,127 +1,84 @@
 'use client';
 
-// Summaries and names on the Models page: which model writes them, its model name, address and
-// key, and the switch for cloud services. Plain and temporary: the Settings design comes in AE5.
-// Keys go in and never come back out; the page only learns whether one is saved.
+// Settings, Summaries: which model writes summaries and names (also used by Ask and the transcript
+// check), its model, address and key, and automatic names. Models on this computer come first;
+// cloud models can be chosen only while cloud services are allowed (Privacy). Keys go in and
+// never come back out: the page only learns whether one is saved.
 
-import { useCallback, useEffect, useState } from 'react';
-import { aiChoose, aiModels, aiSetCloud, aiSetKey, aiSettings } from '@/lib/api';
+import { useEffect, useState } from 'react';
+import { aiChoose, aiModels, aiSetKey } from '@/lib/api';
 import type { AiView, ProviderRow } from '@/lib/types';
+import { Choices, Setting, Switch } from './parts';
+
+/** The order people look for them in: this computer first, then the best-known services */
+const ORDER = ['builtin-ai', 'claude', 'openai', 'gemini', 'ollama', 'custom-openai', 'groq', 'openrouter'];
 
 function note(p: ProviderRow): string {
   if (p.kind === 'built_in') return 'Runs on this computer. Nothing leaves it.';
   if (p.id === 'ollama') return 'Runs on this computer through Ollama.';
-  if (p.id === 'custom-openai') return 'LM Studio, or any server that speaks the OpenAI format.';
-  return `Cloud: the transcript and notes go to ${p.label} when you ask for a summary or a name.`;
+  if (p.id === 'custom-openai') return 'LM Studio, or another server that speaks the OpenAI format.';
+  return `Sends the transcript and notes to ${p.label} when you ask.`;
 }
 
-export function AiSection() {
-  const [view, setView] = useState<AiView | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
+type Act = (work: () => Promise<AiView>) => Promise<void>;
 
-  useEffect(() => {
-    aiSettings()
-      .then(setView)
-      .catch((e) => setProblem(String(e)));
-  }, []);
-
-  const act = useCallback(async (work: () => Promise<AiView>) => {
-    setProblem(null);
-    try {
-      setView(await work());
-    } catch (e) {
-      setProblem(String(e));
-    }
-  }, []);
-
-  if (!view) return problem ? <p className="problem" role="alert">{problem}</p> : null;
-
+export function SummariesSection({
+  view,
+  act,
+  autoName,
+  setAutoName,
+  goTo,
+}: {
+  view: AiView;
+  act: Act;
+  autoName: boolean;
+  setAutoName: (on: boolean) => void;
+  goTo: (setting: string) => void;
+}) {
+  const rank = (id: string) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
+  const providers = [...view.providers].sort((a, b) => rank(a.id) - rank(b.id));
+  const chosen = view.providers.find((p) => p.id === view.provider) ?? null;
   return (
-    <section className="engine ai-providers" aria-label="Summaries and names">
-      <h2 className="section-title">Summaries and names</h2>
-      <p className="about">The model you choose writes meeting summaries and names. On this computer, nothing you say leaves it.</p>
-      {problem && (
-        <p className="problem" role="alert" style={{ margin: '8px 0 0', maxWidth: 'none' }}>
-          {problem}
-        </p>
-      )}
-      <ul className="model-list">
-        {view.providers.map((p) => {
-          const chosen = view.provider === p.id;
-          const blocked = p.cloud && !view.allow_cloud;
-          let status = chosen ? 'In use' : '';
-          if (!chosen && blocked) status = 'Needs cloud services on';
-          if (p.needs_key && !p.has_key) status = chosen ? 'In use, needs an API key' : status || 'Needs an API key';
-          return (
-            <li key={p.id} style={{ display: 'contents' }}>
-              <div className="model" data-chosen={chosen} aria-label={p.label} role="group">
-                <div className="model-text">
-                  <span className="model-name">{p.label}</span>
-                  <span className="model-note">{note(p)}</span>
-                  {status && (
-                    <span className="model-status" role="status">
-                      {status}
-                    </span>
-                  )}
-                </div>
-                <div className="model-actions">
-                  {!chosen && (
-                    <button type="button" className="paper-button" disabled={blocked} onClick={() => act(() => aiChoose({ provider: p.id }))}>
-                      Use
-                    </button>
-                  )}
-                </div>
-              </div>
-              {chosen && <Detail view={view} provider={p} act={act} />}
-            </li>
-          );
-        })}
-      </ul>
-
-      <div className="cloud-switch">
-        <input
-          id="allow-cloud"
-          type="checkbox"
-          checked={view.allow_cloud}
-          onChange={(e) => {
-            if (e.target.checked) setAsking(true);
-            else act(() => aiSetCloud(false));
-          }}
+    <>
+      <Setting
+        id="summary-model"
+        label="Who writes summaries"
+        wide
+        hint={
+          view.allow_cloud ? (
+            'Also used for names, Ask and the transcript check.'
+          ) : (
+            <>
+              Cloud models need{' '}
+              <button type="button" className="text-link" onClick={() => goTo('cloud')}>
+                cloud services allowed
+              </button>{' '}
+              in Privacy.
+            </>
+          )
+        }
+      >
+        <Choices
+          name="provider"
+          labelledBy="summary-model-label"
+          value={view.provider}
+          onChange={(provider) => void act(() => aiChoose({ provider }))}
+          options={providers.map((p) => {
+            const blocked = p.cloud && !view.allow_cloud;
+            const status = p.needs_key && !p.has_key ? ' Needs an API key.' : '';
+            return { value: p.id, label: p.label, hint: blocked ? 'Needs cloud services allowed.' : note(p) + (view.provider === p.id ? status : ''), disabled: blocked && view.provider !== p.id };
+          })}
         />
-        <label htmlFor="allow-cloud">
-          Allow cloud services
-          <p className="about">Off by default. Cloud models are offered only while this is on.</p>
-        </label>
-      </div>
-      {asking && (
-        <div className="cloud-ask" role="dialog" aria-label="Allow cloud services?">
-          <p>
-            With this on, when you ask for a summary or a name with a cloud model, the meeting&apos;s transcript and your notes are sent to that company. Nothing is
-            sent until you choose one and ask.
-          </p>
-          <div className="buttons">
-            <button
-              type="button"
-              className="paper-button"
-              onClick={() => {
-                setAsking(false);
-                act(() => aiSetCloud(true));
-              }}
-            >
-              Turn on
-            </button>
-            <button type="button" className="quiet-button" onClick={() => setAsking(false)}>
-              Keep off
-            </button>
-          </div>
-        </div>
-      )}
-    </section>
+      </Setting>
+      {chosen && <Detail key={chosen.id} view={view} provider={chosen} act={act} />}
+      <Setting id="auto-name" label="Name meetings automatically" hint="After a summary, a meeting with its first, dated name gets one from its topic. A name you typed is never changed.">
+        <Switch on={autoName} onChange={setAutoName} labelledBy="auto-name-label" />
+      </Setting>
+    </>
   );
 }
 
-function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRow; act: (work: () => Promise<AiView>) => Promise<void> }) {
+function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRow; act: Act }) {
   const [model, setModel] = useState(view.model);
   const [listed, setListed] = useState<string[] | null>(p.id === 'claude' ? view.claude_models : null);
   const [listing, setListing] = useState(false);
@@ -164,7 +121,7 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
         </div>
         <p className="hint">
           {view.helper_found ? '' : 'The helper that runs these models is not in this copy of the app. '}
-          Downloads of built-in models come with Settings; models the earlier app downloaded are used as they are.
+          Downloading built-in models comes in a later step; models the earlier app downloaded are used as they are.
         </p>
       </div>
     );
