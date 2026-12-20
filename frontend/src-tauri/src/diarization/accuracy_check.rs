@@ -394,3 +394,55 @@ fn cost_of_one_detection() {
     let out = who::who_said_what(timeline, &lines, None, &samples, &mut embedder, Some(&mut hearing), |_| Ok(())).unwrap();
     println!("done at {:.0?}, {} people", started.elapsed(), out.voices.len());
 }
+
+/// Writes what this app's speaker code makes of the new desktop app's speaker fixtures
+/// (`desktop/src-tauri/tests/speakers/<name>.m4a` and `<name>.lines.json`) to
+/// `<name>.expected.json` beside them, which the new app's parity test compares against.
+/// Ignored by default: it needs the speaker model and rewrites those files.
+///
+/// ```text
+/// SPEAKER_TEST_MODEL=/path/to/wespeaker_en_voxceleb_resnet34.onnx \
+///   cargo test --lib speaker_fixture_expected_for_new_app -- --ignored --nocapture
+/// ```
+///
+/// The build script wants the bundled helpers in `binaries/` (git-ignored); an empty, executable
+/// `binaries/llama-helper-<target>` is enough for a test build.
+#[test]
+#[ignore]
+fn speaker_fixture_expected_for_new_app() {
+    #[derive(serde::Deserialize)]
+    struct Line {
+        start: f64,
+        end: f64,
+        voice: String,
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/src-tauri/tests/speakers");
+    let model = PathBuf::from(std::env::var("SPEAKER_TEST_MODEL").expect("set SPEAKER_TEST_MODEL to the speaker model file"));
+    let round = |v: &[f32]| v.iter().map(|x| ((*x as f64) * 1e6).round() / 1e6).collect::<Vec<f64>>();
+    for name in ["two-voices", "three-voices"] {
+        let lines: Vec<Line> = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{name}.lines.json"))).unwrap()).unwrap();
+        let samples = decode_audio_file(&dir.join(format!("{name}.m4a"))).unwrap().to_whisper_format();
+        let mut embedder = SpeakerEmbedder::load(&model).unwrap();
+        let mut inputs = Vec::new();
+        for l in &lines {
+            let from = ((l.start * SAMPLE_RATE as f64) as usize).min(samples.len());
+            let to = ((l.end.min(l.start + 20.0) * SAMPLE_RATE as f64) as usize).min(samples.len());
+            let embedding = if to > from { embedder.embed(&samples[from..to]).unwrap() } else { None };
+            inputs.push(LineInput { duration: l.end - l.start, embedding });
+        }
+        let given = lines.iter().map(|l| l.voice.as_str()).collect::<std::collections::BTreeSet<_>>().len();
+        let guess = assign_speakers(&inputs, &Options::default());
+        let told = assign_speakers(&inputs, &Options { num_speakers: Some(given), ..Options::default() });
+        let out = serde_json::json!({
+            "_about": "Made by the earlier desktop app's own speaker code (its audio decoder, voice model code and grouping) with the WeSpeaker model, by its ignored test speaker_fixture_expected_for_new_app.",
+            "samples": samples.len(),
+            "given": given,
+            "labels": guess.labels,
+            "labels_given": told.labels,
+            "prints": inputs.iter().map(|i| i.embedding.as_deref().map(round)).collect::<Vec<_>>(),
+            "voices": guess.voices.iter().map(|v| v.as_ref().map(|(p, n)| serde_json::json!({"print": round(p), "lines": n}))).collect::<Vec<_>>(),
+        });
+        std::fs::write(dir.join(format!("{name}.expected.json")), serde_json::to_string(&out).unwrap() + "\n").unwrap();
+        println!("{name}: {} lines, estimated {} speakers, told {given}", lines.len(), guess.num_speakers);
+    }
+}

@@ -126,6 +126,15 @@ const COMMANDS: &[&str] = &[
     "meeting_delete_audio",
     "meeting_show_folder",
     "summary_save",
+    // AE6 package 5: speakers from saved audio
+    "speaker_detection",
+    "speaker_models",
+    "speaker_model_download",
+    "speaker_model_cancel",
+    "speakers_detect",
+    "speakers_detect_stop",
+    "speaker_two_people",
+    "speakers_set_detect_on_save",
 ];
 
 fn main() {

@@ -783,7 +783,9 @@ pub fn start(app: tauri::AppHandle, library: Arc<Library>) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(20)).await;
         loop {
-            if delete_gate(&presence().await).is_ok() {
+            // Not while speakers are being detected: the detection may be reading this audio
+            let busy = crate::who_spoke::commands::AudioDelete::begin();
+            if busy.is_some() && delete_gate(&presence().await).is_ok() {
                 // The recordings folders the sweep uses, read fresh each time
                 let roots = app.state::<Arc<crate::recording::commands::Recorder>>().roots();
                 match library.retry_deletes(&roots).await {
@@ -792,6 +794,7 @@ pub fn start(app: tauri::AppHandle, library: Arc<Library>) {
                     Err(e) => eprintln!("meetings: deletes left waiting were not tried: {e:#}"),
                 }
             }
+            drop(busy);
             tokio::time::sleep(RETRY_EVERY).await;
         }
     });
@@ -845,6 +848,8 @@ pub mod commands {
     #[tauri::command]
     pub async fn meeting_delete(state: Lib<'_>, recorder: tauri::State<'_, Arc<Recorder>>, meeting_id: String) -> Result<Deleted, String> {
         let library = library(&state)?;
+        // Not while speakers are being detected (it may be reading this audio), held to the end
+        let _busy = crate::who_spoke::commands::AudioDelete::begin_for(&meeting_id)?;
         // As Delete audio now and the retry: the earlier app may hold this recording's files
         library
             .meeting_delete_when(&presence().await, &meeting_id, &recorder.roots())
@@ -902,6 +907,8 @@ pub mod commands {
         meeting_id: String,
     ) -> Result<AudioDone, String> {
         let library = library(&state)?;
+        // Not while speakers are being detected (it may be reading this audio), held to the end
+        let _busy = crate::who_spoke::commands::AudioDelete::begin_for(&meeting_id)?;
         // As the sweep: the earlier app may be using this audio to find speakers or transcribe
         delete_gate(&presence().await)?;
         let result = library

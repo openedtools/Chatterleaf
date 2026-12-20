@@ -3714,3 +3714,51 @@ kbd {
   margin-bottom: 14px;
   scroll-margin-bottom: 48px;
 }
+
+/* ===== AE6 package 5: Detect speakers ===== */
+
+.detect-speakers {
+  width: min(520px, calc(100vw - 48px));
+}
+
+.detect-speakers > p,
+.detect-download,
+.detect-choices,
+.detect-progress {
+  margin-top: 10px;
+}
+
+.detect-speakers .detect-reason,
+.detect-speakers .detect-found {
+  color: rgb(var(--ink));
+}
+
+.detect-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.detect-choices .rec-hint {
+  margin: 0 0 6px;
+}
+
+.detect-people select {
+  margin-left: 4px;
+  font: inherit;
+}
+
+.detect-download .settings-button {
+  margin-top: 8px;
+}
+
+.detect-speakers .progress {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin-top: 8px;
+}
+
+.detect-speakers .progress[data-unsure='true'] > span {
+  opacity: 0.35;
+}

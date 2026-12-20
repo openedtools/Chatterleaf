@@ -94,6 +94,7 @@ impl ModelStore {
         match spec.engine {
             EngineKind::Whisper => self.root.clone(),
             EngineKind::Parakeet => self.root.join("parakeet").join(&spec.id),
+            EngineKind::Speaker => self.root.join("speaker"),
         }
     }
 

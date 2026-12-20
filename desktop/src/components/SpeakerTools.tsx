@@ -2,10 +2,13 @@
 
 // More for one speaker of a meeting (plan AE5b), under the name being typed: who they sound like
 // (from voices remembered in other meetings), "Same person as" another speaker to merge them,
-// and taking the speaker away (their lines keep their words).
+// and taking the speaker away (their lines keep their words). AE6 package 5 adds "This is really
+// two people", which tells two voices apart in the speaker's lines from the saved audio.
 
 import { useEffect, useState } from 'react';
 import { mergeSpeakers, removeSpeaker, soundsLike, type SoundsLike } from '@/lib/speakers';
+import { problemText } from '@/lib/api';
+import { numbered, twoPeople } from '@/lib/whoSpoke';
 
 export function SpeakerTools({
   meetingId,
@@ -29,6 +32,7 @@ export function SpeakerTools({
   const [like, setLike] = useState<SoundsLike[]>([]);
   const [removing, setRemoving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [splitting, setSplitting] = useState(false);
   useEffect(() => {
     if (named) return;
     let live = true;
@@ -78,6 +82,22 @@ export function SpeakerTools({
             ))}
           </select>
         </label>
+      )}
+      {numbered(speakerKey) && (
+        <button
+          type="button"
+          className="quiet-button"
+          disabled={splitting}
+          onClick={() => {
+            setSplitting(true);
+            setProblem(null);
+            twoPeople(meetingId, speakerKey)
+              .then(() => onChanged(), (e) => setProblem(problemText(e)))
+              .finally(() => setSplitting(false));
+          }}
+        >
+          {splitting ? 'Listening to their lines\u2026' : 'This is really two people'}
+        </button>
       )}
       {removing ? (
         <span className="speaker-remove" role="group" aria-label="Remove this speaker">

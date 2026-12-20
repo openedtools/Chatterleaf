@@ -37,6 +37,8 @@ pub mod updates;
 // AE6: meetings made, renamed and deleted; the meeting page's audio, parts and pages
 pub mod meetings;
 pub mod summary_formats;
+// AE6 package 5: speakers found from a meeting's saved audio
+pub mod who_spoke;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -156,6 +158,8 @@ pub fn run() {
                 settings,
                 speech::download::Downloader::default(),
             )));
+            // AE6 package 5: speaker models live beside the speech models
+            app.manage(Arc::new(who_spoke::commands::Detector::new(models.clone())));
             let helper_env = std::env::var(providers::builtin::HELPER_VAR).ok();
             let exe_dir = std::env::current_exe()
                 .ok()
@@ -369,6 +373,15 @@ pub fn run() {
             meetings::commands::meeting_delete_audio,
             meetings::commands::meeting_show_folder,
             meetings::commands::summary_save,
+            // ===== AE6 package 5: speakers from saved audio =====
+            who_spoke::commands::speaker_detection,
+            who_spoke::commands::speaker_models,
+            who_spoke::commands::speaker_model_download,
+            who_spoke::commands::speaker_model_cancel,
+            who_spoke::commands::speakers_detect,
+            who_spoke::commands::speakers_detect_stop,
+            who_spoke::commands::speaker_two_people,
+            who_spoke::commands::speakers_set_detect_on_save,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

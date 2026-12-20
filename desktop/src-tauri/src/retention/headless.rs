@@ -82,8 +82,13 @@ pub async fn sweep_closed(dir: &Path, development: bool, now: DateTime<Utc>, pro
         return Ran::NoLibrary;
     };
     let roots = crate::recording::prefs::sweep_roots(dir, development);
+    // The open app's guards (the lock and the earlier-app check stand in for its other two). Speaker
+    // detection never runs here, so a recording whose detection on save was cut short by a quit is
+    // left unstamped, audio and all, for the open app: it runs detection again there, or keeps the
+    // audio and says why. Stamping it here would keep its audio for good without a word.
     let guards = Guards {
         deadline,
+        detect_again: true,
         ..Guards::default()
     };
     // Many due at once are held for a yes the next time the app is open, as there
@@ -217,6 +222,44 @@ mod tests {
         assert!(matches!(ran, Ran::Swept(ref r) if r.stopped_early && r.deleted == 0), "{ran:?}");
         assert!(folder.join("audio.mp4").exists());
         assert_eq!(audio_state(dir.path()).await, "present");
+    }
+
+    /// The closed-app sweep uses the open app's detection-aware stamping: a recording whose
+    /// detection on save was cut short is left unstamped, audio and all, for the open app (which
+    /// runs detection again, or keeps the audio and says why); one detection finished on goes
+    async fn audio_state_of(dir: &Path, id: &str) -> (Option<String>, String) {
+        let mut conn = sqlx::SqliteConnection::connect(&db(dir)).await.unwrap();
+        let row: (Option<String>, String) = sqlx::query_as("SELECT audio_retention, audio_state FROM meetings WHERE id = ?")
+            .bind(id)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+        row
+    }
+
+    #[tokio::test]
+    async fn detection_cut_short_is_left_for_the_open_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = library_with_a_recording(dir.path(), at(1, 9)).await;
+        let library = Library::open(&dir.path().join(data_dir::DATABASE_FILE)).await.unwrap();
+        library.set_retention(crate::retention::policy::Retention::AfterSave).await.unwrap();
+        library.set_detect_on_save(true).await.unwrap();
+        library.close().await;
+        let ran = sweep_closed(dir.path(), true, at(1, 10), &nobody(), None).await;
+        assert!(matches!(ran, Ran::Swept(ref r) if r.stamped == 0 && r.detect_again == ["meeting-a"] && r.detection_kept == 0), "{ran:?}");
+        assert_eq!(audio_state_of(dir.path(), "meeting-a").await, (None, "present".into()), "not stamped, not kept for good");
+        assert!(folder.join("audio.mp4").exists());
+        // Detection finished (the open app labeled the lines): the next closed sweep stamps it and
+        // "right after save" deletes the audio
+        let mut conn = sqlx::SqliteConnection::connect(&db(dir.path())).await.unwrap();
+        sqlx::query("UPDATE transcripts SET speaker = 'S1' WHERE meeting_id = 'meeting-a'").execute(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+        let ran = sweep_closed(dir.path(), true, at(1, 11), &nobody(), None).await;
+        assert!(matches!(ran, Ran::Swept(ref r) if r.stamped == 1), "{ran:?}");
+        assert_eq!(audio_state_of(dir.path(), "meeting-a").await, (Some("off".into()), "deleted".into()));
+        assert!(!folder.join("audio.mp4").exists());
+        assert!(folder.join("transcripts.json").exists());
     }
 
     #[tokio::test]

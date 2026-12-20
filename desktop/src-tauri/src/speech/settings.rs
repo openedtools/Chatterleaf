@@ -51,18 +51,24 @@ impl SpeechSettings {
 
     /// Makes a model the one that transcribes, and its engine the engine.
     pub fn select(&mut self, spec: &ModelSpec) {
-        self.engine = spec.engine;
         match spec.engine {
             EngineKind::Parakeet => self.parakeet_model = spec.id.clone(),
             EngineKind::Whisper => self.whisper_model = spec.id.clone(),
+            // A speaker model never transcribes
+            EngineKind::Speaker => return,
         }
+        self.engine = spec.engine;
     }
 
     /// The chosen model of an engine. An id the catalogue no longer has falls back to the default.
     pub fn model_for(&self, engine: EngineKind) -> &'static ModelSpec {
         let (id, default) = match engine {
-            EngineKind::Parakeet => (&self.parakeet_model, DEFAULT_PARAKEET),
+            EngineKind::Parakeet | EngineKind::Speaker => (&self.parakeet_model, DEFAULT_PARAKEET),
             EngineKind::Whisper => (&self.whisper_model, DEFAULT_WHISPER),
+        };
+        let engine = match engine {
+            EngineKind::Speaker => EngineKind::Parakeet,
+            other => other,
         };
         catalog::find(id)
             .filter(|m| m.engine == engine)
