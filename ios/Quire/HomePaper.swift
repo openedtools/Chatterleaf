@@ -194,7 +194,7 @@ struct RecordLeaf: View {
                     let tuck = StopMotion.progress(t, delay: 2.15 + 0.08 * (2 - d), duration: 0.35)
                     let out = grow * (1 - tuck)
                     TornCircle(seed: d * 3.1)
-                        .fill(Theme.paper)
+                        .fill(Theme.liftedPaper)
                         .overlay(PaperGrain().opacity(0.6).mask(TornCircle(seed: d * 3.1)))
                         .shadow(color: paperShadow.opacity(0.16), radius: 3, y: 2)
                         .frame(width: size, height: size)
@@ -203,10 +203,9 @@ struct RecordLeaf: View {
                         .zIndex(-d)
                         .allowsHitTesting(false)
                 }
-                LeafOutline().fill(Theme.accent)
-                    .overlay(PaperGrain().opacity(0.7).mask(LeafOutline()))
-                    .overlay(LeafOutline().stroke(Color.white.opacity(0.22), lineWidth: 1.2))
-                    .shadow(color: paperShadow.opacity(0.28), radius: 4 + 6 * land, x: 2, y: 2 + 5 * land)
+                // Torn from coloured paper (owner, 2026-12-20); it lifts a little further off the page as it lands
+                PaperLeaf(size: size)
+                    .shadow(color: paperShadow.opacity(0.14 * land), radius: 6 * land, x: 1, y: 4 * land)
                 LeafVein().trim(from: 0, to: vein)
                     .stroke(Theme.paper, style: StrokeStyle(lineWidth: size * 26 / 456, lineCap: .round, lineJoin: .round))
             }
@@ -247,7 +246,7 @@ struct TornCircle: Shape {
 }
 
 /// The leaf and its vein, in the same frame as LeafShape (drawn in a 456 point square)
-private func markTransform(_ rect: CGRect) -> CGAffineTransform {
+func markTransform(_ rect: CGRect) -> CGAffineTransform {
     CGAffineTransform(translationX: -28, y: -22)
         .concatenating(CGAffineTransform(scaleX: rect.width / 456, y: rect.height / 456))
         .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
@@ -386,7 +385,7 @@ extension View {
 /// A small, still scrap of the paper scene for an empty page, its edges fading into the page
 struct PaperScrap: View {
     var body: some View {
-        PaperBand(height: 120) { LeafOutline().fill(Theme.accent).frame(width: 48, height: 48).shadow(color: paperShadow.opacity(0.2), radius: 4, y: 3) }
+        PaperBand(height: 120) { PaperLeaf(size: 48) }
             .frame(width: 240)
             .mask(RadialGradient(colors: [.black, .black, .clear], center: .center, startRadius: 10, endRadius: 125))
             .accessibilityHidden(true)

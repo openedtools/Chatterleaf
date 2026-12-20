@@ -22,23 +22,25 @@ struct LeafLine: View {
             // Whole frames only, so the line steps like stop motion instead of gliding
             let frame = floor(context.date.timeIntervalSinceReferenceDate / StopMotion.frame)
             let phase = reduceMotion ? 0 : frame.truncatingRemainder(dividingBy: 1_000) * 1.3
-            Canvas { ctx, size in
-                let mid = size.height / 2
-                let center = size.width / 2
-                // The wave stays inside the leaf, like the mark's own wave: the leaf is the one that chatters.
-                // As tall as the mark's wave at full voice; ordinary talk reaches most of it (square root)
-                let line = Self.line(width: size.width, mid: mid, center: center, amplitude: leafSize * 0.27 * CGFloat(sqrt(Double(loud))), spread: leafSize * 0.22, phase: phase)
-                ctx.stroke(line, with: .color(Theme.sage), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                let leaf = LeafOutline().path(in: CGRect(x: center - leafSize / 2, y: mid - leafSize / 2, width: leafSize, height: leafSize))
-                ctx.drawLayer { layer in
-                    layer.addFilter(.shadow(color: paperShadow.opacity(0.28), radius: 3, x: 1, y: 2))
-                    layer.fill(leaf, with: .color(Theme.accent))
+            // The wave stays inside the leaf, like the mark's own wave: the leaf is the one that chatters.
+            // As tall as the mark's wave at full voice; ordinary talk reaches most of it (square root)
+            let amplitude = leafSize * 0.27 * CGFloat(sqrt(Double(loud)))
+            ZStack {
+                Canvas { ctx, size in
+                    let line = Self.line(width: size.width, mid: size.height / 2, center: size.width / 2, amplitude: amplitude, spread: leafSize * 0.22, phase: phase)
+                    ctx.stroke(line, with: .color(Theme.sage), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 }
-                ctx.clip(to: leaf)
-                ctx.stroke(line, with: .color(Theme.paper), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                // The leaf is torn from coloured paper, like Home's (owner, 2026-12-20)
+                PaperLeaf(size: leafSize)
+                // Inside the leaf the line turns to paper, like the mark's own wave
+                Canvas { ctx, size in
+                    let mid = size.height / 2, center = size.width / 2
+                    let line = Self.line(width: size.width, mid: mid, center: center, amplitude: amplitude, spread: leafSize * 0.22, phase: phase)
+                    ctx.clip(to: TornLeafShape(tear: leafSize < 60 ? 2.5 : 4).path(in: CGRect(x: center - leafSize / 2, y: mid - leafSize / 2, width: leafSize, height: leafSize)))
+                    ctx.stroke(line, with: .color(Theme.paper), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                }
             }
         }
-        .overlay(PaperGrain().opacity(0.6).mask(LeafOutline().frame(width: leafSize, height: leafSize)))
         .accessibilityHidden(true)
     }
 

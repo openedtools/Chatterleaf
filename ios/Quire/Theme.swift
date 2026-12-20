@@ -14,6 +14,9 @@ private func token(_ light: UIColor, _ dark: UIColor) -> Color {
 
 enum Theme {
     static let paper = token(rgb(250, 246, 238), rgb(31, 27, 23))
+    /// A sheet lifted off the page, such as the discs that ripple out from Home's leaf: the page's
+    /// own cream in light mode, a lighter warm paper in dark mode so it never reads as a black hole
+    static let liftedPaper = token(rgb(250, 246, 238), rgb(122, 106, 90))
     static let surface = token(rgb(242, 235, 221), rgb(42, 37, 32))
     static let surfaceHover = token(rgb(238, 230, 215), rgb(53, 47, 40))
     static let line = token(rgb(228, 218, 202), rgb(58, 51, 43))
