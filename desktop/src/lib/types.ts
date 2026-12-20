@@ -166,3 +166,15 @@ export type RetentionView = {
 export type ApplyPreview = { recordings: number; bytes: number; due_now: number };
 
 export type UpdateCheck = { current: string; available: string | null; notes: string | null };
+
+/** A meeting a sidebar search found (desktop/src-tauri/src/search.rs) */
+export type Snippet = { text: string; at: number; len: number; start: number | null };
+export type Found = {
+  id: string;
+  title: string;
+  created_at: string | null;
+  folder_id: string | null;
+  in_title: boolean;
+  snippet: Snippet | null;
+  lines: number;
+};

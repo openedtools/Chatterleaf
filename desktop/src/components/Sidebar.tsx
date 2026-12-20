@@ -19,6 +19,7 @@ import { createFolder, deleteFolder, problemText, renameFolder } from '@/lib/api
 import { GearIcon, HomeIcon, MoreIcon, PeopleIcon, PlusIcon, StackIcon } from './Icons';
 import { LeafMark, SidebarEdge } from './Paper';
 import { Menu } from './Menu';
+import { SearchField, SearchResults, useSidebarSearch } from './SidebarSearch';
 import { length, shortDate } from '@/lib/format';
 import type { Folder, MeetingRow } from '@/lib/types';
 
@@ -172,12 +173,12 @@ function FolderRow({ folder, count, chosen, over, onChoose, onNewMeeting, onChan
         <span className="count">{count}</span>
       </button>
       <span className="folder-actions">
-        <button type="button" className="folder-action" aria-label={`New meeting in ${folder.name}`} title="New meeting in this folder" onClick={onNewMeeting}>
+        <button type="button" className="folder-action folder-new" aria-label={`New meeting in ${folder.name}`} title="New meeting in this folder" onClick={onNewMeeting}>
           <PlusIcon />
         </button>
         <Menu
           label={`${folder.name} folder`}
-          className="folder-action"
+          className="folder-action folder-more"
           align="right"
           button={<MoreIcon />}
           items={[
@@ -233,6 +234,7 @@ export function Sidebar() {
   const chosen = listing?.folders.find((f) => f.id === folder);
   const { live } = useRecorder();
   const [making, setMaking] = useState(false);
+  const search = useSidebarSearch();
   const [said, setSaid] = useState<string | null>(null);
 
   useEffect(() => {
@@ -240,6 +242,18 @@ export function Sidebar() {
     const t = window.setTimeout(() => setSaid(null), 5000);
     return () => window.clearTimeout(t);
   }, [said]);
+
+  // Command (or Control) and comma opens Settings, as in most Mac apps
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ',') {
+        e.preventDefault();
+        router.push('/settings/');
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [router]);
 
   // The chosen folder was deleted: show every meeting
   useEffect(() => {
@@ -277,6 +291,7 @@ export function Sidebar() {
           </span>
         </Link>
 
+        {listing && <SearchField query={search.query} setQuery={search.setQuery} />}
         <Link href="/" className="row" aria-current={path === '/' ? 'page' : undefined}>
           <HomeIcon />
           Home
@@ -346,27 +361,35 @@ export function Sidebar() {
         </p>
 
         <div className="side-rule" />
-        <h2 className="side-heading">{chosen ? chosen.name : 'Recent meetings'}</h2>
-        {status && !status.ready && <p className="side-note">{status.problem}</p>}
-        {listing && meetings.length === 0 && <p className="side-note">No meetings here yet.</p>}
-        <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-          {meetings.map((m) => (
-            <li key={m.id}>
-              <Link
-                href={`/meeting/?id=${encodeURIComponent(m.id)}`}
-                className="meeting-row"
-                aria-current={openId === m.id ? 'page' : undefined}
-                draggable={false}
-                data-dragged={drag?.id === m.id || undefined}
-                onPointerDown={press(m)}
-                onClick={click}
-              >
-                <span className="title">{m.title}</span>
-                <span className="when">{[shortDate(m.created_at), length(m.length_s)].filter(Boolean).join(' \u00b7 ')}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        {search.searching ? (
+          <SearchResults query={search.query} found={search.found} problem={search.problem} listing={listing} openId={openId} />
+        ) : (
+          <>
+            <h2 className="side-heading" data-drop={chosen ? undefined : 'all'} data-over={(!chosen && drag?.over === 'all') || undefined}>
+              {chosen ? chosen.name : 'Recent meetings'}
+            </h2>
+            {status && !status.ready && <p className="side-note">{status.problem}</p>}
+            {listing && meetings.length === 0 && <p className="side-note">No meetings here yet.</p>}
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+              {meetings.map((m) => (
+                <li key={m.id}>
+                  <Link
+                    href={`/meeting/?id=${encodeURIComponent(m.id)}`}
+                    className="meeting-row"
+                    aria-current={openId === m.id ? 'page' : undefined}
+                    draggable={false}
+                    data-dragged={drag?.id === m.id || undefined}
+                    onPointerDown={press(m)}
+                    onClick={click}
+                  >
+                    <span className="title">{m.title}</span>
+                    <span className="when">{[shortDate(m.created_at), length(m.length_s)].filter(Boolean).join(' \u00b7 ')}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
       <div className="side-foot">Chatterleaf 0.1.0, preview</div>
       {drag &&

@@ -2236,7 +2236,7 @@ a {
 }
 
 .folder-row .row {
-  padding-right: 8px;
+  padding-right: 60px;
 }
 
 .folder-name {
@@ -2245,25 +2245,33 @@ a {
   white-space: nowrap;
 }
 
+/* A folder's "+" is always there, quietly; its "..." shows on hover or focus */
 .folder-actions {
   position: absolute;
   top: 3px;
   right: 4px;
-  display: none;
+  display: inline-flex;
   align-items: center;
   gap: 1px;
-  padding-left: 6px;
-  background: inherit;
 }
 
-.folder-row:hover .folder-actions,
-.folder-row:focus-within .folder-actions {
-  display: inline-flex;
+.folder-new {
+  opacity: 0.6;
 }
 
-.folder-row:hover .row .count,
-.folder-row:focus-within .row .count {
+.folder-row:hover .folder-new,
+.folder-new:focus-visible {
+  opacity: 1;
+}
+
+.folder-more {
   visibility: hidden;
+}
+
+.folder-row:hover .folder-more,
+.folder-row:focus-within .folder-more,
+.folder-more[aria-expanded='true'] {
+  visibility: visible;
 }
 
 .folder-action {
@@ -2377,6 +2385,67 @@ a {
 
 .side-said:empty {
   display: none;
+}
+
+/* The sidebar's search, and what it found */
+.side-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 2px 10px;
+  padding: 5px 9px;
+  border: 1px solid rgb(var(--line-strong) / 0.35);
+  border-radius: 6px;
+  background: rgb(var(--paper) / 0.7);
+  color: rgb(var(--ink-muted));
+}
+
+.side-search:focus-within {
+  border-color: rgb(var(--accent));
+}
+
+.side-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  color: rgb(var(--ink));
+}
+
+.found-row .when {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.found-line {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: rgb(var(--ink-muted));
+}
+
+.side-search input::-webkit-search-cancel-button,
+.settings-search input::-webkit-search-cancel-button {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+.found-row mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: rgb(var(--peach));
+  color: rgb(var(--ink));
+}
+
+.side-heading[data-over] {
+  border-radius: 4px;
+  background: rgb(var(--accent-tint));
+  box-shadow: 0 0 0 4px rgb(var(--accent-tint)), 0 0 0 5.5px rgb(var(--accent) / 0.7);
 }
 
 /* A small menu under its button */

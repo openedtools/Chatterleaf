@@ -7,6 +7,7 @@ pub mod providers;
 pub mod recording;
 pub mod folders;
 pub mod retention;
+pub mod search;
 pub mod schema;
 pub mod settings;
 pub mod speech;
@@ -167,6 +168,7 @@ pub fn run() {
             folders::folder_rename,
             folders::folder_delete,
             folders::meeting_move,
+            search::search_meetings,
             summary::commands::transcript_undo_line,
             summary::commands::transcript_fix,
             summary::commands::transcript_replace_lines,

@@ -180,6 +180,8 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
       type Listing = { folders: { id: string; name: string; leaf: number }[]; meetings: { id: string; folder_id: string | null }[] };
       const listing = structuredClone(library.listing) as unknown as Listing;
       const folderCalls: { cmd: string; args: unknown }[] = [];
+      const searchCalls: string[] = [];
+      (window as unknown as { __search: unknown }).__search = { calls: searchCalls };
       (window as unknown as { __folders: unknown }).__folders = { calls: folderCalls };
       const aiView = () => structuredClone({ ...ai, providers: ai.providers.map((p) => ({ ...p, has_key: keys.has(p.id) })) });
       (window as unknown as { __keys: unknown }).__keys = keys;
@@ -190,6 +192,32 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             return problem ? { ready: false, problem } : { ready: true, problem: null };
           case 'list_meetings':
             return structuredClone(listing);
+          case 'search_meetings': {
+            // As the core finds them: titles and lines, case ignored, newest first
+            const words = String(args.query).trim().replace(/\s+/g, ' ').toLowerCase();
+            searchCalls.push(words);
+            if (!words) return [];
+            const rows = (library.listing.meetings as { id: string; title: string; created_at: string | null }[]).map((r) => ({
+              ...r,
+              folder_id: listing.meetings.find((m) => m.id === r.id)?.folder_id ?? null,
+            }));
+            return rows
+              .map((r) => {
+                const lines = (meetings[r.id]?.segments ?? []).filter((l) => l.text.toLowerCase().includes(words));
+                const first = lines[0];
+                const at = first ? first.text.toLowerCase().indexOf(words) : -1;
+                return {
+                  id: r.id,
+                  title: r.title,
+                  created_at: r.created_at,
+                  folder_id: r.folder_id,
+                  in_title: r.title.toLowerCase().includes(words),
+                  snippet: first ? { text: first.text, at, len: words.length, start: first.start } : null,
+                  lines: lines.length,
+                };
+              })
+              .filter((f) => f.in_title || f.lines > 0);
+          }
           case 'folder_create': {
             folderCalls.push({ cmd, args });
             const name = String(args.name).trim().replace(/\s+/g, ' ');
