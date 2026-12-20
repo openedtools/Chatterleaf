@@ -1,52 +1,59 @@
-// The recording screen in the same cut paper as Home (plan PAD10): torn bands that rise and fall
-// with the voice, quiet paper buttons, the newest lines on small torn notes, and a vine that grows
+// The recording screen in the same cut paper as Home (plan PAD10): a line into the leaf that
+// waves only when someone speaks, quiet paper buttons, the newest lines on small torn notes, and a vine that grows
 // along the foot as the meeting goes on. Everything that moves steps at 12 frames a second.
 
 import SwiftUI
 import VaultKit
 
-/// Torn paper bands that rise and fall with the voice; flat and still while paused
-struct VoiceBands: View {
-    /// The microphone's level, as the recorder gives it
-    var level: Float
-    /// Recording (moving) or paused (lying flat)
+/// A quiet line that runs into the leaf in the middle. It stays flat while the room is quiet and
+/// waves inside the leaf only while someone speaks, like the mark, so it shows at a glance that the microphone
+/// hears you; paused, it lies flat. Inside the leaf the line turns to paper, like the mark's own wave.
+struct LeafLine: View {
+    /// How much someone is speaking, 0 to 1, from the recorder
+    var voice: Float
+    /// Recording, rather than paused or stopped
     var moving: Bool
+    var leafSize: CGFloat = 100
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private struct Band {
-        let base: Double, gain: Double, cycles: Double, phase: Double, drift: Double
-        let color: Color
-    }
-
-    private static let bands: [Band] = [
-        Band(base: 0.30, gain: 0.75, cycles: 1.6, phase: 0.4, drift: 0.09, color: Theme.sage.opacity(0.75)),
-        Band(base: 0.44, gain: 1.0, cycles: 2.0, phase: 2.2, drift: -0.11, color: Theme.accentTint),
-        Band(base: 0.58, gain: 0.9, cycles: 1.4, phase: 4.1, drift: 0.07, color: Theme.accent.opacity(0.45)),
-        Band(base: 0.72, gain: 0.65, cycles: 1.8, phase: 1.3, drift: -0.08, color: Theme.accent.opacity(0.75)),
-    ]
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: StopMotion.frame, paused: !moving || reduceMotion)) { context in
-            // Whole frames only, so the paper steps instead of gliding
+        let loud = moving ? CGFloat(voice) : 0
+        TimelineView(.animation(minimumInterval: StopMotion.frame, paused: loud == 0)) { context in
+            // Whole frames only, so the line steps like stop motion instead of gliding
             let frame = floor(context.date.timeIntervalSinceReferenceDate / StopMotion.frame)
-            let loud = moving ? Double(min(max(level, 0) * 4, 1)) : 0
-            ZStack {
-                ForEach(Self.bands.indices, id: \.self) { i in
-                    let band = Self.bands[i]
-                    let shift = moving && !reduceMotion ? frame.truncatingRemainder(dividingBy: 10_000) * band.drift : 0
-                    let sheet = TornWave(base: band.base, amplitude: 2.5 + 24 * loud * band.gain, cycles: band.cycles, phase: band.phase + shift, seed: band.phase)
-                    sheet.fill(band.color).background(sheet.fill(Theme.paper))
-                        .shadow(color: paperShadow.opacity(0.14), radius: 3, y: -1.5)
+            let phase = reduceMotion ? 0 : frame.truncatingRemainder(dividingBy: 1_000) * 1.3
+            Canvas { ctx, size in
+                let mid = size.height / 2
+                let center = size.width / 2
+                // The wave stays inside the leaf, like the mark's own wave: the leaf is the one that chatters.
+                // As tall as the mark's wave at full voice; ordinary talk reaches most of it (square root)
+                let line = Self.line(width: size.width, mid: mid, center: center, amplitude: leafSize * 0.27 * CGFloat(sqrt(Double(loud))), spread: leafSize * 0.22, phase: phase)
+                ctx.stroke(line, with: .color(Theme.sage), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                let leaf = LeafOutline().path(in: CGRect(x: center - leafSize / 2, y: mid - leafSize / 2, width: leafSize, height: leafSize))
+                ctx.drawLayer { layer in
+                    layer.addFilter(.shadow(color: paperShadow.opacity(0.28), radius: 3, x: 1, y: 2))
+                    layer.fill(leaf, with: .color(Theme.accent))
                 }
-                // The page's own paper closes the bands off below, with a torn edge rather than a cut
-                TornWave(base: 0.9, amplitude: 2, cycles: 2.6, phase: 0.8)
-                    .fill(Theme.paper)
-                    .shadow(color: paperShadow.opacity(0.12), radius: 3, y: -1.5)
+                ctx.clip(to: leaf)
+                ctx.stroke(line, with: .color(Theme.paper), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
             }
         }
-        .overlay(PaperGrain().opacity(0.5))
-        .clipped()
+        .overlay(PaperGrain().opacity(0.6).mask(LeafOutline().frame(width: leafSize, height: leafSize)))
         .accessibilityHidden(true)
+    }
+
+    /// Flat outside the leaf; inside it the line rises and falls with the voice
+    static func line(width: CGFloat, mid: CGFloat, center: CGFloat, amplitude: CGFloat, spread: CGFloat, phase: Double) -> Path {
+        var path = Path()
+        var x: CGFloat = 0
+        while x <= width {
+            let d = (x - center) / spread
+            let swell = amplitude * CGFloat(exp(-Double(d * d)))
+            let y = mid + swell * CGFloat(sin(Double(x) / 6.5 + phase) * (0.7 + 0.3 * sin(Double(x) / 17 - phase * 0.6)))
+            if x == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+            x += 2
+        }
+        return path
     }
 }
 

@@ -65,3 +65,33 @@ func theRealModelIsPreparedOnceAndStillTranscribes() async throws {
     #expect(Recorder.waitingForFirstLine(wordsWaiting: false).hasPrefix("Listening."))
     #expect(Recorder.waitingForFirstLine(wordsWaiting: true) != Recorder.waitingForFirstLine(wordsWaiting: false))
 }
+
+// PAD10, after testing on a phone: the recording screen's line moved all the time, room noise and
+// all. It now waves only when someone speaks over the room's own noise.
+@Test func theVoiceLineStaysFlatInARoomsOwnNoiseAndWavesForSpeech() {
+    var gate = VoiceGate()
+    // A steady hum or fan, a little louder than silence
+    for _ in 0..<200 { gate.hear(peak: 0.03 + Float.random(in: -0.005...0.005)) }
+    #expect(gate.voice < 0.05, "room noise alone leaves the line flat")
+    // Someone talks
+    for _ in 0..<4 { gate.hear(peak: 0.25) }
+    #expect(gate.voice > 0.5, "speech makes it wave")
+    // And stops
+    for _ in 0..<8 { gate.hear(peak: 0.03) }
+    #expect(gate.voice < 0.05, "it settles flat again soon after")
+    // True silence too
+    var quiet = VoiceGate()
+    for _ in 0..<20 { quiet.hear(peak: 0) }
+    #expect(quiet.voice == 0)
+}
+
+// PAD12: the microphone to start with
+@Test func yourThoughtsUseAHeadsetAndMeetingsTheMicrophoneChosenLast() {
+    let phoneOnly = [(uid: "built-in", headset: false)]
+    let withAirPods = [(uid: "built-in", headset: false), (uid: "airpods", headset: true)]
+    #expect(Microphone.preferred(among: withAirPods, thoughts: true, chosen: "built-in") == "airpods", "your thoughts: the headset, whatever was chosen")
+    #expect(Microphone.preferred(among: phoneOnly, thoughts: true, chosen: nil) == nil, "no headset: iOS chooses")
+    #expect(Microphone.preferred(among: withAirPods, thoughts: false, chosen: "built-in") == "built-in", "a meeting: the one chosen last")
+    #expect(Microphone.preferred(among: withAirPods, thoughts: false, chosen: "airpods") == "airpods")
+    #expect(Microphone.preferred(among: phoneOnly, thoughts: false, chosen: "airpods") == nil, "chosen but not here: iOS chooses")
+}

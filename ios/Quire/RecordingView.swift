@@ -84,13 +84,14 @@ struct RecordingView: View {
     var body: some View {
         VStack(spacing: 0) {
             // The paper scene, moving with the voice (plan PAD10)
-            VoiceBands(level: recorder.level, moving: live)
+            LeafLine(voice: recorder.voice, moving: live)
                 .frame(height: 118)
                 .overlay(alignment: .topLeading) { closeButton.padding(.leading, 14) }
             VStack(spacing: 14) {
                 heading
                 Text(clock(recorder.elapsed)).font(.system(size: timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
                     .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
+                if recorder.phase == .recording || recorder.phase == .paused { MicrophoneChoice(onPicked: recorder.microphonePicked, quiet: true) }
                 controls
                 transcript
                 if let id = recorder.meetingID {
@@ -208,7 +209,7 @@ struct RecordingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            if recorder.preparingModel { ProgressView() } else if recorder.phase == .recording || recorder.phase == .paused {
+                            if recorder.phase == .recording || recorder.phase == .paused {
                                 ListeningMark(moving: recorder.phase == .recording).frame(width: 44, height: 44)
                             }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
@@ -266,7 +267,7 @@ extension Recorder {
         case .finishing: return "Finishing the transcript"
         default:
             if preparingModel {
-                return "Getting ready to transcribe. The first time after an update this can take a minute. Recording starts as soon as it is ready."
+                return "Getting ready to transcribe. The first time after an update this can take a minute. You are being recorded meanwhile, and your words appear once it is ready."
             }
             return Recorder.waitingForFirstLine(wordsWaiting: backlogSeconds > 0)
         }
@@ -293,6 +294,11 @@ struct RecordStartView: View {
                     // The first time, the one thing that has to happen comes first
                     if models.state != .ready {
                         Section { ModelRow(askCellular: $askCellular) } header: { Text("Before your first recording") }
+                    }
+                    Section {
+                        MicrophoneChoice()
+                    } footer: {
+                        Text("AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
                     }
                     Section {
                         Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)

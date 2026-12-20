@@ -27,6 +27,8 @@ final class ConsentUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
         app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        // No real model in the folder, and the microphone no longer waits for one (plan PAD10)
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
         app.launch()
         app.buttons["Record"].tap()
         app.buttons["Start recording"].tap()

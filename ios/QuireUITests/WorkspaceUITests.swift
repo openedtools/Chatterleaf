@@ -70,8 +70,12 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     @MainActor private func checkLabels(_ app: XCUIApplication, _ screen: String) {
+        // The system keyboard and its predictive-text bar are Apple's, not the app's
+        let keyboard = app.keyboards.firstMatch
+        let keyboardFrame = keyboard.exists ? keyboard.frame.insetBy(dx: 0, dy: -60) : .null
         for control in app.buttons.allElementsBoundByIndex + app.switches.allElementsBoundByIndex + app.textViews.allElementsBoundByIndex where control.exists && control.isHittable {
             if control.elementType == .switch, control.label.isEmpty { continue } // the inner switch of a labelled toggle
+            if keyboardFrame.contains(control.frame) { continue }
             let label = control.label.trimmingCharacters(in: .whitespaces)
             XCTAssertFalse(label.isEmpty, "\(screen): a \(control.elementType) at \(control.frame) has no label")
             XCTAssertNil(label.wholeMatch(of: /[a-z]+(\.[a-z]+)+/), "\(screen): \"\(label)\" is a symbol name, not a label")

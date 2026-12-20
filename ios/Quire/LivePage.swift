@@ -89,7 +89,7 @@ struct LivePage: View {
     /// voice, a serif status and time, paper buttons, notes for the newest lines, a growing vine
     private var transcript: some View {
         VStack(spacing: 12) {
-            if !short { VoiceBands(level: recorder.level, moving: recorder.phase == .recording).frame(height: 110) }
+            if !short { LeafLine(voice: recorder.voice, moving: recorder.phase == .recording, leafSize: 92).frame(height: 104) }
             VStack(spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 14) {
                     switch recorder.phase {
@@ -101,6 +101,7 @@ struct LivePage: View {
                     Text(clock(recorder.elapsed)).font(.system(size: short ? timeSize * 0.6 : timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
                         .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
                 }
+                if !short, recorder.phase == .recording || recorder.phase == .paused { MicrophoneChoice(onPicked: recorder.microphonePicked, quiet: true) }
                 controls
                 lines
                 messages
@@ -134,7 +135,7 @@ struct LivePage: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            if recorder.preparingModel { ProgressView() } else if recorder.phase == .recording || recorder.phase == .paused {
+                            if recorder.phase == .recording || recorder.phase == .paused {
                                 ListeningMark(moving: recorder.phase == .recording).frame(width: 44, height: 44)
                             }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
