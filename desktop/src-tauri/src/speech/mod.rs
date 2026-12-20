@@ -41,12 +41,30 @@ pub struct Transcript {
     pub pieces: Vec<Piece>,
 }
 
+/// The longest piece an engine takes at once. Recording cuts at pauses well before this; longer
+/// audio (an imported file) is cut into pieces by the caller. Parakeet's memory grows with the
+/// piece and Whisper reads 30-second windows, so a longer piece is refused, not cut silently.
+pub const MAX_PIECE_SECONDS: usize = 30;
+
 /// A loaded speech model. Audio is mono, 16 kHz (`audio::SAMPLE_RATE`), floats in -1..1, one
-/// piece at a time (recording cuts it at pauses).
+/// piece of at most `MAX_PIECE_SECONDS` at a time.
 pub trait Engine: Send {
     fn model_id(&self) -> &str;
     /// `language` is a hint such as "de"; engines that find the language themselves ignore it.
+    /// A piece longer than `MAX_PIECE_SECONDS` is an error.
     fn transcribe(&mut self, audio: &[f32], language: Option<&str>) -> Result<Transcript>;
+}
+
+/// Refuses a piece longer than `MAX_PIECE_SECONDS`
+pub fn check_piece(audio: &[f32]) -> Result<()> {
+    let most = MAX_PIECE_SECONDS * audio::SAMPLE_RATE as usize;
+    if audio.len() > most {
+        anyhow::bail!(
+            "a piece of {:.1} s is longer than the {MAX_PIECE_SECONDS} s an engine takes at once; cut it first",
+            audio.len() as f32 / audio::SAMPLE_RATE as f32
+        );
+    }
+    Ok(())
 }
 
 /// Checks a downloaded model against the catalogue, then loads it. A model that fails the check
@@ -63,6 +81,14 @@ pub fn load(store: &ModelStore, spec: &ModelSpec) -> Result<Box<dyn Engine>> {
 mod tests {
     use super::*;
     use crate::speech::store::tests::made_up;
+
+    #[test]
+    fn pieces_up_to_30_seconds_are_taken_and_longer_ones_refused() {
+        let rate = audio::SAMPLE_RATE as usize;
+        assert!(check_piece(&vec![0.0; 30 * rate]).is_ok());
+        let err = check_piece(&vec![0.0; 30 * rate + 1]).unwrap_err();
+        assert!(err.to_string().contains("longer than the 30 s"), "{err}");
+    }
 
     #[test]
     fn a_model_that_is_not_downloaded_or_fails_its_check_is_never_loaded() {

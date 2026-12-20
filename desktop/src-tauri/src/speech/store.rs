@@ -43,6 +43,15 @@ pub enum ModelState {
     Missing,
 }
 
+/// Another Chatterleaf (or this one) is downloading or deleting the model
+#[derive(Debug, PartialEq, Eq)]
+pub struct Busy;
+
+/// Held while a model is downloaded or deleted; released when dropped
+pub struct ModelLock {
+    _file: std::fs::File,
+}
+
 /// Why a model may not be used
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckProblem {
@@ -98,6 +107,21 @@ impl ModelStore {
 
     pub fn set_aside_path(&self, spec: &ModelSpec, file: &ModelFile) -> PathBuf {
         with_suffix(&self.path_of(spec, file), SET_ASIDE_SUFFIX)
+    }
+
+    /// A lock across every running copy of the app, so two never download or delete the same
+    /// model at once. The lock files sit hidden at the top of the models folder and stay there.
+    pub fn lock(&self, spec: &ModelSpec) -> std::result::Result<ModelLock, Busy> {
+        let _ = std::fs::create_dir_all(&self.root);
+        let path = self.root.join(format!(".{}.chatterleaf-lock", spec.id));
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|_| Busy)?;
+        file.try_lock().map_err(|_| Busy)?;
+        Ok(ModelLock { _file: file })
     }
 
     /// How the model stands, from file sizes alone (no hashing)
@@ -206,7 +230,7 @@ impl ModelStore {
         self.read_record().get(&self.key(path)) == Some(&stamp)
     }
 
-    fn set_aside(&self, spec: &ModelSpec, file: &ModelFile) {
+    pub fn set_aside(&self, spec: &ModelSpec, file: &ModelFile) {
         let aside = self.set_aside_path(spec, file);
         let _ = std::fs::remove_file(&aside);
         if let Err(e) = std::fs::rename(self.path_of(spec, file), &aside) {
@@ -250,10 +274,30 @@ pub fn file_size(path: &Path) -> Option<u64> {
     std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len())
 }
 
+/// What identifies a file's content without reading it: size, modification time, and the file's
+/// identity (inode and change time on Mac and Linux, creation time on Windows), so a same-size
+/// file put in its place with the same modification time is hashed again.
 fn stamp(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some(format!("{}:{}", meta.len(), modified.as_nanos()))
+    Some(format!("{}:{}:{}", meta.len(), modified.as_nanos(), identity(&meta)))
+}
+
+#[cfg(unix)]
+fn identity(meta: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!("{}.{}.{}.{}", meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+}
+
+#[cfg(windows)]
+fn identity(meta: &std::fs::Metadata) -> String {
+    use std::os::windows::fs::MetadataExt;
+    meta.creation_time().to_string()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn identity(_meta: &std::fs::Metadata) -> String {
+    String::new()
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -385,5 +429,39 @@ pub(crate) mod tests {
         std::fs::remove_file(store.folder_of(&spec).join("notes.txt")).unwrap();
         store.delete(&spec).unwrap();
         assert!(!store.folder_of(&spec).exists());
+    }
+
+    #[test]
+    fn a_same_size_file_swapped_in_with_the_same_time_is_hashed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(dir.path());
+        let spec = made_up(EngineKind::Whisper, &[("ggml-x.bin", b"the right bytes")]);
+        put(&store, &spec, "ggml-x.bin", b"the right bytes");
+        store.verify(&spec).unwrap();
+        let path = store.path_of(&spec, &spec.files[0]);
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        // Another file of the same size, given the same modification time, moved into place
+        let other = dir.path().join("other.bin");
+        std::fs::write(&other, b"the wrong bytes").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&other)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);
+        assert!(store.verify(&spec).is_err());
+    }
+
+    #[test]
+    fn only_one_holder_of_a_models_lock_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(dir.path());
+        let spec = made_up(EngineKind::Parakeet, &[("vocab.txt", b"x")]);
+        let held = store.lock(&spec).unwrap();
+        assert!(store.lock(&spec).is_err());
+        drop(held);
+        assert!(store.lock(&spec).is_ok());
     }
 }

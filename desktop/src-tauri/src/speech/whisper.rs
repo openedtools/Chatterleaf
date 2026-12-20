@@ -36,6 +36,7 @@ impl Engine for Whisper {
 
     /// `language` is a code such as "de"; `None` lets Whisper detect it.
     fn transcribe(&mut self, audio: &[f32], language: Option<&str>) -> Result<Transcript> {
+        super::check_piece(audio)?;
         if audio.is_empty() {
             return Ok(Transcript::default());
         }

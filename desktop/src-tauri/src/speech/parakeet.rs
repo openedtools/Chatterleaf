@@ -180,6 +180,7 @@ impl Engine for Parakeet {
 
     /// Parakeet finds the language itself (among its 25), so `language` is not used.
     fn transcribe(&mut self, audio: &[f32], _language: Option<&str>) -> Result<Transcript> {
+        super::check_piece(audio)?;
         if audio.is_empty() {
             return Ok(Transcript::default());
         }

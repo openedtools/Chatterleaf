@@ -72,35 +72,42 @@ pub fn choose_models(from_env: Option<&str>, data_dir: &Path, development: bool,
 
 /// True when `path` is `folder` or inside it, following links where the folders exist
 fn inside(path: &Path, folder: &Path) -> bool {
-    let lower = |p: &Path| p.to_string_lossy().to_lowercase();
-    let folder = lower(&folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf()));
-    // Resolve the deepest part of the path that exists, so a link anywhere along it counts
+    let path = comparable(path);
+    let folder = comparable(folder);
+    path == folder || path.starts_with(&format!("{folder}{}", std::path::MAIN_SEPARATOR))
+}
+
+/// True when both paths name the same folder, following links where the folders exist
+fn same_place(a: &Path, b: &Path) -> bool {
+    // The folders, and the library files themselves, so a link to the real file inside another
+    // folder is refused too
+    comparable(a) == comparable(b) || comparable(&a.join(DATABASE_FILE)) == comparable(&b.join(DATABASE_FILE))
+}
+
+/// A path in a form two paths can be compared in: links resolved through the deepest part that
+/// exists (the rest appended as written), Windows' `\\?\` prefix dropped, and lowercase (APFS and
+/// NTFS usually ignore case). So a folder that does not exist yet compares the same way as one
+/// that does.
+fn comparable(path: &Path) -> String {
     let mut probe = path.to_path_buf();
     let mut rest = Vec::new();
-    while !probe.exists() {
+    let resolved = loop {
+        if let Ok(real) = probe.canonicalize() {
+            break real;
+        }
         match (probe.file_name().map(|n| n.to_os_string()), probe.parent()) {
             (Some(name), Some(parent)) => {
                 rest.push(name);
                 probe = parent.to_path_buf();
             }
-            _ => break,
+            _ => break path.to_path_buf(),
         }
-    }
-    let mut full = probe.canonicalize().unwrap_or(probe);
+    };
+    let mut full = dunce::simplified(&resolved).to_path_buf();
     for name in rest.iter().rev() {
         full.push(name);
     }
-    let full = lower(&full);
-    full == folder || full.starts_with(&format!("{folder}{}", std::path::MAIN_SEPARATOR))
-}
-
-/// True when both paths name the same folder, following links where the folders exist
-fn same_place(a: &Path, b: &Path) -> bool {
-    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let lower = |p: PathBuf| p.to_string_lossy().to_lowercase();
-    // The folders, compared ignoring case (APFS and NTFS usually ignore it), and the library files
-    // themselves, so a link to the real file inside another folder is refused too
-    lower(canon(a)) == lower(canon(b)) || lower(canon(&a.join(DATABASE_FILE))) == lower(canon(&b.join(DATABASE_FILE)))
+    full.to_string_lossy().trim_end_matches(std::path::MAIN_SEPARATOR).to_lowercase()
 }
 
 #[cfg(test)]
@@ -185,6 +192,21 @@ mod tests {
         std::os::unix::fs::symlink(real.join("models"), &link).unwrap();
         assert!(choose_models(link.to_str(), &other, true, Some(&real)).is_err());
         assert!(choose_models(None, &other, true, Some(&real)).is_err());
+    }
+
+    #[test]
+    fn a_real_folder_that_does_not_exist_yet_is_still_recognised() {
+        let real = std::env::temp_dir().join("chatterleaf-not-made-yet").join("com.example.app");
+        let _ = std::fs::remove_dir_all(&real);
+        assert!(choose(real.to_str(), true, Some(&real)).is_err());
+        let trailing = format!("{}{}", real.display(), std::path::MAIN_SEPARATOR);
+        assert!(choose(Some(&trailing), true, Some(&real)).is_err());
+        assert!(choose_models(real.join("models").to_str(), &real, true, Some(&real)).is_err());
+        assert!(choose_models(None, &real.join("backups"), true, Some(&real)).is_err());
+        assert!(!real.exists(), "checking makes no folders");
+        // A sibling whose name starts the same is not inside
+        let sibling = std::env::temp_dir().join("chatterleaf-not-made-yet").join("com.example.app2");
+        assert!(choose_models(sibling.join("models").to_str(), &sibling, true, Some(&real)).is_ok());
     }
 
     #[test]

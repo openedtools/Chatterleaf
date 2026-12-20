@@ -167,9 +167,16 @@ impl Speech {
     /// Deletes a downloaded model (and any partial download).
     pub fn delete(&self, id: &str) -> Result<(), String> {
         let spec = find(id)?;
-        if self.downloads.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
+        // Held across the delete, so no download can start in this window meanwhile
+        let downloads = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
+        if downloads.contains_key(id) {
             return Err(format!("{} is downloading. Cancel the download first.", spec.label));
         }
+        // And none in another window
+        let _lock = self
+            .store
+            .lock(spec)
+            .map_err(|_| format!("{} is downloading in another Chatterleaf window.", spec.label))?;
         self.store.delete(spec).map_err(|e| {
             eprintln!("speech: deleting {} failed: {e:#}", spec.id);
             format!("{} could not be deleted.", spec.label)

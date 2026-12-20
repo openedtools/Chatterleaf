@@ -83,6 +83,9 @@ impl Downloader {
         cancel: &CancellationToken,
         mut progress: impl FnMut(Progress) + Send,
     ) -> Result<(), DownloadError> {
+        let _lock = store
+            .lock(spec)
+            .map_err(|_| failed(format!("{} is already downloading in another Chatterleaf window.", spec.label)))?;
         let total = spec.bytes();
         let mut finished = 0u64;
         let mut last_reported = u64::MAX;
@@ -121,20 +124,18 @@ impl Downloader {
                 .map_err(|e| failed(format!("Could not make the models folder: {e}")))?;
         }
 
-        // Already there: keep it when it passes its check
+        // A file under the real name is never changed until it is known: one that passes its
+        // check is kept; one at the full size or larger that fails is set aside (as a check before
+        // loading would do); a shorter one may be the earlier app's download still being written,
+        // so it is left alone and replaced only once our own copy has passed its check.
         if let Some(size) = file_size(&target) {
             if size == file.bytes && hash_matches(&target, file).await {
                 store.remember(&target);
                 on_bytes(file.bytes);
                 return Ok(());
             }
-            if size < file.bytes && file_size(&part).unwrap_or(0) < size {
-                // The earlier app downloads in place: resume its partial file
-                tokio::fs::rename(&target, &part)
-                    .await
-                    .map_err(|e| failed(format!("Could not resume {}: {e}", file.name)))?;
-            } else {
-                let _ = tokio::fs::remove_file(&target).await;
+            if size >= file.bytes {
+                store.set_aside(spec, file);
             }
         }
 
@@ -471,21 +472,68 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_earlier_apps_partial_file_is_resumed_too() {
+    async fn the_earlier_apps_partial_file_is_left_alone_until_ours_passes() {
         let a = bytes(30_000, 5);
+        let spec = made_up(EngineKind::Whisper, &[("ggml-x.bin", &a)]);
+        let server = TestServer::start(
+            vec![("ggml-x.bin", a.clone())],
+            Behaviour {
+                slow: Some(Duration::from_millis(1)),
+                ..Default::default()
+            },
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(dir.path());
+        // The earlier app downloads in place, under the real name, and may still be writing it
+        let target = store.path_of(&spec, &spec.files[0]);
+        std::fs::write(&target, &a[..20_000]).unwrap();
+        let watched = target.clone();
+        let mut untouched = true;
+        server
+            .downloader()
+            .download(&store, &spec, &CancellationToken::new(), |p| {
+                if p.done < 30_000 {
+                    untouched &= file_size(&watched) == Some(20_000);
+                }
+            })
+            .await
+            .unwrap();
+        assert!(untouched, "the real-named file changed before our copy passed its check");
+        // Ours downloaded from the start into its own part file, then replaced it
+        assert_eq!(server.ranges(), vec![("ggml-x.bin".to_string(), None)]);
+        assert_eq!(std::fs::read(&target).unwrap(), a);
+    }
+
+    #[tokio::test]
+    async fn a_full_size_file_that_fails_its_check_is_set_aside_not_deleted() {
+        let a = bytes(6_000, 12);
         let spec = made_up(EngineKind::Whisper, &[("ggml-x.bin", &a)]);
         let server = TestServer::start(vec![("ggml-x.bin", a.clone())], Behaviour::default()).await;
         let dir = tempfile::tempdir().unwrap();
         let store = ModelStore::new(dir.path());
-        // The earlier app downloads in place, under the final name
-        std::fs::write(store.path_of(&spec, &spec.files[0]), &a[..20_000]).unwrap();
+        let mut wrong = a.clone();
+        wrong[0] ^= 1;
+        std::fs::write(store.path_of(&spec, &spec.files[0]), &wrong).unwrap();
+        // While another copy of the app holds the model, this one does not start
+        let held = store.lock(&spec).unwrap();
+        let busy = server.downloader().download(&store, &spec, &CancellationToken::new(), |_| {}).await;
+        assert!(
+            matches!(&busy, Err(DownloadError::Failed(m)) if m.contains("another Chatterleaf window")),
+            "{busy:?}"
+        );
+        assert!(server.ranges().is_empty());
+        assert_eq!(std::fs::read(store.path_of(&spec, &spec.files[0])).unwrap(), wrong);
+        drop(held);
+
         server
             .downloader()
             .download(&store, &spec, &CancellationToken::new(), |_| {})
             .await
             .unwrap();
-        assert_eq!(server.ranges(), vec![("ggml-x.bin".to_string(), Some("20000".to_string()))]);
         assert_eq!(std::fs::read(store.path_of(&spec, &spec.files[0])).unwrap(), a);
+        // Set aside during the download, then cleared once the good copy was in place
+        assert!(!store.set_aside_path(&spec, &spec.files[0]).exists());
     }
 
     #[tokio::test]

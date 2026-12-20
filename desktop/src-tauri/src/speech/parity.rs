@@ -78,6 +78,8 @@ fn check_engine(engine: EngineKind) {
         let Some(store) = copy_model(spec, dir.path()) else { continue };
         ran += 1;
         let mut model = super::load(&store, spec).unwrap_or_else(|e| panic!("{} did not load: {e:#}", spec.id));
+        // Longer than one piece: refused, not cut silently
+        assert!(model.transcribe(&vec![0.0; 31 * super::audio::SAMPLE_RATE as usize], None).is_err());
         for name in FIXTURES {
             let audio = super::audio::read_file(&fixtures().join(name)).unwrap();
             let started = std::time::Instant::now();
