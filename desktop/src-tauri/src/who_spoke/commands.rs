@@ -33,6 +33,47 @@ pub fn detecting() -> bool {
     DETECTING.load(Ordering::SeqCst)
 }
 
+static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// True while detection on save has yet to finish with a meeting: the retention sweep leaves it
+/// unstamped, so "right after save" can still delete its audio once detection is over
+pub fn pending(meeting_id: &str) -> bool {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|m| m == meeting_id)
+}
+
+/// A meeting waiting for detection on save; no longer pending when dropped
+pub struct Pending(String);
+
+impl Pending {
+    pub fn start(meeting_id: &str) -> Pending {
+        PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(meeting_id.to_string());
+        Pending(meeting_id.to_string())
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let mut all = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = all.iter().position(|m| *m == self.0) {
+            all.remove(at);
+        }
+    }
+}
+
+/// Said when a recording starts while speakers are being detected
+pub const RECORDING_STARTED: &str = "A recording started, so speaker detection stopped. Nothing was changed.";
+
+/// Why a detection ends early: a recording started (it needs the computer more), or Stop
+pub fn halt(stop: bool, recording: bool) -> Option<&'static str> {
+    if recording {
+        Some(RECORDING_STARTED)
+    } else if stop {
+        Some(STOPPED)
+    } else {
+        None
+    }
+}
+
 /// Held while a detection runs; lets go when dropped, also on an error or a panic
 struct Running;
 
@@ -60,6 +101,8 @@ pub struct Progress {
 pub struct Detector {
     models: Arc<SpeakerModels>,
     stop: AtomicBool,
+    /// The recorder, to stop when a recording starts (set by the first detection)
+    recorder: std::sync::OnceLock<Arc<Recorder>>,
     now: Mutex<Option<Progress>>,
 }
 
@@ -68,12 +111,27 @@ impl Detector {
         Self {
             models: Arc::new(SpeakerModels::new(models_root, crate::speech::download::Downloader::default())),
             stop: AtomicBool::new(false),
+            recorder: std::sync::OnceLock::new(),
             now: Mutex::new(None),
         }
     }
 
     pub fn models(&self) -> &Arc<SpeakerModels> {
         &self.models
+    }
+
+    fn watch(&self, app: &tauri::AppHandle) {
+        if let Some(recorder) = app.try_state::<Arc<Recorder>>() {
+            let _ = self.recorder.set(recorder.inner().clone());
+        }
+    }
+
+    /// Why the detection must end now: Stop, or a recording that started meanwhile
+    fn halted(&self) -> Option<&'static str> {
+        halt(
+            self.stop.load(Ordering::SeqCst),
+            self.recorder.get().is_some_and(|r| r.is_recording()),
+        )
     }
 
     fn report(&self, progress: Option<Progress>) {
@@ -166,11 +224,16 @@ pub async fn run(
         return Err("Speakers are being detected in another meeting. Try again when it is done.".into());
     };
     detector.stop.store(false, Ordering::SeqCst);
+    detector.watch(app);
     let emit = progress_sender(app, detector, meeting_id);
     emit(Step::Reading);
     let result = detect_now(detector, library, meeting_id, people, &emit).await;
     detector.report(None);
     let (heard, total) = result?;
+    // Stop, or a recording started, after the last step: nothing is written
+    if let Some(why) = detector.halted() {
+        return Err(why.into());
+    }
     let labeled = heard.lines.iter().filter(|(_, s)| !matches!(s, apply::Said::Whole(None))).count();
     let voices = if remember { heard.voices.clone() } else { Vec::new() };
     let speakers = library.speakers_detected(meeting_id, &heard.lines, &voices).await.map_err(plain)?;
@@ -215,8 +278,8 @@ async fn detect_now(
     let (detector, emit) = (detector.clone(), emit.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let mut progress = |step: Step| -> anyhow::Result<()> {
-            if detector.stop.load(Ordering::SeqCst) {
-                return Err(anyhow!(STOPPED));
+            if let Some(why) = detector.halted() {
+                return Err(anyhow!(why));
             }
             emit(step);
             Ok(())
@@ -227,8 +290,9 @@ async fn detect_now(
     .await
     .map_err(|e| format!("Speaker detection stopped unexpectedly: {e}"))?
     .map_err(|e: anyhow::Error| {
-        if e.to_string() == STOPPED {
-            STOPPED.to_string()
+        let text = e.to_string();
+        if text == STOPPED || text == RECORDING_STARTED {
+            text
         } else {
             plain(e.context("detection failed"))
         }
@@ -322,11 +386,15 @@ pub async fn speaker_two_people(
     };
     let detector = detector.inner().clone();
     detector.stop.store(false, Ordering::SeqCst);
+    detector.watch(&app);
     let emit = progress_sender(&app, &detector, &meeting_id);
     emit(Step::Reading);
     let found = two_now(&detector, &library, &meeting_id, &key, &emit).await;
     detector.report(None);
     let (sides, voices) = found?;
+    if let Some(why) = detector.halted() {
+        return Err(why.into());
+    }
     let (new_key, moved) = library
         .speaker_two_people(&meeting_id, &key, [&sides[0], &sides[1]], [voices[0].as_ref(), voices[1].as_ref()])
         .await
@@ -348,8 +416,8 @@ async fn two_now(
     let emit = emit.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut progress = |step: Step| -> anyhow::Result<()> {
-            if detector.stop.load(Ordering::SeqCst) {
-                return Err(anyhow!(STOPPED));
+            if let Some(why) = detector.halted() {
+                return Err(anyhow!(why));
             }
             emit(step);
             Ok(())
@@ -361,7 +429,7 @@ async fn two_now(
     .map_err(|e| format!("Splitting stopped unexpectedly: {e}"))?
     .map_err(|e: anyhow::Error| {
         let text = e.to_string();
-        if text == STOPPED || text.starts_with("Only one voice") {
+        if text == STOPPED || text == RECORDING_STARTED || text.starts_with("Only one voice") {
             text
         } else {
             plain(e.context("splitting failed"))
@@ -374,11 +442,19 @@ pub async fn speakers_set_detect_on_save(state: tauri::State<'_, crate::State>, 
     library(&state)?.set_detect_on_save(on).await.map_err(plain)
 }
 
+/// Says why detection on save kept a recording's audio (shown at the foot of the window)
+pub const NOTE_EVENT: &str = "speaker-detection-note";
+
 /// After a recording is saved: with "Detect speakers when a recording ends" on, detection runs in
-/// the background. A failure is logged and changes nothing.
+/// the background. Then, as the earlier app's finalize does, the recording is stamped with the
+/// recordings setting: with "right after save" the audio goes once detection finished, and is
+/// kept, saying why, when it did not.
 pub fn after_save(app: &tauri::AppHandle, meeting_id: &str) {
     let (app, meeting_id) = (app.clone(), meeting_id.to_string());
+    // Pending from now, so the retention sweep cannot stamp it first
+    let waiting = Pending::start(&meeting_id);
     tauri::async_runtime::spawn(async move {
+        let _waiting = waiting;
         let Some(state) = app.try_state::<crate::State>() else { return };
         let Ok(library) = state.0.clone() else { return };
         let Some(detector) = app.try_state::<Arc<Detector>>().map(|d| d.inner().clone()) else {
@@ -392,19 +468,56 @@ pub fn after_save(app: &tauri::AppHandle, meeting_id: &str) {
                 return;
             }
         }
-        if detector.models.ready(VOICES).is_none() {
+        let detected = if detector.models.ready(VOICES).is_none() {
             eprintln!("speakers: detection after the recording skipped: the speaker model is not downloaded");
-            return;
-        }
-        // The save has just ended; the recorder lets go a moment later
-        for _ in 0..20 {
-            if refusal(&app).is_none() {
-                break;
+            false
+        } else {
+            // The save has just ended; the recorder lets go a moment later
+            for _ in 0..20 {
+                if refusal(&app).is_none() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        }
-        if let Err(e) = run(&app, &detector, &library, &meeting_id, None, true).await {
-            eprintln!("speakers: detection after the recording did not finish: {e}");
+            match run(&app, &detector, &library, &meeting_id, None, true).await {
+                Ok(_) => true,
+                Err(e) => {
+                    eprintln!("speakers: detection after the recording did not finish: {e}");
+                    false
+                }
+            }
+        };
+        let roots = app.state::<Arc<Recorder>>().roots();
+        match library
+            .stamp_after_detection(&meeting_id, &roots, chrono::Utc::now(), detected)
+            .await
+        {
+            Ok(Some(why)) => {
+                let _ = app.emit(NOTE_EVENT, why);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("speakers: the recording could not be stamped after detection: {e:#}"),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_starting_or_stop_ends_a_detection_and_a_recording_says_so() {
+        assert_eq!(halt(false, false), None);
+        assert_eq!(halt(true, false), Some(STOPPED));
+        assert_eq!(halt(false, true), Some(RECORDING_STARTED));
+        assert_eq!(halt(true, true), Some(RECORDING_STARTED));
+    }
+
+    #[test]
+    fn a_meeting_is_pending_only_while_held() {
+        let held = Pending::start("meeting-held");
+        assert!(pending("meeting-held") && !pending("meeting-other"));
+        drop(held);
+        assert!(!pending("meeting-held"));
+    }
 }

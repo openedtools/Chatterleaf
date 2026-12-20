@@ -78,6 +78,8 @@ pub fn by_lines(
     let measured = measure(audio, lines, model, progress)?;
     progress(Step::Grouping)?;
     let found = find_speakers(&measured, people);
+    // Grouping can take a while on long meetings: Stop is heard once more before the result
+    progress(Step::Grouping)?;
     Ok(Heard {
         lines: lines
             .iter()
@@ -94,6 +96,7 @@ pub fn two_by_lines(audio: &[f32], lines: &[Line], model: &mut VoiceModel, progr
     let measured = measure(audio, lines, model, progress)?;
     progress(Step::Grouping)?;
     let found = find_speakers(&measured, Some(2));
+    progress(Step::Grouping)?;
     if found.count != 2 {
         return Err(anyhow!(
             "Only one voice could be heard in these lines. To move a single line, choose another speaker on that line."

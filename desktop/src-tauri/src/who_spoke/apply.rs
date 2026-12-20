@@ -59,6 +59,14 @@ pub struct Line {
 pub async fn audio_for(library: &Library, meeting_id: &str) -> Result<std::result::Result<PathBuf, String>> {
     // The same checks and words as transcribing again: another device, transcript only, deleted,
     // none, part of a continued meeting kept apart
+    // Any origin, even an empty one, is another device, as the earlier app and `change` read it
+    let (elsewhere,): (bool,) = sqlx::query_as("SELECT COALESCE(MAX(origin_device IS NOT NULL), 0) FROM meetings WHERE id = ?")
+        .bind(meeting_id)
+        .fetch_one(&library.pool)
+        .await?;
+    if elsewhere {
+        return Ok(Err("This meeting was recorded on another device; its audio is there.".into()));
+    }
     let source = match library.again_source(meeting_id).await? {
         Ok(again) => again.audio,
         Err(why) => return Ok(Err(why)),
@@ -496,7 +504,7 @@ impl Library {
             return Ok(false);
         }
         let row: Option<(String, Option<String>, bool)> = sqlx::query_as(
-            "SELECT COALESCE(mode, ''), kind, origin_device IS NOT NULL AND origin_device <> '' FROM meetings WHERE id = ? AND delete_requested_at IS NULL",
+            "SELECT COALESCE(mode, ''), kind, origin_device IS NOT NULL FROM meetings WHERE id = ? AND delete_requested_at IS NULL",
         )
         .bind(meeting_id)
         .fetch_optional(&self.pool)

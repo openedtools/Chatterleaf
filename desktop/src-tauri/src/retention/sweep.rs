@@ -30,6 +30,10 @@ use crate::recording::checkpoint::CHECKPOINT_DIR;
 
 /// A recording the window never stamped is stamped by the sweep once it has been saved this long
 const LATE_AFTER_MINUTES: i64 = 10;
+/// Why "right after save" kept a recording's audio (the earlier app's words)
+pub const EMPTY_KEPT: &str = "The transcript is empty, so the audio was kept.";
+pub const DETECTION_KEPT: &str = "Speaker detection did not finish, so the audio was kept.";
+pub const ELSEWHERE_KEPT: &str = "The recording could not be deleted from where it is, so the audio was kept.";
 
 /// The retention setting as saved
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -274,11 +278,26 @@ impl Library {
         roots: &[PathBuf],
         now: DateTime<Utc>,
     ) -> Result<bool> {
+        Ok(Self::stamp_one(pool, audio, setting, roots, now, None).await?.0)
+    }
+
+    /// Stamps one recording. `detection` says how speaker detection on save went: `None` when it
+    /// never ran (with detection on save on, the audio is then kept, as in the earlier app), true
+    /// when it finished (the audio may go), false when it did not (kept, and said why). Returns
+    /// whether it stamped, and why the audio was kept when "right after save" kept it.
+    async fn stamp_one(
+        pool: &SqlitePool,
+        audio: &Audio,
+        setting: RetentionSetting,
+        roots: &[PathBuf],
+        now: DateTime<Utc>,
+        detection: Option<bool>,
+    ) -> Result<(bool, Option<&'static str>)> {
         let Some(folder) = audio.folder.clone() else {
-            return Ok(false);
+            return Ok((false, None));
         };
         if audio.facts.retention.is_some() {
-            return Ok(false);
+            return Ok((false, None));
         }
         let parts: Vec<(String,)> = sqlx::query_as(
             "SELECT part_folder FROM meeting_parts WHERE meeting_id = ? AND joined = 0 AND part_folder IS NOT NULL AND part_folder <> ''",
@@ -292,7 +311,7 @@ impl Library {
         )
         .await;
         if part_going {
-            return Ok(false);
+            return Ok((false, None));
         }
         let path = PathBuf::from(&folder);
         let (where_, live, pieces, has_audio, mode) = on_disk(
@@ -310,7 +329,7 @@ impl Library {
         .await;
         // A drive that is not attached, a recording still going, or pieces not joined yet: later
         if where_ == Reach::Unreachable || live || pieces {
-            return Ok(false);
+            return Ok((false, None));
         }
         let mode = if mode.as_deref() == Some("transcript_only") {
             "transcript_only".to_string()
@@ -339,30 +358,55 @@ impl Library {
         .rows_affected()
             == 1;
         if !taken || retention != Retention::AfterSave || state != "present" {
-            return Ok(taken);
+            return Ok((taken, None));
         }
         // Right after save: only with a saved transcript, and not when speakers were to be found
         let (lines,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
             .bind(&audio.id)
             .fetch_one(pool)
             .await?;
-        let keep = if lines == 0 || setting.detect_on_save {
-            true
+        let detected = match detection {
+            Some(done) => done,
+            // Detection on save never ran for it: the audio is kept (the earlier app's rule)
+            None => !setting.detect_on_save,
+        };
+        let kept_because = if lines == 0 {
+            Some(EMPTY_KEPT)
+        } else if !detected {
+            Some(DETECTION_KEPT)
         } else {
             let fresh = Self::audio_of(pool, &audio.id).await?.unwrap_or_else(|| audio.clone());
-            matches!(
-                Self::remove_audio(pool, &fresh, roots, now, files::Way::Remove).await?,
-                Removal::Kept(_)
-            )
+            match Self::remove_audio(pool, &fresh, roots, now, files::Way::Remove).await? {
+                Removal::Kept(_) => Some(ELSEWHERE_KEPT),
+                _ => None,
+            }
         };
-        if keep {
+        if kept_because.is_some() {
             // Kept means kept: no deadline left for a later sweep
             sqlx::query("UPDATE meetings SET audio_retention = 'keep', audio_expires_at = NULL WHERE id = ?")
                 .bind(&audio.id)
                 .execute(pool)
                 .await?;
         }
-        Ok(true)
+        Ok((true, kept_because))
+    }
+
+    /// AE6 package 5: stamps a recording once speaker detection on save is over, as the earlier
+    /// app's finalize does. With "right after save", the audio goes only if detection finished;
+    /// otherwise it is kept and the reason is returned, to be shown.
+    pub async fn stamp_after_detection(
+        &self,
+        meeting_id: &str,
+        roots: &[PathBuf],
+        now: DateTime<Utc>,
+        detected: bool,
+    ) -> Result<Option<&'static str>> {
+        let pool = self.writer().await?;
+        let Some(audio) = Self::audio_of(pool, meeting_id).await? else {
+            return Ok(None);
+        };
+        let setting = self.retention_setting().await?;
+        Ok(Self::stamp_one(pool, &audio, setting, roots, now, Some(detected)).await?.1)
     }
 
     /// One sweep. `agreed` are the meetings the person said yes to after an earlier sweep held them
@@ -418,6 +462,10 @@ impl Library {
         for (id, created, updated) in unstamped {
             let saved = [parse_time(&created), parse_time(&updated)].into_iter().flatten().max();
             if saved.is_some_and(|s| now - s < Duration::minutes(LATE_AFTER_MINUTES)) {
+                continue;
+            }
+            // AE6 package 5: speaker detection on save has not finished with it yet
+            if crate::who_spoke::commands::pending(&id) {
                 continue;
             }
             if let Some(audio) = Self::audio_of(pool, &id).await? {
@@ -750,6 +798,71 @@ mod tests {
             .unwrap();
         assert_eq!(state(&lib, "meeting-a").await, (Some("keep".into()), "present".into()));
         assert!(folder.join("audio.mp4").exists());
+    }
+
+    // ===== AE6 package 5: right after save waits for speaker detection on save =====
+
+    async fn off_with_detection(lib: &Lib) {
+        lib.library.set_retention(Retention::AfterSave).await.unwrap();
+        lib.library.set_detect_on_save(true).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn once_detection_on_save_finishes_right_after_save_deletes_the_audio() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        let folder = recording(&lib, "meeting-a", at(1, 9), 3).await;
+        let kept = lib
+            .library
+            .stamp_after_detection("meeting-a", &lib.roots, at(1, 9), true)
+            .await
+            .unwrap();
+        assert_eq!(kept, None);
+        assert_eq!(state(&lib, "meeting-a").await, (Some("off".into()), "deleted".into()));
+        assert!(!folder.join("audio.mp4").exists());
+        assert!(folder.join("transcripts.json").exists());
+    }
+
+    #[tokio::test]
+    async fn detection_on_save_that_did_not_finish_keeps_the_audio_and_says_why() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        let folder = recording(&lib, "meeting-a", at(1, 9), 3).await;
+        let kept = lib
+            .library
+            .stamp_after_detection("meeting-a", &lib.roots, at(1, 9), false)
+            .await
+            .unwrap();
+        assert_eq!(kept, Some(DETECTION_KEPT));
+        assert_eq!(state(&lib, "meeting-a").await, (Some("keep".into()), "present".into()));
+        assert!(folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn the_sweep_leaves_a_recording_alone_while_its_detection_is_pending() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        let folder = recording(&lib, "meeting-pending", at(1, 9), 3).await;
+        let waiting = crate::who_spoke::commands::Pending::start("meeting-pending");
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(r.stamped, 0);
+        assert_eq!(
+            state(&lib, "meeting-pending").await,
+            (None, "present".into()),
+            "not stamped keep while waiting"
+        );
+        drop(waiting);
+        // Done (true): the audio goes
+        lib.library
+            .stamp_after_detection("meeting-pending", &lib.roots, at(1, 10), true)
+            .await
+            .unwrap();
+        assert_eq!(state(&lib, "meeting-pending").await, (Some("off".into()), "deleted".into()));
+        assert!(!folder.join("audio.mp4").exists());
     }
 
     #[tokio::test]

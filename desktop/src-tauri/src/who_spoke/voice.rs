@@ -43,6 +43,11 @@ pub struct VoiceModel {
     output: String,
 }
 
+/// The threads one voice model may use: half the cores, at least one
+pub fn threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get()).div_ceil(2).max(1)
+}
+
 impl VoiceModel {
     /// Loads the model file. The caller has checked it against its pinned SHA-256.
     pub fn load(file: &Path) -> Result<Self> {
@@ -50,6 +55,9 @@ impl VoiceModel {
         let mut builder = Session::builder(&environment)
             .map_err(|e| anyhow!("{e}"))?
             .with_optimization_level(GraphOptimizationLevel::Level3)
+            .map_err(|e| anyhow!("{e}"))?
+            // Half the cores at most, so a recording or the window is never starved
+            .with_intra_threads(threads())
             .map_err(|e| anyhow!("{e}"))?;
         let session = builder
             .commit_from_file(file)
