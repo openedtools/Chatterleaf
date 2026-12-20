@@ -201,6 +201,7 @@ fn free_name(root: &Path, dir: Option<&str>, stem: &str, claimed: &[String]) -> 
 }
 
 fn make_dir(root: &Path, dir: Option<&str>) -> io::Result<PathBuf> {
+    crate::fence::check(root)?;
     let Some(dir) = dir else { return Ok(root.to_path_buf()) };
     let path = place(root, dir).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a usable folder name"))?;
     match fs::symlink_metadata(&path) {
@@ -214,6 +215,7 @@ fn make_dir(root: &Path, dir: Option<&str>) -> io::Result<PathBuf> {
 /// Written beside its place as `.<name>.quire-part`, then moved in. A new file never replaces
 /// one that appeared meanwhile.
 fn write_whole(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
+    crate::fence::check(path)?;
     let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder"))?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("export.md");
     let staging = dir.join(format!(".{name}.quire-part"));
@@ -242,6 +244,7 @@ fn write_whole(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
 }
 
 fn remove_ours(root: &Path, rel: &str) -> io::Result<()> {
+    crate::fence::check(root)?;
     let Some(path) = place(root, rel) else { return Ok(()) };
     if path.parent().is_some_and(|p| p != root && !fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())) {
         return Ok(());
@@ -354,6 +357,9 @@ pub async fn run(pool: &SqlitePool, ids: Option<&[String]>, replace: bool, zone:
     let s = settings(pool).await.map_err(problem)?;
     let Some(folder) = s.folder.filter(|_| s.enabled) else { return Ok(None) };
     let root = crate::vault::disk::open_root(&folder)?;
+    if !crate::fence::allows(&root) {
+        return Err(crate::fence::REFUSED.into());
+    }
     let ids = match ids {
         Some(ids) => ids.to_vec(),
         None => every_meeting(pool).await.map_err(problem)?,
@@ -486,10 +492,16 @@ pub mod commands {
         status(pool(&state).await?).await
     }
 
+    /// The earlier app exports to the same folder: never both at once
+    fn not_with_the_earlier_app(sync: &crate::vault::Sync) -> Result<(), String> {
+        sync.other_app().map_or(Ok(()), |why| Err(why.replace("syncs", "exports").replace("library folder", "Markdown folder")))
+    }
+
     #[tauri::command]
     pub async fn markdown_turn_on(state: Lib<'_>, sync: tauri::State<'_, Arc<crate::vault::Sync>>, folder: String) -> Result<Report, String> {
         let p = pool(&state).await?;
         turn_on(p, &folder, sync.guard()).await?;
+        not_with_the_earlier_app(&sync)?;
         Ok(run(p, None, false, Zone::Local).await?.unwrap_or_default())
     }
 
@@ -501,13 +513,15 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub async fn markdown_export_all(state: Lib<'_>) -> Result<Report, String> {
+    pub async fn markdown_export_all(state: Lib<'_>, sync: tauri::State<'_, Arc<crate::vault::Sync>>) -> Result<Report, String> {
+        not_with_the_earlier_app(&sync)?;
         run(pool(&state).await?, None, false, Zone::Local).await?.ok_or_else(|| "The Markdown export is off.".to_string())
     }
 
     /// Writes this app's version over a file that was changed, after the person chose to
     #[tauri::command]
-    pub async fn markdown_replace(state: Lib<'_>, meeting_id: String) -> Result<Status, String> {
+    pub async fn markdown_replace(state: Lib<'_>, sync: tauri::State<'_, Arc<crate::vault::Sync>>, meeting_id: String) -> Result<Status, String> {
+        not_with_the_earlier_app(&sync)?;
         let p = pool(&state).await?;
         let report = run(p, Some(&[meeting_id]), true, Zone::Local).await?.ok_or_else(|| "The Markdown export is off.".to_string())?;
         if report.failed > 0 {

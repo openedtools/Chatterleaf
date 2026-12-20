@@ -704,6 +704,8 @@ pub struct Preview {
     pub to_combine: usize,
     /// Another library is in use now, and this one replaces it
     pub leaves_current: bool,
+    /// A library is there but iCloud has not downloaded its marker yet
+    pub downloading: bool,
 }
 
 pub async fn preview(pool: &SqlitePool, root: &Path, found: bool) -> sqlx::Result<Preview> {
@@ -721,6 +723,7 @@ pub async fn preview(pool: &SqlitePool, root: &Path, found: bool) -> sqlx::Resul
             .filter(|(name, id)| v.folders.iter().any(|(_, f)| id.as_deref() != Some(f.id.as_str()) && !v.marks.contains_key(&f.id) && text::folded(&f.name) == text::folded(name)))
             .count(),
         leaves_current: false,
+        downloading: false,
     })
 }
 

@@ -47,11 +47,19 @@ fn marker_at(root: &Path) -> Option<files::Marker> {
 /// One sync of `folder`: read what others wrote (when it is a library this app can read), write
 /// this computer's part, and say which device this is
 pub async fn sync_folder(pool: &SqlitePool, folder: &str, read_too: bool) -> Result<(Option<ReadReport>, WriteReport), String> {
+    sync_folder_with(pool, folder, read_too, &|_| false).await
+}
+
+/// The same, leaving out meetings still being recorded or saved
+pub async fn sync_folder_with(pool: &SqlitePool, folder: &str, read_too: bool, busy: write::Busy<'_>) -> Result<(Option<ReadReport>, WriteReport), String> {
     let root = disk::open_root(folder)?;
+    if !crate::fence::allows(&root) {
+        return Err(crate::fence::REFUSED.into());
+    }
     let me = db::device_id(pool).await.map_err(db_problem)?;
     let readable = marker_at(&root).is_some_and(|m| m.min_reader <= text::LEVEL);
     let read = if read_too && readable { Some(read::read_vault(pool, &root, &me).await.map_err(db_problem)?) } else { None };
-    let written = write::write_vault(pool, folder).await?;
+    let written = write::write_vault_with(pool, folder, busy).await?;
     read::announce(&root, &me);
     Ok((read, written))
 }
@@ -71,17 +79,51 @@ pub struct Sync {
     last: Mutex<Last>,
     /// Folders allowed in a development build: only inside its own data folder
     guard: Option<PathBuf>,
+    /// Why another app keeps this one from syncing now (the earlier app open), if it does
+    gate: Gate,
+    /// Where `sync.lock` is taken for each run
+    data_dir: PathBuf,
+}
+
+pub type Gate = Box<dyn Fn() -> Option<String> + Send + std::marker::Sync>;
+
+pub const EARLIER_APP_OPEN: &str = "Paused while the earlier Chatterleaf app is open, so the two never write the library folder at once. The earlier app syncs meanwhile.";
+
+/// The earlier app writes the same files and the same records, and takes no lock for it: this
+/// app syncs only while it holds the earlier app's `app.lock` (the earlier app holds it while
+/// open) and no earlier app is running
+fn earlier_app_open() -> Option<String> {
+    (!crate::earlier_app::held() || crate::recording::recover::earlier_app_running()).then(|| EARLIER_APP_OPEN.to_string())
+}
+
+/// This app's own lock on a run, across its copies (a development and a release build)
+pub const RUN_LOCK_FILE: &str = "sync.lock";
+
+fn take_run_lock(dir: &Path) -> Option<std::fs::File> {
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(RUN_LOCK_FILE)).ok()?;
+    file.try_lock().ok().map(|_| file)
 }
 
 impl Sync {
     pub fn new(data_dir: PathBuf, development: bool) -> Sync {
+        Sync::with_gate(data_dir, development, Box::new(earlier_app_open))
+    }
+
+    pub fn with_gate(data_dir: PathBuf, development: bool, gate: Gate) -> Sync {
         Sync {
             run_lock: tokio::sync::Mutex::new(()),
             next: Mutex::new(None),
             wake: tokio::sync::Notify::new(),
             last: Mutex::new(Last::default()),
-            guard: development.then_some(data_dir),
+            guard: development.then(|| data_dir.clone()),
+            gate,
+            data_dir,
         }
+    }
+
+    /// Why sync and the Markdown export wait for another app, if they do
+    pub fn other_app(&self) -> Option<String> {
+        (self.gate)()
     }
 
     /// The folder a development build keeps to, if this is one
@@ -101,13 +143,27 @@ impl Sync {
     }
 
     /// Runs once now if sync is on. None when it is off.
-    pub async fn run(&self, pool: &SqlitePool, recording: bool) -> Result<Option<(Option<ReadReport>, WriteReport)>, String> {
+    /// Never during a recording: a meeting being recorded or saved is written once, when saved
+    pub async fn run(&self, pool: &SqlitePool, recording: &(dyn Fn() -> bool + Send + std::marker::Sync)) -> Result<Option<(Option<ReadReport>, WriteReport)>, String> {
         let _one = self.run_lock.lock().await;
         let result = async {
             let s = db::settings(pool).await.map_err(db_problem)?;
             let Some(folder) = s.folder.filter(|_| s.enabled) else { return Ok(None) };
             self.allowed(&folder)?;
-            sync_folder(pool, &folder, !recording).await.map(Some)
+            if let Some(why) = self.other_app() {
+                return Err(why);
+            }
+            if recording() {
+                // The change saving makes asks for a run; this is in case it does not
+                self.soon(RETRY);
+                return Ok(None);
+            }
+            let Some(_held) = take_run_lock(&self.data_dir) else {
+                self.soon(RETRY);
+                return Err("Another copy of Chatterleaf is syncing. This one tries again in a minute.".into());
+            };
+            // A recording started during the run leaves every meeting not yet written for later
+            sync_folder_with(pool, &folder, true, &|_| recording()).await.map(Some)
         }
         .await;
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
@@ -189,7 +245,8 @@ pub fn start(app: tauri::AppHandle, library: Arc<crate::library::Library>) {
                         sync.soon(RETRY);
                         continue;
                     };
-                    match sync.run(pool, recording_now(&app)).await {
+                    let recording = || recording_now(&app);
+                    match sync.run(pool, &recording).await {
                         Ok(Some((read, written))) => {
                             if !written.verified {
                                 // A file locked by a cloud drive, or still downloading, is usually free in a minute
@@ -208,7 +265,11 @@ pub fn start(app: tauri::AppHandle, library: Arc<crate::library::Library>) {
                             sync.soon(RETRY);
                         }
                     }
-                    // The Markdown export follows the same changes; it writes only what changed
+                    // The Markdown export follows the same changes; it writes only what changed,
+                    // never while the earlier app (which exports too) is open or a recording goes
+                    if sync.other_app().is_some() || recording_now(&app) {
+                        continue;
+                    }
                     match crate::markdown::run(pool, None, false, crate::markdown::Zone::Local).await {
                         Ok(Some(r)) if r.written + r.removed + r.failed > 0 => {
                             eprintln!("markdown: {} written, {} removed, {} failed", r.written, r.removed, r.failed);
@@ -238,6 +299,7 @@ const BACKUP_SUFFIX: &str = ".bak";
 /// library come in. Only the newest such copy is kept.
 pub async fn safety_copy(pool: &SqlitePool, library_file: &Path) -> Result<PathBuf, String> {
     let dir = library_file.parent().unwrap_or_else(|| Path::new(".")).join("backups");
+    crate::fence::check(&dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{:?}", e.kind()))?;
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ");
     let target = dir.join(format!("{BACKUP_PREFIX}{stamp}{BACKUP_SUFFIX}"));
@@ -307,7 +369,8 @@ pub async fn preview(sync: &Sync, pool: &SqlitePool, folder: &str) -> Result<Pre
     }
     let root = disk::open_root(folder)?;
     let found = marker_at(&root).is_some();
-    Ok(Preview { leaves_current, ..read::preview(pool, &root, found).await.map_err(db_problem)? })
+    let downloading = !found && (disk::exists(&root, write::MARKER_STUB) || disk::exists(&root, write::MARKER));
+    Ok(Preview { leaves_current, downloading, ..read::preview(pool, &root, found).await.map_err(db_problem)? })
 }
 
 async fn markdown_folder(pool: &SqlitePool) -> Option<PathBuf> {
@@ -317,7 +380,11 @@ async fn markdown_folder(pool: &SqlitePool) -> Option<PathBuf> {
 
 /// Turns sync on for a folder, made if its parent is there. Never shares a folder with the
 /// Markdown export. Joining a library that is already there first makes a safety copy.
-pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder: &str) -> Result<(), String> {
+pub const ASK_FIRST: &str = "That folder is not a Chatterleaf library yet. Choose Start a new library to make one there.";
+
+/// A folder that is not a library yet becomes one only with `start_new`, the person's answer to
+/// "Start a new library here?" (sync-format section 5).
+pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder: &str, start_new: bool) -> Result<(), String> {
     let folder = folder.trim().to_string();
     sync.allowed(&folder)?;
     let path = Path::new(&folder);
@@ -329,6 +396,7 @@ pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder
         if overlaps(&parent.join(path.file_name().unwrap_or_default())) {
             return Err(OVERLAP.into());
         }
+        crate::fence::check(path).map_err(|e| e.to_string())?;
         std::fs::create_dir(path).map_err(|e| format!("The folder could not be made ({:?}).", e.kind()))?;
     }
     let root = disk::open_root(&folder)?;
@@ -336,7 +404,12 @@ pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder
         return Err(OVERLAP.into());
     }
     let _one = sync.run_lock.lock().await;
-    if marker_at(&root).is_some() && db::settings(pool).await.map_err(db_problem)?.folder.as_deref() != Some(folder.as_str()) {
+    if !disk::exists(&root, write::MARKER) {
+        if !start_new {
+            return Err(ASK_FIRST.into());
+        }
+        write::start_library(pool, &root).await?;
+    } else if marker_at(&root).is_some() && db::settings(pool).await.map_err(db_problem)?.folder.as_deref() != Some(folder.as_str()) {
         safety_copy(pool, library_file).await.map_err(|e| {
             eprintln!("vault: no safety copy before joining: {e}");
             "Chatterleaf could not make a safety copy of your meetings first, so sync was not turned on. Check that the disk has free space.".to_string()
@@ -376,12 +449,18 @@ pub async fn remove_files(sync: &Sync, pool: &SqlitePool) -> Result<RemoveReport
     let _one = sync.run_lock.lock().await;
     let s = db::settings(pool).await.map_err(db_problem)?;
     let Some(folder) = s.folder.clone() else { return Ok(RemoveReport::default()) };
+    sync.allowed(&folder)?;
     let root = disk::open_root(&folder)?;
+    if !crate::fence::allows(&root) {
+        return Err(crate::fence::REFUSED.into());
+    }
     let me = s.device_id.clone().unwrap_or_default();
     let mut report = RemoveReport::default();
     let mut dirs: Vec<String> = vec!["_people".into(), "_tmp".into(), "_trash".into()];
     let mut rows = db::pending(pool).await.map_err(db_problem)?;
-    rows.extend(db::written(pool).await.map_err(db_problem)?);
+    let pending_done: Vec<(String, String)> = rows.iter().map(|r| (r.kind.clone(), r.rel_path.clone())).collect();
+    let before = db::written(pool).await.map_err(db_problem)?;
+    rows.extend(before.iter().cloned());
     let mut left: Vec<db::Written> = Vec::new();
     // What other devices wrote stays readable: folders and deletion marks stay with them
     let others = others_in(&root, &me);
@@ -426,7 +505,9 @@ pub async fn remove_files(sync: &Sync, pool: &SqlitePool) -> Result<RemoveReport
         disk::remove_empty(&root, &dir);
     }
     // A file that could not be removed is still this computer's
-    db::replace_written(pool, &left).await.map_err(db_problem)?;
+    if !db::replace_written(pool, &before, &pending_done, &left).await.map_err(db_problem)? {
+        return Err("The library folder changed while files were being removed. Try again in a moment.".into());
+    }
     db::turn_off(pool).await.map_err(db_problem)?;
     Ok(report)
 }
@@ -465,10 +546,10 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub async fn sync_turn_on(state: Lib<'_>, sync: tauri::State<'_, Arc<Sync>>, folder: String) -> Result<Status, String> {
+    pub async fn sync_turn_on(state: Lib<'_>, sync: tauri::State<'_, Arc<Sync>>, folder: String, start_new: Option<bool>) -> Result<Status, String> {
         let library = state.0.as_ref().map_err(Clone::clone)?;
         let p = pool(&state).await?;
-        turn_on(&sync, p, &library.path, &folder).await?;
+        turn_on(&sync, p, &library.path, &folder, start_new.unwrap_or(false)).await?;
         sync.soon(Duration::ZERO);
         status(&sync, p).await
     }
@@ -483,7 +564,7 @@ pub mod commands {
     #[tauri::command]
     pub async fn sync_now(app: tauri::AppHandle, state: Lib<'_>, sync: tauri::State<'_, Arc<Sync>>) -> Result<Status, String> {
         let p = pool(&state).await?;
-        sync.run(p, recording_now(&app)).await?;
+        sync.run(p, &|| recording_now(&app)).await?;
         status(&sync, p).await
     }
 

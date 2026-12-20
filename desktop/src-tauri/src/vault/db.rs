@@ -333,8 +333,8 @@ impl Written {
 
 type WrittenRow = (String, String, String, String, Option<String>, Option<i64>, Option<String>, String);
 
-async fn written_in(pool: &SqlitePool, table: &str) -> sqlx::Result<Vec<Written>> {
-    let rows: Vec<WrittenRow> = sqlx::query_as(&format!("SELECT sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at FROM {table}")).fetch_all(pool).await?;
+async fn written_in<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(db: E, table: &str) -> sqlx::Result<Vec<Written>> {
+    let rows: Vec<WrittenRow> = sqlx::query_as(&format!("SELECT sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at FROM {table}")).fetch_all(db).await?;
     Ok(rows
         .into_iter()
         .map(|(sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at)| Written { sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at })
@@ -367,11 +367,29 @@ pub async fn about_to_write(pool: &SqlitePool, w: &Written) -> sqlx::Result<()> 
     Ok(())
 }
 
-/// Replaces the whole record at once, after the vault read back as planned
-pub async fn replace_written(pool: &SqlitePool, rows: &[Written]) -> sqlx::Result<()> {
+/// The record as a set, for telling whether it changed
+fn record_key(rows: &[Written]) -> Vec<String> {
+    let mut keys: Vec<String> = rows.iter().map(|w| format!("{}|{}|{}|{}|{:?}|{:?}|{:?}|{}", w.kind, w.rel_path, w.sync_id, w.sha256, w.content_key, w.rev, w.updated, w.exported_at)).collect();
+    keys.sort();
+    keys
+}
+
+/// Replaces the whole record at once, after the vault read back as planned, but only when the
+/// record is still `before` (what the run started from): a run of the other app in between keeps
+/// its rows, and false is returned. Only the pending rows named in `pending_done` are cleared.
+pub async fn replace_written(pool: &SqlitePool, before: &[Written], pending_done: &[(String, String)], rows: &[Written]) -> sqlx::Result<bool> {
     let mut tx = pool.begin().await?;
+    // A write first, so the transaction holds the write lock before it compares
+    sqlx::query("UPDATE sync_state SET rel_path = rel_path WHERE 0").execute(&mut *tx).await?;
+    let now = written_in(&mut *tx, "sync_state").await?;
+    if record_key(&now) != record_key(before) {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     sqlx::query("DELETE FROM sync_state").execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM sync_pending").execute(&mut *tx).await?;
+    for (kind, rel) in pending_done {
+        sqlx::query("DELETE FROM sync_pending WHERE kind = ? AND rel_path = ?").bind(kind).bind(rel).execute(&mut *tx).await?;
+    }
     for w in rows {
         sqlx::query("INSERT INTO sync_state (sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&w.sync_id)
@@ -385,7 +403,8 @@ pub async fn replace_written(pool: &SqlitePool, rows: &[Written]) -> sqlx::Resul
             .execute(&mut *tx)
             .await?;
     }
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// The title, folder or name both sides last agreed on

@@ -167,3 +167,44 @@ for (const scheme of ['light', 'dark'] as const) {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae5c-recorded-on-${scheme}.png` });
   });
 }
+
+test('a folder that is not a library becomes one only when asked, and the question takes the focus', async ({ page }) => {
+  await open(page, 'connections', { notLibrary: true });
+  const sheet = page.getByRole('region', { name: 'Connections' });
+  await sheet.getByRole('switch', { name: 'Sync with my other devices' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Turn sync on' });
+  await expect(confirm).toContainText('This folder is not a Chatterleaf library yet.');
+  await expect(confirm.getByRole('button', { name: 'Start a new library here' })).toBeFocused();
+  expect((await calls(page)).map((c) => c.cmd)).not.toContain('sync_turn_on');
+  await page.keyboard.press('Enter');
+  await expect(sheet.getByTestId('sync-line')).toHaveText(/^Synced just now\./);
+  const on = (await calls(page)).find((c) => c.cmd === 'sync_turn_on');
+  expect(on?.args).toMatchObject({ startNew: true });
+});
+
+test('joining a library never asks to start a new one', async ({ page }) => {
+  await open(page, 'connections');
+  await page.getByRole('region', { name: 'Connections' }).getByRole('switch', { name: 'Sync with my other devices' }).click();
+  await page.getByRole('dialog', { name: 'Turn sync on' }).getByRole('button', { name: 'Join this library' }).click();
+  const on = (await calls(page)).find((c) => c.cmd === 'sync_turn_on');
+  expect(on?.args).toMatchObject({ startNew: false });
+});
+
+test('the keyboard stays in the changed files list after Replace', async ({ page }) => {
+  await open(page, 'connections', { changed: true, twoChanged: true, syncOn: true });
+  const row = page.getByRole('group', { name: 'Changed in another app' });
+  await row.getByRole('button', { name: 'Replace Heron count' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(row.getByRole('button', { name: 'Replace it' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(row.getByRole('button', { name: 'Replace Lily pad survey' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('switch', { name: 'Copy meetings as Markdown' })).toBeFocused();
+});
+
+test('the Markdown question takes the focus when it opens', async ({ page }) => {
+  await open(page, 'connections');
+  await page.getByRole('switch', { name: 'Copy meetings as Markdown' }).click();
+  await expect(page.getByRole('dialog', { name: 'Turn the Markdown export on' }).getByRole('button', { name: 'Write the files' })).toBeFocused();
+});

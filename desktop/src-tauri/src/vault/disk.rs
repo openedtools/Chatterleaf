@@ -100,6 +100,7 @@ pub fn folder_dirs(root: &Path) -> Vec<String> {
 /// Makes the directories for `rel` and returns where the file goes; refuses a link or a file
 /// standing where a directory should be
 fn make_parents(root: &Path, rel: &str) -> io::Result<PathBuf> {
+    crate::fence::check(root)?;
     let ps = parts(rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a vault path"))?;
     let mut dir = root.to_path_buf();
     for p in &ps[..ps.len() - 1] {
@@ -133,6 +134,7 @@ pub fn write(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
 
 /// Removes a real file at `rel`; nothing there is not an error
 pub fn remove(root: &Path, rel: &str) -> io::Result<()> {
+    crate::fence::check(root)?;
     if read(root, rel).is_none() {
         return Ok(());
     }
@@ -144,6 +146,9 @@ pub fn remove(root: &Path, rel: &str) -> io::Result<()> {
 
 /// Removes a directory of the vault if it is empty
 pub fn remove_empty(root: &Path, rel: &str) {
+    if !crate::fence::allows(root) {
+        return;
+    }
     if let Some(p) = path_of(root, rel) {
         if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
             let _ = fs::remove_dir(p);
@@ -154,6 +159,7 @@ pub fn remove_empty(root: &Path, rel: &str) {
 /// A folder renamed only in letter case: its directory moves through `_tmp`, because Windows and
 /// macOS see the two names as one
 pub fn rename_case(root: &Path, from: &str, to: &str) -> io::Result<()> {
+    crate::fence::check(root)?;
     let (Some(a), Some(b)) = (path_of(root, from), path_of(root, to)) else { return Ok(()) };
     if !fs::symlink_metadata(&a).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
         return Ok(());

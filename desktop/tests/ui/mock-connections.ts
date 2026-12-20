@@ -11,6 +11,10 @@ export type ConnectionsMock = {
   syncOn?: boolean;
   /** Markdown files changed in another app */
   changed?: boolean;
+  /** The chosen folder is not a library yet */
+  notLibrary?: boolean;
+  /** Two changed Markdown files instead of one */
+  twoChanged?: boolean;
   /** The release notes an update check finds */
   update?: { available: string; notes: string };
 };
@@ -39,7 +43,12 @@ export async function mockConnections(page: Page, options: ConnectionsMock = {})
       folder: o.changed ? '/made/up/Notes/Meetings' : null,
       last_export_at: o.changed ? ran : null,
       exported: o.changed ? 5 : 0,
-      changed: o.changed ? [{ meeting_id: 'meeting-heron', title: 'Heron count', path: '/made/up/Notes/Meetings/2026-08-05 Heron count.md', state: 'edited' }] : [],
+      changed: o.changed
+        ? [
+            { meeting_id: 'meeting-heron', title: 'Heron count', path: '/made/up/Notes/Meetings/2026-08-05 Heron count.md', state: 'edited' },
+            ...(o.twoChanged ? [{ meeting_id: 'meeting-lily-pads', title: 'Lily pad survey', path: '/made/up/Notes/Meetings/2026-07-19 Lily pad survey.md', state: 'missing' }] : []),
+          ]
+        : [],
     };
     const config = { mcpServers: { quire: { command: '/Applications/Chatterleaf.app/Contents/MacOS/chatterleaf', args: ['--mcp'] } } };
     const connector = {
@@ -56,7 +65,7 @@ export async function mockConnections(page: Page, options: ConnectionsMock = {})
         case 'sync_status':
           return structuredClone(sync);
         case 'sync_preview':
-          return { found: true, to_add: 4, to_share: 6, to_combine: 1, leaves_current: false };
+          return o.notLibrary ? { found: false, to_add: 0, to_share: 6, to_combine: 0, leaves_current: false, downloading: false } : { found: true, to_add: 4, to_share: 6, to_combine: 1, leaves_current: false, downloading: false };
         case 'sync_turn_on':
           Object.assign(sync, { enabled: true, folder: args.folder, last_run_at: new Date().toISOString(), last_report: report, devices: ['iPhone'] });
           return structuredClone(sync);

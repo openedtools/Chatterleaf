@@ -19,6 +19,7 @@ pub mod writes;
 pub mod vault;
 pub mod markdown;
 pub mod connector;
+pub mod fence;
 pub mod tray;
 
 #[cfg(any(test, feature = "sample"))]
@@ -78,9 +79,13 @@ async fn get_meeting(state: tauri::State<'_, State>, id: String) -> Result<Optio
 }
 
 pub fn run() {
-    tauri::Builder::default()
-        // AE5c: one copy at a time (registered first, as the plugin asks)
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
+    let builder = tauri::Builder::default();
+    // AE5c: one copy at a time (registered first, as the plugin asks). The plugin is keyed by the
+    // app identifier, which a development build shares with the real app, so a development build
+    // keeps to one copy per data folder instead (tray::hold_instance) and never grabs the real app.
+    #[cfg(feature = "shipped")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
@@ -105,6 +110,12 @@ pub fn run() {
                     return Ok(());
                 }
             };
+            if development {
+                if let Err(message) = tray::hold_instance(&dir) {
+                    tray::startup_problem(app, message);
+                    return Ok(());
+                }
+            }
             if let Err(message) = data_dir::check_recordings(&dir, development) {
                 tray::startup_problem(app, message);
                 return Ok(());
@@ -138,6 +149,11 @@ pub fn run() {
             app.manage(Arc::new(retention::commands::Sweeper::default()));
             app.manage(settings::DataDir(dir.clone()));
             app.manage(Arc::new(vault::Sync::new(dir.clone(), development)));
+            if development {
+                // Sync and the Markdown export write only inside the data folder, whatever a
+                // copied library's settings point at
+                fence::set(&dir);
+            }
             // A Claude Desktop entry that starts a copy of the app that is gone starts this one
             connector::repair_at_start(&dir);
             if let Err(e) = tray::start(app.handle()) {

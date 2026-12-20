@@ -4,7 +4,7 @@
 // and the Claude connector. Each says plainly what it does before anything is written, and
 // every action that removes files asks a second time.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   chooseFolder,
   connectorAdd,
@@ -35,6 +35,15 @@ import { Problem, Setting, Switch } from './parts';
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** An inline question takes the keyboard's focus when it opens, on its first button */
+function useFocusOnOpen(open: boolean): RefObject<HTMLDivElement | null> {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) ref.current?.querySelector<HTMLElement>('button')?.focus();
+  }, [open]);
+  return ref;
+}
+
 /** Runs an action with a busy flag and a plain problem line */
 function useAction() {
   const [busy, setBusy] = useState(false);
@@ -60,6 +69,7 @@ function SyncSettings() {
   const [removing, setRemoving] = useState(false);
   const [removed, setRemoved] = useState<string | null>(null);
   const { busy, problem, run, setProblem } = useAction();
+  const syncAsk = useFocusOnOpen(!!asked);
 
   const read = useCallback(() => {
     syncStatus().then(setStatus, (e) => setProblem(said(e)));
@@ -111,7 +121,7 @@ function SyncSettings() {
       </Setting>
 
       {asked && (
-        <div className="connection-confirm" role="dialog" aria-label="Turn sync on" data-testid="sync-confirm">
+        <div className="connection-confirm" role="dialog" aria-label="Turn sync on" data-testid="sync-confirm" ref={syncAsk}>
           <p className="connection-folder">{asked.folder}</p>
           {asked.preview.found ? (
             <p>
@@ -120,8 +130,13 @@ function SyncSettings() {
               {asked.preview.to_combine > 0 ? `, and makes ${plural(asked.preview.to_combine, 'folder')} with the same name into one` : ''}. A safety copy of your
               meetings is made first.
             </p>
+          ) : asked.preview.downloading ? (
+            <p>A library is here, but iCloud has not finished downloading it. Wait a moment, then choose this folder again.</p>
           ) : (
-            <p>A new shared library starts here with {plural(asked.preview.to_share, 'meeting')} from this computer.</p>
+            <p>
+              This folder is not a Chatterleaf library yet. Start a new library here, with {plural(asked.preview.to_share, 'meeting')} from this computer? If
+              your other devices already sync, choose the folder they use instead.
+            </p>
           )}
           <p className="setting-hint">
             Everything in this folder is copied to Apple&rsquo;s iCloud when it is in iCloud Drive: transcripts, summaries, notes and names. Apple keeps it encrypted,
@@ -129,21 +144,23 @@ function SyncSettings() {
           </p>
           {asked.preview.leaves_current && <p className="setting-hint">Your other devices keep following the folder used now until you choose this one on them too.</p>}
           <div className="connection-buttons">
-            <button
-              type="button"
-              className="settings-button"
-              disabled={busy}
-              onClick={() =>
-                void run(() => syncTurnOn(asked.folder)).then((s) => {
-                  if (s) {
-                    setStatus(s);
-                    setAsked(null);
-                  }
-                })
-              }
-            >
-              {asked.preview.found ? 'Join this library' : 'Start syncing'}
-            </button>
+            {!asked.preview.downloading && (
+              <button
+                type="button"
+                className="settings-button"
+                disabled={busy}
+                onClick={() =>
+                  void run(() => syncTurnOn(asked.folder, !asked.preview.found)).then((s) => {
+                    if (s) {
+                      setStatus(s);
+                      setAsked(null);
+                    }
+                  })
+                }
+              >
+                {asked.preview.found ? 'Join this library' : 'Start a new library here'}
+              </button>
+            )}
             <button type="button" className="quiet-button" onClick={() => void choose()} disabled={busy}>
               Another folder&hellip;
             </button>
@@ -216,6 +233,8 @@ function MarkdownSettings() {
   const [replacing, setReplacing] = useState<string | null>(null);
   const [report, setReport] = useState<string | null>(null);
   const { busy, problem, run, setProblem } = useAction();
+  const markdownAsk = useFocusOnOpen(!!asked);
+  const changedList = useRef<HTMLUListElement>(null);
   const read = useCallback(() => {
     markdownStatus().then(setStatus, (e) => setProblem(said(e)));
   }, [setProblem]);
@@ -249,7 +268,7 @@ function MarkdownSettings() {
         )}
       </Setting>
       {asked && (
-        <div className="connection-confirm" role="dialog" aria-label="Turn the Markdown export on" data-testid="markdown-confirm">
+        <div className="connection-confirm" role="dialog" aria-label="Turn the Markdown export on" data-testid="markdown-confirm" ref={markdownAsk}>
           <p className="connection-folder">{asked}</p>
           <p>Every meeting is written here as a Markdown file, and kept up to date as you change it. Nothing else in the folder is touched.</p>
           <div className="connection-buttons">
@@ -292,14 +311,33 @@ function MarkdownSettings() {
       )}
       {status?.enabled && status.changed.length > 0 && (
         <Setting id="markdown-changed" label="Changed in another app" hint="These files were edited or moved outside Chatterleaf, so they are left as they are. Replace one to write Chatterleaf's version over it." wide>
-          <ul className="connection-list">
-            {status.changed.map((c) => (
+          <ul className="connection-list" ref={changedList}>
+            {status.changed.map((c, i) => (
               <li key={c.meeting_id}>
                 <span>
                   {c.title} <span className="setting-hint">({c.state === 'missing' ? 'moved or deleted' : 'edited'})</span>
                 </span>
                 {replacing === c.meeting_id ? (
-                  <button type="button" className="settings-button" disabled={busy} onClick={() => void run(() => markdownReplace(c.meeting_id)).then((s) => (setReplacing(null), s && setStatus(s)))}>
+                  <button
+                    type="button"
+                    className="settings-button"
+                    disabled={busy}
+                    autoFocus
+                    onClick={() =>
+                      void run(() => markdownReplace(c.meeting_id)).then((s) => {
+                        setReplacing(null);
+                        if (!s) return;
+                        setStatus(s);
+                        // The keyboard stays in the list: on the row that takes this one's place, or
+                        // on the export's switch once the list is empty
+                        window.setTimeout(() => {
+                          const rows = changedList.current?.querySelectorAll<HTMLElement>('button');
+                          const next = rows?.[Math.min(i, rows.length - 1)] ?? document.querySelector<HTMLElement>('#setting-markdown-export [role="switch"]');
+                          next?.focus();
+                        }, 0);
+                      })
+                    }
+                  >
                     Replace it
                   </button>
                 ) : (

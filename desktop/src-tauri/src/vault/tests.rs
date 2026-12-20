@@ -549,7 +549,7 @@ async fn removing_files_takes_only_what_is_ours_and_unchanged() {
 async fn joining_a_library_makes_a_safety_copy_first() {
     let lab = lab().await;
     let sync = super::Sync::new(lab.root.parent().unwrap().to_path_buf(), true);
-    super::turn_on(&sync, &lab.pool, &lab.library_file, &lab.folder()).await.unwrap();
+    super::turn_on(&sync, &lab.pool, &lab.library_file, &lab.folder(), false).await.unwrap();
     let copies = names_in(&lab.library_file.parent().unwrap().join("backups"));
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert!(copies[0].starts_with("meeting_minutes.before-sync."));
@@ -561,8 +561,8 @@ async fn a_development_build_syncs_only_inside_its_data_folder() {
     let lab = lab().await;
     let elsewhere = tempfile::tempdir().unwrap();
     let sync = super::Sync::new(lab.root.parent().unwrap().to_path_buf(), true);
-    assert!(super::turn_on(&sync, &lab.pool, &lab.library_file, &elsewhere.path().to_string_lossy()).await.is_err());
-    assert!(super::turn_on(&sync, &lab.pool, &lab.library_file, &lab.root.join("New").to_string_lossy()).await.is_ok());
+    assert!(super::turn_on(&sync, &lab.pool, &lab.library_file, &elsewhere.path().to_string_lossy(), true).await.is_err());
+    assert!(super::turn_on(&sync, &lab.pool, &lab.library_file, &lab.root.join("New").to_string_lossy(), true).await.is_ok());
     assert!(lab.root.join("New").is_dir());
 }
 
@@ -571,6 +571,170 @@ async fn sync_never_shares_the_markdown_folder() {
     let lab = lab().await;
     sqlx::query("INSERT INTO markdown_export_settings (id, enabled, folder) VALUES (1, 1, ?)").bind(lab.folder()).execute(&lab.pool).await.unwrap();
     let sync = super::Sync::new(lab.root.parent().unwrap().to_path_buf(), false);
-    let err = super::turn_on(&sync, &lab.pool, &lab.library_file, &lab.root.join("Inside").to_string_lossy()).await.unwrap_err();
+    let err = super::turn_on(&sync, &lab.pool, &lab.library_file, &lab.root.join("Inside").to_string_lossy(), true).await.unwrap_err();
     assert!(err.contains("Markdown"));
+}
+
+/// A development build on a copied library whose settings still point at the real vault and
+/// export folder: nothing there is written, renamed or deleted, by any path
+#[tokio::test]
+async fn a_copied_library_pointing_outside_the_data_folder_touches_nothing_there() {
+    let lab = lab().await;
+    // The "real" vault and export folder, outside the data folder, with files in them
+    let real = tempfile::tempdir().unwrap();
+    let real_vault = dunce::canonicalize(real.path()).unwrap().join("Vault");
+    copy_tree(&lab.root, &real_vault);
+    lab.sync().await;
+    copy_tree(&lab.root, &real_vault);
+    let real_md = dunce::canonicalize(real.path()).unwrap().join("Notes");
+    std::fs::create_dir(&real_md).unwrap();
+    std::fs::write(real_md.join("2026-08-05 Heron sighting follow-up.md"), "theirs").unwrap();
+    let before = (tree(&real_vault), tree(&real_md));
+    db::turn_on(&lab.pool, &real_vault.to_string_lossy()).await.unwrap();
+    sqlx::query("INSERT OR REPLACE INTO markdown_export_settings (id, enabled, folder) VALUES (1, 1, ?)").bind(real_md.to_string_lossy().to_string()).execute(&lab.pool).await.unwrap();
+    lab.exec("UPDATE meetings SET title = 'Changed in the copy' WHERE id = 'meeting-heron'").await;
+    lab.exec("UPDATE meetings SET delete_requested_at = '2026-12-01T00:00:00Z' WHERE id = 'meeting-pond-committee'").await;
+
+    let _fence = crate::fence::for_this_thread(lab.root.parent().unwrap());
+    assert!(super::sync_folder(&lab.pool, &real_vault.to_string_lossy(), true).await.is_err());
+    assert!(write::write_vault(&lab.pool, &real_vault.to_string_lossy()).await.is_err(), "the writer itself refuses");
+    let sync = super::Sync::new(lab.root.parent().unwrap().to_path_buf(), false);
+    assert!(super::remove_files(&sync, &lab.pool).await.is_err());
+    assert!(crate::markdown::run(&lab.pool, None, true, crate::markdown::Zone::Utc).await.is_err());
+    // The lowest level refuses too, whoever calls it
+    assert!(super::disk::write(&real_vault, "x.md", b"x").is_err());
+    assert!(super::disk::remove(&real_vault, "quire-format.json").is_err());
+    assert_eq!((tree(&real_vault), tree(&real_md)), before);
+}
+
+// ===== Never while recording, never beside the earlier app =====
+
+const HERON_NOTE: &str = "01KA0000000000000000000HER.md";
+
+#[tokio::test]
+async fn a_meeting_being_recorded_or_saved_is_never_written_and_its_files_are_held() {
+    let lab = lab().await;
+    let recording = |id: &str| id == "meeting-heron";
+    let (_, w) = super::sync_folder_with(&lab.pool, &lab.folder(), true, &recording).await.unwrap();
+    assert!(w.verified);
+    assert!(lab.get(HERON_NOTE).is_none(), "not written while it records");
+    assert!(names_in(&lab.root).iter().all(|n| !n.starts_with("01KA0000000000000000000HER")));
+    assert!(lab.get("Garden Club/01KA0000000000000000000P0N.md").is_some(), "the others are");
+    // Saved: written once, then
+    lab.sync().await;
+    let written = lab.get(HERON_NOTE).unwrap();
+    // Recorded again (or being saved) while deleted or changed here: its files stay as they are
+    lab.exec("UPDATE meetings SET title = 'Heron, part two', delete_requested_at = '2026-12-01T00:00:00Z' WHERE id = 'meeting-heron'").await;
+    let (_, w) = super::sync_folder_with(&lab.pool, &lab.folder(), true, &recording).await.unwrap();
+    assert_eq!((w.deleted, w.written), (0, 0), "{w:?}");
+    assert_eq!(lab.get(HERON_NOTE).unwrap(), written);
+    assert!(lab.one::<i64>("SELECT COUNT(*) FROM sync_state WHERE sync_id = '01KA0000000000000000000HER'").await >= 2, "its records stay");
+}
+
+async fn turned_on(lab: &Lab, gate: super::Gate) -> super::Sync {
+    db::turn_on(&lab.pool, &lab.folder()).await.unwrap();
+    super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, gate)
+}
+
+#[tokio::test]
+async fn a_run_waits_while_recording() {
+    let lab = lab().await;
+    let sync = turned_on(&lab, Box::new(|| None)).await;
+    let before = tree(&lab.root);
+    assert!(sync.run(&lab.pool, &|| true).await.unwrap().is_none());
+    assert_eq!(tree(&lab.root), before);
+    assert!(sync.run(&lab.pool, &|| false).await.unwrap().is_some());
+    assert!(lab.get(HERON_NOTE).is_some());
+}
+
+#[tokio::test]
+async fn nothing_is_written_while_the_earlier_app_is_open() {
+    let lab = lab().await;
+    let sync = turned_on(&lab, Box::new(|| Some(super::EARLIER_APP_OPEN.to_string()))).await;
+    let before = tree(&lab.root);
+    assert_eq!(sync.run(&lab.pool, &|| false).await.unwrap_err(), super::EARLIER_APP_OPEN);
+    assert_eq!(tree(&lab.root), before);
+    assert_eq!(lab.one::<i64>("SELECT COUNT(*) FROM sync_state").await, 0);
+}
+
+#[tokio::test]
+async fn one_copy_of_this_app_syncs_at_a_time() {
+    let lab = lab().await;
+    let sync = turned_on(&lab, Box::new(|| None)).await;
+    let held = super::take_run_lock(lab.root.parent().unwrap()).unwrap();
+    assert!(sync.run(&lab.pool, &|| false).await.unwrap_err().contains("Another copy"));
+    assert!(lab.get(HERON_NOTE).is_none());
+    drop(held);
+    assert!(sync.run(&lab.pool, &|| false).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_record_changed_by_the_other_app_during_a_run_is_kept() {
+    let lab = lab().await;
+    lab.sync().await;
+    let before = db::written(&lab.pool).await.unwrap();
+    // The earlier app finished a run in between and recorded a file of its own
+    lab.exec("INSERT INTO sync_state (sync_id, kind, rel_path, sha256, exported_at) VALUES ('01KA00000000000000000OTHER', 'note', 'Other.md', 'abc', '2026-12-01T00:00:00Z')").await;
+    lab.exec("INSERT INTO sync_pending (sync_id, kind, rel_path, sha256, exported_at) VALUES ('01KA00000000000000000OTHER', 'note', 'Other2.md', 'abc', '2026-12-01T00:00:00Z')").await;
+    assert!(!db::replace_written(&lab.pool, &before, &[], &[]).await.unwrap());
+    assert_eq!(lab.one::<i64>("SELECT COUNT(*) FROM sync_state").await, before.len() as i64 + 1);
+    // Replacing clears only the pending rows a run names
+    let now = db::written(&lab.pool).await.unwrap();
+    assert!(db::replace_written(&lab.pool, &now, &[], &now).await.unwrap());
+    assert_eq!(lab.one::<i64>("SELECT COUNT(*) FROM sync_pending WHERE rel_path = 'Other2.md'").await, 1, "another run's pending row stays");
+}
+
+#[tokio::test]
+async fn an_old_sidecar_a_kept_conflict_points_at_stays() {
+    let lab = lab().await;
+    lab.sync().await;
+    let old_note = lab.get(HERON_NOTE).unwrap();
+    let old_side: String = lab.one("SELECT rel_path FROM sync_state WHERE kind = 'sidecar' AND sync_id = '01KA0000000000000000000HER'").await;
+    // The transcript changes, so a new sidecar is written; the old one is long past its days
+    lab.exec("UPDATE transcripts SET transcript = 'The heron came back three times.' WHERE meeting_id = 'meeting-heron'").await;
+    lab.sync().await;
+    lab.exec(&format!("UPDATE sync_state SET exported_at = '2026-01-01T00:00:00Z' WHERE rel_path = '{old_side}'")).await;
+    // A losing copy of the note, kept in _conflicts, still points at the old sidecar
+    lab.put("_conflicts/01KA0000000000000000000HER.dev-1a2b3c4d.20261201T000000Z.md", &old_note);
+    lab.sync().await;
+    assert!(lab.get(&old_side).is_some(), "kept while the conflict copy points at it");
+    // Without it, the old sidecar goes
+    std::fs::remove_file(lab.rel("_conflicts/01KA0000000000000000000HER.dev-1a2b3c4d.20261201T000000Z.md")).unwrap();
+    lab.sync().await;
+    assert!(lab.get(&old_side).is_none());
+}
+
+#[tokio::test]
+async fn a_folder_becomes_a_library_only_when_the_person_asks() {
+    let lab = lab().await;
+    let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| None));
+    let plain = lab.root.parent().unwrap().join("Plain");
+    std::fs::create_dir(&plain).unwrap();
+    let folder = plain.to_string_lossy().to_string();
+    let preview = super::preview(&sync, &lab.pool, &folder).await.unwrap();
+    assert!(!preview.found && !preview.downloading);
+    assert_eq!(super::turn_on(&sync, &lab.pool, &lab.library_file, &folder, false).await.unwrap_err(), super::ASK_FIRST);
+    assert!(names_in(&plain).is_empty(), "nothing written without the answer");
+    super::turn_on(&sync, &lab.pool, &lab.library_file, &folder, true).await.unwrap();
+    assert!(plain.join("quire-format.json").is_file());
+}
+
+#[tokio::test]
+async fn an_empty_or_undownloaded_library_folder_is_never_made_a_new_library() {
+    let lab = lab().await;
+    lab.sync().await;
+    // The drive is not connected: an empty folder where the library was
+    let gone = lab.root.parent().unwrap().join("Gone");
+    std::fs::create_dir(&gone).unwrap();
+    let folder = gone.to_string_lossy().to_string();
+    db::turn_on(&lab.pool, &folder).await.unwrap();
+    let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| None));
+    assert_eq!(sync.run(&lab.pool, &|| false).await.unwrap_err(), write::NOT_A_LIBRARY);
+    assert!(names_in(&gone).is_empty());
+    // iCloud has only a placeholder of the marker yet
+    std::fs::write(gone.join(".quire-format.json.icloud"), "stub").unwrap();
+    assert_eq!(sync.run(&lab.pool, &|| false).await.unwrap_err(), write::STILL_DOWNLOADING);
+    assert!(super::preview(&sync, &lab.pool, &folder).await.unwrap().downloading);
+    assert!(super::turn_on(&sync, &lab.pool, &lab.library_file, &folder, true).await.is_err(), "not even when asked, while it downloads");
+    assert_eq!(names_in(&gone), [".quire-format.json.icloud"]);
 }

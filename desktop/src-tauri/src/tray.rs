@@ -43,8 +43,12 @@ fn menu(app: &AppHandle, phase: TrayPhase) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
-/// Brings the main window forward, making it again if it was closed
+/// Brings the main window forward, making it again if it was closed. Not after a start-up
+/// problem: nothing was set up, and a window then would have nothing behind it.
 pub fn show_main(app: &AppHandle) {
+    if app.try_state::<Arc<Recorder>>().is_none() {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = rec::show_main_window(app).await {
@@ -135,6 +139,21 @@ pub fn on_close(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     let _ = window.hide();
 }
 
+static INSTANCE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// A development build's one copy per data folder: a lock held while it runs
+pub fn hold_instance(data_dir: &std::path::Path) -> Result<(), String> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data_dir.join("instance.lock"))
+        .map_err(|e| format!("The data folder could not be used ({:?}).", e.kind()))?;
+    file.try_lock().map_err(|_| "Another copy of this development build is already using this data folder.".to_string())?;
+    *INSTANCE.lock().unwrap_or_else(|p| p.into_inner()) = Some(file);
+    Ok(())
+}
+
 /// A start-up problem, said in a dialog; the app quits when it is read, having changed nothing
 pub fn startup_problem(app: &tauri::App, message: String) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -162,5 +181,14 @@ mod tests {
         assert!(enabled(TrayPhase::Starting).is_empty());
         assert!(enabled(TrayPhase::Saving).is_empty());
         assert_eq!(rows(TrayPhase::Saving)[0].1, "Saving the recording\u{2026}");
+    }
+
+    #[test]
+    fn one_development_copy_per_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        hold_instance(dir.path()).unwrap();
+        // A second copy, here as a second open of the same lock
+        let again = std::fs::OpenOptions::new().write(true).open(dir.path().join("instance.lock")).unwrap();
+        assert!(again.try_lock().is_err());
     }
 }

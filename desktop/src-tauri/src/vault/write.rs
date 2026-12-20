@@ -21,6 +21,30 @@ use super::files::{self, Audio, Folder, Line, Marker, Note, Person, Speaker, Sum
 use super::text::{self, Fm};
 
 pub const MARKER: &str = "quire-format.json";
+/// What iCloud Drive leaves in place of the marker until it downloads it
+pub const MARKER_STUB: &str = ".quire-format.json.icloud";
+pub const STILL_DOWNLOADING: &str = "The library in that folder has not finished downloading from iCloud yet. Nothing was written; sync tries again in a minute.";
+pub const NOT_A_LIBRARY: &str = "The library folder has no quire-format.json: is its drive connected, and iCloud Drive signed in? Nothing was written. To start a new library there, turn sync off and on again.";
+
+/// Makes `root` a new, empty library, when the person asked for one there
+pub async fn start_library(pool: &SqlitePool, root: &Path) -> Result<(), String> {
+    if disk::exists(root, MARKER) {
+        return Ok(());
+    }
+    if disk::exists(root, MARKER_STUB) {
+        return Err(STILL_DOWNLOADING.into());
+    }
+    let db_err = |e: sqlx::Error| {
+        eprintln!("vault: the library could not be read: {e}");
+        "The sync settings could not be saved.".to_string()
+    };
+    let settings = db::settings(pool).await.map_err(db_err)?;
+    let device = db::device_id(pool).await.map_err(db_err)?;
+    let vault_id = settings.vault_id.clone().unwrap_or_else(|| text::new_ulid(Utc::now().timestamp_millis() as u64));
+    let marker = Marker { format: "quire-vault".into(), version: 1, min_reader: 1, vault_id: vault_id.clone(), created: text::now_stamp(), created_by: device };
+    disk::write(root, MARKER, marker.render().as_bytes()).map_err(|e| format!("The library folder could not be written to ({:?}).", e.kind()))?;
+    db::set_vault_id(pool, &vault_id).await.map_err(db_err)
+}
 /// Sidecars no note points at any more may go after this many days (section 7)
 const SIDECAR_DAYS: i64 = 7;
 /// A deleted note's text stays in `_trash` this long, its mark this long (section 12)
@@ -259,7 +283,10 @@ fn our_dirs(root: &Path, ours: &HashSet<&str>, known: &Known) -> HashMap<String,
     out
 }
 
-async fn plan(pool: &SqlitePool, root: &Path, device: &str, known: &Known) -> sqlx::Result<Vec<Plan>> {
+/// Meetings being recorded or saved here: not written until they are done (sync-format section 6)
+pub type Busy<'a> = &'a (dyn Fn(&str) -> bool + Send + Sync);
+
+async fn plan(pool: &SqlitePool, root: &Path, device: &str, known: &Known, busy: Busy<'_>, held: &mut HashSet<String>) -> sqlx::Result<Vec<Plan>> {
     let mut out = Vec::new();
     let folders = db::folders(pool).await?;
     let ours: HashSet<&str> = folders.iter().map(|f| f.sync_id.as_str()).collect();
@@ -308,8 +335,16 @@ async fn plan(pool: &SqlitePool, root: &Path, device: &str, known: &Known) -> sq
         out.push(Plan { kind: "person", sync_id: p.sync_id, rel, bytes: person.render(), content_key: Some(key), rev: Some(rev), updated: Some(updated) });
     }
 
+    // Deleted ones too: a meeting still being saved keeps its files until it is done
+    let mine: Vec<(String, String)> = sqlx::query_as("SELECT id, sync_id FROM meetings WHERE sync_id IS NOT NULL AND origin_device IS NULL").fetch_all(pool).await?;
+    held.extend(mine.into_iter().filter(|(id, _)| busy(id)).map(|(_, sync_id)| sync_id));
     for meeting in db::own_meetings(pool).await? {
         let Some(source) = db::note_source(pool, &meeting).await? else { continue };
+        if busy(&meeting) {
+            // Its files, if any, stay as they are; it is written once, when it is saved
+            held.insert(source.sync_id.clone());
+            continue;
+        }
         let (mut note, sidecar) = note_for(&source, device);
         let dir = source.folder.as_ref().and_then(|f| dirs.get(f)).map(|d| format!("{d}/")).unwrap_or_default();
         if let Some(t) = &note.transcript {
@@ -353,6 +388,22 @@ fn read_back(root: &Path, files: &[(String, String, &'static str)]) -> Result<()
     Ok(())
 }
 
+/// Sidecar file names some note points at: in the vault's notes, or in a copy kept in
+/// `_conflicts` (section 7: such a sidecar is never collected)
+fn sidecars_in_use(root: &Path) -> HashSet<String> {
+    let mut dirs: Vec<String> = vec![String::new(), "_conflicts".to_string()];
+    dirs.extend(disk::folder_dirs(root));
+    let mut names = HashSet::new();
+    for dir in dirs {
+        for file in disk::names(root, &dir).into_iter().filter(|n| n.ends_with(".md")) {
+            let rel = if dir.is_empty() { file } else { format!("{dir}/{file}") };
+            let link = disk::read_text(root, &rel, text::NOTE_LIMIT).and_then(|t| Note::parse(&t).ok()).and_then(|n| n.transcript);
+            names.extend(link.map(|t| t.file));
+        }
+    }
+    names
+}
+
 /// Moves a note or person deleted here into `_trash/<id>/` with its mark. None when the file is
 /// not this computer's to move (changed in the vault, or something else already in the way).
 async fn to_trash(pool: &SqlitePool, root: &Path, old: &Written, folder: Option<String>, device: &str, now: &str) -> std::io::Result<Option<Vec<Written>>> {
@@ -390,7 +441,15 @@ fn dir_of(rel: &str) -> Option<&str> {
 
 /// Writes this computer's part of the vault at `folder`
 pub async fn write_vault(pool: &SqlitePool, folder: &str) -> Result<WriteReport, String> {
+    write_vault_with(pool, folder, &|_| false).await
+}
+
+/// The same, leaving out meetings that are still being recorded or saved
+pub async fn write_vault_with(pool: &SqlitePool, folder: &str, busy: Busy<'_>) -> Result<WriteReport, String> {
     let root = disk::open_root(folder)?;
+    if !crate::fence::allows(&root) {
+        return Err(crate::fence::REFUSED.into());
+    }
     let db_err = |e: sqlx::Error| {
         eprintln!("vault: the library could not be read: {e}");
         "The meetings could not be read for sync.".to_string()
@@ -416,24 +475,23 @@ pub async fn write_vault(pool: &SqlitePool, folder: &str) -> Result<WriteReport,
             }
         }
         None if disk::exists(&root, MARKER) => return Err("That folder's quire-format.json cannot be read yet. Try again in a moment.".into()),
-        None => {
-            let vault_id = settings.vault_id.clone().unwrap_or_else(|| text::new_ulid(Utc::now().timestamp_millis() as u64));
-            let marker = Marker { format: "quire-vault".into(), version: 1, min_reader: 1, vault_id: vault_id.clone(), created: now.clone(), created_by: device.clone() };
-            let bytes = marker.render();
-            disk::write(&root, MARKER, bytes.as_bytes()).map_err(|e| format!("The library folder could not be written to ({:?}).", e.kind()))?;
-            db::set_vault_id(pool, &vault_id).await.map_err(db_err)?;
-            check.push((MARKER.to_string(), bytes, "marker"));
-        }
+        // Never made here on its own: an empty folder may be a drive not connected, or iCloud
+        // Drive not downloaded yet (section 5: a library is made only when the person asks)
+        None if disk::exists(&root, MARKER_STUB) => return Err(STILL_DOWNLOADING.into()),
+        None => return Err(NOT_A_LIBRARY.into()),
     }
 
     db::give_ids(pool).await.map_err(db_err)?;
     let record = db::written(pool).await.map_err(db_err)?;
     let mut rows = db::pending(pool).await.map_err(db_err)?;
+    // The pending rows this run may clear: those it found, and those it adds
+    let mut pending_done: Vec<(String, String)> = rows.iter().map(|r| (r.kind.clone(), r.rel_path.clone())).collect();
     rows.extend(record.iter().cloned());
     let seen: HashSet<String> = rows.iter().map(|r| text::folded(&r.rel_path)).collect();
     rows.extend(lost_notes(pool, &root, &device, &seen, &now).await.map_err(db_err)?);
     let known = Known { rows };
-    let plans = plan(pool, &root, &device, &known).await.map_err(db_err)?;
+    let mut held: HashSet<String> = HashSet::new();
+    let plans = plan(pool, &root, &device, &known, busy, &mut held).await.map_err(db_err)?;
     let shared = db::bases(pool, "folder").await.map_err(db_err)?;
     let mut report = WriteReport::default();
     let mut next: Vec<Written> = Vec::new();
@@ -499,6 +557,7 @@ pub async fn write_vault(pool: &SqlitePool, folder: &str) -> Result<WriteReport,
             _ => {
                 let w = Written { content_key: p.content_key.clone(), rev: p.rev, updated: p.updated.clone(), ..Written::new(p.kind, &p.sync_id, &p.rel, p.bytes.as_bytes(), &now) };
                 // Recorded before writing, so a run cut short still knows the file as its own
+                pending_done.push((w.kind.clone(), w.rel_path.clone()));
                 match db::about_to_write(pool, &w).await {
                     Ok(()) => disk::write(&root, &p.rel, p.bytes.as_bytes()).map(|_| {
                         report.written += 1;
@@ -536,7 +595,13 @@ pub async fn write_vault(pool: &SqlitePool, folder: &str) -> Result<WriteReport,
     let folder_of_dir: HashMap<String, String> = known.rows.iter().filter(|r| r.kind == "folder").filter_map(|r| dir_of(&r.rel_path).map(|d| (d.to_string(), r.sync_id.clone()))).collect();
     let mut done: HashSet<String> = HashSet::new();
     let mut emptied: Vec<String> = Vec::new();
+    // Read only when an old sidecar is due to go
+    let mut referenced: Option<HashSet<String>> = None;
     for old in &known.rows {
+        if held.contains(&old.sync_id) && matches!(old.kind.as_str(), "note" | "sidecar") {
+            next.push(old.clone());
+            continue;
+        }
         let folded = text::folded(&old.rel_path);
         if planned_rels.contains(&folded) || !done.insert(format!("{}|{folded}", old.kind)) {
             continue;
@@ -548,7 +613,8 @@ pub async fn write_vault(pool: &SqlitePool, folder: &str) -> Result<WriteReport,
         let mut kept = false;
         match old.kind.as_str() {
             "sidecar" => {
-                if age >= SIDECAR_DAYS && ours {
+                let name = old.rel_path.rsplit('/').next().unwrap_or_default();
+                if age >= SIDECAR_DAYS && ours && !referenced.get_or_insert_with(|| sidecars_in_use(&root)).contains(name) {
                     let _ = disk::remove(&root, &old.rel_path);
                 } else {
                     kept = present;
@@ -570,6 +636,7 @@ pub async fn write_vault(pool: &SqlitePool, folder: &str) -> Result<WriteReport,
                 match to_trash(pool, &root, old, folder, &device, &now).await {
                     Ok(Some(rows)) => {
                         report.deleted += 1;
+                        pending_done.extend(rows.iter().map(|r| (r.kind.clone(), r.rel_path.clone())));
                         next.extend(rows);
                         // Its title does not stay behind (section 9a)
                         let _ = disk::remove(&root, &format!("_filing/{}.json", old.sync_id));
@@ -639,7 +706,12 @@ pub async fn write_vault(pool: &SqlitePool, folder: &str) -> Result<WriteReport,
     if report.verified {
         next.sort_by(|a, b| (&a.kind, &a.rel_path).cmp(&(&b.kind, &b.rel_path)));
         next.dedup_by(|a, b| a.kind == b.kind && a.rel_path == b.rel_path);
-        db::replace_written(pool, &next).await.map_err(db_err)?;
+        // Only if the record is still the one this run started from: another app's run
+        // meanwhile keeps its rows, and this run counts as unfinished
+        if !db::replace_written(pool, &record, &pending_done, &next).await.map_err(db_err)? {
+            eprintln!("vault: the record changed during the run; it is tried again");
+            report.verified = false;
+        }
     }
     db::note_run(pool, &serde_json::to_string(&report).unwrap_or_default()).await.map_err(db_err)?;
     Ok(report)

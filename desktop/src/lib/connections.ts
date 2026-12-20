@@ -22,12 +22,13 @@ export type SyncStatus = {
   long_path: boolean;
 };
 
-export type SyncPreview = { found: boolean; to_add: number; to_share: number; to_combine: number; leaves_current: boolean };
+export type SyncPreview = { found: boolean; to_add: number; to_share: number; to_combine: number; leaves_current: boolean; downloading: boolean };
 export type SyncRemoved = { removed: number; kept: number };
 
 export const syncStatus = () => invoke<SyncStatus>('sync_status');
 export const syncPreview = (folder: string) => invoke<SyncPreview>('sync_preview', { folder });
-export const syncTurnOn = (folder: string) => invoke<SyncStatus>('sync_turn_on', { folder });
+/** `startNew`: the person said yes to starting a new library in a folder that is not one */
+export const syncTurnOn = (folder: string, startNew = false) => invoke<SyncStatus>('sync_turn_on', { folder, startNew });
 export const syncTurnOff = () => invoke<SyncStatus>('sync_turn_off');
 export const syncNow = () => invoke<SyncStatus>('sync_now');
 export const syncRemoveFiles = () => invoke<SyncRemoved>('sync_remove_files');
