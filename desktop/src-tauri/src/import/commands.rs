@@ -26,6 +26,16 @@ struct Running {
 /// The person chose to stop the import and quit: the app may exit
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
+/// What earlier imports left was cleaned up at this start; imports wait for it
+static READY: AtomicBool = AtomicBool::new(false);
+/// Said when an import is asked for before the start-up cleanup is done
+pub const NOT_READY: &str = "Chatterleaf is still getting ready. Try the import again in a moment.";
+
+/// The start-up cleanup of earlier imports is done: imports may begin
+pub fn leftovers_cleaned() {
+    READY.store(true, Ordering::SeqCst);
+}
+
 /// The job going, or the last one's end, for a window opened meanwhile
 static JOB: Mutex<Option<Running>> = Mutex::new(None);
 
@@ -160,6 +170,9 @@ fn start(
     request: Request,
 ) -> Result<String, String> {
     let library = library.0.as_ref().map_err(Clone::clone)?.clone();
+    if !READY.load(Ordering::SeqCst) {
+        return Err(NOT_READY.into());
+    }
     const RECORDING: &str = "A recording is going. Import once it is saved.";
     if recorder.is_recording() {
         return Err(RECORDING.into());

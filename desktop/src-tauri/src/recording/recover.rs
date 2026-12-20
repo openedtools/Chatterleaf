@@ -434,8 +434,9 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
     }
     if join_problem.is_none() {
         let last_line = lines_file.segments.iter().map(|s| s.audio_end_time).fold(0.0, f64::max);
-        // Left "recording" while a stretch waits to be transcribed again
-        if !retry_later {
+        // Left "recording" while a stretch waits to be transcribed again, and a part until its
+        // audio is joined (below)
+        if !retry_later && continues.is_none() {
             metadata.status = files::STATUS_COMPLETED.into();
         }
         metadata.meeting_id = Some(meeting_id.clone());
@@ -451,7 +452,7 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
         }
         // A part: its audio onto the meeting's now, as the stop would have done
         if let (Some(c), false) = (&continues, retry_later) {
-            let f = super::continuing::finish(library, c, folder, ffmpeg).await?;
+            let f = super::continuing::finish_and_mark(library, c, folder, ffmpeg, &mut metadata).await?;
             problem = problem.or(f.notice);
         }
     } else if retry_later {
