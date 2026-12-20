@@ -69,6 +69,8 @@ const COMMANDS: &[&str] = &[
     "import_again",
     "import_cancel",
     "import_status",
+    "copy_save_file",
+    "copy_save_each",
 ];
 
 fn main() {

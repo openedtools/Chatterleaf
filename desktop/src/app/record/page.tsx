@@ -14,6 +14,7 @@ import { MicrophoneChoice, RecordingNote } from '@/components/RecordingOptions';
 import { clock, readyNote } from '@/lib/recording';
 import { AskBox } from '@/components/AskBox';
 import { ConsentReminder } from '@/components/ConsentReminder';
+import { copyForAI } from '@/components/Handoff';
 import { MyNotes } from '@/components/MyNotes';
 
 export default function RecordPage() {
@@ -158,9 +159,14 @@ export default function RecordPage() {
         <aside className="rec-notes" aria-label="My notes and Ask">
           <div className="rec-notes-head">
             <h2 className="section-title">My notes</h2>
-            <button type="button" className="quiet-button" onClick={() => setNotesOpen(false)}>
-              Hide notes
-            </button>
+            <span className="rec-notes-actions">
+              <button type="button" className="quiet-button" onClick={() => void copyForAI(live.meeting_id)}>
+                Copy notes and transcript
+              </button>
+              <button type="button" className="quiet-button" onClick={() => setNotesOpen(false)}>
+                Hide notes
+              </button>
+            </span>
           </div>
           <MyNotes meetingId={live.meeting_id} live />
           <AskBox meetingId={live.meeting_id} />

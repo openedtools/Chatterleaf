@@ -2873,3 +2873,63 @@ a {
   font-size: 22px;
   color: rgb(var(--ink));
 }
+
+.said {
+  position: fixed;
+  right: 24px;
+  bottom: 22px;
+  z-index: 25;
+  max-width: 420px;
+  margin: 0;
+  padding: 8px 14px;
+  background: rgb(var(--sheet));
+  border: 1px solid rgb(var(--line));
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgb(var(--shadow) / 0.1);
+  font-size: 14px;
+}
+
+.said[hidden] {
+  display: none;
+}
+
+.copy-panel {
+  width: 320px;
+  padding: 12px 14px;
+  text-align: left;
+}
+
+.copy-panel fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.copy-panel legend {
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
+.copy-example {
+  margin: 10px 0;
+  padding: 6px 10px;
+  font-size: 13px;
+  background: rgb(var(--surface));
+  border-left: 2px solid rgb(var(--sage));
+}
+
+.copy-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.rec-notes-actions {
+  display: inline-flex;
+  gap: 12px;
+}

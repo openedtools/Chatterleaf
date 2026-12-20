@@ -47,7 +47,11 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
         core.listing.meetings.unshift({ ...structuredClone(row), id, title });
       },
     };
-    const ae5b = (window as unknown as { __ae5b: { pick: string | null } }).__ae5b;
+    const ae5b = (window as unknown as { __ae5b: { pick: string | null; copied: string[]; saveTo: string | null } }).__ae5b;
+    // The clipboard, kept for the test to read
+    ae5b.copied = [];
+    ae5b.saveTo = 'Pond committee.md';
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void ae5b.copied.push(t) }, configurable: true });
     (window as unknown as { __more: unknown }).__more = (cmd: string, args: Record<string, unknown>, c: Core): [unknown] | undefined => {
       core = c;
       switch (cmd) {
@@ -70,6 +74,12 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
           return [null];
         case 'import_status':
           return [null];
+        case 'copy_save_file':
+          calls.push({ cmd, args });
+          return [ae5b.saveTo];
+        case 'copy_save_each':
+          calls.push({ cmd, args });
+          return [ae5b.saveTo ? String(args.folder) : null];
         case 'notes_get':
           return [structuredClone(notesOf(args.meetingId as string))];
         case 'notes_save': {
@@ -91,6 +101,11 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
       }
     };
   }, options);
+}
+
+/** Everything copied to the clipboard, in order */
+export async function copied(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as unknown as { __ae5b: { copied: string[] } }).__ae5b.copied);
 }
 
 /** What the AE5b commands were asked, in order */

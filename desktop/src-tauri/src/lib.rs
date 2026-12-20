@@ -16,6 +16,7 @@ pub mod summary;
 pub mod writes;
 // AE5b: notes, import and transcribing again, copies and exports, onboarding, speakers and people
 mod command_list;
+pub mod handoff;
 pub mod import;
 pub mod notes;
 
@@ -228,6 +229,8 @@ pub fn run() {
             import::commands::import_again,
             import::commands::import_cancel,
             import::commands::import_status,
+            handoff::copy_save_file,
+            handoff::copy_save_each,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

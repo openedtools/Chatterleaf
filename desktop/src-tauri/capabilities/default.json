@@ -73,6 +73,8 @@
     "allow-import-file",
     "allow-import-again",
     "allow-import-cancel",
-    "allow-import-status"
+    "allow-import-status",
+    "allow-copy-save-file",
+    "allow-copy-save-each"
   ]
 }

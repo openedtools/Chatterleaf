@@ -6,6 +6,7 @@ import { Suspense, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { LibraryProvider, useLibrary } from './Library';
 import { QuitQuestion, RecorderProvider } from './Recorder';
+import { Said } from './Handoff';
 import { ImportProgress } from './ImportProgress';
 import { Corner } from './Paper';
 import { Sidebar } from './Sidebar';
@@ -24,6 +25,7 @@ function Frame({ children }: { children: ReactNode }) {
         {!plain && <Corner />}
         {children}
         <ImportProgress />
+        <Said />
       </main>
     </div>
   );
