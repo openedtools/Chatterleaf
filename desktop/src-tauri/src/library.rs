@@ -79,7 +79,7 @@ const SHOWN: &str = "m.delete_requested_at IS NULL";
 const LENGTH: &str = "(SELECT MAX(COALESCE(t.audio_end_time, t.audio_start_time)) FROM transcripts t WHERE t.meeting_id = m.id)";
 
 impl Library {
-    /// Opens an existing library for reading and writing. Refuses a missing file (it is never
+    /// Opens an existing library, read only for now. Refuses a missing file (it is never
     /// created) and a library whose schema this app does not know.
     pub async fn open(path: &Path) -> Result<Library> {
         if !path.is_file() {
@@ -88,6 +88,8 @@ impl Library {
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(false)
+            // Nothing in the app writes yet: read only until a phase needs to write (review of AE1)
+            .read_only(true)
             .foreign_keys(true)
             // As the earlier app does: deleted text is overwritten, not left in free pages
             .pragma("secure_delete", "ON");

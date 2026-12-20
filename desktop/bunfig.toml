@@ -1,0 +1,3 @@
+[test]
+# Unit tests only; the screen tests run with Playwright (bun run test:ui)
+root = "tests/unit"

@@ -13,7 +13,7 @@ pub const DATABASE_FILE: &str = "meeting_minutes.sqlite";
 /// Picks the data folder.
 ///
 /// * `from_env`: the value of `CHATTERLEAF_DATA_DIR`, if set
-/// * `development`: true in debug builds
+/// * `development`: true until the switch (every build without the `shipped` feature)
 /// * `app_data`: the app's own data folder from Tauri's path API (the real library)
 ///
 /// A development build refuses to start without the variable, and refuses a variable that points
@@ -44,7 +44,11 @@ pub fn choose(from_env: Option<&str>, development: bool, app_data: Option<&Path>
 /// True when both paths name the same folder, following links where the folders exist
 fn same_place(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    canon(a) == canon(b)
+    let lower = |p: PathBuf| p.to_string_lossy().to_lowercase();
+    // The folders, compared ignoring case (APFS and NTFS usually ignore it), and the library files
+    // themselves, so a link to the real file inside another folder is refused too
+    lower(canon(a)) == lower(canon(b))
+        || lower(canon(&a.join(DATABASE_FILE))) == lower(canon(&b.join(DATABASE_FILE)))
 }
 
 #[cfg(test)]
@@ -74,6 +78,20 @@ mod tests {
     fn development_uses_the_named_folder() {
         let dir = std::env::temp_dir().join("chatterleaf-sample");
         assert_eq!(choose(dir.to_str(), true, Some(&real())).unwrap(), dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn development_refuses_a_link_to_the_real_library() {
+        let real = std::env::temp_dir().join("chatterleaf-real-linked");
+        let other = std::env::temp_dir().join("chatterleaf-other-linked");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(real.join(DATABASE_FILE), b"").unwrap();
+        let link = other.join(DATABASE_FILE);
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(real.join(DATABASE_FILE), &link).unwrap();
+        assert!(choose(other.to_str(), true, Some(&real)).is_err());
     }
 
     #[test]

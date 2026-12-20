@@ -58,7 +58,8 @@ async fn get_meeting(state: tauri::State<'_, State>, id: String) -> Result<Optio
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let development = cfg!(debug_assertions);
+            // Every build is guarded until the switch (AE6) turns on the `shipped` feature
+            let development = !cfg!(feature = "shipped");
             let app_data = app.path().app_data_dir().ok();
             let from_env = std::env::var(data_dir::DATA_DIR_VAR).ok();
             let dir = match data_dir::choose(from_env.as_deref(), development, app_data.as_deref()) {
