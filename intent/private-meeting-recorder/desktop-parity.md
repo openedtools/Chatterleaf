@@ -12,13 +12,13 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **One-tap record.** Click the leaf and recording starts at once with the last choices used (source: HomePaper.tsx, PN3; test: drawn.ui.ts)
 - [ ] **Record will not start, and says why.** With no speech model, a model still downloading, no microphone or no permission, the reason is shown and nothing half-starts (source: useRecordingStart.ts, lib/startError.ts, SettingsModal.tsx "Speech Recognition Setup Required"; test: drawn.ui.ts, transcription-model-readiness.test.ts)
 - [ ] **New meeting from Home.** Make a meeting with no recording, opened with My notes ready to type (source: HomePaper.tsx, F-NM-1; test: notes-first.ui.ts)
-- [ ] **Recording options link.** Opens Settings on the Recordings tab (source: HomePaper.tsx, settings/page.tsx `?tab=`; test: drawn.ui.ts)
-- [ ] **Record my thoughts.** Start a Thoughts recording: named "Thoughts, <date time>", filed in a Thoughts folder, no consent reminder, no speaker detection (source: lib/thoughts.ts, PN4; test: thoughts.ui.ts, thoughts.test.ts)
+- [x] **Recording options link.** Opens Settings on the Recordings tab (source: HomePaper.tsx, settings/page.tsx `?tab=`; test: drawn.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts; still to be done by hand on Windows)*
+- [x] **Record my thoughts.** Start a Thoughts recording: named "Thoughts, <date time>", filed in a Thoughts folder, no consent reminder, no speaker detection (source: lib/thoughts.ts, PN4; test: thoughts.ui.ts, thoughts.test.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts, recording::options tests; still to be done by hand on Windows)*
 - [ ] **Continue the latest recording from Home.** "Record more onto your most recent recording" adds a part to it (source: HomePaper.tsx, F-CONT-1; test: continue.ui.ts)
-- [ ] **Transcript-only switch beside Record.** "Transcript only: do not save audio", remembered between sessions, with its wording on consent (source: TranscriptOnlySwitch.tsx, F-TO-1, F-TO-4; test: transcript-only.ui.ts)
+- [x] **Transcript-only switch beside Record.** "Transcript only: do not save audio", remembered between sessions, with its wording on consent (source: TranscriptOnlySwitch.tsx, F-TO-1, F-TO-4; test: transcript-only.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts, ae5b-settings.spec.ts, recording::tests; still to be done by hand on Windows)*
 - [ ] **Opening animation.** The paper layers step in at 12 frames a second only just after launch; with reduced motion Home starts settled (source: HomePaper.tsx, PAD7; test: drawn.ui.ts)
 - [ ] **Library offer on Home.** When a library is found in iCloud Drive, Home offers to join it; "Not now" is remembered (source: LibraryOffer.tsx, F-SYNC-11; test: vault.ui.ts)
-- [ ] **Permission warning on Home.** Missing microphone or system audio permission is shown with how to fix it and a Recheck (source: PermissionWarning.tsx; test: none)
+- [x] **Permission warning on Home.** Missing microphone or system audio permission is shown with how to fix it and a Recheck (source: PermissionWarning.tsx; test: none) *(AE5b, 2026-12-20: built in the new app; RecordChoices.tsx; by hand; still to be done by hand on Windows)*
 
 ## Recording screen
 
@@ -28,11 +28,11 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Pause and Resume.** Pause the recording and resume it into the same meeting (source: RecordingControls.tsx `pause_recording`, `resume_recording`; test: recording-paper.ui.ts)
 - [ ] **Stop and save.** Stop ends the recording, saves it and opens the saved meeting if the person stayed on that screen (source: useRecordingStop.ts, lib/autoNavigate.ts; test: auto-navigate.test.ts)
 - [ ] **Live transcript.** Lines appear while recording; the newest three paragraphs sit on torn paper notes, older ones plain; the view follows new words until the person scrolls (source: TranscriptView.tsx, VirtualizedTranscriptView.tsx, PAD11; test: layout.ui.ts, recording-paper.ui.ts)
-- [ ] **Words as they are spoken.** The open line is shown in lighter text about once a second and replaced by the final line; a preview with no final text goes away (source: lib/livePreview.ts, PP6, `transcript-preview` events; test: layout.ui.ts, live-preview.test.ts)
-- [ ] **Notes beside the live transcript.** My notes open when the recording starts, with a draggable divider and Hide transcript (source: NotesPanels.tsx, useSplitLayout.tsx, PP1; test: layout.ui.ts)
-- [ ] **Copy notes + transcript while recording.** (source: CopyForAIButton.tsx, PP4; test: layout.ui.ts)
-- [ ] **Ask while recording.** (source: AskBox.tsx in NotesPanels.tsx, F-QA-1; test: ask.ui.ts)
-- [ ] **Consent reminder.** A small card after Record with "Got it", "Never show this again" and "Read more"; never blocks the start (source: ConsentReminder.tsx, F-CON-1 to 3; test: consent.ui.ts)
+- [x] **Words as they are spoken.** The open line is shown in lighter text about once a second and replaced by the final line; a preview with no final text goes away (source: lib/livePreview.ts, PP6, `transcript-preview` events; test: layout.ui.ts, live-preview.test.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-live.spec.ts, queue and segmenter preview tests; still to be done by hand on Windows)*
+- [ ] **Notes beside the live transcript.** My notes open when the recording starts, with a draggable divider and Hide transcript (source: NotesPanels.tsx, useSplitLayout.tsx, PP1; test: layout.ui.ts) *(AE5b, 2026-12-20: notes open beside it with a draggable divider, ae5b-live.spec.ts; Hide transcript not built yet)*
+- [x] **Copy notes + transcript while recording.** (source: CopyForAIButton.tsx, PP4; test: layout.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-copy.spec.ts; still to be done by hand on Windows)*
+- [x] **Ask while recording.** (source: AskBox.tsx in NotesPanels.tsx, F-QA-1; test: ask.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts; still to be done by hand on Windows)*
+- [x] **Consent reminder.** A small card after Record with "Got it", "Never show this again" and "Read more"; never blocks the start (source: ConsentReminder.tsx, F-CON-1 to 3; test: consent.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts; still to be done by hand on Windows)*
 - [ ] **Transcription language for this recording.** The Language button on the live transcript sets the language (Whisper; Parakeet is automatic) (source: app/_components/TranscriptPanel.tsx, LanguageSelection.tsx, `set_language_preference`; test: none)
 - [ ] **Confidence dots.** Optional coloured dots for transcription confidence on live lines, switched in the model setup window (source: ConfidenceIndicator.tsx, ConfigContext `showConfidenceIndicator`; test: none)
 - [ ] **Microphone changes mid-recording.** A new or lost microphone is switched to or reported (switched, swap failed, unavailable, gave up) and the recording goes on where possible (source: RecordingStateContext.tsx, `mic-*` events, audio/device_monitor.rs; test: none)
@@ -46,7 +46,7 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Microphone and computer sound together.** Record the microphone and the system audio, mixed, with VAD-cut pieces sent to transcription (source: audio/pipeline.rs, AE4; test: none)
 - [ ] **Choose devices.** Default microphone and system audio device in Settings, Recordings, with live level meters (source: DeviceSelection.tsx, AudioLevelMeter.tsx, `get_audio_devices`, `start_audio_level_monitoring`; test: none)
 - [ ] **Audio capture method on macOS.** Choose the system audio backend (source: AudioBackendSelector.tsx, `set_audio_backend`; test: none)
-- [ ] **Recordings folder.** Pick where recordings are saved, with a warning for a cloud-synced folder; earlier recordings stay put (source: RecordingSettings.tsx, F-HK-7; test: none)
+- [x] **Recordings folder.** Pick where recordings are saved, with a warning for a cloud-synced folder; earlier recordings stay put (source: RecordingSettings.tsx, F-HK-7; test: none) *(AE5b, 2026-12-20: built in the new app; ae5b-settings.spec.ts, recording::place tests; still to be done by hand on Windows)*
 - [ ] **Save audio recordings switch.** Turn saving audio files on or off (source: RecordingSettings.tsx `auto_save`; test: none)
 - [ ] **Crash-safe checkpoints.** Audio is written in checkpoints so a crash loses seconds at most (source: audio/, AE4; test: none)
 - [ ] **Recover interrupted meetings.** On launch, meetings that never finished are listed with a preview and whether audio is there, and can be recovered, including notes typed live (source: TranscriptRecovery.tsx, useTranscriptRecovery.ts, `recover_audio_from_checkpoints`, F-NOTE-2; test: user-notes.test.ts)
@@ -60,8 +60,8 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Soniox live transcription.** Choose Soniox ("Sends audio to Soniox"), only with cloud services on and a key; with the switch off or no key the local model is used and the person is told once; failure mid-meeting falls back locally; Soniox speakers become the meeting's speakers (source: SonioxSettings.tsx, TranscriptSettings.tsx, PQ2; test: cloud.ui.ts)
 - [ ] **Speech-to-text price sheet.** Compare services under Transcription (source: SonioxSettings.tsx; test: cloud.ui.ts)
 - [ ] **Keep the speech model ready.** Parakeet stays loaded while the app is open so recording starts at once (source: KeepModelReadySwitch.tsx, PL3; test: none)
-- [ ] **Show words as they are spoken switch.** On by default, applies from the next recording (source: KeepModelReadySwitch.tsx LivePreviewSwitch, PP6; test: layout.ui.ts)
-- [ ] **Language guidance.** A meeting language outside Parakeet's list recommends a Whisper model (source: LanguageGuidance.tsx, F-MOD-2; test: models.ui.ts)
+- [x] **Show words as they are spoken switch.** On by default, applies from the next recording (source: KeepModelReadySwitch.tsx LivePreviewSwitch, PP6; test: layout.ui.ts) *(AE5b, 2026-12-20: in Settings, Recording; off by default only for Whisper without a graphics chip; ae5b-settings.spec.ts, prefs tests)*
+- [x] **Language guidance.** A meeting language outside Parakeet's list recommends a Whisper model (source: LanguageGuidance.tsx, F-MOD-2; test: models.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts, languages.test.ts; still to be done by hand on Windows)*
 - [ ] **Where the models come from.** Each model with size, languages and its pinned source link; every download checked by SHA-256 (source: ModelSources.tsx, model_manifest.rs, F-MOD-8; test: models.ui.ts, models.test.ts)
 - [ ] **A model that fails its check is set aside** and the person is told it needs downloading again (source: ModelNotice.tsx, `models-set-aside`; test: none)
 - [ ] **Model download progress** as toasts and in the model rows, with cancel (source: DownloadProgressToast.tsx; test: none)
@@ -78,7 +78,7 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Keep this one / Delete audio now** for a single meeting, with confirmation and the shared-folder and outside-folder cases explained (source: AudioStatus.tsx, F-RET-8; test: retention.ui.ts)
 - [ ] **Open recording folder.** (source: TranscriptButtonGroup.tsx `open_meeting_folder`; test: none)
 - [ ] **Notes-only meeting.** "No recording yet" with a Record button that records into this meeting; refused while another recording runs (source: NoRecordingPanel.tsx, F-NM-3, F-NM-4; test: notes-first.ui.ts, notes-first-review.ui.ts)
-- [ ] **Continue recording a saved meeting.** Adds a part with its lines after the earlier ones, audio joined, nothing earlier changed (source: TranscriptButtonGroup.tsx, `api_continue_prepare`, `api_continue_save`, F-CONT-1, F-CONT-2; test: continue.ui.ts, continue-recording.test.ts)
+- [x] **Continue recording a saved meeting.** Adds a part with its lines after the earlier ones, audio joined, nothing earlier changed (source: TranscriptButtonGroup.tsx, `api_continue_prepare`, `api_continue_save`, F-CONT-1, F-CONT-2; test: continue.ui.ts, continue-recording.test.ts) *(AE5b, 2026-12-20: built in the new app; "Record more" in a meeting's More menu; ae5b-continue.spec.ts, recording::continuing tests; still to be done by hand on Windows)*
 - [ ] **Recorded on another device.** The meeting says which device recorded it; only reading, copying, moving and renaming are offered, and other actions say where to do them (source: lib/recordedOn.ts, F-SYNC-6; test: recorded-on.ui.ts, recorded-on.test.ts)
 - [ ] **Old-format summaries still show.** Summaries saved in the legacy section format render and can be edited (source: AISummary/index.tsx via BlockNoteSummaryView.tsx; test: summary-content.test.ts)
 
@@ -88,26 +88,26 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Edited mark and Undo.** A changed line shows "Edited" with its first text and can be undone (source: TranscriptEditing.tsx, `api_undo_transcript_line`; test: transcript-check.ui.ts, transcript-edits.test.ts)
 - [ ] **Check transcript.** The chosen model suggests fixes (misheard words, names from People and notes); accept, edit or skip each; "Accept all" with one Undo; repeated fixes offered together (source: CheckTranscriptDialog.tsx, transcript_check.rs, PL5; test: transcript-check.ui.ts, transcript-edits.test.ts)
 - [ ] **Replace everywhere.** Accepting a repeated kind replaces it in every line (whole words, case sensitive), each keeping its first text (source: `api_replace_in_transcript`, transcript_check.rs; test: transcript-edits.test.ts)
-- [ ] **Transcribe again (Enhance).** Re-transcribe a meeting's saved audio with a chosen model and language, with progress and Cancel; warns about lines edited by hand; off for transcript-only, continued and other-device meetings (source: RetranscribeDialog.tsx, `start_retranscription_command`, AE5; test: none)
+- [x] **Transcribe again (Enhance).** Re-transcribe a meeting's saved audio with a chosen model and language, with progress and Cancel; warns about lines edited by hand; off for transcript-only, continued and other-device meetings (source: RetranscribeDialog.tsx, `start_retranscription_command`, AE5; test: none) *(AE5b, 2026-12-20: built in the new app; ae5b-import.spec.ts, import tests; makes a new meeting, per the owner; still to be done by hand on Windows)*
 
 ## Speakers
 
 - [ ] **Detect speakers.** Find who spoke each line from the saved audio, with the number of speakers given or "Not sure (estimate it)", progress and Stop (source: DetectSpeakersDialog.tsx, diarization/; test: speaker-detection.ui.ts)
 - [ ] **Better detection download.** An optional larger model, its size shown; the ordinary way still works without it; not offered once installed (source: DetectSpeakersDialog.tsx, PZ5; test: speaker-detection.ui.ts)
 - [ ] **Speaker model download.** (source: `speaker_model_download`, `speaker_model_status`; test: speaker-detection.ui.ts)
-- [ ] **Name a speaker.** Type a name or pick a saved person; voice matches from earlier meetings are suggested ("Sounds like ...") and can be accepted (source: SpeakerChip.tsx, `api_get_speaker_suggestions`, `api_assign_speaker_person`; test: none)
+- [x] **Name a speaker.** Type a name or pick a saved person; voice matches from earlier meetings are suggested ("Sounds like ...") and can be accepted (source: SpeakerChip.tsx, `api_get_speaker_suggestions`, `api_assign_speaker_person`; test: none) *(AE5b, 2026-12-20: built in the new app; Sounds like under the name; ae5b-speakers.spec.ts, speakers tests; still to be done by hand on Windows)*
 - [ ] **Change one line's speaker.** (source: useMeetingSpeakers.ts `api_set_transcript_speaker`; test: none)
-- [ ] **Add a speaker** to a meeting (source: `api_add_meeting_speaker`; test: none)
-- [ ] **Merge speakers.** (source: SpeakersMenu.tsx `api_merge_meeting_speakers`; test: none)
-- [ ] **Remove a speaker.** (source: SpeakersMenu.tsx `api_delete_meeting_speaker`; test: none)
+- [x] **Add a speaker** to a meeting (source: `api_add_meeting_speaker`; test: none) *(AE5b, 2026-12-20: built in the new app; as "New speaker" on a line, and speaker_add; speakers tests; still to be done by hand on Windows)*
+- [x] **Merge speakers.** (source: SpeakersMenu.tsx `api_merge_meeting_speakers`; test: none) *(AE5b, 2026-12-20: built in the new app; "Same person as"; ae5b-speakers.spec.ts, speakers tests; still to be done by hand on Windows)*
+- [x] **Remove a speaker.** (source: SpeakersMenu.tsx `api_delete_meeting_speaker`; test: none) *(AE5b, 2026-12-20: built in the new app; ae5b-speakers.spec.ts, speakers tests; still to be done by hand on Windows)*
 - [ ] **This is really two people.** Split one speaker in two from the recording; says so when only one voice is heard; off without a recording (source: SpeakersMenu.tsx `api_split_meeting_speaker`, PW9; test: own-summary-and-split.ui.ts)
 - [ ] **Detect speakers when a recording ends.** Optional setting, off by default (source: RetentionSettings.tsx, F-RET-14; test: retention.ui.ts)
 - [ ] **Transcript-only meetings say why detection is off.** (source: F-TO-3; test: transcript-only.ui.ts)
 
 ## My notes
 
-- [ ] **Notes editor.** A plain page with no block handles or slash hint, "Write your notes...", saves by itself (source: NotesEditor.tsx, PP2, F-NOTE-1; test: layout.ui.ts)
-- [ ] **Notes typed live survive.** Saved within 2 seconds, moved to the saved meeting, recovered after a crash (source: lib/userNotes.ts, F-NOTE-2; test: user-notes.test.ts)
+- [x] **Notes editor.** A plain page with no block handles or slash hint, "Write your notes...", saves by itself (source: NotesEditor.tsx, PP2, F-NOTE-1; test: layout.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts, notes tests; still to be done by hand on Windows)*
+- [x] **Notes typed live survive.** Saved within 2 seconds, moved to the saved meeting, recovered after a crash (source: lib/userNotes.ts, F-NOTE-2; test: user-notes.test.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts, notes tests; still to be done by hand on Windows)*
 - [ ] **Images in notes.** Add image, paste or drop (PNG, JPEG, GIF, WebP, up to 20 MB); other files refused; copies show `[image]`, never a path (source: NotesEditor.tsx, `api_save_note_image`, F-NOTE-8; test: note-images.ui.ts, note-images.test.ts)
 - [ ] **Leave the editor by keyboard.** Escape, then Tab (source: EditorKeyboardExit.tsx; test: none)
 - [ ] **Empty new meeting goes away.** A new meeting left with no notes, no recording and its default title is removed when you leave; one with notes stays (source: lib/notesFirst.ts, F-NM-5; test: notes-first.ui.ts, notes-first-review.ui.ts, notes-first.test.ts)
@@ -147,22 +147,22 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Answers cite times.** A cited time jumps to its line; links the model wrote itself do nothing; hostile answers render inert (source: lib/ask.ts, F-QA-4, F-QA-7; test: ask.ui.ts, ask.test.ts)
 - [ ] **Reads notes too.** An answer from notes says "your notes" (source: F-NOTE-5; test: none)
 - [ ] **Streams and can be cancelled.** (source: `ask-stream`, `api_cancel_ask`, PD2; test: none)
-- [ ] **Add to note.** Appends a labelled AI answer to My notes (source: AskBox.tsx, F-QA-6; test: ask.ui.ts)
+- [x] **Add to note.** Appends a labelled AI answer to My notes (source: AskBox.tsx, F-QA-6; test: ask.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-recording.spec.ts, notes tests; still to be done by hand on Windows)*
 - [ ] **No model, no guess.** With no model, the box asks for a download in Settings; a cloud provider is named (source: F-QA-2, F-QA-8; test: ask.ui.ts)
 
 ## Copy, export and handing to another AI
 
-- [ ] **Copy transcript with options.** Timestamps, speaker names, title and date heading, join into paragraphs; an example line; remembered; keyboard reachable (source: CopyOptionsMenu.tsx, lib/copyOptions.ts, F-COPY-1; test: copy-options.ui.ts, copy-options.test.ts)
-- [ ] **Copy notes + transcript for another AI.** A summary prompt, notes and transcript, with the word count (source: CopyForAIButton.tsx, lib/copyForAI.ts, PP4; test: layout.ui.ts, copy-for-ai.test.ts)
-- [ ] **Copy everything for AI** from a folder's or a meeting's menu, oldest first, with the reference-only line and the word count (source: RowMenu.tsx, lib/bundle.ts, PAA3, PAA4; test: sidebar.ui.ts)
-- [ ] **Export as one file / each meeting as a file.** Through the system's save dialog; separate files go in a new folder; inside the vault folder is refused (source: RowMenu.tsx, `api_bundle_save_file`, `api_bundle_save_each`, PAA5; test: sidebar.ui.ts)
+- [x] **Copy transcript with options.** Timestamps, speaker names, title and date heading, join into paragraphs; an example line; remembered; keyboard reachable (source: CopyOptionsMenu.tsx, lib/copyOptions.ts, F-COPY-1; test: copy-options.ui.ts, copy-options.test.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-copy.spec.ts, copying.test.ts; still to be done by hand on Windows)*
+- [x] **Copy notes + transcript for another AI.** A summary prompt, notes and transcript, with the word count (source: CopyForAIButton.tsx, lib/copyForAI.ts, PP4; test: layout.ui.ts, copy-for-ai.test.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-copy.spec.ts, copying.test.ts; still to be done by hand on Windows)*
+- [x] **Copy everything for AI** from a folder's or a meeting's menu, oldest first, with the reference-only line and the word count (source: RowMenu.tsx, lib/bundle.ts, PAA3, PAA4; test: sidebar.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-copy.spec.ts, copying.test.ts; still to be done by hand on Windows)*
+- [x] **Export as one file / each meeting as a file.** Through the system's save dialog; separate files go in a new folder; inside the vault folder is refused (source: RowMenu.tsx, `api_bundle_save_file`, `api_bundle_save_each`, PAA5; test: sidebar.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-copy.spec.ts, handoff tests (the vault-folder refusal reads vault_settings); still to be done by hand on Windows)*
 
 ## Meeting list and search (sidebar)
 
 - [ ] **Navigation.** Home, People, Settings; collapse to an icon bar ("Hide meeting list" / "Show meeting list") (source: Sidebar/index.tsx; test: sidebar.ui.ts)
 - [ ] **Rows.** Each meeting shows its topic, a short date (time today, "Dec 16" this year, "12.16.25" before), its own leaf in its folder's colour; default names read "New meeting" (source: lib/meetingLabel.ts, lib/leaf.ts, PAA1, PY1, PY2; test: sidebar.ui.ts, drawn.ui.ts, meetingLabel.test.ts, leaf.test.ts)
 - [ ] **New meeting** from the sidebar (source: NewMeetingButton.tsx, F-NM-1; test: notes-first.ui.ts)
-- [ ] **Import audio.** Button in the sidebar, or drop an audio file on the window; MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA; title, language and model; progress and Cancel (source: ImportAudioDialog.tsx, ImportDropOverlay.tsx, layout.tsx drag events; test: none)
+- [x] **Import audio.** Button in the sidebar, or drop an audio file on the window; MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA; title, language and model; progress and Cancel (source: ImportAudioDialog.tsx, ImportDropOverlay.tsx, layout.tsx drag events; test: none) *(AE5b, 2026-12-20: built in the new app; ae5b-import.spec.ts, import tests; on Home, not the sidebar; still to be done by hand on Windows)*
 - [ ] **Search meeting content.** Matches in titles and transcripts, with the matching snippet; folders with hits open while searching (source: Sidebar/index.tsx `api_search_transcripts`; test: none)
 - [ ] **Row menu.** By right click or "More actions", from the keyboard, without opening the meeting: copy for AI, export, rename, delete (source: RowMenu.tsx, PAA3; test: sidebar.ui.ts)
 - [ ] **Rename a meeting** in a dialog, with "Suggest a name" from the model (source: Sidebar/index.tsx `api_save_meeting_title`, `api_suggest_meeting_name`, PL1; test: none)
@@ -188,9 +188,9 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **People list.** Search by name; sort by name, most recent or most meetings; group by the folder you mostly meet in (source: PeopleView.tsx, lib/peopleList.ts, PY6; test: drawn.ui.ts, peopleList.test.ts, screens.ui.ts)
 - [ ] **A person's page.** Their meetings, rename, notes ("Role, organization..."), remove (source: PeopleView.tsx; test: screens.ui.ts)
 - [ ] **Search what they said** across all meetings (source: PeopleView.tsx `api_get_person_lines`, `api_search_meetings_by_person`; test: none)
-- [ ] **Merge people.** (source: PeopleView.tsx `api_merge_people`; test: none)
-- [ ] **Voice memory and Forget voice.** (source: PeopleView.tsx `api_forget_person_voice`; test: none)
-- [ ] **This is me.** Mark at most one person as yourself (source: `api_set_me`, F-MAP-3; test: people-map.ui.ts)
+- [x] **Merge people.** (source: PeopleView.tsx `api_merge_people`; test: none) *(AE5b, 2026-12-20: built in the new app; ae5b-people.spec.ts, speakers tests; still to be done by hand on Windows)*
+- [x] **Voice memory and Forget voice.** (source: PeopleView.tsx `api_forget_person_voice`; test: none) *(AE5b, 2026-12-20: built in the new app; ae5b-people.spec.ts, speakers tests; still to be done by hand on Windows)*
+- [x] **This is me.** Mark at most one person as yourself (source: `api_set_me`, F-MAP-3; test: people-map.ui.ts) *(AE5b, 2026-12-20: built in the new app; ae5b-people.spec.ts, speakers tests; still to be done by hand on Windows)*
 - [ ] **Meets most with, Committed to, Mentioned in, Talks about** on the person page, each linking on (source: PersonLinksSections.tsx, F-MAP-2, F-MAP-5; test: people-map.ui.ts)
 - [ ] **The map.** Who meets with whom: size by meetings, thicker lines for more together, dashed for mentions, coloured by folder; filters for dates, folder, minimum meetings, Hide me; a line lists its meetings; at most 40 people, saying who is left; reaching a person lights their links (source: PeopleMapView.tsx, F-MAP-3, PY7; test: people-map.ui.ts, drawn.ui.ts)
 - [ ] **Table view of the map** and full keyboard use of the map (source: PeopleMapView.tsx, F-MAP-4; test: people-map.ui.ts, keyboard.ui.ts)
@@ -220,32 +220,32 @@ An item passes when the carried-over test passes in the new app, or, where there
 
 ## Sync with the iPhone, iPad and other computers (vault)
 
-- [ ] **Sync your devices.** Choose a library folder (iCloud Drive offered), with the iCloud disclosure before anything is written (source: VaultSettings.tsx, F-SYNC-1, F-SYNC-2; test: vault.ui.ts)
-- [ ] **Join a library already there.** Found in iCloud Drive, says how many meetings are added and folders combined before anything changes (source: VaultSettings.tsx, lib/joinLibrary.ts, F-SYNC-11; test: vault.ui.ts)
-- [ ] **Every device's meetings, folders and people show here**, read from the vault in the `sync-format.md` format version 1 (source: vault/import.rs, F-SYNC-5; test: none)
-- [ ] **Writes only its own meetings**, plus shared folders, filing and device names, in the same format; never audio, voiceprints, keys, models or settings (source: vault/export.rs, F-SYNC-10, sync-format.md sections 9a, 9b, 14; test: none)
-- [ ] **When it runs.** Launch, window focus, every 5 minutes and after a change; never during a recording (source: vault/mod.rs, plan F4; test: none)
-- [ ] **Status line.** Says how sync is doing and what was left alone (source: VaultSettings.tsx; test: vault.ui.ts)
-- [ ] **Change folder** says other devices stop following (source: VaultSettings.tsx; test: vault.ui.ts)
-- [ ] **Turn sync off** keeps the files; **Remove this computer** removes the app's files after a confirmation (source: VaultSettings.tsx, F-SYNC-9; test: vault.ui.ts)
-- [ ] **Vault content is untrusted** and checked before it reaches the window (source: F-SYNC-7, sync-format.md section 14; test: none)
+- [x] **Sync your devices.** Choose a library folder (iCloud Drive offered), with the iCloud disclosure before anything is written (source: VaultSettings.tsx, F-SYNC-1, F-SYNC-2; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts, vault tests in `desktop/src-tauri/src/vault/tests.rs`.
+- [x] **Join a library already there.** Found in iCloud Drive, says how many meetings are added and folders combined before anything changes (source: VaultSettings.tsx, lib/joinLibrary.ts, F-SYNC-11; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts, vault tests.
+- [x] **Every device's meetings, folders and people show here**, read from the vault in the `sync-format.md` format version 1 (source: vault/import.rs, F-SYNC-5; test: none) New app, 2026-12-20: vault tests against the iOS fixtures and the earlier app's vault.
+- [x] **Writes only its own meetings**, plus shared folders, filing and device names, in the same format; never audio, voiceprints, keys, models or settings (source: vault/export.rs, F-SYNC-10, sync-format.md sections 9a, 9b, 14; test: none) New app, 2026-12-20: vault tests (byte for byte with the earlier app).
+- [ ] **When it runs.** Launch, window focus, every 5 minutes and after a change; never during a recording (source: vault/mod.rs, plan F4; test: none) Built in AE5c (launch, focus, every 5 minutes, 5 s after a change, never while recording); to check by hand.
+- [x] **Status line.** Says how sync is doing and what was left alone (source: VaultSettings.tsx; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts.
+- [x] **Change folder** says other devices stop following (source: VaultSettings.tsx; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts.
+- [x] **Turn sync off** keeps the files; **Remove this computer** removes the app's files after a confirmation (source: VaultSettings.tsx, F-SYNC-9; test: vault.ui.ts) New app, 2026-12-20: connections.spec.ts, vault tests.
+- [x] **Vault content is untrusted** and checked before it reaches the window (source: F-SYNC-7, sync-format.md section 14; test: none) New app, 2026-12-20: vault tests (invalid files skipped, sizes capped, no links followed).
 - [ ] **Edits to another device's meeting are refused** by the database itself (source: plan Phase F, triggers; test: none)
-- [ ] **Deletion only by tombstone.** Missing files never delete a meeting (source: sync-format.md section 12; test: none)
+- [x] **Deletion only by tombstone.** Missing files never delete a meeting (source: sync-format.md section 12; test: none) New app, 2026-12-20: vault tests.
 
 ## Markdown export (Obsidian)
 
-- [ ] **Turn on with a folder.** Nothing written until a folder is chosen and confirmed (source: MarkdownExportSettings.tsx, F-MD-1; test: markdown-export.ui.ts)
-- [ ] **One readable file per meeting.** Named by date and title, notes then summary then transcript, Obsidian properties, folders as subfolders (source: markdown_export/, F-MD-2 to 4; test: none)
-- [ ] **When it exports.** After save, after a summary, 5 s after notes stop changing; "Export all now" (source: F-MD-5; test: none)
-- [ ] **Never overwrite outside edits.** Files changed in another app are listed with "Replace" after a second click (source: F-MD-6; test: markdown-export.ui.ts)
-- [ ] **Safe paths and content.** Cleaned names, no links followed, atomic writes, remote content as plain text (source: F-MD-7, F-MD-8; test: none)
+- [x] **Turn on with a folder.** Nothing written until a folder is chosen and confirmed (source: MarkdownExportSettings.tsx, F-MD-1; test: markdown-export.ui.ts) New app, 2026-12-20: connections.spec.ts.
+- [x] **One readable file per meeting.** Named by date and title, notes then summary then transcript, Obsidian properties, folders as subfolders (source: markdown_export/, F-MD-2 to 4; test: none) New app, 2026-12-20: markdown tests (byte for byte with the earlier app).
+- [ ] **When it exports.** After save, after a summary, 5 s after notes stop changing; "Export all now" (source: F-MD-5; test: none) Built in AE5c, running after each sync run rather than its own 5 s timer (plan.md, AE5c); to check by hand.
+- [x] **Never overwrite outside edits.** Files changed in another app are listed with "Replace" after a second click (source: F-MD-6; test: markdown-export.ui.ts) New app, 2026-12-20: connections.spec.ts, markdown tests.
+- [x] **Safe paths and content.** Cleaned names, no links followed, atomic writes, remote content as plain text (source: F-MD-7, F-MD-8; test: none) New app, 2026-12-20: markdown tests.
 
 ## Claude connector
 
-- [ ] **`--mcp` connector.** The app started with `--mcp` answers four read-only tools (folders, recent meetings, search, one meeting in full as Markdown), with the app open or closed, nothing written, no meeting being deleted listed (source: src-tauri/src/mcp/, F-MCP-1, F-MCP-3; test: none in bun or Playwright, Rust tests in mcp/)
-- [ ] **Connect to Claude in Settings.** "Add to Claude Desktop" adds one entry and keeps all others; Remove takes only ours; all Windows Claude settings folders kept in step; partial state offers both; an unreadable file is left alone and named; a missing Claude Desktop is mentioned (source: ClaudeConnectorSettings.tsx, mcp/claude_desktop.rs, F-MCP-2; test: claude-connector.ui.ts)
-- [ ] **Command for other assistants** shown to copy (source: ClaudeConnectorSettings.tsx; test: claude-connector.ui.ts)
-- [ ] **Entry repaired at start-up** when the copy it names is gone (source: `mcp::commands::repair_connection` in lib.rs; test: none)
+- [x] **`--mcp` connector.** The app started with `--mcp` answers four read-only tools (folders, recent meetings, search, one meeting in full as Markdown), with the app open or closed, nothing written, no meeting being deleted listed (source: src-tauri/src/mcp/, F-MCP-1, F-MCP-3; test: none in bun or Playwright, Rust tests in mcp/) New app, 2026-12-20: connector tests and `desktop/src-tauri/tests/connector.rs` (the built program on the sample library).
+- [x] **Connect to Claude in Settings.** "Add to Claude Desktop" adds one entry and keeps all others; Remove takes only ours; all Windows Claude settings folders kept in step; partial state offers both; an unreadable file is left alone and named; a missing Claude Desktop is mentioned (source: ClaudeConnectorSettings.tsx, mcp/claude_desktop.rs, F-MCP-2; test: claude-connector.ui.ts) New app, 2026-12-20: connections.spec.ts, `connector/claude_desktop.rs` tests.
+- [x] **Command for other assistants** shown to copy (source: ClaudeConnectorSettings.tsx; test: claude-connector.ui.ts) New app, 2026-12-20: connections.spec.ts.
+- [x] **Entry repaired at start-up** when the copy it names is gone (source: `mcp::commands::repair_connection` in lib.rs; test: none) New app, 2026-12-20: `connector/claude_desktop.rs` tests.
 - [ ] **The connector keeps working across the switch.** The entry the old app wrote still starts the new app (same program name and switch), or the new app rewrites it on first launch (source: AE6; test: none)
 
 ## Settings, General
@@ -253,36 +253,36 @@ An item passes when the carried-over test passes in the new app, or, where there
 - [ ] **Settings tabs.** General, Recordings, Models, Sync, Privacy, Beta, on the pale torn strip with a Back button; a tab can be opened by link (source: settings/page.tsx, PAD7; test: screens.ui.ts, keyboard.ui.ts)
 - [ ] **Data storage locations.** Open the database, recordings and models folders (source: PreferenceSettings.tsx, `open_database_folder`, `open_recordings_folder`, `open_models_folder`; test: none)
 - [ ] **Notifications switch.** A system notification when a recording starts and ends (source: PreferenceSettings.tsx, notifications/; test: none)
-- [ ] **Appearance.** System, Light or Dark, applied before the first paint (source: ThemeSettings.tsx, F-UI-2; test: theme.test.ts)
+- [x] **Appearance.** System, Light or Dark, applied before the first paint (source: ThemeSettings.tsx, F-UI-2; test: theme.test.ts) New app, 2026-12-20: look.test.ts, connections.spec.ts.
 - [ ] **Meeting names.** "Name meetings automatically" from the transcript; a name format from `{date}`, `{time}`, `{topic}`, `{folder}`, `{short date}` with a live preview; a typed name is never replaced (source: NamingSettings.tsx, PL1, PL2, PAA1; test: naming.test.ts)
 - [ ] **Beta: Import audio and retranscribe** switch, on by default, which shows or hides Import and Enhance (source: BetaSettings.tsx, types/betaFeatures.ts; test: none)
 - [ ] **More about this.** Longer explanations folded away under each setting (source: MoreAbout.tsx, PN5; test: none)
 
 ## Onboarding and permissions
 
-- [ ] **First launch.** Welcome, Setup overview, Permissions (microphone, system audio, with links to System Settings), downloads of Parakeet and a summary model with progress, retry and "continue while this finishes" (source: onboarding/, OnboardingContext.tsx; test: screens.ui.ts, onboarding-summary-model.test.mjs)
+- [x] **First launch.** Welcome, Setup overview, Permissions (microphone, system audio, with links to System Settings), downloads of Parakeet and a summary model with progress, retry and "continue while this finishes" (source: onboarding/, OnboardingContext.tsx; test: screens.ui.ts, onboarding-summary-model.test.mjs) *(AE5b, 2026-12-20: built in the new app; ae5b-welcome.spec.ts, onboarding tests; the summary model is chosen later, in Settings; still to be done by hand on Windows)*
 - [ ] **Record shortcut before setup** is refused with "Please complete setup first" (source: layout.tsx `request-recording-toggle`; test: none)
-- [ ] **Existing users skip onboarding.** The switch keeps onboarding state, models, settings and recordings folder (source: AE intro, same identifier; test: none)
+- [x] **Existing users skip onboarding.** The switch keeps onboarding state, models, settings and recordings folder (source: AE intro, same identifier; test: none) *(AE5b, 2026-12-20: built in the new app; ae5b-welcome.spec.ts, onboarding tests; still to be done by hand on Windows)*
 
 ## Updates and About
 
 - [ ] **About.** Name, version, what runs locally, licence (AGPL 3) and third-party notices including the upstream MIT notice (source: About.tsx, F-ID-5, F-ID-6; test: screens.ui.ts, lint licence.test.ts)
-- [ ] **Check for updates.** Nothing is asked until the button is pressed; the automatic daily check is off by default and remembered (source: UpdateSection.tsx, lib/updater.ts, F-UP-1; test: updater.ui.ts, updater.test.ts)
+- [ ] **Check for updates.** Nothing is asked until the button is pressed; the automatic daily check is off by default and remembered (source: UpdateSection.tsx, lib/updater.ts, F-UP-1; test: updater.ui.ts, updater.test.ts) AE5c shows a newer version's notes in About.
 - [ ] **Install and restart.** Shows the notes; Not now does nothing; refused during a recording, and a recording that starts mid-download stops the install until it ends (source: AutoUpdateCheck.tsx, `update_install_blocked`; test: updater.ui.ts, updater-install.test.ts)
 - [ ] **Signed updates from the same channel.** The new app takes over the old app's update channel and key so installed copies update to it (source: F-UP-1, AE intro; test: latest-json.test.ts)
 
 ## Tray, window and background
 
-- [ ] **Tray icon menu.** Start Recording, Pause, Resume, Stop with in-between states, "Downloading transcription model...", Open Main Window, Settings, Quit (source: tray.rs; test: none)
-- [ ] **Closing the window hides it to the tray**; recording goes on (source: lib.rs `CloseRequested`; test: none)
-- [ ] **One copy at a time.** Opening the app again focuses the open window (source: lib.rs single-instance plugin; test: none)
-- [ ] **Clear start-up errors.** A database that cannot be opened shows a dialog and changes nothing (source: startup_dialog.rs; test: none)
+- [ ] **Tray icon menu.** Start Recording, Pause, Resume, Stop with in-between states, "Downloading transcription model...", Open Main Window, Settings, Quit (source: tray.rs; test: none) Built in AE5c without the model download state; to check by hand on the Mac and Windows.
+- [ ] **Closing the window hides it to the tray**; recording goes on (source: lib.rs `CloseRequested`; test: none) Built in AE5c; to check by hand.
+- [ ] **One copy at a time.** Opening the app again focuses the open window (source: lib.rs single-instance plugin; test: none) Built in AE5c; to check by hand.
+- [ ] **Clear start-up errors.** A database that cannot be opened shows a dialog and changes nothing (source: startup_dialog.rs; test: none) Built in AE5c for the data folder checks; a library that cannot be opened is said in the window. To check by hand.
 
 ## Look, keyboard and accessibility
 
 - [ ] **Paper look in light and dark.** Tokens only, contrast AA, no raw colours (source: F-UI-1 to 3, PAD7; test: look.ui.ts, screens.ui.ts, lint colors.test.ts, contrast.test.ts)
 - [ ] **Every page usable from the keyboard**, with visible focus and no page errors (source: F-UI-8, NF-2; test: keyboard.ui.ts, screens.ui.ts)
-- [ ] **Reduced motion respected** everywhere (source: F-UI-8; test: drawn.ui.ts)
+- [ ] **Reduced motion respected** everywhere (source: F-UI-8; test: drawn.ui.ts) AE5c adds a Less motion setting on top of the system's; drawn.ui.ts not carried over yet.
 - [ ] **Empty pages show a still paper scrap.** (source: HomePaper.tsx PaperScrap, PAD7; test: none)
 
 ## Data safety and identity

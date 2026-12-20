@@ -5,12 +5,14 @@
 // torn notes, and a vine that grows along the foot as the meeting goes on. What moves steps at 12
 // frames a second, like stop motion, and lies still while paused or silent.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { LEAF } from '@/lib/mark.generated';
+import { PaperLeaf, tornLeafClip } from './PaperLeaf';
 import { VoiceGate } from '@/lib/voiceGate';
 import { clock } from '@/lib/recording';
 import { hash } from './Paper';
 import { useRecorder } from './Recorder';
+import { stillWanted } from '@/lib/look';
 
 const useBeforePaint = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 const FRAME = 1000 / 12;
@@ -21,10 +23,14 @@ export function useReducedMotion() {
   useEffect(() => {
     const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (!query) return;
-    setReduce(query.matches);
-    const change = () => setReduce(query.matches);
+    const change = () => setReduce(stillWanted());
+    change();
     query.addEventListener?.('change', change);
-    return () => query.removeEventListener?.('change', change);
+    window.addEventListener('look-changed', change);
+    return () => {
+      query.removeEventListener?.('change', change);
+      window.removeEventListener('look-changed', change);
+    };
   }, []);
   return reduce;
 }
@@ -62,7 +68,6 @@ function leafLinePoints(width: number, height: number, leafSize: number, voice: 
   return points.join(' ');
 }
 
-const LEAF_MASK = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='28 22 456 456'><path d='${LEAF}'/></svg>`)}")`;
 
 /** The voice, 0 to 1, from the recording's levels through the voice gate, at 12 readings a second */
 function useVoice(paused: boolean) {
@@ -84,6 +89,17 @@ function useVoice(paused: boolean) {
   return tick;
 }
 
+const LAYER: CSSProperties = { position: 'absolute', inset: 0 };
+
+/** The leaf on its own layer: made again only when its size or place changes */
+const StillLeaf = memo(function StillLeaf({ width, height, size, transform }: { width: number; height: number; size: number; transform: string }) {
+  return (
+    <svg focusable="false" width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ ...LAYER, willChange: 'transform' }}>
+      <PaperLeaf size={size} seed={2} transform={transform} />
+    </svg>
+  );
+});
+
 /**
  * A flat sage line running into the app's leaf. Only around the leaf does it rise and fall, and
  * only when someone speaks over the room's own noise. Inside the leaf the line shows in paper,
@@ -104,33 +120,23 @@ export function LeafLine({ paused, height = 118, leafSize = 100, width: fixed }:
   return (
     <div ref={ref} className="leaf-line" data-leaf-line data-paused={paused} data-voice={loud.toFixed(2)} aria-hidden="true" style={{ height, width: fixed ?? '100%' }}>
       {width > 0 && (
-        <svg focusable="false" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-          <defs>
-            <clipPath id={clip}>
-              <path d={LEAF} transform={leafAt} />
-            </clipPath>
-          </defs>
-          <polyline points={line} fill="none" style={{ stroke: 'rgb(var(--sage))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <path d={LEAF} transform={leafAt} style={{ fill: 'rgb(var(--accent))', filter: 'drop-shadow(1px 2px 3px rgb(0 0 0 / 0.28))' }} />
-          <polyline points={line} clipPath={`url(#${clip})`} fill="none" style={{ stroke: 'rgb(var(--paper))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        // Three layers: the line, the leaf (drawn once, its grain never redrawn as the line
+        // moves), and the line again in paper inside the leaf
+        <div style={{ position: 'relative', width, height }}>
+          <svg focusable="false" width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={LAYER}>
+            <polyline points={line} fill="none" style={{ stroke: 'rgb(var(--sage))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <StillLeaf width={width} height={height} size={leafSize} transform={leafAt} />
+          <svg focusable="false" width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={LAYER}>
+            <defs>
+              <clipPath id={clip}>
+                <path d={tornLeafClip(leafSize, 2)} transform={leafAt} />
+              </clipPath>
+            </defs>
+            <polyline points={line} clipPath={`url(#${clip})`} fill="none" style={{ stroke: 'rgb(var(--paper))' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
       )}
-      {/* Grain on the leaf alone, so it reads as cut paper */}
-      <div
-        className="grain"
-        style={{
-          inset: 'auto',
-          left: '50%',
-          top: '50%',
-          width: leafSize,
-          height: leafSize,
-          transform: 'translate(-50%, -50%)',
-          maskImage: LEAF_MASK,
-          WebkitMaskImage: LEAF_MASK,
-          maskSize: '100% 100%',
-          WebkitMaskSize: '100% 100%',
-        }}
-      />
     </div>
   );
 }

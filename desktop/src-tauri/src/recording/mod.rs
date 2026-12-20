@@ -18,12 +18,15 @@
 pub mod capture;
 pub mod checkpoint;
 pub mod commands;
+pub mod continuing;
 pub mod db;
 pub mod files;
 pub mod heartbeat;
 pub mod join;
 pub mod mixer;
+pub mod options;
 pub mod permissions;
+pub mod place;
 pub mod prefs;
 pub mod queue;
 pub mod recover;

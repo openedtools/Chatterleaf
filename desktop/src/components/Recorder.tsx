@@ -18,7 +18,10 @@ type Recorder = {
   problem: string | null;
   busy: boolean;
   /** Starts a recording, filed in `folder` when one is given */
-  start: (folder?: string | null) => Promise<boolean>;
+  start: (folder?: string | null, options?: rec.StartOptions) => Promise<boolean>;
+  /** The options of the recording started from this window (for the consent reminder) */
+  started: rec.StartOptions | null;
+  setTranscriptOnly: (on: boolean) => Promise<void>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
   stop: () => Promise<rec.Stopped | null>;
@@ -47,6 +50,7 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [quitAsked, setQuitAsked] = useState(false);
+  const [started, setStarted] = useState<rec.StartOptions | null>(null);
   const levels = useRef(new Set<(peak: number) => void>());
   const liveId = useRef<string | null>(null);
   useEffect(() => {
@@ -122,9 +126,15 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
     problem,
     busy,
     refresh,
-    start: async (folder?: string | null) => {
+    started,
+    setTranscriptOnly: async (on) => {
+      await act(() => rec.setTranscriptOnly(on));
+      setInfo((i) => (i ? { ...i, transcript_only: on } : i));
+    },
+    start: async (folder?: string | null, options?: rec.StartOptions) => {
       setSaved(null);
-      const s = await act(() => rec.startRecording());
+      setStarted(options ?? {});
+      const s = await act(() => rec.startRecording(undefined, options));
       if (s) setLive(s);
       // Filed once it exists; the recording goes on if filing fails, and says so
       if (s && folder)

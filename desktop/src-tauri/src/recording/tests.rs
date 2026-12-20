@@ -20,7 +20,7 @@ use crate::library::Library;
 use crate::speech::audio::SAMPLE_RATE;
 use crate::speech::Engine;
 
-fn counting() -> Loader {
+pub(crate) fn counting() -> Loader {
     Box::new(|| {
         // A model that takes a moment to load, as a real one does
         std::thread::sleep(Duration::from_millis(200));
@@ -31,13 +31,13 @@ fn counting() -> Loader {
 }
 
 /// Recovery with a stand-in model for what a crash left untranscribed
-fn recovery(ffmpeg: Option<&Path>) -> recover::Recovery<'_> {
+pub(crate) fn recovery(ffmpeg: Option<&Path>) -> recover::Recovery<'_> {
     let mut how = recover::Recovery::new(ffmpeg, SystemTime::now());
     how.engine = Some(recover::LazyEngine::new(Some(counting()), None));
     how
 }
 
-fn plan(root: &Path, with_system: bool) -> Plan {
+pub(crate) fn plan(root: &Path, with_system: bool) -> Plan {
     Plan {
         root: root.to_path_buf(),
         title: String::new(),
@@ -48,10 +48,14 @@ fn plan(root: &Path, with_system: bool) -> Plan {
         with_system,
         ffmpeg: join::find_ffmpeg(),
         language: None,
+        keep_audio: true,
+        kind: None,
+        continues: None,
+        live_preview: false,
     }
 }
 
-type Events = Arc<Mutex<Vec<RecEvent>>>;
+pub(crate) type Events = Arc<Mutex<Vec<RecEvent>>>;
 
 fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) -> (Session, SyncSender<Feed>, Events) {
     let events: Events = Arc::new(Mutex::new(Vec::new()));
@@ -70,7 +74,7 @@ fn start(library: Arc<Library>, root: &Path, with_system: bool, loader: Loader) 
 }
 
 /// Speech and pauses, as a microphone at 16 kHz would send them in 10 ms blocks
-fn talk(feed: &SyncSender<Feed>, source: Source, parts: &[(f64, bool)]) {
+pub(crate) fn talk(feed: &SyncSender<Feed>, source: Source, parts: &[(f64, bool)]) {
     for (secs, speaking) in parts {
         let audio = if *speaking { voice(*secs, 0.3) } else { hum(*secs, 0.001) };
         for block in audio.chunks(SAMPLE_RATE as usize / 100) {
@@ -96,7 +100,7 @@ fn lines_of(events: &Events) -> Vec<String> {
         .collect()
 }
 
-async fn open(path: &Path) -> Arc<Library> {
+pub(crate) async fn open(path: &Path) -> Arc<Library> {
     Arc::new(Library::open(path).await.unwrap())
 }
 
@@ -769,7 +773,9 @@ async fn sound_lost_to_a_busy_computer_or_a_quiet_device_is_told_kept_as_silence
         // Then the microphone sends nothing at all for a while: the time goes on as silence
         until("three seconds of silence", &|| session.snapshot().seconds > 4.2);
         until("the quiet to be told", &|| {
-            problems(&events).iter().any(|p| p.contains("No sound is reaching Chatterleaf from the microphone"))
+            problems(&events)
+                .iter()
+                .any(|p| p.contains("No sound is reaching Chatterleaf from the microphone"))
         });
         let seconds = session.snapshot().seconds;
         let folder = session.folder.clone();
@@ -801,4 +807,207 @@ async fn sound_lost_to_a_busy_computer_or_a_quiet_device_is_told_kept_as_silence
         "{notes}"
     );
     assert!(notes.contains("(no sound reached Chatterleaf)"), "{notes}");
+}
+
+// ===== AE5b: transcript only and thoughts =====
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transcript_only_recording_writes_the_words_and_never_any_audio() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let (stopped, folder, seen_pieces) = tokio::task::spawn_blocking(move || {
+        let (tx, rx) = sync_channel(session::FEED_SLOTS);
+        let mut p = plan(&root, false);
+        p.keep_audio = false;
+        p.kind = Some(super::options::THOUGHTS.into());
+        let session = Session::start(
+            p,
+            lib,
+            tokio::runtime::Handle::current(),
+            counting(),
+            Arc::new(|_| {}),
+            (tx.clone(), rx),
+        )
+        .unwrap();
+        let folder = session.folder.clone();
+        talk(
+            &tx,
+            Source::Microphone,
+            &[(0.5, false), (3.0, true), (1.0, false), (2.0, true), (1.0, false)],
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        // Not even while it records
+        let seen_pieces = folder.join(CHECKPOINT_DIR).exists();
+        (session.stop(), folder, seen_pieces)
+    })
+    .await
+    .unwrap();
+    assert!(stopped.problem.is_none(), "{:?}", stopped.problem);
+    assert!(!seen_pieces, "no audio pieces while recording");
+    assert_eq!(stopped.lines, 2);
+    assert_eq!(stopped.audio_file, None);
+    let audio: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("audio") || n.ends_with(".wav") || n.ends_with(".mp4"))
+        .collect();
+    assert!(audio.is_empty(), "{audio:?}");
+    let (title, lines, state) = as_the_earlier_app_reads(&path, &stopped.meeting_id).await;
+    assert!(title.starts_with("Thoughts, "), "{title}");
+    assert_eq!(lines.len(), 2);
+    assert_eq!(state, "none");
+    let pool = super::db::tests::raw(&path).await;
+    let (mode, kind): (Option<String>, Option<String>) = sqlx::query_as("SELECT mode, kind FROM meetings WHERE id = ?")
+        .bind(&stopped.meeting_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(mode.as_deref(), Some(super::options::TRANSCRIPT_ONLY));
+    assert_eq!(kind.as_deref(), Some(super::options::THOUGHTS));
+    let meta = Metadata::read(&folder).unwrap();
+    assert_eq!(meta.mode.as_deref(), Some(super::options::TRANSCRIPT_ONLY));
+    assert_eq!(meta.status, STATUS_COMPLETED);
+    assert!(meta.audio_file.is_empty());
+}
+
+#[tokio::test]
+async fn a_transcript_only_recording_cut_off_by_a_crash_says_some_words_may_be_missing() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let folder = dir.path().join("recordings").join("Thoughts_2026-11-12_09-30-00");
+    std::fs::create_dir_all(&folder).unwrap();
+    let id = super::db::new_meeting_id();
+    library
+        .recording_create(&id, "Thoughts", "2026-11-12T09:30:00+00:00", Some(&folder.to_string_lossy()))
+        .await
+        .unwrap();
+    Metadata {
+        version: "1.0".into(),
+        meeting_id: Some(id.clone()),
+        meeting_name: Some("Thoughts".into()),
+        created_at: "2026-11-12T09:30:00.000Z".into(),
+        completed_at: None,
+        duration_seconds: None,
+        devices: Default::default(),
+        audio_file: String::new(),
+        transcript_file: super::files::TRANSCRIPT_FILE.into(),
+        sample_rate: 48_000,
+        status: STATUS_RECORDING.into(),
+        mode: Some(super::options::TRANSCRIPT_ONLY.into()),
+        bookmarks: Vec::new(),
+        losses: Vec::new(),
+        writer: Some(session::WRITER.into()),
+        extra: Default::default(),
+    }
+    .write(&folder)
+    .unwrap();
+    let mut lines = TranscriptFile::new();
+    lines
+        .put(
+            &folder,
+            super::files::SegmentFile {
+                id: "seg_0".into(),
+                text: "Benches first".into(),
+                audio_start_time: 1.0,
+                audio_end_time: 65.5,
+                duration: 64.5,
+                display_time: "09:30:01".into(),
+                confidence: 1.0,
+                sequence_id: 0,
+                speaker: None,
+            },
+        )
+        .unwrap();
+    let found = recover::recover_one(&library, &folder, &mut recovery(None)).await.unwrap();
+    assert!(found.is_some());
+    let pool = super::db::tests::raw(&path).await;
+    let (notes,): (String,) = sqlx::query_as("SELECT body_markdown FROM meeting_user_notes WHERE meeting_id = ?")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        notes,
+        "- Some words may be missing after 1:05: Chatterleaf stopped before it had transcribed them"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_still_being_spoken_are_previewed_when_asked_for_and_never_saved() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let events: Events = Arc::new(Mutex::new(Vec::new()));
+    let seen = events.clone();
+    let stopped = tokio::task::spawn_blocking(move || {
+        let mut p = plan(&root, false);
+        p.live_preview = true;
+        let (tx, rx) = sync_channel(session::FEED_SLOTS);
+        let session = Session::start(
+            p,
+            library,
+            tokio::runtime::Handle::current(),
+            counting(),
+            Arc::new(move |e| seen.lock().unwrap().push(e)),
+            (tx.clone(), rx),
+        )
+        .unwrap();
+        // The model first, then a long stretch of speech fed at about the speed it is spoken
+        std::thread::sleep(Duration::from_millis(400));
+        talk(&tx, Source::Microphone, &[(1.0, false)]);
+        for _ in 0..10 {
+            talk(&tx, Source::Microphone, &[(0.5, true)]);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        talk(&tx, Source::Microphone, &[(1.0, false)]);
+        session.stop()
+    })
+    .await
+    .unwrap();
+    assert!(stopped.problem.is_none());
+    let events = events.lock().unwrap().clone();
+    let previews = events.iter().filter(|e| matches!(e, RecEvent::Preview { .. })).count();
+    assert!(previews >= 1, "no preview while speech went on");
+    // Only final lines reach the library
+    let (_, lines, _) = as_the_earlier_app_reads(&path, &stopped.meeting_id).await;
+    assert_eq!(lines.len(), stopped.lines);
+    assert_eq!(lines.len(), lines_of_events(&events));
+}
+
+fn lines_of_events(events: &[RecEvent]) -> usize {
+    events.iter().filter(|e| matches!(e, RecEvent::Line { .. })).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bookmark_made_after_typing_in_my_notes_goes_after_the_typing() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let lib = library.clone();
+    let stopped = tokio::task::spawn_blocking(move || {
+        let (session, feed, _events) = start(lib.clone(), &root, false, counting());
+        talk(&feed, Source::Microphone, &[(1.0, true), (0.5, false)]);
+        session.bookmark().unwrap();
+        // The person types while recording; the editor started from the first bookmark
+        let id = session.meeting_id.clone();
+        let rt = tokio::runtime::Handle::current();
+        let was = rt.block_on(lib.notes(&id)).unwrap().markdown;
+        rt.block_on(lib.save_notes(&id, &format!("Agenda\n{was}\nBenches first"), Some(&was))).unwrap();
+        talk(&feed, Source::Microphone, &[(1.0, true), (0.5, false)]);
+        session.bookmark().unwrap();
+        session.stop()
+    })
+    .await
+    .unwrap();
+    let notes = library.notes(&stopped.meeting_id).await.unwrap();
+    let lines: Vec<&str> = notes.markdown.lines().collect();
+    assert_eq!(lines.len(), 4, "{}", notes.markdown);
+    assert_eq!(lines[0], "Agenda");
+    assert!(lines[1].starts_with("- Bookmark at 0:0"));
+    assert_eq!(lines[2], "Benches first");
+    assert!(lines[3].starts_with("- Bookmark at 0:0") && lines[3] != lines[1], "{}", notes.markdown);
+    assert!(notes.editable);
 }

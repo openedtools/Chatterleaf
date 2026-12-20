@@ -4,6 +4,8 @@
 // for Pause, Bookmark and Stop, the microphone with a way to change it, the live transcript with
 // the newest lines on paper notes, and the vine of recorded time. Stop saves and opens the meeting.
 
+import { Divider } from '@/components/Divider';
+import { DEFAULT_SHARE, readShare } from '@/lib/divider';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -12,6 +14,10 @@ import { useRecorder } from '@/components/Recorder';
 import { GrowingVine, LeafLine, PaperButton, PaperNote, RecordingHeading } from '@/components/RecordingPaper';
 import { MicrophoneChoice, RecordingNote } from '@/components/RecordingOptions';
 import { clock, readyNote } from '@/lib/recording';
+import { AskBox } from '@/components/AskBox';
+import { ConsentReminder } from '@/components/ConsentReminder';
+import { copyForAI } from '@/components/Handoff';
+import { MyNotes } from '@/components/MyNotes';
 
 export default function RecordPage() {
   const r = useRecorder();
@@ -22,12 +28,17 @@ export default function RecordPage() {
   const list = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const [marked, setMarked] = useState<string | null>(null);
+  // AE5b: My notes open beside the live transcript, with Ask under them
+  const [notesOpen, setNotesOpen] = useState(true);
+  // AE5b: the divider between them, where it was last left
+  const [share, setShare] = useState(DEFAULT_SHARE);
+  useEffect(() => setShare(readShare()), []);
 
   // Follow the newest words until the person scrolls up; scrolling back down follows again
   useEffect(() => {
     const el = list.current;
     if (el && following) el.scrollTop = el.scrollHeight;
-  }, [lines.length, following]);
+  }, [lines.length, live?.preview?.text, following]);
 
   useEffect(() => {
     if (!marked) return;
@@ -106,13 +117,16 @@ export default function RecordPage() {
       <div className="rec-options">
         <MicrophoneChoice during />
         {live.system_audio && <span className="rec-hint">and the computer&apos;s sound</span>}
+        {r.started?.transcript_only && <span className="rec-hint">Transcript only: no audio is kept.</span>}
       </div>
       {r.problem && <RecordingNote text={r.problem} />}
       {live.problems.map((p) => (
         <RecordingNote key={p} text={p} />
       ))}
 
-      <section className="live-transcript" aria-label="Live transcript">
+      <ConsentReminder />
+      <div className={`rec-body${notesOpen ? ' with-notes' : ''}`}>
+      <section className="live-transcript" aria-label="Live transcript" style={notesOpen ? { flex: `${share} 1 0` } : undefined}>
         <div
           className="live-lines"
           ref={list}
@@ -135,6 +149,12 @@ export default function RecordPage() {
               </div>
             ),
           )}
+          {live.preview && (
+            <div className="live-preview" data-live-preview aria-hidden="true">
+              <span className="line-time">{clock(live.preview.start)}</span>
+              <p>{live.preview.text}</p>
+            </div>
+          )}
           {note && (
             <div className="ready-note" data-ready-note>
               <PaperNote index={1}>
@@ -146,6 +166,30 @@ export default function RecordPage() {
         </div>
         <GrowingVine seconds={live.seconds} />
       </section>
+      {notesOpen && <Divider share={share} onShare={setShare} />}
+      {notesOpen && (
+        <aside className="rec-notes" aria-label="My notes and Ask" style={{ flex: `${100 - share} 1 0` }}>
+          <div className="rec-notes-head">
+            <h2 className="section-title">My notes</h2>
+            <span className="rec-notes-actions">
+              <button type="button" className="quiet-button" onClick={() => void copyForAI(live.meeting_id)}>
+                Copy notes and transcript
+              </button>
+              <button type="button" className="quiet-button" onClick={() => setNotesOpen(false)}>
+                Hide notes
+              </button>
+            </span>
+          </div>
+          <MyNotes meetingId={live.meeting_id} live />
+          <AskBox meetingId={live.meeting_id} />
+        </aside>
+      )}
+      </div>
+      {!notesOpen && (
+        <button type="button" className="text-link float-toggle" onClick={() => setNotesOpen(true)}>
+          Show my notes
+        </button>
+      )}
       {r.info && (
         <button type="button" className="text-link float-toggle" onClick={() => void r.setFloat(!r.info?.float_wanted)}>
           {r.info.float_wanted ? 'Hide the floating recorder' : 'Show the floating recorder'}

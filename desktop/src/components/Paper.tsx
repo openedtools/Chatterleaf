@@ -7,6 +7,8 @@
 
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { LEAF, WAVE } from '@/lib/mark.generated';
+import { PaperLeaf } from './PaperLeaf';
+import { stillWanted } from '@/lib/look';
 
 const useBeforePaint = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
@@ -32,7 +34,7 @@ function useStopMotion() {
   const [t, setT] = useState(0);
   useBeforePaint(() => {
     const late = performance.now() - opened > 3000;
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const still = stillWanted();
     if (late || still || navigator.webdriver) {
       setT(100);
       return;
@@ -163,11 +165,11 @@ function RecordLeaf({ size }: { size: number }) {
       style={{
         transform: `scale(${1.12 - 0.12 * land})`,
         opacity: land > 0 ? 1 : 0,
-        filter: `drop-shadow(2px ${2 + 5 * land}px ${(4 + 6 * land) / 2}px rgb(0 0 0 / 0.28))`,
+        overflow: 'visible',
+        filter: `drop-shadow(1px ${1 + 3 * land}px ${(2 + 4 * land) / 2}px rgb(0 0 0 / 0.18))`,
       }}
     >
-      <path d={LEAF} style={{ fill: 'rgb(var(--accent))' }} />
-      <path d={LEAF} fill="none" stroke="rgb(255 255 255 / 0.22)" strokeWidth="3" />
+      <PaperLeaf size={size} seed={1} />
       <path
         d={WAVE}
         pathLength={1}

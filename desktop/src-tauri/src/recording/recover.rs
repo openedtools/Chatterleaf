@@ -37,33 +37,10 @@ use crate::speech::Engine;
 /// The earlier app writes a piece every 30 s; a folder it touched more recently may be recording
 const OLD_APP_QUIET: Duration = Duration::from_secs(180);
 
-/// The earlier app's program, as the system lists it
-const EARLIER_APP: &str = if cfg!(windows) { "quire.exe" } else { "quire" };
-
-/// True when the earlier app is running (or when that cannot be told: then its folders wait)
+/// True when the earlier app is running (or when that cannot be told: then its folders wait).
+/// Its Claude connector alone does not count.
 pub fn earlier_app_running() -> bool {
-    let out = if cfg!(windows) {
-        let mut cmd = std::process::Command::new("tasklist");
-        cmd.args(["/FI", &format!("IMAGENAME eq {EARLIER_APP}"), "/NH"]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        cmd.output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(EARLIER_APP))
-    } else {
-        // Exits 0 when a process has exactly this name, 1 when none does
-        std::process::Command::new("/usr/bin/pgrep")
-            .args(["-x", EARLIER_APP])
-            .output()
-            .and_then(|o| match o.status.code() {
-                Some(0) => Ok(true),
-                Some(1) => Ok(false),
-                _ => Err(std::io::Error::other("pgrep failed")),
-            })
-    };
-    out.unwrap_or_else(|e| {
+    crate::earlier_app::running(crate::earlier_app::EARLIER_APP).unwrap_or_else(|e| {
         eprintln!("recording: could not tell whether the earlier app is running ({e}); its folders wait");
         true
     })
@@ -219,6 +196,9 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
         extra: Default::default(),
     });
     let folder_text = folder.to_string_lossy().into_owned();
+    // A part recorded into a meeting already there: its lines go on at the part's offset (AE5b)
+    let continues = super::continuing::Continues::from_metadata(&metadata).filter(|_| ours);
+    let offset = continues.as_ref().map_or(0.0, |c| c.offset);
 
     // Which meeting it belongs to
     let known = match metadata.meeting_id.as_deref() {
@@ -256,7 +236,7 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
     for seg in lines_file.segments.iter().filter(|_| add_lines) {
         let text = seg.text.trim();
         // A line is known by where it starts: its text may have been edited since
-        if text.is_empty() || have.iter().any(|(start, _)| (start - seg.audio_start_time).abs() < 0.01) {
+        if text.is_empty() || have.iter().any(|(start, _)| (start - (seg.audio_start_time + offset)).abs() < 0.01) {
             continue;
         }
         let clock = if seg.display_time.len() == 8 && seg.display_time.chars().nth(2) == Some(':') {
@@ -271,8 +251,8 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
                     id: db::new_line_id(),
                     text: text.to_string(),
                     clock,
-                    start: seg.audio_start_time,
-                    end: seg.audio_end_time,
+                    start: seg.audio_start_time + offset,
+                    end: seg.audio_end_time + offset,
                 },
             )
             .await?;
@@ -309,9 +289,10 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
                     for h in rest.heard {
                         // A line already there (heard before the crash, in the library or in
                         // transcripts.json) is not added twice
+                        let (on_start, on_end) = (h.start + offset, h.end + offset);
                         if have
                             .iter()
-                            .any(|&(s, e)| (s - h.start).abs() < 0.01 || overlaps(h.start, h.end, s, e))
+                            .any(|&(s, e)| (s - on_start).abs() < 0.01 || overlaps(on_start, on_end, s, e))
                             || lines_file
                                 .segments
                                 .iter()
@@ -327,8 +308,8 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
                                     id: db::new_line_id(),
                                     text: h.text.clone(),
                                     clock: clock.clone(),
-                                    start: h.start,
-                                    end: h.end,
+                                    start: on_start,
+                                    end: on_end,
                                 },
                             )
                             .await?;
@@ -371,6 +352,16 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
             kind: LossKind::Untranscribed,
         });
     }
+    // Transcript only keeps its waiting words in memory: a crash may have lost some (AE5b)
+    let transcript_only = metadata.mode.as_deref() == Some(super::options::TRANSCRIPT_ONLY);
+    if ours && transcript_only && !metadata.losses.iter().any(|l| l.kind == LossKind::Unfinished) {
+        let heard_to = lines_file.segments.iter().map(|s| s.audio_end_time).fold(0.0, f64::max);
+        metadata.losses.push(Loss {
+            at: heard_to,
+            seconds: 0.0,
+            kind: LossKind::Unfinished,
+        });
+    }
     metadata.losses.sort_by(|a, b| a.at.total_cmp(&b.at));
     if let Some(&(start, end)) = untranscribed.first() {
         // Kept, so the next start tries again from the first stretch that failed
@@ -387,7 +378,16 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
     }
     let retry_later = !untranscribed.is_empty();
     if !metadata.bookmarks.is_empty() || !metadata.losses.is_empty() || noted_before {
-        library.recording_notes(&meeting_id, &metadata.bookmarks, &metadata.losses).await?;
+        match &continues {
+            None => {
+                library.recording_notes(&meeting_id, &metadata.bookmarks, &metadata.losses).await?;
+            }
+            Some(c) => {
+                let marks: Vec<f64> = metadata.bookmarks.iter().map(|m| m + c.offset).collect();
+                let losses: Vec<Loss> = metadata.losses.iter().map(|l| Loss { at: l.at + c.offset, ..l.clone() }).collect();
+                library.continue_notes(&meeting_id, &marks, &losses).await?;
+            }
+        }
     }
     let folder_owned = folder.to_path_buf();
     let ffmpeg_owned = ffmpeg.map(Path::to_path_buf);
@@ -406,11 +406,14 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
         }
     };
     let audio_there = joined.is_some() || folder.join(join::AUDIO_FILE).is_file();
-    library.recording_finish(&meeting_id, audio_there, None).await?;
+    if continues.is_none() {
+        library.recording_finish(&meeting_id, audio_there, None).await?;
+    }
     if join_problem.is_none() {
         let last_line = lines_file.segments.iter().map(|s| s.audio_end_time).fold(0.0, f64::max);
-        // Left "recording" while a stretch waits to be transcribed again
-        if !retry_later {
+        // Left "recording" while a stretch waits to be transcribed again, and a part until its
+        // audio is joined (below)
+        if !retry_later && continues.is_none() {
             metadata.status = files::STATUS_COMPLETED.into();
         }
         metadata.meeting_id = Some(meeting_id.clone());
@@ -423,6 +426,11 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
         let _ = std::fs::remove_file(folder.join(session::LOCK_FILE));
         if !retry_later {
             let _ = std::fs::remove_file(folder.join(saved::PROGRESS_FILE));
+        }
+        // A part: its audio onto the meeting's now, as the stop would have done
+        if let (Some(c), false) = (&continues, retry_later) {
+            let f = super::continuing::finish_and_mark(library, c, folder, ffmpeg, &mut metadata).await?;
+            problem = problem.or(f.notice);
         }
     } else if retry_later {
         // Noted for the next start, which also joins the pieces

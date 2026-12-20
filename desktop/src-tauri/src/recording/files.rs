@@ -123,6 +123,9 @@ pub enum LossKind {
     NoSound,
     /// The sound is there, but the speech model failed on it twice
     Untranscribed,
+    /// Transcript only: Chatterleaf stopped (a crash) with words still waiting to be
+    /// transcribed, and no audio was kept to go back to (AE5b)
+    Unfinished,
 }
 
 /// A stretch of a recording that holds silence instead of what was there
@@ -145,11 +148,18 @@ impl Loss {
                 super::db::clock(self.at + self.seconds.max(0.0))
             );
         }
+        if self.kind == LossKind::Unfinished {
+            return format!(
+                "{}after {}: Chatterleaf stopped before it had transcribed them",
+                super::db::MISSING_PREFIX,
+                super::db::clock(self.at)
+            );
+        }
         let why = match self.kind {
             LossKind::Busy => "the computer was too busy",
             LossKind::Disk => "the disk would not take it",
             LossKind::NoSound => "no sound reached Chatterleaf",
-            LossKind::Untranscribed => unreachable!("described above"),
+            LossKind::Untranscribed | LossKind::Unfinished => unreachable!("described above"),
         };
         let secs = self.seconds.max(0.0);
         let length = if secs < 1.0 {

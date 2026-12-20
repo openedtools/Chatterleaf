@@ -19,6 +19,7 @@ import { createFolder, deleteFolder, problemText, renameFolder } from '@/lib/api
 import { GearIcon, HomeIcon, MoreIcon, PeopleIcon, PlusIcon, StackIcon } from './Icons';
 import { LeafMark, SidebarEdge } from './Paper';
 import { Menu } from './Menu';
+import { folderItems } from './Handoff';
 import { SearchField, SearchResults, useSidebarSearch } from './SidebarSearch';
 import { length, shortDate } from '@/lib/format';
 import type { Folder, MeetingRow } from '@/lib/types';
@@ -147,6 +148,7 @@ function FolderRow({ folder, count, chosen, over, onChoose, onNewMeeting, onChan
 }) {
   const [mode, setMode] = useState<'show' | 'rename' | 'delete'>('show');
   const [problem, setProblem] = useState<string | null>(null);
+  const { listing } = useLibrary();
   if (mode === 'rename')
     return (
       <NameField
@@ -184,6 +186,8 @@ function FolderRow({ folder, count, chosen, over, onChoose, onNewMeeting, onChan
           items={[
             { key: 'rename', label: 'Rename', onChoose: () => setMode('rename') },
             { key: 'delete', label: 'Delete folder', onChoose: () => setMode('delete') },
+            // AE5b: the folder's meetings for an AI, copied or saved
+            ...folderItems(folder, (listing?.meetings ?? []).filter((m) => m.folder_id === folder.id).map((m) => m.id)),
           ]}
         />
       </span>

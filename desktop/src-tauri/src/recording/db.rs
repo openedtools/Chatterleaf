@@ -9,8 +9,8 @@
 //!   time "HH:MM:SS", and the line's start, end and length in the recording). `speaker` is left
 //!   empty, as the earlier app leaves it: it holds speaker slots found later, not audio sources.
 //! * `meeting_user_notes`: bookmarks, as a list in the notes ("Bookmark at 1:05"), and any
-//!   stretch where sound was lost ("Lost 2 s of audio at 4:10 (the disk would not take it)"), only
-//!   while the notes hold nothing else.
+//!   stretch where sound was lost ("Lost 2 s of audio at 4:10 (the disk would not take it)");
+//!   after anything the person typed, never in its place.
 
 use anyhow::Result;
 
@@ -42,6 +42,8 @@ const BOOKMARK_PREFIX: &str = "Bookmark at ";
 pub const LOSS_PREFIX: &str = "Lost ";
 /// How a note about speech the model failed on begins
 pub const UNTRANSCRIBED_PREFIX: &str = "Could not transcribe ";
+/// How a note about words lost with a transcript-only recording cut off begins
+pub const MISSING_PREFIX: &str = "Some words may be missing ";
 
 /// "1:05", "1:02:03"
 pub fn clock(seconds: f64) -> String {
@@ -55,11 +57,20 @@ pub fn clock(seconds: f64) -> String {
 
 /// The notes for the bookmarks and any lost audio: Markdown, and the same as the editor's blocks
 pub fn recording_notes(marks: &[f64], losses: &[super::files::Loss]) -> (String, String) {
-    let lines: Vec<String> = marks
+    notes_from_lines(&our_lines(marks, losses))
+}
+
+/// The lines a recording writes into the notes, without the bullet
+pub(crate) fn our_lines(marks: &[f64], losses: &[super::files::Loss]) -> Vec<String> {
+    marks
         .iter()
         .map(|m| format!("{BOOKMARK_PREFIX}{}", clock(*m)))
         .chain(losses.iter().map(super::files::Loss::describe))
-        .collect();
+        .collect()
+}
+
+/// The notes for these lines, each a bullet: Markdown, and the editor's blocks
+pub(crate) fn notes_from_lines(lines: &[String]) -> (String, String) {
     let markdown = lines.iter().map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n");
     let blocks: Vec<serde_json::Value> = lines
         .iter()
@@ -77,9 +88,9 @@ pub fn recording_notes(marks: &[f64], losses: &[super::files::Loss]) -> (String,
 }
 
 /// True when the notes hold only what a recording wrote into them
-fn only_ours(markdown: &str) -> bool {
+pub(crate) fn only_ours(markdown: &str) -> bool {
     markdown.lines().map(str::trim).filter(|l| !l.is_empty()).all(|l| {
-        [BOOKMARK_PREFIX, LOSS_PREFIX, UNTRANSCRIBED_PREFIX]
+        [BOOKMARK_PREFIX, LOSS_PREFIX, UNTRANSCRIBED_PREFIX, MISSING_PREFIX]
             .iter()
             .any(|p| l.starts_with(&format!("- {p}")))
     })
@@ -133,8 +144,9 @@ impl Library {
         Ok(())
     }
 
-    /// Writes the bookmarks and any lost audio into the meeting's notes, unless the notes hold
-    /// anything else. Returns false when they were left alone.
+    /// Writes the bookmarks and any lost audio into the meeting's notes. While the notes hold only
+    /// such lines they are written whole; once the person has typed, the missing ones are added
+    /// after their text. Returns false when nothing changed.
     pub async fn recording_notes(&self, meeting_id: &str, marks: &[f64], losses: &[super::files::Loss]) -> Result<bool> {
         let pool = self.writer().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -143,7 +155,10 @@ impl Library {
             .fetch_optional(&mut *tx)
             .await?;
         if existing.as_ref().is_some_and(|(md,)| !only_ours(md)) {
-            return Ok(false);
+            // The person typed too: ours go after their text, which stays as it is
+            let added = crate::notes::add_lines_after(&mut tx, meeting_id, &our_lines(marks, losses)).await?;
+            tx.commit().await?;
+            return Ok(added);
         }
         let (markdown, blocks) = recording_notes(marks, losses);
         sqlx::query(
@@ -171,11 +186,12 @@ impl Library {
         Ok(())
     }
 
-    /// Marks a recording finished: whether its audio file is there
+    /// Marks a recording finished: whether its audio file is there. A transcript-only recording
+    /// stays `transcript_only`.
     pub async fn recording_finish(&self, meeting_id: &str, audio_present: bool, folder_path: Option<&str>) -> Result<()> {
         let pool = self.writer().await?;
         sqlx::query(
-            "UPDATE meetings SET audio_state = ?, mode = 'audio', updated_at = ?, folder_path = COALESCE(?, folder_path)
+            "UPDATE meetings SET audio_state = ?, mode = CASE WHEN mode = 'transcript_only' THEN mode ELSE 'audio' END, updated_at = ?, folder_path = COALESCE(?, folder_path)
              WHERE id = ?",
         )
         .bind(if audio_present { "present" } else { "none" })
@@ -287,7 +303,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn bookmarks_go_into_the_notes_only_while_the_notes_hold_nothing_else() {
+    async fn bookmarks_go_into_the_notes_and_after_anything_typed() {
         let (_dir, path) = sample_library().await;
         let library = Library::open(&path).await.unwrap();
         let id = new_meeting_id();
@@ -320,12 +336,14 @@ pub(crate) mod tests {
             .unwrap();
         let blocks: serde_json::Value = serde_json::from_str(&blocks).unwrap();
         assert_eq!(blocks[1]["content"][0]["text"], "Bookmark at 1:02:05");
-        sqlx::query("UPDATE meeting_user_notes SET body_markdown = 'Bring the net' WHERE meeting_id = ?")
-            .bind(&id)
-            .execute(&pool)
-            .await
-            .unwrap();
         pool.close().await;
-        assert!(!library.recording_notes(&id, &[1.0], &[]).await.unwrap());
+        // The person types: what they wrote stays as it is, and a later bookmark goes after it
+        let typed = "Bring the net\n- Bookmark at 1:05\n- Bookmark at 1:02:05\n- Lost 2 s of audio at 4:10 (the disk would not take it)\nAsk Sam";
+        library.save_notes(&id, typed, None).await.unwrap();
+        assert!(library.recording_notes(&id, &[65.2, 3725.0, 90.0], &[]).await.unwrap());
+        assert!(!library.recording_notes(&id, &[65.2, 90.0], &[]).await.unwrap(), "nothing new");
+        let notes = library.notes(&id).await.unwrap();
+        assert_eq!(notes.markdown, format!("{typed}\n- Bookmark at 1:30"));
+        assert!(notes.editable);
     }
 }

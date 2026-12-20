@@ -39,9 +39,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByLabel(/Also record the computer's sound/)).toBeChecked();
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae4-home-${scheme}.png` });
 
-      await page.getByRole('button', { name: 'Record' }).click();
+      await page.getByRole('button', { name: 'Record', exact: true }).click();
       await expect(page).toHaveURL(/\/record\/$/);
-      await expect(page.getByRole('heading', { name: 'Recording' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Recording', exact: true })).toBeVisible();
       await expect(page.getByRole('timer')).toHaveText('00:00');
       // The model loads while the microphone already records
       await expect(page.locator('[data-ready-note]')).toContainText('Getting the speech model ready');
@@ -79,7 +79,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByRole('timer')).toHaveText('02:05');
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae4-paused-${scheme}.png` });
       await page.getByRole('button', { name: 'Resume' }).click();
-      await expect(page.getByRole('heading', { name: 'Recording' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Recording', exact: true })).toBeVisible();
 
       // Choosing another microphone switches it at once
       await page.getByLabel('Microphone').selectOption('Built-in microphone');
@@ -95,7 +95,7 @@ test('without a speech model the leaf says why and nothing starts', async ({ pag
   await mockCore(page, { recorder: { modelProblem: 'Parakeet v3 is not downloaded yet. Download it in Settings, Transcription.' } });
   await page.goto('/');
   await expect(page.getByText('Parakeet v3 is not downloaded yet.').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Record' }).click();
+  await page.getByRole('button', { name: 'Record', exact: true }).click();
   await expect(page.locator('.rec-problem')).toContainText('not downloaded yet');
   await expect(page).toHaveURL(/localhost:\d+\/$/);
 });
@@ -103,7 +103,7 @@ test('without a speech model the leaf says why and nothing starts', async ({ pag
 test('a problem about the microphone permission offers the way to fix it', async ({ page }) => {
   await mockCore(page, { recorder: { live: true } });
   await page.goto('/record/');
-  await expect(page.getByRole('heading', { name: 'Recording' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Recording', exact: true })).toBeVisible();
   await rec(page, [
     {
       kind: 'problem',
@@ -121,8 +121,11 @@ for (const scheme of ['light', 'dark'] as const) {
     await mockCore(page, { recorder: { label: 'recorder', live: true } });
     await page.goto('/float/');
     await expect(page.getByTestId('float')).toBeVisible();
-    await rec(page, [...levels(hum(24), 0), ...levels([0.3, 0.3, 0.32], 252)]);
-    await expect(page.getByRole('timer')).toHaveText('04:12');
+    // Sent again until the window is listening (it may still be subscribing when it first shows)
+    await expect(async () => {
+      await rec(page, [...levels(hum(24), 0), ...levels([0.3, 0.3, 0.32], 252)]);
+      await expect(page.getByRole('timer')).toHaveText('04:12', { timeout: 1000 });
+    }).toPass();
     await expect(page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae4-float-rest-${scheme}.png` });
 
@@ -148,7 +151,7 @@ for (const scheme of ['light', 'dark'] as const) {
 test('quitting while recording asks first: keep recording, or stop, save and quit', async ({ page }) => {
   await mockCore(page, { recorder: { live: true } });
   await page.goto('/record/');
-  await expect(page.getByRole('heading', { name: 'Recording' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Recording', exact: true })).toBeVisible();
   await rec(page, [{ kind: 'quit_asked' }]);
   const ask = page.getByRole('alertdialog', { name: 'A recording is going' });
   await expect(ask).toBeVisible();

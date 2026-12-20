@@ -14,6 +14,20 @@ pub mod settings;
 pub mod speech;
 pub mod summary;
 pub mod writes;
+// AE5b: notes, import and transcribing again, copies and exports, onboarding, speakers and people
+mod command_list;
+pub mod handoff;
+pub mod import;
+pub mod notes;
+pub mod onboarding;
+pub mod speakers;
+
+// AE5c: sync, the Claude connector, the Markdown export, the tray and the look
+pub mod vault;
+pub mod markdown;
+pub mod connector;
+pub mod fence;
+pub mod tray;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -72,11 +86,22 @@ async fn get_meeting(state: tauri::State<'_, State>, id: String) -> Result<Optio
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // AE5c: one copy at a time (registered first, as the plugin asks). The plugin is keyed by the
+    // app identifier, which a development build shares with the real app, so a development build
+    // keeps to one copy per data folder instead (tray::hold_instance) and never grabs the real app.
+    #[cfg(feature = "shipped")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 retention::commands::on_focus(window.app_handle());
+                vault::on_focus(window.app_handle());
+            }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                tray::on_close(window, api);
             }
         })
         .setup(|app| {
@@ -88,20 +113,26 @@ pub fn run() {
                 Ok(dir) => dir,
                 Err(message) => {
                     // Refuse to start rather than risk the real library
-                    eprintln!("Chatterleaf: {message}");
-                    std::process::exit(2);
+                    tray::startup_problem(app, message);
+                    return Ok(());
                 }
             };
+            if development {
+                if let Err(message) = tray::hold_instance(&dir) {
+                    tray::startup_problem(app, message);
+                    return Ok(());
+                }
+            }
             if let Err(message) = data_dir::check_recordings(&dir, development) {
-                eprintln!("Chatterleaf: {message}");
-                std::process::exit(2);
+                tray::startup_problem(app, message);
+                return Ok(());
             }
             let models_env = std::env::var(data_dir::MODELS_DIR_VAR).ok();
             let models = match data_dir::choose_models(models_env.as_deref(), &dir, development, app_data.as_deref()) {
                 Ok(models) => models,
                 Err(message) => {
-                    eprintln!("Chatterleaf: {message}");
-                    std::process::exit(2);
+                    tray::startup_problem(app, message);
+                    return Ok(());
                 }
             };
             let settings = dir.join(speech::settings::SETTINGS_FILE);
@@ -124,6 +155,17 @@ pub fn run() {
             app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
             app.manage(Arc::new(retention::commands::Sweeper::default()));
             app.manage(settings::DataDir(dir.clone()));
+            app.manage(Arc::new(vault::Sync::new(dir.clone(), development)));
+            if development {
+                // Sync and the Markdown export write only inside the data folder, whatever a
+                // copied library's settings point at
+                fence::set(&dir);
+            }
+            // A Claude Desktop entry that starts a copy of the app that is gone starts this one
+            connector::repair_at_start(&dir);
+            if let Err(e) = tray::start(app.handle()) {
+                eprintln!("tray: not shown: {e}");
+            }
             // The earlier app's lock, held while this app runs, so its daily check never sweeps
             // under a recording this app is making
             earlier_app::hold(dir.clone());
@@ -139,6 +181,8 @@ pub fn run() {
                 recording::commands::recover_at_start(app.handle().clone(), library.clone());
                 // Audio past its time is deleted now and every hour, by the earlier app's rules
                 retention::commands::start(app.handle().clone(), library.clone());
+                // Sync with the other devices: at launch, on focus, every few minutes, after changes
+                vault::start(app.handle().clone(), library.clone());
                 // Summaries this app was writing when it last closed: marked failed, the
                 // earlier one back. Only its own rows, and only when clearly abandoned.
                 let library = library.clone();
@@ -213,12 +257,68 @@ pub fn run() {
             settings::set_auto_name,
             settings::show_folder,
             settings::check_for_update,
+            // ===== AE5b =====
+            recording::commands::recording_set_transcript_only,
+            notes::notes_get,
+            notes::notes_save,
+            notes::notes_add_answer,
+            notes::notes_pending,
+            notes::notes_flushed,
+            import::commands::import_pick,
+            import::commands::import_file,
+            import::commands::import_again,
+            import::commands::import_cancel,
+            import::commands::import_status,
+            import::commands::import_stop_and_quit,
+            handoff::copy_save_file,
+            handoff::copy_save_each,
+            recording::place::recordings_folder,
+            recording::place::recordings_folder_pick,
+            recording::place::recordings_folder_set,
+            onboarding::onboarding_get,
+            onboarding::onboarding_set,
+            speakers::commands::speakers_list,
+            speakers::commands::speaker_add,
+            speakers::commands::speaker_remove,
+            speakers::commands::speaker_merge,
+            speakers::commands::speaker_split,
+            speakers::commands::speaker_suggestions,
+            speakers::commands::people_merge,
+            speakers::commands::person_set_me,
+            speakers::commands::person_notes,
+            speakers::commands::person_page,
+            speakers::commands::person_forget_voice,
+            speakers::commands::people_folders,
+            recording::commands::recording_set_live_preview,
+            // ===== AE5c =====
+            vault::commands::sync_status,
+            vault::commands::sync_preview,
+            vault::commands::sync_turn_on,
+            vault::commands::sync_turn_off,
+            vault::commands::sync_now,
+            vault::commands::sync_anyway,
+            vault::commands::sync_remove_files,
+            vault::commands::sync_recorded_on,
+            vault::commands::choose_folder,
+            markdown::commands::markdown_status,
+            markdown::commands::markdown_turn_on,
+            markdown::commands::markdown_turn_off,
+            markdown::commands::markdown_export_all,
+            markdown::commands::markdown_replace,
+            connector::commands::connector_status,
+            connector::commands::connector_add,
+            connector::commands::connector_remove,
+            connector::commands::connector_test,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")
         .run(|app, event| {
-            let recorder = app.state::<Arc<recording::commands::Recorder>>();
+            // AE5c: after a start-up problem nothing was set up; the dialog quits the app
+            let Some(recorder) = app.try_state::<Arc<recording::commands::Recorder>>() else { return };
             match event {
+                // AE5c: the Dock icon brings back the window hidden to the tray
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { has_visible_windows: false, .. } => tray::show_main(app),
                 // Quitting while saving waits for the save, then quits
                 tauri::RunEvent::ExitRequested { api, .. } if recorder.saving() && !recorder.quitting() => {
                     api.prevent_exit();
@@ -228,6 +328,22 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested { api, .. } if recorder.is_recording() && !recorder.quitting() => {
                     api.prevent_exit();
                     recording::commands::ask_before_quitting(app);
+                }
+                // Quitting during an import asks first (AE5b)
+                tauri::RunEvent::ExitRequested { api, .. } if import::commands::busy() && !import::commands::quitting() => {
+                    api.prevent_exit();
+                    import::commands::ask_before_quitting(app);
+                }
+                // Notes typed but not saved yet are saved first (AE5b)
+                tauri::RunEvent::ExitRequested { api, .. } if notes::hold(app, notes::Then::Quit) => {
+                    api.prevent_exit();
+                }
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if label == recording::commands::MAIN_WINDOW && !recorder.is_recording() && notes::hold(app, notes::Then::Close) => {
+                    api.prevent_close();
                 }
                 // Closing the window while recording leaves the floating recorder
                 tauri::RunEvent::WindowEvent {

@@ -13,6 +13,9 @@ import { AskBox } from '@/components/AskBox';
 import { useRecorder } from '@/components/Recorder';
 import { MicrophoneChoice, RecordingNote, SystemAudioChoice } from '@/components/RecordingOptions';
 import { clock } from '@/lib/recording';
+import { startImport, useImportRunning } from '@/components/ImportProgress';
+import { cancelImport, pickAudioFile } from '@/lib/importing';
+import { LanguageChoice, PermissionWarning, RecordLinks, recordOptions, TranscriptOnlyChoice } from '@/components/RecordChoices';
 
 export default function Home() {
   return (
@@ -25,6 +28,7 @@ export default function Home() {
 function HomePage() {
   const { status, reload, listing } = useLibrary();
   const r = useRecorder();
+  const importRunning = useImportRunning();
   const router = useRouter();
   const path = usePathname();
   const asked = useSearchParams().get('folder');
@@ -39,12 +43,14 @@ function HomePage() {
     return () => window.removeEventListener('resize', fit);
   }, []);
   const recording = r.live && r.live.phase !== 'saved';
-  const record = async () => {
+  const record = async (kind: 'thoughts' | null = null) => {
     if (recording) {
       router.push('/record/');
       return;
     }
-    if (await r.start(into?.id ?? null)) {
+    // Thoughts go into their own folder (the core files them)
+    const options = await recordOptions(r.info?.transcript_only ?? false, kind);
+    if (await r.start(kind ? null : (into?.id ?? null), options)) {
       void reload();
       router.push('/record/');
     }
@@ -71,14 +77,29 @@ function HomePage() {
             <p className="home-hint">
               <Link href="/record/">Recording now, {clock(r.live?.seconds ?? 0)}. Open it</Link>
             </p>
+          ) : importRunning ? (
+            <p className="home-hint" role="status">
+              An import is running: stop it to record.{' '}
+              <button type="button" className="quiet-button" onClick={() => void cancelImport()}>
+                Stop import
+              </button>
+            </p>
           ) : (
             <p className="home-hint">{r.busy ? 'Starting\u2026' : 'Tap the leaf to record'}</p>
           )}
           {r.problem && <RecordingNote text={r.problem} />}
           {!recording && (
             <div className="home-options">
+              <RecordLinks
+                onThoughts={() => void record('thoughts')}
+                onImport={() => void pickAudioFile().then((path) => (path ? startImport(path, into?.id ?? null) : undefined))}
+                busy={r.busy}
+              />
+              <PermissionWarning />
               <MicrophoneChoice />
               <SystemAudioChoice />
+              <TranscriptOnlyChoice />
+              <LanguageChoice />
               {r.info?.model_problem && <p className="rec-hint">{r.info.model_problem}</p>}
             </div>
           )}

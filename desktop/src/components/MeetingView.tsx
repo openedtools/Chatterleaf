@@ -9,14 +9,19 @@ import { leafColour, useLibrary } from './Library';
 import { Menu } from './Menu';
 import { useSummaryWriter, type Writer } from './SummaryWriter';
 import { AskBox } from './AskBox';
+import { MyNotes } from './MyNotes';
+import { MeetingMore } from './MeetingMore';
+import { CopyPanel, meetingItems } from './Handoff';
 import { isSlot, Transcript } from './Transcript';
-import { listPeople, nameSpeaker, problemText } from '@/lib/api';
+import { SpeakerTools } from './SpeakerTools';
+import { getMeeting, listPeople, nameSpeaker, problemText } from '@/lib/api';
 import { Blocks, type OnTime } from './Markdown';
 import { CalendarIcon, ClockIcon, ColumnsIcon, FolderIcon, ReadIcon } from './Icons';
 import { LeafMark, Torn } from './Paper';
 import { clock, dayDate, length, lineAt, speakerColour, speakerLabel, stretches } from '@/lib/format';
 import { parseBlocks, sectionKind, sections, type Section } from '@/lib/markdown';
 import type { DecisionTime, Meeting, Person, Segment } from '@/lib/types';
+import { RecordedOn } from './RecordedOn';
 
 const speakerFill = (n: number, share = 0.5) => `color-mix(in srgb, rgb(var(--speaker-${n})) ${Math.round(share * 100)}%, rgb(var(--paper)))`;
 
@@ -94,12 +99,12 @@ function Summary({ text, writer, elsewhere, onTime }: { text: string | null; wri
   );
 }
 
-function Notes({ text }: { text: string | null }) {
-  const blocks = useMemo(() => (text ? parseBlocks(text) : []), [text]);
+// AE5b: notes are edited here (MyNotes)
+function Notes({ meeting }: { meeting: Meeting }) {
   return (
     <Torn tone="slip" seed={5} label="My notes">
       <h2 className="section-title">My notes</h2>
-      {text ? <Blocks blocks={blocks} /> : <p className="empty">No notes.</p>}
+      <MyNotes meetingId={meeting.id} locked={meeting.elsewhere} shown={meeting.notes_markdown} />
     </Torn>
   );
 }
@@ -110,14 +115,20 @@ function SpeakerNamer({
   speakerKey,
   current,
   label,
+  others = [],
   onDone,
+  onChanged,
 }: {
   meetingId: string;
   speakerKey: string;
   current: string | null;
   label: string;
+  /** AE5b: the meeting's other speakers, to merge with */
+  others?: [string, string][];
   /** The new name (null when cleared), or undefined when nothing changed */
   onDone: (name: string | null | undefined) => void;
+  /** AE5b: speakers merged or taken away */
+  onChanged?: () => void;
 }) {
   const [name, setName] = useState(current ?? '');
   const [people, setPeople] = useState<Person[]>([]);
@@ -166,6 +177,7 @@ function SpeakerNamer({
           {problem}
         </span>
       )}
+      {onChanged && <SpeakerTools meetingId={meetingId} speakerKey={speakerKey} others={others} named={Boolean(current)} onName={(n) => void save(n)} onChanged={onChanged} />}
     </form>
   );
 }
@@ -176,11 +188,14 @@ function Timeline({
   decisions,
   onPick,
   onNamed,
+  onChanged,
 }: {
   meeting: Meeting;
   decisions: DecisionTime[];
   onPick: (s: Segment) => void;
   onNamed: (key: string, name: string | null) => void;
+  /** AE5b: speakers merged or taken away */
+  onChanged: () => void;
 }) {
   const [open, setOpen] = useState(true);
   const [naming, setNaming] = useState<string | null>(null);
@@ -228,9 +243,14 @@ function Timeline({
           speakerKey={naming}
           current={meeting.segments.find((s) => s.speaker_key === naming)?.speaker_name ?? null}
           label={legend.find(([k]) => k === naming)?.[1].label ?? naming}
+          others={legend.filter(([k]) => k !== naming && isSlot(k)).map(([k, v]) => [k, v.label])}
           onDone={(name) => {
             if (name !== undefined) onNamed(naming, name);
             setNaming(null);
+          }}
+          onChanged={() => {
+            setNaming(null);
+            onChanged();
           }}
         />
       )}
@@ -376,7 +396,12 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
             )}
           </span>
           {meeting.kind === 'thoughts' && <span>My thoughts</span>}
-          <button type="button" className="quiet-button" style={{ marginLeft: 'auto' }} onClick={() => setReading(!reading)} aria-pressed={reading}>
+          <RecordedOn meetingId={meeting.id} elsewhere={meeting.elsewhere} />
+          <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 16 }}>
+            <CopyPanel meeting={meeting} />
+            <MeetingMore meeting={meeting} extra={meetingItems(meeting)} />
+          </span>
+          <button type="button" className="quiet-button" onClick={() => setReading(!reading)} aria-pressed={reading}>
             {reading ? <ColumnsIcon /> : <ReadIcon />}
             {reading ? 'Three columns' : 'Reading view'}
           </button>
@@ -387,12 +412,13 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
         decisions={writer.decisionTimes}
         onPick={pick}
         onNamed={(key, name) => setSegments((all) => all.map((s) => (s.speaker_key === key ? { ...s, speaker_name: name } : s)))}
+        onChanged={() => void getMeeting(meeting.id).then((fresh) => fresh && setSegments(fresh.segments))}
       />
       <div className="columns">
         <div className="middle">
           <Summary text={writer.text} writer={writer} elsewhere={meeting.elsewhere} onTime={goTo} />
           <AskBox meetingId={meeting.id} segments={meeting.segments} onLine={goToTime} />
-          <Notes text={meeting.notes_markdown} />
+          <Notes meeting={meeting} />
         </div>
         <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} />
       </div>

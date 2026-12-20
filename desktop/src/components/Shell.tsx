@@ -6,6 +6,9 @@ import { Suspense, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { LibraryProvider, useLibrary } from './Library';
 import { QuitQuestion, RecorderProvider } from './Recorder';
+import { Said } from './Handoff';
+import { FirstRun } from './FirstRun';
+import { ImportProgress } from './ImportProgress';
 import { Corner } from './Paper';
 import { Sidebar } from './Sidebar';
 
@@ -22,6 +25,9 @@ function Frame({ children }: { children: ReactNode }) {
         <div className="grain" aria-hidden="true" style={{ position: 'fixed' }} />
         {!plain && <Corner />}
         {children}
+        <ImportProgress />
+        <Said />
+        <FirstRun />
       </main>
     </div>
   );

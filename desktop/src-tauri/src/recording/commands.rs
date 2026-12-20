@@ -92,10 +92,23 @@ impl Recorder {
         }
     }
 
+    /// The data folder, and whether this is a test build (which records only into its own folder)
+    pub fn data_dir(&self) -> (&std::path::Path, bool) {
+        (&self.data_dir, self.development)
+    }
+
+    /// Where new recordings (and imported files) go
+    pub fn recordings_root(&self) -> PathBuf {
+        prefs::recordings_root(&self.data_dir, &prefs::read(&self.data_dir), self.development)
+    }
+
     fn live(&self) -> std::sync::MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
+
+/// Said when record is pressed during an import
+pub const IMPORT_RUNNING: &str = "An import is running: stop it to record.";
 
 type RecorderState<'a> = tauri::State<'a, Arc<Recorder>>;
 
@@ -116,6 +129,13 @@ pub fn recover_at_start(app: tauri::AppHandle, library: Arc<crate::library::Libr
         let mut how = recover::Recovery::new(ffmpeg.as_deref(), std::time::SystemTime::now());
         how.earlier_app_running = earlier;
         how.engine = Some(recover::LazyEngine::new(loader, None));
+        // An import cut off part way leaves no hidden audio (AE5b)
+        let leftovers = library.clean_import_leftovers(&roots).await;
+        if leftovers > 0 {
+            eprintln!("import: {leftovers} unfinished import folder(s) removed");
+        }
+        // Imports wait for this, so the cleanup never takes a folder an import is filling
+        crate::import::commands::leftovers_cleaned();
         let found = recover::recover_all(&library, &roots, &mut how).await;
         if !found.is_empty() {
             eprintln!("recording: {} unfinished recording(s) recovered", found.len());
@@ -134,6 +154,10 @@ pub struct Overview {
     /// The remembered microphone (None: the system's default)
     pub microphone: Option<String>,
     pub system_audio: bool,
+    /// "Transcript only: do not save audio", remembered
+    pub transcript_only: bool,
+    /// Words shown as they are spoken (AE5b)
+    pub live_preview: bool,
     pub permissions: Permissions,
     /// The speech model that will transcribe, or why none can
     pub model: Option<String>,
@@ -154,11 +178,14 @@ pub async fn recorder_overview(recorder: RecorderState<'_>, speech: tauri::State
             Ok(spec) => (Some(spec.label.to_string()), None),
             Err(why) => (None, Some(why)),
         };
+        let live_preview = prefs::live_preview_on(&p, whisper_on_processor(settings.chosen()));
         Overview {
             live: recorder.live().session.as_ref().map(Session::snapshot),
             microphones: capture::microphones(),
             microphone: p.microphone,
             system_audio: p.system_audio,
+            transcript_only: p.transcript_only,
+            live_preview,
             permissions: permissions::current(),
             model,
             model_problem,
@@ -184,7 +211,9 @@ pub async fn recording_start(
     speech: tauri::State<'_, Arc<Speech>>,
     library: tauri::State<'_, crate::State>,
     title: Option<String>,
+    options: Option<super::options::StartOptions>,
 ) -> Result<Snapshot, String> {
+    let options = options.unwrap_or_default();
     let library = library.0.as_ref().map_err(Clone::clone)?.clone();
     let recorder = recorder.inner().clone();
     let float_wanted = recorder.clone();
@@ -199,6 +228,11 @@ pub async fn recording_start(
     {
         return Err("A recording is already starting.".into());
     }
+    // Never two models at once: an import going is stopped first, by the person
+    if crate::import::commands::busy() {
+        recorder.starting.store(false, Ordering::SeqCst);
+        return Err(IMPORT_RUNNING.into());
+    }
     let starting = recorder.clone();
     let snapshot = tauri::async_runtime::spawn_blocking(move || -> Result<Snapshot, String> {
         if recorder.live().session.is_some() {
@@ -210,6 +244,33 @@ pub async fn recording_start(
             return Err("Chatterleaf may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone, then press record again.".into());
         }
         let p = prefs::read(&recorder.data_dir);
+        // More into a meeting: checked first, and a transcript-only meeting stays so (AE5b)
+        let continues = match options.continues.as_deref() {
+            Some(id) => Some(
+                rt.block_on(library.continue_prepare(id))
+                    .map_err(|e| {
+                        eprintln!("recording: the meeting to continue could not be read: {e:#}");
+                        "The meeting could not be read.".to_string()
+                    })??,
+            ),
+            None => None,
+        };
+        // A part follows its meeting: audio when the meeting keeps audio, none when it is
+        // transcript only, whatever the transcript-only choice says
+        let keep_audio = match &continues {
+            Some(c) => !c.transcript_only,
+            None => !options.transcript_only.unwrap_or(p.transcript_only),
+        };
+        // With no audio kept, words spoken while the model loads would have nowhere to wait, so
+        // the model is loaded first (plan PAD13)
+        let loaded = if keep_audio {
+            None
+        } else {
+            Some(crate::speech::load(speech.store(), spec).map_err(|e| {
+                eprintln!("recording: the speech model did not load for a transcript-only recording: {e:#}");
+                "The speech model could not be loaded, and a transcript-only recording keeps no audio to transcribe later. Check the model under Settings, Transcription.".to_string()
+            })?)
+        };
         let (tx, rx) = std::sync::mpsc::sync_channel::<Feed>(super::session::FEED_SLOTS);
         let microphone = capture::open_microphone(p.microphone.as_deref(), tx.clone()).map_err(|e| {
             eprintln!("recording: microphone not opened: {e:#}");
@@ -237,10 +298,17 @@ pub async fn recording_start(
             },
             with_system: system.is_some(),
             ffmpeg: super::join::find_ffmpeg(),
-            language: None,
+            language: options.language(),
+            keep_audio,
+            kind: if continues.is_some() { None } else { options.kind() },
+            continues,
+            live_preview: prefs::live_preview_on(&p, whisper_on_processor(spec)),
         };
         let store = speech.store().clone();
-        let loader: super::queue::Loader = Box::new(move || crate::speech::load(&store, spec));
+        let loader: super::queue::Loader = match loaded {
+            Some(engine) => Box::new(move || Ok(engine)),
+            None => Box::new(move || crate::speech::load(&store, spec)),
+        };
         let emit = emitter(&app2);
         let session = Session::start(plan, library, rt, loader, emit.clone(), (tx, rx)).map_err(|e| {
             eprintln!("recording: not started: {e:#}");
@@ -383,6 +451,29 @@ pub async fn recording_set_microphone(recorder: RecorderState<'_>, name: Option<
     .map_err(|e| e.to_string())?
 }
 
+/// Whisper without the graphics chip (it uses Metal only on the Mac)
+fn whisper_on_processor(spec: &crate::speech::catalog::ModelSpec) -> bool {
+    spec.engine == crate::speech::catalog::EngineKind::Whisper && !cfg!(target_os = "macos")
+}
+
+/// Remembers "Show words as they are spoken" for the next recordings (AE5b)
+#[tauri::command]
+pub fn recording_set_live_preview(recorder: RecorderState<'_>, on: bool) -> Result<(), String> {
+    prefs::remember_live_preview(&recorder.data_dir, on).map_err(|e| {
+        eprintln!("recording: live words choice not saved: {e:#}");
+        "The choice could not be saved.".to_string()
+    })
+}
+
+/// Remembers "Transcript only: do not save audio" for the next recordings
+#[tauri::command]
+pub fn recording_set_transcript_only(recorder: RecorderState<'_>, on: bool) -> Result<(), String> {
+    prefs::remember_transcript_only(&recorder.data_dir, on).map_err(|e| {
+        eprintln!("recording: transcript-only choice not saved: {e:#}");
+        "The choice could not be saved.".to_string()
+    })
+}
+
 #[tauri::command]
 pub fn recording_set_system_audio(recorder: RecorderState<'_>, on: bool) -> Result<(), String> {
     prefs::remember_system_audio(&recorder.data_dir, on).map_err(|e| {
@@ -522,4 +613,31 @@ pub async fn recording_stop_and_quit(app: tauri::AppHandle, recorder: RecorderSt
     r.quitting.store(true, Ordering::SeqCst);
     app.exit(0);
     Ok(())
+}
+
+// AE5c: what the tray menu shows, read without holding the recording's lock for long
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayPhase {
+    Idle,
+    Starting,
+    Recording,
+    Paused,
+    Saving,
+}
+
+impl Recorder {
+    pub fn tray_phase(&self) -> TrayPhase {
+        if self.starting.load(Ordering::SeqCst) {
+            return TrayPhase::Starting;
+        }
+        if self.saving() {
+            return TrayPhase::Saving;
+        }
+        match self.live().session.as_ref().map(|s| s.snapshot().phase) {
+            None => TrayPhase::Idle,
+            Some(super::session::Phase::Paused) => TrayPhase::Paused,
+            Some(super::session::Phase::Recording) => TrayPhase::Recording,
+            Some(_) => TrayPhase::Saving,
+        }
+    }
 }

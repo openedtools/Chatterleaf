@@ -132,6 +132,22 @@ impl PauseSegmenter {
         piece
     }
 
+    /// The speech gathered so far for the piece not cut yet, for a preview of its words (None
+    /// before anyone speaks). The piece itself is unchanged.
+    /// Only the newest `most` seconds are given, so a preview stays quick however long the
+    /// speech runs.
+    pub fn unfinished(&self, most: f64) -> Option<AudioPiece> {
+        if !self.heard_speech || self.buffer.is_empty() {
+            return None;
+        }
+        let keep = ((most * SAMPLE_RATE as f64) as usize).min(self.buffer.len());
+        let skip = self.buffer.len() - keep;
+        Some(AudioPiece {
+            start: seconds(self.buffer_start + skip),
+            samples: self.buffer[skip..].to_vec(),
+        })
+    }
+
     /// The rest, when the recording stops or pauses. Quiet with no speech in it is dropped.
     pub fn flush(&mut self) -> Option<AudioPiece> {
         let pending = std::mem::take(&mut self.pending);
@@ -186,6 +202,31 @@ pub(crate) mod tests {
             out.extend(seg.push(block));
         }
         out
+    }
+
+    #[test]
+    fn speech_still_going_can_be_previewed_without_changing_the_piece() {
+        let mut seg = PauseSegmenter::default();
+        let mut audio = hum(1.0, 0.001);
+        assert!(feed(&mut seg, &audio).is_empty());
+        assert!(seg.unfinished(30.0).is_none(), "nobody has spoken");
+        audio = voice(2.0, 0.3);
+        // Long enough for the first piece to come at its first pause, not yet
+        let first = feed(&mut seg, &audio[..SAMPLE_RATE as usize]);
+        assert!(first.is_empty());
+        let preview = seg.unfinished(30.0).unwrap();
+        assert!(preview.samples.len() >= SAMPLE_RATE as usize);
+        // Only the newest stretch, ending where the speech is now
+        let tail = seg.unfinished(0.5).unwrap();
+        assert_eq!(tail.samples.len(), SAMPLE_RATE as usize / 2);
+        assert!((tail.end() - preview.end()).abs() < 1e-9);
+        let rest = feed(&mut seg, &audio[SAMPLE_RATE as usize..]);
+        let mut pieces = rest;
+        pieces.extend(feed(&mut seg, &hum(1.5, 0.001)));
+        pieces.extend(seg.flush());
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].start, preview.start, "the piece starts where the preview did");
+        assert!(pieces[0].samples.starts_with(&preview.samples));
     }
 
     #[test]
