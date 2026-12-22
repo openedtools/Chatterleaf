@@ -16,6 +16,10 @@ export const MORE: Record<string, string[]> = {
     'Parakeet finds the language by itself among 25 European ones and is the quickest. Choose a Whisper model for a meeting in any other language.',
     'Each download comes from the page behind its Source link, at one fixed version. Its size and fingerprint (SHA-256) are checked before it is used, and a file that fails is set aside.',
   ],
+  'live-service': [
+    'Soniox is sent the sound as you speak, through an encrypted connection, and sends back the words and who said them. It says it does not keep sound or words from this kind of use, and does not train on them. It charges for as long as the recording\u2019s connection is open, pauses included.',
+    'If the connection drops, the key is refused or you turn cloud services off, the speech model on this computer goes on from the same words, so keep one downloaded. You are told once.',
+  ],
   'confidence-dots': [
     'The dot is the model\u2019s own estimate: amber when it was a little unsure of a line, red when it was very unsure. A line with no dot can still be wrong, so check names and numbers.',
   ],

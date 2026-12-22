@@ -229,6 +229,22 @@ impl Speech {
         })
     }
 
+    /// Chooses the cloud service for live recordings, or none for this computer
+    pub fn choose_service(&self, service: Option<&str>) -> Result<(), String> {
+        if service.is_some_and(|s| s != super::soniox::ID) {
+            return Err("That service is not one this app knows.".into());
+        }
+        let mut settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+        let mut changed = settings.clone();
+        changed.live_service = service.map(str::to_string);
+        changed.save(&self.settings_path).map_err(|e| {
+            eprintln!("speech: saving the speech settings failed: {e:#}");
+            "The choice could not be saved.".to_string()
+        })?;
+        *settings = changed;
+        Ok(())
+    }
+
     /// Makes a downloaded model the one that transcribes.
     pub fn select(&self, id: &str) -> Result<(), String> {
         let spec = find(id)?;
@@ -321,6 +337,19 @@ mod tests {
         let json = serde_json::to_value(base).unwrap();
         assert_eq!(json["state"], "installed");
         assert_eq!(json["size"], 59_707_625);
+    }
+
+    #[test]
+    fn the_live_service_is_saved_beside_the_model_and_only_a_known_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = speech(dir.path());
+        assert!(s.choose_service(Some("somewhere-else")).is_err());
+        s.choose_service(Some("soniox")).unwrap();
+        let again = speech(dir.path()).settings();
+        assert_eq!(again.live_service.as_deref(), Some("soniox"));
+        assert_eq!(again.chosen().id, catalog::DEFAULT_PARAKEET, "the local model stays chosen, to take over");
+        s.choose_service(None).unwrap();
+        assert_eq!(speech(dir.path()).settings().live_service, None);
     }
 
     #[test]

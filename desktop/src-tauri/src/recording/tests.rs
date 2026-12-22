@@ -1017,3 +1017,82 @@ async fn a_bookmark_made_after_typing_in_my_notes_goes_after_the_typing() {
     );
     assert!(notes.editable);
 }
+
+/// Stands in for an engine that tells voices apart: each piece by the next speaker in `who`, and
+/// something to tell the person after the piece numbered `lets_go`
+struct Voices {
+    who: Vec<Option<&'static str>>,
+    piece: usize,
+    lets_go: Option<usize>,
+}
+
+impl Engine for Voices {
+    fn model_id(&self) -> &str {
+        "voices"
+    }
+    fn transcribe(&mut self, _: &[f32], _: Option<&str>) -> anyhow::Result<crate::speech::Transcript> {
+        self.piece += 1;
+        Ok(crate::speech::Transcript {
+            text: format!("Line {}.", self.piece),
+            speaker: self.who.get(self.piece - 1).copied().flatten().map(str::to_string),
+            confidence: Some(0.4),
+            ..Default::default()
+        })
+    }
+    fn note(&mut self) -> Option<String> {
+        self.lets_go.take_if(|n| *n <= self.piece).map(|_| "The service was let go.".into())
+    }
+}
+
+/// Records one line for each of `who`; returns the speaker keys the library has and the session's
+/// last word
+async fn speakers_after(who: Vec<Option<&'static str>>, lets_go: Option<usize>) -> (Vec<Option<String>>, session::Stopped, Events) {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let n = who.len();
+    let loader: Loader = Box::new(move || Ok(Box::new(Voices { who, piece: 0, lets_go }) as Box<dyn Engine>));
+    let (lib, root) = (library.clone(), dir.path().join("rec"));
+    let (stopped, events) = tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start(lib, &root, false, loader);
+        session.set_service(Some("Soniox".into()));
+        talk(&feed, Source::Microphone, &[(3.0, true), (1.5, false)].repeat(n));
+        (session.stop(), events)
+    })
+    .await
+    .unwrap();
+    let m = library.meeting(&stopped.meeting_id).await.unwrap().unwrap();
+    assert_eq!(m.segments.len(), n);
+    (m.segments.into_iter().map(|s| s.speaker_key).collect(), stopped, events)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_services_speakers_become_the_meetings_when_it_heard_nearly_all_of_it() {
+    let (keys, stopped, events) = speakers_after(vec![Some("2"), Some("1"), Some("2")], None).await;
+    let of = |k: &str| Some(k.to_string());
+    assert_eq!(keys, [of("S1"), of("S2"), of("S1")], "numbered in the order they first spoke");
+    assert!(stopped.speakers_known);
+    let live: Vec<Option<f32>> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            RecEvent::Line { line } => Some(line.confidence),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(live, [Some(0.4); 3]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_let_go_part_way_leaves_the_speakers_to_detection_and_the_screen_says_the_sound_stays() {
+    let (keys, stopped, events) = speakers_after(vec![Some("1"), None, None], Some(2)).await;
+    assert_eq!(keys, [None, None, None]);
+    assert!(!stopped.speakers_known);
+    let events = events.lock().unwrap();
+    assert!(events.contains(&RecEvent::Service { name: None }));
+    let told = events
+        .iter()
+        .filter(|e| matches!(e, RecEvent::Problem { message } if message.contains("let go")))
+        .count();
+    assert_eq!(told, 1);
+}

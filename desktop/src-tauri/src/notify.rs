@@ -82,7 +82,10 @@ pub fn words(moment: Moment) -> (&'static str, &'static str) {
     match moment {
         Moment::Started => ("Recording started", "Chatterleaf is recording. Tell people if you have not yet."),
         Moment::Saved => ("Recording saved", "Its transcript is in Chatterleaf."),
-        Moment::SavedWithNote => ("Recording ended", "Open Chatterleaf: there is something to know about this recording."),
+        Moment::SavedWithNote => (
+            "Recording ended",
+            "Open Chatterleaf: there is something to know about this recording.",
+        ),
     }
 }
 

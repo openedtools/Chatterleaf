@@ -7,6 +7,8 @@ import type { Page } from '@playwright/test';
 export type EnginesMock = {
   /** The cloud service the one-time notice names */
   cloudNotice?: string;
+  /** Cloud services are on from the start (as the summaries mock has it when unset) */
+  cloudOn?: boolean;
 };
 
 export async function mockEngines(page: Page, options: EnginesMock = {}) {
@@ -20,6 +22,7 @@ export async function mockEngines(page: Page, options: EnginesMock = {}) {
     // Answered once, also across a reload, as the core's row is
     const NOTICE = 'mock-cloud-notice-answered';
     w.__engines = { calls };
+    const service = { chosen: null as string | null, has_key: false, allow_cloud: Boolean(o.cloudOn) };
     w.__more = (cmd, args, c) => {
       switch (cmd) {
         case 'transcript_replace_everywhere': {
@@ -36,6 +39,17 @@ export async function mockEngines(page: Page, options: EnginesMock = {}) {
           }
           return [changes];
         }
+        case 'speech_service':
+          return [{ ...service }];
+        case 'speech_service_choose':
+          calls.push({ cmd, args });
+          if (args.service && !service.allow_cloud) throw new Error('Allow cloud services first, under Settings, Privacy.');
+          service.chosen = args.service as string | null;
+          return [{ ...service }];
+        case 'speech_service_key':
+          calls.push({ cmd, args });
+          service.has_key = Boolean(String(args.key).trim());
+          return [{ ...service }];
         case 'open_link':
           calls.push({ cmd, args });
           return [null];

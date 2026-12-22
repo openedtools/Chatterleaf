@@ -189,7 +189,7 @@ async fn sweep_holding(
             if !report.detect_again.is_empty() && !crate::who_spoke::commands::detecting() && !crate::who_spoke::commands::any_pending() {
                 let next = next_to_detect(&mut sweeper.tried_again.lock().unwrap_or_else(|p| p.into_inner()), &report.detect_again);
                 if let Some(id) = next {
-                    crate::who_spoke::commands::after_save(app, &id);
+                    crate::who_spoke::commands::after_save(app, &id, false);
                 }
             }
             Some(report)

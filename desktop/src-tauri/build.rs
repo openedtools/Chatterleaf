@@ -144,6 +144,9 @@ const COMMANDS: &[&str] = &[
     "cloud_notice_answer",
     "set_name_format",
     "name_format_preview",
+    "speech_service",
+    "speech_service_choose",
+    "speech_service_key",
 ];
 
 fn main() {

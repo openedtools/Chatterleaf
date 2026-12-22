@@ -19,6 +19,9 @@ pub struct SpeechSettings {
     /// The meeting language for Whisper ("de"), or none to detect it
     #[serde(default)]
     pub language: Option<String>,
+    /// A cloud service for live recordings ("soniox"); none for this computer
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_service: Option<String>,
 }
 
 impl Default for SpeechSettings {
@@ -28,6 +31,7 @@ impl Default for SpeechSettings {
             parakeet_model: DEFAULT_PARAKEET.to_string(),
             whisper_model: DEFAULT_WHISPER.to_string(),
             language: None,
+            live_service: None,
         }
     }
 }

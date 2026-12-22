@@ -99,6 +99,7 @@ impl Engine for Whisper {
             text,
             pieces,
             confidence: super::mean(sure),
+            speaker: None,
         })
     }
 }

@@ -181,3 +181,52 @@ test('the corner notices and longer texts fit the smallest window', async ({ pag
   await expect(page.getByRole('textbox', { name: 'Name format' })).toBeAttached();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`Soniox waits for the cloud switch and a key, says it is sent the sound, and Privacy says so too (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockCore(page);
+    await mockEngines(page, { cloudOn: true });
+    await page.goto('/settings/?section=privacy');
+    await page.getByRole('switch', { name: 'Send to cloud services' }).click();
+    await expect(page.getByRole('group', { name: 'Allow cloud services?' })).toContainText('the sound of your live recordings goes there too');
+    await page.getByRole('button', { name: 'Allow', exact: true }).click();
+    const sections = page.getByRole('navigation', { name: 'Settings sections' });
+    await sections.getByRole('button', { name: 'Transcription' }).click();
+    const soniox = page.getByRole('radio', { name: /^Soniox/ });
+    await expect(page.getByRole('radio', { name: /^This computer/ })).toBeChecked();
+    await expect(page.getByText('Sends audio to Soniox.')).toBeVisible();
+    await soniox.click();
+    await expect(page.getByText('No key is saved yet, so recordings are transcribed on this computer.')).toBeVisible();
+    await page.getByLabel('Soniox API key').fill('a-made-up-key');
+    await page.getByRole('button', { name: 'Save key' }).click();
+    await expect(page.getByLabel('Soniox API key')).toHaveValue('');
+    await expect(page.getByLabel('Soniox API key')).toHaveAttribute('placeholder', 'Saved. Type to replace it.');
+    await expect(page.getByText('No key is saved yet')).toHaveCount(0);
+
+    const sheet = page.getByRole('table', { name: 'Speech to text services compared' });
+    await expect(sheet.getByRole('row', { name: /Soniox/ })).toContainText('$0.12');
+    await expect(sheet.getByRole('row', { name: /Groq/ })).toContainText('No live transcription');
+    await expect(page.getByText(/Checked on 22 December 2026/)).toBeVisible();
+    await sheet.getByRole('button', { name: /^Soniox/ }).click();
+    expect((await engineCalls(page)).at(-1)).toEqual({ cmd: 'open_link', args: { which: 'price:soniox' } });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/engines-soniox-${scheme}.png`, fullPage: true });
+    if (SHOTS) {
+      await page.locator('#setting-speech-prices').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${SHOTS}/engines-prices-${scheme}.png` });
+    }
+    await sections.getByRole('button', { name: 'Privacy' }).click();
+    await expect(page.getByText('The sound of live recordings')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'goes to Soniox' })).toBeVisible();
+  });
+}
+
+test('with cloud services off Soniox cannot be chosen, and the way to the switch is there', async ({ page }) => {
+  await mockCore(page);
+  await mockEngines(page);
+  await page.goto('/settings/?section=transcription');
+  await expect(page.getByRole('radio', { name: /^Soniox/ })).toBeDisabled();
+  await expect(page.getByLabel('Soniox API key')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cloud services are off. Change that under Privacy' }).click();
+  await expect(page.getByRole('switch', { name: 'Send to cloud services' })).toBeVisible();
+});

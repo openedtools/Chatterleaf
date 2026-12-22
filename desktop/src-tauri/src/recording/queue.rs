@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -42,7 +42,11 @@ pub enum WorkerEvent {
         side: Option<String>,
         /// How sure the model was, 0 to 1, when it says
         confidence: Option<f32>,
+        /// Who spoke, as the engine numbers them, when it tells voices apart
+        speaker: Option<String>,
     },
+    /// Something the engine wants the person to know (the cloud service was let go)
+    Note(String),
     /// A stretch the model failed on twice: noted in the meeting and on screen
     Untranscribed {
         start: f64,
@@ -70,6 +74,9 @@ pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Engine>> + Send>;
 
 /// Seconds of speech that may wait in memory before the rest waits on disk
 pub const MAX_WAITING: f64 = 300.0;
+
+/// How long without speech before the engine is told (a cloud connection needs a sign of life)
+const IDLE: std::time::Duration = std::time::Duration::from_secs(6);
 
 enum Job {
     Piece(QueuedPiece),
@@ -133,14 +140,27 @@ impl Transcriber {
                 // Progress never passes a stretch that failed, so recovery after a crash tries it
                 // again
                 let mut stuck: Option<f64> = None;
-                for job in rx {
+                loop {
+                    let job = match rx.recv_timeout(IDLE) {
+                        Ok(job) => job,
+                        Err(RecvTimeoutError::Timeout) => {
+                            if let Some(engine) = engine.as_mut() {
+                                engine.idle();
+                                if let Some(note) = engine.note() {
+                                    report(WorkerEvent::Note(note));
+                                }
+                            }
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    };
                     let done = match job {
                         Job::Preview(piece) => {
                             // Once, no second try, and nothing noted: the line itself follows. A
                             // finished piece sent meanwhile goes first, and this preview is dropped.
                             let line_waits = waiting.load(Ordering::SeqCst) > 0;
                             if let Some(engine) = engine.as_mut().filter(|_| !line_waits) {
-                                if let Ok(t) = engine.transcribe(&piece.samples, language.as_deref()) {
+                                if let Ok(t) = engine.preview(&piece.samples, language.as_deref()) {
                                     let text = t.text.trim().to_string();
                                     if !text.is_empty() {
                                         report(WorkerEvent::Preview { start: piece.start, text });
@@ -163,6 +183,7 @@ impl Transcriber {
                                                 text: t.text,
                                                 side: q.side.clone(),
                                                 confidence: t.confidence,
+                                                speaker: t.speaker,
                                             });
                                         }
                                     }
@@ -192,6 +213,7 @@ impl Transcriber {
                                         side: None,
                                         // Late lines from the saved audio say only their words
                                         confidence: None,
+                                        speaker: None,
                                     });
                                     sequence += 1;
                                 });
@@ -211,6 +233,9 @@ impl Transcriber {
                             end
                         }
                     };
+                    if let Some(note) = engine.as_mut().and_then(|e| e.note()) {
+                        report(WorkerEvent::Note(note));
+                    }
                     // Only once the model is there: without it nothing was transcribed
                     if let (Some(folder), true) = (worker_folder.as_ref(), engine.is_some()) {
                         if let Err(e) = super::saved::mark_progress(folder, stuck.unwrap_or(done)) {
@@ -342,6 +367,7 @@ pub(crate) mod tests {
                 text: if loud { format!("{} samples", audio.len()) } else { String::new() },
                 pieces: vec![],
                 confidence: loud.then_some(0.9),
+                speaker: None,
             })
         }
     }

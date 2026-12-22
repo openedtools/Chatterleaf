@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react';
 import { aboutTexts, checkForUpdate, showFolder, type AboutTexts } from '@/lib/api';
 import { checkWords, markChecked, readAutoCheck, writeAutoCheck } from '@/lib/updates';
 import { InstallButton, ReleaseNotes } from '../UpdateNotice';
+import { LiveService } from './LiveService';
+import type { SpeechServiceView } from '@/lib/types';
 import { CONFIDENCE_KEY, readFlag, writeFlag } from '@/lib/settings';
 import type { Preferences, UpdateCheck } from '@/lib/types';
 import { useRecorder } from '../Recorder';
@@ -47,14 +49,15 @@ export function RecordingSection() {
   );
 }
 
-export function TranscriptionSection() {
+export function TranscriptionSection({ allowCloud, goTo, onService }: { allowCloud: boolean; goTo: (setting: string) => void; onService: (view: SpeechServiceView) => void }) {
   const [dots, setDots] = useState(true);
   useEffect(() => setDots(readFlag(CONFIDENCE_KEY, true)), []);
   return (
     <>
-      <Setting id="speech-model" label="Speech model" wide hint="Turns speech into text on this computer. Download one once; nothing you say leaves the computer.">
+      <Setting id="speech-model" label="Speech model" wide hint="Turns speech into text on this computer. Download one once; it then works offline.">
         <SpeechModels />
       </Setting>
+      <LiveService allowCloud={allowCloud} goTo={goTo} onChosen={onService} />
       <Setting id="confidence-dots" label="Show unsure words" hint="A small dot beside a line the model was unsure of, while recording.">
         <Switch
           on={dots}

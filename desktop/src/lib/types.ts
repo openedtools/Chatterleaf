@@ -213,3 +213,6 @@ export type LinePage = { lines: Segment[]; next: LineCursor | null };
 /** How a delete ended; `kept` lists the folders left as they are (outside the recordings folder) */
 export type MeetingDeleted = 'gone' | 'waiting' | { kept: string[] };
 export type AudioDone = { result: 'deleted' | 'waiting' | 'shared' | 'outside' | 'missing' | 'unfinished'; audio: AudioView | null };
+
+/** Parity: who transcribes live recordings */
+export type SpeechServiceView = { chosen: string | null; has_key: boolean; allow_cloud: boolean };

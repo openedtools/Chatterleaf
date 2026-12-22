@@ -4050,3 +4050,51 @@ kbd {
   height: 9px;
   background: rgb(var(--accent-strong));
 }
+
+.service-more,
+.service-needs {
+  margin: 4px 0 8px 26px;
+  font-size: 13px;
+}
+
+.service-needs {
+  color: rgb(var(--ink-muted));
+}
+
+.price-sheet {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.price-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.price-sheet th,
+.price-sheet td {
+  padding: 7px 14px 7px 0;
+  border-bottom: 1px solid rgb(var(--line));
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+}
+
+.price-sheet thead th {
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.price-note {
+  display: block;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.price-sheet .hint {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}

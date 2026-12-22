@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { isLoopback, privacySentence, RETENTION_CHOICES, searchSettings, sectionsWith, sentenceText, SETTINGS, SECTIONS } from '../../src/lib/settings';
+import { sendsSound } from '../../src/lib/speechPrices';
 
 describe('settings search', () => {
   test('finds by name first, then by explanation and other words', () => {
@@ -49,6 +50,14 @@ describe('the privacy sentence', () => {
       'Speech is turned into text on this computer, summaries, names, Ask and the transcript check use Claude, so the transcript goes to Anthropic, recordings keep their audio for 7 days, and cloud services are allowed.',
     );
     expect(parts.filter((p) => p.setting).map((p) => p.setting)).toEqual(['speech-model', 'summary-model', 'retention', 'cloud']);
+  });
+
+  test('with Soniox in use the sentence says where the sound goes', () => {
+    const parts = privacySentence({ ...base, allowCloud: true, soundTo: 'Soniox' });
+    expect(sentenceText(parts)).toStartWith('The sound of live recordings goes to Soniox to be turned into text, ');
+    expect(parts.find((p) => p.setting)?.setting).toBe('live-service');
+    expect(sendsSound({ chosen: 'soniox', has_key: true, allow_cloud: true })).toBe(true);
+    for (const v of [null, { chosen: null, has_key: true, allow_cloud: true }, { chosen: 'soniox', has_key: false, allow_cloud: true }, { chosen: 'soniox', has_key: true, allow_cloud: false }]) expect(sendsSound(v)).toBe(false);
   });
 
   test('a cloud model with cloud off sends nothing', () => {

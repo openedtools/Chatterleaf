@@ -94,8 +94,14 @@ mod tests {
         let speech = catalog::catalog().models.iter();
         for m in speech.chain(crate::who_spoke::models::all()) {
             let page = address(&format!("model:{}", m.id)).unwrap_or_else(|| panic!("{} has no source page", m.id));
-            assert!(page.starts_with("https://huggingface.co/") || page.starts_with("https://github.com/"), "{page}");
-            assert!(!page.contains("/resolve/") && !page.contains("/download/"), "a page, never the file: {page}");
+            assert!(
+                page.starts_with("https://huggingface.co/") || page.starts_with("https://github.com/"),
+                "{page}"
+            );
+            assert!(
+                !page.contains("/resolve/") && !page.contains("/download/"),
+                "a page, never the file: {page}"
+            );
             assert!(!page.ends_with("/main"), "{page}");
         }
     }
@@ -104,7 +110,15 @@ mod tests {
     fn only_names_in_the_list_open_and_never_an_address() {
         assert_eq!(address("recording-guide").as_deref(), Some(RECORDING_GUIDE));
         assert!(address("price:soniox").unwrap().starts_with("https://soniox.com/"));
-        for other in ["", "https://example.com", "model:", "model:gone", "price:example", "file:///etc/passwd", "recording-guide "] {
+        for other in [
+            "",
+            "https://example.com",
+            "model:",
+            "model:gone",
+            "price:example",
+            "file:///etc/passwd",
+            "recording-guide ",
+        ] {
             assert_eq!(address(other), None, "{other}");
         }
         assert!(open_link("https://example.com".into()).is_err());

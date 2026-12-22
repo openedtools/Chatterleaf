@@ -39,3 +39,18 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(live.locator('.unsure-dot')).toHaveCount(0);
   });
 }
+
+test('the screen says while the sound goes to Soniox, and stops saying it, with the reason, when it stays here', async ({ page }) => {
+  await mockCore(page);
+  await mockEngines(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Record', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Recording', exact: true })).toBeVisible();
+  await rec(page, [{ kind: 'model', state: 'ready', message: null }, { kind: 'service', name: 'Soniox' }]);
+  await expect(page.getByText('The sound goes to Soniox to be written down.')).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/engines-soniox-live.png` });
+  const why = 'Soniox could not be reached or stopped answering, so from here this recording is transcribed on this computer. No words are lost.';
+  await rec(page, [{ kind: 'service', name: null }, { kind: 'problem', message: why }]);
+  await expect(page.getByText(why)).toHaveCount(1);
+  await expect(page.getByText('The sound goes to Soniox')).toHaveCount(0);
+});

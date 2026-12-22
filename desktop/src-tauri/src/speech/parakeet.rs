@@ -234,7 +234,7 @@ fn assemble<'a>(tokens: impl Iterator<Item = (&'a str, usize)>) -> Transcript {
     Transcript {
         text,
         pieces,
-        confidence: None,
+        ..Default::default()
     }
 }
 

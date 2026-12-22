@@ -557,6 +557,8 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             const more = (window as unknown as { __more?: (cmd: string, args: Record<string, unknown>, core: unknown) => [unknown] | undefined }).__more;
             const answered = more?.(cmd, args, { emit, meetings, listing, people, prefs, recOverview, recCalls });
             if (answered) return answered[0];
+            // Parity, speech engines: who transcribes live recordings (mock-engines.ts can change it)
+            if (cmd === 'speech_service') return { chosen: null, has_key: false, allow_cloud: ai.allow_cloud };
             throw new Error(`no such command: ${cmd}`);
           }
         }

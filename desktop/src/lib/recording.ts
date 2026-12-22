@@ -23,6 +23,8 @@ export type Snapshot = {
   bookmarks: number[];
   waiting_seconds: number;
   problems: string[];
+  /** The cloud service the sound goes to now; none when it stays on this computer */
+  service?: string | null;
   /** Words still being spoken, shown lighter until their line comes (window only, AE5b) */
   preview?: { start: number; text: string } | null;
 };
@@ -64,6 +66,7 @@ export type RecEvent =
   | { kind: 'preview'; start: number; text: string }
   | { kind: 'model'; state: string; message: string | null }
   | { kind: 'problem'; message: string }
+  | { kind: 'service'; name: string | null }
   | { kind: 'saved'; meeting_id: string; audio_file: string | null; problem: string | null }
   | { kind: 'recovered'; meetings: Recovered[] }
   | { kind: 'quit_asked' };
@@ -133,6 +136,8 @@ export function apply(live: Snapshot | null, e: RecEvent): Snapshot | null {
       return { ...live, model: e.state, model_message: e.message };
     case 'problem':
       return live.problems.includes(e.message) ? live : { ...live, problems: [...live.problems, e.message] };
+    case 'service':
+      return { ...live, service: e.name };
     case 'saved':
       return { ...live, phase: 'saved', preview: null, problems: e.problem ? [...live.problems, e.problem] : live.problems };
   }

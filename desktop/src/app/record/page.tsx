@@ -122,6 +122,7 @@ export default function RecordPage() {
       <div className="rec-options">
         <MicrophoneChoice during />
         {live.system_audio && <span className="rec-hint">and the computer&apos;s sound</span>}
+        {live.service && <span className="rec-hint">The sound goes to {live.service} to be written down.</span>}
         {r.started?.transcript_only && <span className="rec-hint">Transcript only: no audio is kept.</span>}
       </div>
       {r.problem && <RecordingNote text={r.problem} />}

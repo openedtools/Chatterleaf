@@ -17,7 +17,9 @@ impl Library {
     /// there is nothing to tell (no row already reads as off, and a service cannot be chosen
     /// while it is off).
     pub async fn cloud_undecided(&self) -> Result<Option<&'static ProviderInfo>> {
-        let there: Option<(i64,)> = sqlx::query_as("SELECT id FROM cloud_settings WHERE id = 1").fetch_optional(&self.pool).await?;
+        let there: Option<(i64,)> = sqlx::query_as("SELECT id FROM cloud_settings WHERE id = 1")
+            .fetch_optional(&self.pool)
+            .await?;
         if there.is_some() {
             return Ok(None);
         }

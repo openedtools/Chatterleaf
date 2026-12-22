@@ -14,6 +14,7 @@ use super::prefs;
 use super::recover::{self, Recovered};
 use super::session::{Emit, Feed, Plan, RecEvent, Session, Snapshot, Stopped};
 use crate::speech::commands::Speech;
+use crate::speech::{service, soniox};
 
 pub const EVENT: &str = "recording";
 /// The floating recorder's window
@@ -216,6 +217,7 @@ pub async fn recording_start(
     let speech = speech.inner().clone();
     let rt = tokio::runtime::Handle::current();
     let app2 = app.clone();
+    let keys = app.state::<Arc<crate::summary::commands::Ai>>().keys.clone();
     // One start at a time: a second press while the first is opening devices is refused
     if recorder
         .starting
@@ -320,16 +322,39 @@ pub async fn recording_start(
             live_preview: prefs::live_preview_on(&p, whisper_on_processor(spec)),
             into: into.map(|(id, _)| id),
         };
+        // Parity: Soniox when it was chosen, allowed and has a key; the local model takes over
+        // whenever it cannot go on
+        let allowed = {
+            let (rt, library) = (rt.clone(), library.clone());
+            move || rt.block_on(library.ai_choice()).is_ok_and(|c| c.allow_cloud)
+        };
+        let service = service::decide(speech.settings().live_service.as_deref(), allowed(), || {
+            keys.get(soniox::KEY_ACCOUNT)
+        });
         let loader: super::queue::Loader = match loaded {
             Some(engine) => Box::new(move || Ok(engine)),
             None => Box::new(move || speech.engine(spec)),
+        };
+        let (loader, service_name, service_problem): (super::queue::Loader, _, _) = match service {
+            service::Live::Here => (loader, None, None),
+            service::Live::HereBecause(why) => (loader, None, Some(why.to_string())),
+            service::Live::Soniox { key } => {
+                // With no audio kept there is nothing to go back to: the local model is in memory
+                // already, so it can take over at once
+                let local = if keep_audio { soniox::Local::Later(loader) } else { soniox::Local::Loaded(loader().map_err(|e| e.to_string())?) };
+                let engine = soniox::Soniox::new(soniox::Endpoint::default(), key, Box::new(allowed), local);
+                let loader: super::queue::Loader = Box::new(move || Ok(Box::new(engine)));
+                (loader, Some(soniox::LABEL.to_string()), None)
+            }
         };
         let emit = emitter(&app2);
         let session = Session::start(plan, library, rt, loader, emit.clone(), (tx, rx)).map_err(|e| {
             eprintln!("recording: not started: {e:#}");
             "The recording could not be started: its folder or the library could not be written.".to_string()
         })?;
-        if let Some(problem) = system_problem {
+        session.set_service(service_name);
+        for problem in system_problem.into_iter().chain(service_problem) {
+            session.note_problem(&problem);
             emit(RecEvent::Problem { message: problem });
         }
         let snapshot = session.snapshot();
@@ -429,7 +454,7 @@ pub async fn recording_stop(app: tauri::AppHandle, recorder: RecorderState<'_>) 
     }
     // AE6 package 5: "Detect speakers when a recording ends"
     if let Ok(saved) = &stopped {
-        crate::who_spoke::commands::after_save(&app, &saved.meeting_id);
+        crate::who_spoke::commands::after_save(&app, &saved.meeting_id, saved.speakers_known);
     }
     stopped
 }

@@ -396,6 +396,9 @@ pub fn run() {
             cloud_notice::cloud_notice_answer,
             settings::set_name_format,
             settings::name_format_preview,
+            speech::service::speech_service,
+            speech::service::speech_service_choose,
+            speech::service::speech_service_key,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

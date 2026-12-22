@@ -144,6 +144,9 @@
     "allow-cloud-notice-answer",
     "allow-set-name-format",
     "allow-name-format-preview",
+    "allow-speech-service",
+    "allow-speech-service-choose",
+    "allow-speech-service-key",
     "allow-transcript-replace-everywhere"
   ]
 }

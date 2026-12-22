@@ -6,7 +6,7 @@ export type SectionId = 'recording' | 'transcription' | 'summaries' | 'library' 
 
 export const SECTIONS: { id: SectionId; title: string; lede: string }[] = [
   { id: 'recording', title: 'Recording', lede: 'What Chatterleaf listens to when you record.' },
-  { id: 'transcription', title: 'Transcription', lede: 'How speech becomes text. It all happens on this computer.' },
+  { id: 'transcription', title: 'Transcription', lede: 'How speech becomes text: on this computer, unless you choose a service.' },
   { id: 'summaries', title: 'Summaries', lede: 'Which model writes summaries and names, and Ask.' },
   { id: 'library', title: 'Library', lede: 'Where your meetings and models are kept.' },
   { id: 'privacy', title: 'Privacy', lede: 'What leaves this computer, and how long recordings are kept.' },
@@ -55,6 +55,8 @@ export const SETTINGS: SettingInfo[] = [
   { id: 'speaker-model', section: 'transcription', label: 'Speaker model', hint: 'Tells voices apart, so Detect speakers can say who spoke each line.', words: 'speakers voices who spoke diarization people download' },
   { id: 'detect-on-save', section: 'transcription', label: 'Detect speakers when a recording ends', hint: 'Works out who spoke each line right after a recording is saved.', words: 'speakers voices who spoke diarization automatic' },
   // ===== Parity: speech engines and settings =====
+  { id: 'live-service', section: 'transcription', label: 'Who writes down live recordings', hint: 'This computer, or Soniox, which is sent the sound.', words: 'soniox cloud service api key online' },
+  { id: 'speech-prices', section: 'transcription', label: 'What such services cost', hint: 'Speech services compared by the hour.', words: 'price sheet cost deepgram assemblyai groq soniox compare' },
   { id: 'live-preview', section: 'recording', label: 'Show words as they are spoken', hint: 'Lighter words appear about once a second.', words: 'live preview partial instant transcript' },
   { id: 'keep-model-ready', section: 'recording', label: 'Keep the speech model ready', hint: 'The next recording starts showing words sooner.', words: 'memory load fast quick start' },
 ];
@@ -102,6 +104,8 @@ export type PrivacyFacts = {
   endpoint: string | null;
   /** Both the summary and the recordings settings were read */
   loaded: boolean;
+  /** Live recordings are sent to this service ("Soniox"), or null */
+  soundTo?: string | null;
 };
 
 /** True when an address names this computer: localhost, 127.x.x.x or ::1 */
@@ -147,7 +151,9 @@ export function privacySentence(f: PrivacyFacts): Part[] {
   if (!f.loaded) {
     return [{ text: 'Your privacy settings could not be read, so this summary is not shown. Each setting below says what it does.' }];
   }
-  const parts: Part[] = [{ text: 'Speech is turned into text ' }, { text: 'on this computer', setting: 'speech-model' }, { text: ', ' }];
+  const parts: Part[] = f.soundTo
+    ? [{ text: 'The sound of live recordings ' }, { text: `goes to ${f.soundTo}`, setting: 'live-service' }, { text: ' to be turned into text, ' }]
+    : [{ text: 'Speech is turned into text ' }, { text: 'on this computer', setting: 'speech-model' }, { text: ', ' }];
   // A model server on another computer receives the transcript, cloud switch or not
   const remote = !f.providerCloud && f.endpoint !== null && !isLoopback(f.endpoint);
   if (!f.provider) parts.push({ text: 'summaries are not set up yet', setting: 'summary-model' });

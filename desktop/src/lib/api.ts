@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Found, Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
+import type { Found, Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SpeechServiceView, SummaryEvent, TemplateInfo } from './types';
 import type { AudioDone, MeetingDeleted, AudioView, LineCursor, LinePage, Made, Opened } from './types';
 
 /** True inside the app's window; false in a plain browser */
@@ -290,3 +290,9 @@ export const setNotifications = (on: boolean) => invoke<void>('set_notifications
 export const setNameFormat = (format: string) => invoke<string>('set_name_format', { format });
 /** What a made-up meeting would be called now */
 export const nameFormatPreview = (format: string) => invoke<string>('name_format_preview', { format });
+
+/** Who transcribes live recordings: this computer (null) or "soniox"; never the key itself */
+export const speechService = () => invoke<SpeechServiceView>('speech_service');
+export const chooseSpeechService = (service: string | null) => invoke<SpeechServiceView>('speech_service_choose', { service });
+/** Saves the Soniox key in the system's credential store; an empty one removes it */
+export const setSpeechServiceKey = (key: string) => invoke<SpeechServiceView>('speech_service_key', { key });
