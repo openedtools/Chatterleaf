@@ -2945,6 +2945,12 @@ a {
   html:not([data-motion='reduce']) .shell[data-arriving] {
     animation: sidebar-arrives 600ms steps(7) backwards;
   }
+
+  /* Its words keep their full width while it slides, so nothing wraps */
+  html:not([data-motion='reduce']) .shell[data-arriving] .sidebar {
+    width: var(--sidebar-width);
+    justify-self: end;
+  }
 }
 
 @keyframes sidebar-arrives {

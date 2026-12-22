@@ -63,6 +63,15 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
+test('Home stops saying the speech model is missing once it has arrived', async ({ page }) => {
+  await mockCore(page, { recorder: { noModel: true, modelProblem: 'Parakeet v3 is not downloaded yet.' } });
+  await mockMore(page);
+  await page.goto('/');
+  await expect(page.getByText('Parakeet v3 is not downloaded yet.')).toBeVisible();
+  await download(page, 'ready', 1);
+  await expect(page.getByText('Parakeet v3 is not downloaded yet.')).toHaveCount(0);
+});
+
 test('a failed download says why, and can be tried again or left for later', async ({ page }) => {
   await mockCore(page, { recorder: { noModel: true } });
   await mockMore(page, { firstRun: true });

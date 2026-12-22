@@ -163,7 +163,7 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
         speed: "Ultra Fast (v3)",
         description: "Real time on M4 Max, latest version with int8 quantization",
         // The public source of the model, pinned to one revision (plan PR4)
-        source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+        source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/a332dd0b85e0d8c8486ef1b833aea3e89213d725",
         artifacts: PARAKEET_V3_ARTIFACTS,
     },
     ModelSpec {
@@ -172,7 +172,7 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
         quantization: QuantizationType::Int8,
         speed: "Fast (v2)",
         description: "Previous version with int8 quantization, good balance of speed and accuracy",
-        source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85",
+        source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/d42ebff74ad2e495ee3b64dabafa5950b30307d0",
         artifacts: PARAKEET_V2_ARTIFACTS,
     },
 ];
