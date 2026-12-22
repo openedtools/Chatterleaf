@@ -150,6 +150,7 @@
     "allow-topics-find",
     "allow-topics-now",
     "allow-topics-stop",
+    "allow-markdown-on",
     "allow-markdown-show-folder"
   ]
 }

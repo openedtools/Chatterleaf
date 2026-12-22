@@ -149,6 +149,7 @@ const COMMANDS: &[&str] = &[
     "topics_find",
     "topics_now",
     "topics_stop",
+    "markdown_on",
     "markdown_show_folder",
 ];
 

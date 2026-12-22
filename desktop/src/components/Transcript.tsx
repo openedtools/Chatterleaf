@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { splitSpeaker } from '@/lib/speakers';
+import { PaperScrap } from './PaperScrap';
 import { cancelCheck, checkTranscript, editLine, fixLine, getMeeting, inApp, lineSpeaker, onCheck, replaceInLines, restoreLines, undoLine } from '@/lib/api';
 import { clock, speakerLabel } from '@/lib/format';
 import type { LineChange, Part, Segment, Suggestion } from '@/lib/types';
@@ -360,7 +361,10 @@ export function Transcript({ meetingId, segments, lit, locked, onChange, parts =
         </div>
       )}
       {segments.length === 0 ? (
-        <p className="empty">No transcript.</p>
+        <div className="nothing-yet">
+          <PaperScrap seed={5} />
+          <p className="empty">No transcript.</p>
+        </div>
       ) : (
         <>
         <ol className="lines">

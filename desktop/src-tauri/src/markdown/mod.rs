@@ -529,6 +529,12 @@ pub mod commands {
         status(pool(&state).await?).await
     }
 
+    /// Whether the export is on, without looking at its files (`markdown_status` reads them all)
+    #[tauri::command]
+    pub async fn markdown_on(state: Lib<'_>) -> Result<bool, String> {
+        settings(pool(&state).await?).await.map(|s| s.enabled && s.folder.is_some()).map_err(problem)
+    }
+
     /// Shows a folder's files in Finder or Explorer (parity, Folders)
     #[tauri::command]
     pub async fn markdown_show_folder(state: Lib<'_>, folder_id: String) -> Result<(), String> {

@@ -399,6 +399,7 @@ pub fn run() {
             topics::commands::topics_find,
             topics::commands::topics_now,
             topics::commands::topics_stop,
+            markdown::commands::markdown_on,
             markdown::commands::markdown_show_folder,
         ])
         .build(tauri::generate_context!())

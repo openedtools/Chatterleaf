@@ -66,6 +66,8 @@ export type Bounds = { key: string; least: number; most: number; start: number; 
 
 /** The sidebar's width in pixels (the earlier app's 192 to 480, by 16) */
 export const SIDEBAR: Bounds = { key: 'chatterleaf.sidebarWidth', least: 192, most: 480, start: 236, step: 16 };
+/** Set while the sidebar is folded to its icons (parity, Navigation) */
+export const SIDEBAR_FOLDED_KEY = 'chatterleaf.sidebarFolded';
 /** The transcript's share of a saved meeting's columns, in percent */
 export const SPLIT: Bounds = { key: 'chatterleaf.meeting.transcriptShare', least: 20, most: 80, start: 48, step: 5 };
 export const TRANSCRIPT_HIDDEN_KEY = 'chatterleaf.meeting.transcriptHidden';
