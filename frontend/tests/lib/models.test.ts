@@ -19,8 +19,8 @@ describe('modelSources', () => {
     const v3 = modelSources(manifest).find((r) => r.model === 'parakeet-tdt-0.6b-v3-int8')!;
     expect(v3.bytes).toBe(652_183_999 + 18_202_004 + 139_764 + 93_939);
     expect(v3.languages).toBe('25 European languages');
-    expect(v3.page).toBe('https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/tree/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce');
-    expect(v3.revision).toBe('8f23f0c');
+    expect(v3.page).toBe('https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/tree/a332dd0b85e0d8c8486ef1b833aea3e89213d725');
+    expect(v3.revision).toBe('a332dd0');
     expect(formatSize(v3.bytes)).toBe('671 MB');
     expect(formatSize(3_095_033_483)).toBe('3.1 GB');
   });

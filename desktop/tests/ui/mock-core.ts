@@ -41,7 +41,10 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
         const m = row(e.model);
         m.downloading = e.state === 'downloading';
         if (e.state === 'downloading') m.bytes = e.done;
-        if (e.state === 'ready') m.state = 'installed';
+        if (e.state === 'ready') {
+          m.state = 'installed';
+          recorder.modelProblem = undefined;
+        }
         if (e.state === 'cancelled' || e.state === 'failed') {
           m.state = e.done > 0 ? 'partial' : 'missing';
           m.bytes = e.done;

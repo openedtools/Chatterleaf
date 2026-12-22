@@ -6,7 +6,7 @@
 // only the line, not the page.
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { inApp, moveMeeting } from '@/lib/api';
+import { inApp, moveMeeting, onDownload } from '@/lib/api';
 import * as rec from '@/lib/recording';
 
 type Recorder = {
@@ -92,6 +92,23 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
         else stop = un;
       });
     void refresh();
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [refresh]);
+
+  // A speech model that has just arrived (or gone wrong) changes whether recording can transcribe
+  useEffect(() => {
+    if (!inApp()) return;
+    let stop: (() => void) | null = null;
+    let gone = false;
+    void onDownload((e) => {
+      if (e.state !== 'downloading') void refresh();
+    }).then((un) => {
+      if (gone) un();
+      else stop = un;
+    });
     return () => {
       gone = true;
       stop?.();
