@@ -128,3 +128,17 @@ test('a folder with nothing exported says so', async ({ page }) => {
   await page.getByRole('menuitem', { name: /^Show in/ }).click();
   await expect(page.getByText('Nothing in this folder has been exported yet.')).toBeVisible();
 });
+
+test('a folded sidebar still slides in after the welcome, at its own width', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('chatterleaf.sidebarFolded', '1'));
+  await mockCore(page);
+  await mockMore(page, { firstRun: true });
+  await mockPeople(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Begin' }).click();
+  await page.getByRole('button', { name: /^(Carry on|Next|Continue)/ }).click();
+  await page.getByRole('button', { name: 'Start using Chatterleaf' }).click();
+  await expect(page.locator('.shell')).toHaveAttribute('data-arriving', 'true');
+  await expect.poll(async () => (await bar(page).boundingBox())?.width).toBe(56);
+  await expect(bar(page).getByRole('button', { name: 'Show meeting list' })).toBeVisible();
+});
