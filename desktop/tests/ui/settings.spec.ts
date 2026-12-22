@@ -170,6 +170,42 @@ test('keep recordings: a choice saves at once; applying to recordings kept now c
   await expect(paused).toHaveCount(0);
 });
 
+test('a yes to deleting audio says when it waits, and why when it could not', async ({ page }) => {
+  await mockCore(page);
+  await page.goto('/settings/?section=privacy');
+  type Mock = { __settings: { hold: (h: [string, string][]) => void; cleanUp: () => void; finish: (refused: string | null) => void } };
+  const cleanUpGoing = () => page.evaluate(() => (window as unknown as Mock).__settings.cleanUp());
+  const finish = (refused: string | null) => page.evaluate((r) => (window as unknown as Mock).__settings.finish(r), refused);
+  const waits = page.getByText('this waits for it, up to a minute');
+  const keep = page.getByRole('radiogroup', { name: 'Keep recordings' });
+  await keep.getByRole('radio', { name: /For 24 hours/ }).check();
+
+  await cleanUpGoing();
+  await page.getByRole('button', { name: 'Keep the recordings I already have for 24 hours too' }).click();
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(waits).toBeVisible();
+  await expect(keep.getByRole('radio', { name: /For 7 days/ })).toBeDisabled();
+  await finish(null);
+  await expect(waits).toHaveCount(0);
+  await expect(keep.getByRole('radio', { name: /For 7 days/ })).toBeEnabled();
+
+  await page.evaluate(() => (window as unknown as Mock).__settings.hold([['meeting-a', 'Seed swap']]));
+  const held = page.getByRole('group', { name: 'Recordings waiting for a yes' });
+  const yes = held.getByRole('button', { name: 'Delete their audio' });
+  await cleanUpGoing();
+  await yes.click();
+  await expect(waits).toBeVisible();
+  await expect(yes).toBeDisabled();
+  await expect(held.getByRole('button', { name: 'Keep these recordings' })).toBeDisabled();
+  await finish('Not while speakers are being detected: detection is reading a recording. Try again when it is done.');
+  await expect(page.getByRole('alert').filter({ hasText: 'Not while speakers are being detected' })).toBeVisible();
+  await expect(waits).toHaveCount(0);
+  // Still waiting for a yes, which works once nothing is in the way
+  await yes.click();
+  await expect(held).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ hasText: 'Not while speakers' })).toHaveCount(0);
+});
+
 test('switches save at once: the reminder, automatic names, unsure words', async ({ page }) => {
   await mockCore(page);
   await page.goto('/settings/?section=privacy');

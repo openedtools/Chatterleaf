@@ -163,8 +163,21 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
         library_file: '/Made Up/Chatterleaf/meeting_minutes.sqlite',
       };
       const retention = { setting: 'd7', held: [] as [string, string][], clock_went_back: false, clock_jumped: false, earlier_app_open: false };
+      // The next yes to deleting audio waits for a clean-up already going, until `finish`
+      let cleanUp: Promise<string | null> | null = null;
+      const yes = async () => {
+        const refused = await cleanUp;
+        cleanUp = null;
+        if (refused) throw refused;
+      };
       (window as unknown as { __settings: unknown }).__settings = {
         calls: settingsCalls,
+        cleanUp: () => {
+          cleanUp = new Promise((done) => {
+            (window as unknown as { __settings: { finish: (refused: string | null) => void } }).__settings.finish = done;
+          });
+        },
+        finish: (_refused: string | null) => {},
         hold: (held: [string, string][]) => {
           retention.held = held;
           emit('retention', { held: held.map(([id]) => id) });
@@ -500,12 +513,16 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             }
           case 'retention_apply':
             settingsCalls.push({ cmd, args });
-            retention.setting = args.setting as string;
-            return structuredClone(retention);
+            return yes().then(() => {
+              retention.setting = args.setting as string;
+              return structuredClone(retention);
+            });
           case 'retention_confirm':
             settingsCalls.push({ cmd, args });
-            retention.held = [];
-            return structuredClone(retention);
+            return yes().then(() => {
+              retention.held = [];
+              return structuredClone(retention);
+            });
           case 'retention_keep_held':
             settingsCalls.push({ cmd, args });
             retention.held = [];
