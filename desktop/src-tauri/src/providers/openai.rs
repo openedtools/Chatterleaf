@@ -35,7 +35,7 @@ pub struct OpenAiConnection {
 
 impl OpenAiConnection {
     pub fn new(label: &str, base: &str, key: Option<String>, model: &str, timeouts: Timeouts) -> Result<Self, AiError> {
-        let client = super::client(&timeouts).map_err(|_| AiError::Unreachable(label.to_string()))?;
+        let client = super::client(&timeouts, base).map_err(|_| AiError::Unreachable(label.to_string()))?;
         Ok(OpenAiConnection {
             label: label.to_string(),
             base: base.trim().trim_end_matches('/').to_string(),
@@ -89,7 +89,7 @@ impl OpenAiConnection {
         let response = or_cancel(cancel, async { sent.await.map_err(|e| http_error(&self.label, &e)) }).await?;
         let status = response.status();
         if !status.is_success() {
-            let body = or_cancel(cancel, async { Ok::<String, AiError>(response.text().await.unwrap_or_default()) }).await?;
+            let body = or_cancel(cancel, async { Ok::<String, AiError>(super::body_text(response).await.unwrap_or_default()) }).await?;
             return Err(AiError::Refused {
                 provider: self.label.clone(),
                 status: status.as_u16(),
@@ -145,7 +145,7 @@ impl OpenAiConnection {
         let sent = self.authorised(self.client.get(&url)).send();
         let response = or_cancel(cancel, async { sent.await.map_err(|e| http_error(&self.label, &e)) }).await?;
         let status = response.status();
-        let body = or_cancel(cancel, async { response.text().await.map_err(|e| http_error(&self.label, &e)) }).await?;
+        let body = or_cancel(cancel, async { super::body_text(response).await.map_err(|e| http_error(&self.label, &e)) }).await?;
         if !status.is_success() {
             return Err(AiError::Refused {
                 provider: self.label.clone(),

@@ -176,7 +176,13 @@ impl Note {
         }
         let transcript = match map.field("transcript") {
             None | Some(Fm::Null) => None,
-            Some(t) => Some(TranscriptLink { file: need_text(t, "file")?, sha256: need_text(t, "sha256")?, segments: need_int(t, "segments")? }),
+            Some(t) => {
+                let sha256 = need_text(t, "sha256")?;
+                if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return no("the transcript's sha256 is not a hash");
+                }
+                Some(TranscriptLink { file: need_text(t, "file")?, sha256, segments: need_int(t, "segments")? })
+            }
         };
         let summary = match map.field("summary") {
             None | Some(Fm::Null) => None,
@@ -238,6 +244,16 @@ pub fn body_parts(body: &str) -> (Option<String>, Option<String>) {
     (tidy(summary), tidy(notes))
 }
 
+/// A part's own `## Summary` or `## Notes` line would be read back as where that part starts, so
+/// it goes one heading lower
+fn own_headings_lower(part: &str) -> String {
+    let lower = |line: &str| match line.trim_end_matches(['\r', '\n']) {
+        "## Summary" | "## Notes" => format!("#{line}"),
+        _ => line.to_string(),
+    };
+    part.split_inclusive('\n').map(lower).collect()
+}
+
 /// `## Summary` then `## Notes`, each as stored and ending in one line break
 pub fn compose_body(summary: Option<&str>, notes: Option<&str>) -> String {
     let mut body = String::new();
@@ -246,7 +262,7 @@ pub fn compose_body(summary: Option<&str>, notes: Option<&str>) -> String {
             body.push_str("\n## ");
             body.push_str(heading);
             body.push_str("\n\n");
-            body.push_str(p);
+            body.push_str(&own_headings_lower(p));
             if !p.ends_with('\n') {
                 body.push('\n');
             }
@@ -290,7 +306,7 @@ pub fn render_sidecar(note_id: &str, lines: &[Line]) -> String {
 
 /// `<id>.<first 8 of its hash>.transcript.json`
 pub fn sidecar_name(note_id: &str, sha256: &str) -> String {
-    format!("{note_id}.{}.transcript.json", &sha256[..8.min(sha256.len())])
+    format!("{note_id}.{}.transcript.json", sha256.get(..8).unwrap_or(sha256))
 }
 
 #[derive(Deserialize)]

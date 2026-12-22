@@ -24,7 +24,7 @@ import { parseBlocks, sectionKind, sections, type Section } from '@/lib/markdown
 import type { DecisionTime, Meeting, Person, Segment } from '@/lib/types';
 import { RecordedOn } from './RecordedOn';
 // AE6: the split, the audio in words, a notes-first meeting, a summary changed by hand, pages
-import { AudioStatus, NoRecording, SplitBar, SummaryEdit, useSplit } from './MeetingParts';
+import { AudioStatus, NoRecording, SplitBar, SummaryEdit, summaryDraft, useSplit } from './MeetingParts';
 import { meetingLines, showMeetingFolder } from '@/lib/api';
 import { keepFlag, readFlag, TRANSCRIPT_HIDDEN_KEY } from '@/lib/meetings';
 import type { AudioView, LineCursor, Part } from '@/lib/types';
@@ -308,7 +308,7 @@ function SpeakerNamer({
           {problem}
         </span>
       )}
-      {onChanged && <SpeakerTools meetingId={meetingId} speakerKey={speakerKey} others={others} named={Boolean(current)} onName={(n) => void save(n)} onChanged={onChanged} />}
+      {onChanged && <SpeakerTools meetingId={meetingId} speakerKey={speakerKey} name={label} others={others} named={Boolean(current)} onName={(n) => void save(n)} onChanged={onChanged} />}
     </form>
   );
 }
@@ -484,7 +484,6 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   const loading = next ? Math.max(0, total - read) : 0;
   const [pageProblem, setPageProblem] = useState<string | null>(null);
   const [audio, setAudio] = useState<AudioView | null>(firstAudio);
-  const [editingSummary, setEditingSummary] = useState(false);
   const [notes, setNotes] = useState(loaded.notes_markdown);
   const [hidden, setHidden] = useState(false);
   useEffect(() => setHidden(readFlag(TRANSCRIPT_HIDDEN_KEY)), []);
@@ -492,13 +491,16 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   const columns = useRef<HTMLDivElement>(null);
   // A meeting with notes only: no folder, no lines
   const notesOnly = audio ? !audio.has_folder && total === 0 : false;
-  const meeting = useMemo(() => ({ ...loaded, segments }), [loaded, segments]);
   const [lit, setLit] = useState<string | null>(null);
-  const [title, setTitle] = useState(meeting.title);
+  // As the list knows it, so a rename in the sidebar shows here, and in copies, at once
+  const [named, setTitle] = useState(loaded.title);
+  const title = row?.title ?? named;
+  const meeting = useMemo(() => ({ ...loaded, title, segments }), [loaded, title, segments]);
   const writer = useSummaryWriter(meeting, (t) => {
     setTitle(t);
     renameMeeting(meeting.id, t);
   });
+  const [editingSummary, setEditingSummary] = useState(() => summaryDraft(loaded.id, writer.text) !== null);
   const timer = useRef<number | undefined>(undefined);
   const facts = [dayDate(meeting.created_at), length(meeting.length_s)];
 

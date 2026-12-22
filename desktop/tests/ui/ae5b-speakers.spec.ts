@@ -15,7 +15,15 @@ test('a speaker merged into another, then one taken away', async ({ page }) => {
   const timeline = page.getByRole('region', { name: 'Who spoke when' });
   await timeline.getByRole('button', { name: 'Name Sam' }).click();
   const form = timeline.getByRole('form', { name: 'Name Sam' });
-  await form.getByLabel('Same person as').selectOption({ label: 'Priya' });
+  const same = form.getByLabel('Same person as');
+  const join = form.getByRole('group', { name: 'Join them' });
+  await same.selectOption({ label: 'Priya' });
+  await expect(join).toContainText('Everything of Sam becomes Priya. This cannot be undone.');
+  await join.getByRole('button', { name: 'Keep apart' }).click();
+  await expect(join).toHaveCount(0);
+  expect((await moreCalls(page)).filter((c) => c.cmd === 'speaker_merge')).toEqual([]);
+  await same.selectOption({ label: 'Priya' });
+  await join.getByRole('button', { name: 'Join them' }).click();
   expect(await moreCalls(page)).toContainEqual({ cmd: 'speaker_merge', args: { meetingId: POND, from: 'S1', into: 'S2' } });
   await expect(timeline.getByRole('button', { name: 'Name Sam' })).toHaveCount(0);
   const transcript = page.getByRole('region', { name: 'Transcript' });

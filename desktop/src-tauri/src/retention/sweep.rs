@@ -557,7 +557,13 @@ impl Library {
                 report.stopped_early = true;
                 break;
             }
-            match Self::remove_audio(pool, audio, roots, now, way).await? {
+            // Looked at again just before: "Keep this one" may have been pressed, or more recording
+            // begun, since the list was read
+            let Some(audio) = Self::audio_of(pool, &audio.id).await? else { continue };
+            if policy::verdict(&audio.facts, now) != Verdict::Due || self.part_going(&audio.id).await? {
+                continue;
+            }
+            match Self::remove_audio(pool, &audio, roots, now, way).await? {
                 Removal::Done => report.deleted += 1,
                 Removal::Waiting => {
                     report.waiting += 1;

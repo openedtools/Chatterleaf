@@ -405,7 +405,7 @@ pub async fn recover_one(library: &Library, folder: &Path, how: &mut Recovery<'_
             (None, Some("Its audio pieces could not be joined yet; they are kept.".to_string()))
         }
     };
-    let audio_there = joined.is_some() || folder.join(join::AUDIO_FILE).is_file();
+    let audio_there = joined.is_some() || join::joined_file(folder).is_some();
     if continues.is_none() {
         library.recording_finish(&meeting_id, audio_there, None).await?;
     }

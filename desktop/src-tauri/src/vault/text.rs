@@ -10,6 +10,8 @@ use unicode_normalization::UnicodeNormalization;
 pub const LEVEL: i64 = 1;
 
 pub const NOTE_LIMIT: usize = 2 * 1024 * 1024;
+/// The most keys one level of a file's front matter may have (a note has about twenty)
+const MOST_KEYS: usize = 500;
 pub const SIDECAR_LIMIT: usize = 20 * 1024 * 1024;
 pub const PERSON_LIMIT: usize = 256 * 1024;
 pub const SMALL_LIMIT: usize = 16 * 1024;
@@ -360,6 +362,9 @@ impl<'a> Reader<'a> {
                 },
             };
             let (key, value) = entry(text)?;
+            if entries.len() >= MOST_KEYS {
+                return no("too many keys");
+            }
             if entries.iter().any(|(k, _)| k == key) {
                 return no("a key appears twice");
             }

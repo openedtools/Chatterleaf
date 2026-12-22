@@ -5,6 +5,7 @@
 // cloud models can be chosen only while cloud services are allowed (Privacy). Keys go in and
 // never come back out: the page only learns whether one is saved.
 
+import { unencrypted } from '@/lib/settings';
 import { useEffect, useState } from 'react';
 import { aiChoose, aiModels, aiSetKey } from '@/lib/api';
 import type { AiView, ProviderRow } from '@/lib/types';
@@ -109,6 +110,8 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
   const [tuning, setTuning] = useState(() => tuningText(view.custom));
   const [tuningProblem, setTuningProblem] = useState<string | null>(null);
 
+  const open = unencrypted(endpoint);
+
   useEffect(() => setModel(view.model), [view.model]);
 
   const load = async () => {
@@ -183,6 +186,7 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
               Save
             </button>
           </div>
+          {open && <p className="hint">This address is not encrypted (http), so others on the same network could read what is sent, the key included. Use https if the server offers it.</p>}
         </>
       )}
       <label htmlFor="ai-model">Model</label>

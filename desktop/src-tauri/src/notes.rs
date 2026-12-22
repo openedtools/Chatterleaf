@@ -358,11 +358,10 @@ pub fn inline_from_markdown(text: &str) -> Vec<Value> {
             i += 2;
             continue;
         }
-        let rest: String = chars[i..].iter().collect();
         let styled = [("**", "bold"), ("~~", "strike"), ("`", "code"), ("*", "italic"), ("_", "italic")]
             .into_iter()
             .find_map(|(mark, style)| {
-                if !rest.starts_with(mark) {
+                if !mark.chars().enumerate().all(|(k, c)| chars.get(i + k) == Some(&c)) {
                     return None;
                 }
                 let start = i + mark.chars().count();
@@ -495,8 +494,25 @@ fn blocks_with(markdown: &str, pictures: &Pictures) -> Value {
 }
 
 /// Lines of `now` the editor never saw (not in `was`) and that the new text lacks, kept after it
-pub fn merge(was: &str, now: &str, text: &str) -> String {
-    let seen: std::collections::HashSet<&str> = was.lines().chain(text.lines()).map(str::trim).collect();
+#[cfg(test)]
+fn merge(was: &str, now: &str, text: &str) -> String {
+    merge_unseen(&[was, text], now, text)
+}
+
+/// The text as it reads once it has been through the stored blocks: `* a` is `- a`, `a_b` is
+/// `a\_b`. The library's side is always in this form, so what was typed is compared in it too.
+fn settled(text: &str, pictures: &Pictures) -> String {
+    let blocks = blocks_with(text, pictures);
+    let mut lines = Vec::new();
+    match blocks_to_markdown(blocks.as_array().map_or(&[], Vec::as_slice), 0, &mut lines) {
+        Ok(()) => lines.join("\n"),
+        Err(_) => text.to_string(),
+    }
+}
+
+/// `merge`, with every text whose lines the editor has seen
+fn merge_unseen(seen: &[&str], now: &str, text: &str) -> String {
+    let seen: std::collections::HashSet<&str> = seen.iter().flat_map(|t| t.lines()).map(str::trim).collect();
     let added: Vec<&str> = now.lines().filter(|l| !l.trim().is_empty() && !seen.contains(l.trim())).collect();
     if added.is_empty() {
         return text.to_string();
@@ -593,10 +609,18 @@ impl Library {
                 current.reason.unwrap_or_else(|| "These notes cannot be edited here.".into())
             ));
         }
-        let text = match was {
-            Some(was) if was != current.markdown => merge(was, &current.markdown, text),
-            None if !current.markdown.is_empty() => merge("", &current.markdown, text),
-            _ => text.to_string(),
+        let old: Vec<Value> = row
+            .as_ref()
+            .and_then(|r| serde_json::from_str::<Value>(&r.0).ok())
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        let pictures = Pictures::of(&old).and_files(self.data_dir(), meeting_id);
+        let was = was.unwrap_or_default();
+        let was_settled = settled(was, &pictures);
+        let text = if was == current.markdown || was_settled == current.markdown {
+            text.to_string()
+        } else {
+            merge_unseen(&[was, &was_settled, text, &settled(text, &pictures)], &current.markdown, text)
         };
         let text = text.replace("\r\n", "\n");
         if text.trim().is_empty() {
@@ -605,12 +629,6 @@ impl Library {
                 .execute(&mut *tx)
                 .await?;
         } else {
-            let old: Vec<Value> = row
-                .as_ref()
-                .and_then(|r| serde_json::from_str::<Value>(&r.0).ok())
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default();
-            let pictures = Pictures::of(&old).and_files(self.data_dir(), meeting_id);
             let mut blocks = blocks_with(&text, &pictures);
             keep_ids(&mut blocks, &old);
             let blocks = blocks.to_string();
@@ -914,6 +932,34 @@ mod tests {
         assert_eq!(merge(was, now, typed), "Agenda\nBenches first\n- Bookmark at 1:05");
         // A line the person deleted on purpose stays deleted
         assert_eq!(merge("Agenda\nOld line", "Agenda\nOld line", "Agenda"), "Agenda");
+    }
+
+    #[tokio::test]
+    async fn typing_on_never_brings_back_or_doubles_a_line_stored_in_another_form() {
+        let (_dir, path) = sample_library().await;
+        let library = Library::open(&path).await.unwrap();
+        library.recording_create("meeting-n9", "Notes test", &now_text(), None).await.unwrap();
+        for first in ["snake_case", "[maybe]", "2 * 3", "#tag", "* item", "3. foo", "a_b\r\nc"] {
+            library.save_notes("meeting-n9", "", Some(&library.notes("meeting-n9").await.unwrap().markdown)).await.unwrap();
+            let one = library.save_notes("meeting-n9", first, Some("")).await.unwrap().markdown;
+            let more = format!("{one}\nmore");
+            let two = library.save_notes("meeting-n9", &more, Some(&one)).await.unwrap().markdown;
+            assert_eq!(two, more, "{first}: typed on");
+            let gone = library.save_notes("meeting-n9", "more", Some(&two)).await.unwrap().markdown;
+            assert_eq!(gone, "more", "{first}: taken out");
+        }
+        // A bookmark added meanwhile is still kept
+        library.save_notes("meeting-n9", "a_b\n- Bookmark at 0:40", Some("more")).await.unwrap();
+        let kept = library.save_notes("meeting-n9", "a_b\nc_d", Some("a_b")).await.unwrap().markdown;
+        assert_eq!(kept, "a_b\nc_d\n- Bookmark at 0:40");
+    }
+
+    #[test]
+    fn a_very_long_line_is_read_quickly() {
+        let line = "word ".repeat(100_000);
+        let clock = std::time::Instant::now();
+        inline_from_markdown(&line);
+        assert!(clock.elapsed().as_secs() < 5, "{:?}", clock.elapsed());
     }
 
     #[test]

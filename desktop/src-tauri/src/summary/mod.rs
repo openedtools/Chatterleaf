@@ -142,9 +142,10 @@ pub async fn write<M: Model>(
             let request = Request {
                 system: PART_SYSTEM.into(),
                 user: format!(
-                    "Part {} of {} of the meeting.\n\n<transcript>\n{piece}\n</transcript>",
+                    "Part {} of {} of the meeting.\n\n<transcript>\n{}\n</transcript>",
                     i + 1,
-                    total
+                    total,
+                    text::fenced(piece, "transcript")
                 ),
                 max_tokens: NOTES_TOKENS.min(model.answer_tokens()),
             };
@@ -160,7 +161,7 @@ pub async fn write<M: Model>(
             for group in groups {
                 let request = Request {
                     system: PART_SYSTEM.into(),
-                    user: format!("Shorten these notes on a meeting, keeping every decision with its time, every task and every figure.\n\n<notes>\n{group}\n</notes>"),
+                    user: format!("Shorten these notes on a meeting, keeping every decision with its time, every task and every figure.\n\n<notes>\n{}\n</notes>", text::fenced(&group, "notes")),
                     max_tokens: NOTES_TOKENS.min(model.answer_tokens()),
                 };
                 shorter.push(text::clean(&model.complete(&request, cancel, &mut |_| {}).await?));
@@ -176,11 +177,12 @@ pub async fn write<M: Model>(
     user.push_str(&language_line(input.language.as_deref()));
     if let Some(notes) = notes {
         user.push_str(&format!(
-            "\n\n{NOTES_RULES}\n<my_notes>\n{notes}\n</my_notes>"
+            "\n\n{NOTES_RULES}\n<my_notes>\n{}\n</my_notes>",
+            text::fenced(notes, "my_notes")
         ));
     }
     if !material.trim().is_empty() {
-        user.push_str(&format!("\n\n<{label}>\n{material}\n</{label}>"));
+        user.push_str(&format!("\n\n<{label}>\n{}\n</{label}>", text::fenced(&material, label)));
     }
     let request = Request {
         system: SYSTEM.into(),

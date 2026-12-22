@@ -32,6 +32,8 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/Developer/cargo-target/chatterleaf-desktop
 FFMPEG_SRC="${CHATTERLEAF_FFMPEG_SRC:-$HOME/Developer/cargo-target/ffmpeg-src}"
 # The FFmpeg program bundled beside the app: a GPL build for Apple silicon (the earlier app's)
 FFMPEG_BIN="${CHATTERLEAF_FFMPEG_BIN:-$REPO/frontend/src-tauri/binaries/ffmpeg-aarch64-apple-darwin}"
+# The one FFmpeg program that was looked at and may go into a release
+FFMPEG_SHA256=77d2c853f431318d55ec02676d9b2f185ebfdddb9f7677a251fbe453affe025a
 WIN_INSTALLER="${CHATTERLEAF_WIN_INSTALLER:-}"
 WIN_SHOWN="${WIN_INSTALLER:-<the Windows installer>}"
 OUT_ROOT="${CHATTERLEAF_RELEASE_OUT:-$HOME/Developer/cargo-target/release}"
@@ -94,6 +96,11 @@ for f in ffmpeg-8.0.tar.xz ffmpeg-8.0.1.tar.xz; do
   [ -f "$FFMPEG_SRC/$f" ] || refuse "missing FFmpeg's source $FFMPEG_SRC/$f (from https://ffmpeg.org/releases/)"
 done
 [ -x "$FFMPEG_BIN" ] || refuse "missing the FFmpeg program to bundle ($FFMPEG_BIN; set CHATTERLEAF_FFMPEG_BIN)"
+if [ "$PUBLISH" = yes ]; then
+  [ "$(shasum -a 256 "$FFMPEG_BIN" | cut -d' ' -f1)" = "$FFMPEG_SHA256" ] || refuse "the FFmpeg program to bundle is not the one that was checked ($FFMPEG_BIN)"
+else
+  say "   would check that FFmpeg is the program that was looked at (its sha256)"
+fi
 if [ -f "$UPDATER_KEY" ] && [ -f "$UPDATER_PASS" ]; then
   say "   the update signing key is there (its contents are not read in a dry run)"
 else

@@ -766,3 +766,34 @@ async fn when_the_earlier_app_cannot_be_told_the_person_may_sync_anyway() {
     sync.run(&lab.pool, &|| false).await.unwrap();
     assert!(lab.get(HERON_NOTE).is_some());
 }
+
+#[test]
+fn a_bad_hash_or_far_too_many_keys_is_refused_and_never_stops_sync() {
+    let (note, _) = phone_note(PHONE_NOTE, "Bench painting", 1, &["We start Saturday."]);
+    let sha = note.transcript.as_ref().unwrap().sha256.clone();
+    assert!(Note::parse(&note.render()).is_ok());
+    assert!(Note::parse(&note.render().replace(&sha, "aaaaaaa\u{20ac}")).is_err());
+    assert_eq!(files::sidecar_name("n", "aaaaaaa\u{20ac}"), "n.aaaaaaa\u{20ac}.transcript.json");
+    let many: String = (0..2000).map(|n| format!("k{n}: 1\n")).collect();
+    assert!(Note::parse(&format!("---\n{many}---\n")).is_err());
+}
+
+#[test]
+fn a_heading_inside_a_part_stays_in_that_part() {
+    let body = files::compose_body(Some("Agreed.\n\n## Notes\n\nFrom the summary"), Some("Mine\n## Summary\nstill mine"));
+    let (summary, notes) = files::body_parts(&body);
+    assert_eq!(summary.unwrap(), "Agreed.\n\n### Notes\n\nFrom the summary");
+    assert_eq!(notes.unwrap(), "Mine\n### Summary\nstill mine");
+}
+
+#[tokio::test]
+async fn a_new_summary_that_was_stopped_leaves_the_earlier_one_on_the_other_devices() {
+    let lab = lab().await;
+    let id = lab.one::<String>("SELECT meeting_id FROM summary_processes WHERE LOWER(status) = 'completed' LIMIT 1").await;
+    let before = super::db::note_source(&lab.pool, &id).await.unwrap().unwrap().summary;
+    assert!(before.is_some());
+    for ended in ["cancelled", "failed"] {
+        lab.exec(&format!("UPDATE summary_processes SET status = '{ended}' WHERE meeting_id = '{id}'")).await;
+        assert_eq!(super::db::note_source(&lab.pool, &id).await.unwrap().unwrap().summary, before, "{ended}");
+    }
+}

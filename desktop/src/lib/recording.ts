@@ -130,8 +130,9 @@ export function apply(live: Snapshot | null, e: RecEvent): Snapshot | null {
     case 'state':
       return { ...live, phase: e.phase, seconds: Math.max(live.seconds, e.seconds), preview: e.phase === 'recording' ? live.preview : null };
     case 'level':
-      // Seconds only move forward, and only while recording
-      return live.phase === 'recording' && e.seconds > live.seconds ? { ...live, seconds: e.seconds } : live;
+      // Seconds only move forward, and only while recording. Twelve readings come each second and
+      // the page shows whole seconds, so it is the same recording until the next one begins
+      return live.phase === 'recording' && Math.floor(e.seconds) > Math.floor(live.seconds) ? { ...live, seconds: e.seconds } : live;
     case 'line': {
       if (live.lines.some((l) => l.id === e.line.id)) return live;
       // The final line takes the place of the preview of the same words

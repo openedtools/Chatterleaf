@@ -210,3 +210,13 @@ export function writeFlag(key: string, on: boolean): void {
     // This visit only
   }
 }
+
+/** An address on another computer without encryption (this computer's own needs none) */
+export function unencrypted(address: string): boolean {
+  try {
+    const u = new URL(address.trim());
+    return u.protocol === 'http:' && !/^(localhost|.+\.localhost|127\.[\d.]+|\[::1\])$/.test(u.hostname);
+  } catch {
+    return false;
+  }
+}

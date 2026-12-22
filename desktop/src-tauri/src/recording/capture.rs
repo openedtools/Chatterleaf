@@ -179,8 +179,14 @@ where
     }
 }
 
+/// The stream is over and will not come back by itself: its device went, or its format changed
+/// (headphones switching to their call sound)
+fn ends_stream(kind: cpal::ErrorKind) -> bool {
+    matches!(kind, cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated)
+}
+
 /// Opens a stream on the device and hands its tap to the recording
-fn build(device: &cpal::Device, source: Source, name: &str, feed: &SyncSender<Feed>) -> Result<(cpal::Stream, Arc<TapStats>)> {
+fn build(device: &cpal::Device, source: Source, name: &str, feed: &SyncSender<Feed>) -> Result<Open> {
     let supported = match source {
         Source::Microphone => device.default_input_config(),
         // An output device opened for input records what it plays
@@ -193,7 +199,12 @@ fn build(device: &cpal::Device, source: Source, name: &str, feed: &SyncSender<Fe
     let (producer, tap) = ring(source, rate, name, RING_SECONDS);
     let stats = tap.stats.clone();
     let lost = feed.clone();
+    let dead = Arc::new(AtomicBool::new(false));
+    let ended = dead.clone();
     let on_error = move |e: cpal::Error| {
+        if ends_stream(e.kind()) {
+            ended.store(true, Ordering::Relaxed);
+        }
         eprintln!("recording: {source:?} stream error: {e}");
         if matches!(e.kind(), cpal::ErrorKind::DeviceNotAvailable) {
             // Never blocks the audio thread
@@ -211,7 +222,7 @@ fn build(device: &cpal::Device, source: Source, name: &str, feed: &SyncSender<Fe
     .map_err(|e| anyhow!("the stream could not be opened: {e}"))?;
     stream.play().map_err(|e| anyhow!("the stream could not start: {e}"))?;
     feed.send(Feed::Tap(tap)).map_err(|_| anyhow!("the recording has ended"))?;
-    Ok((stream, stats))
+    Ok(Open { stream, stats, dead })
 }
 
 fn default_device(host: &cpal::Host, source: Source) -> Option<cpal::Device> {
@@ -225,6 +236,8 @@ fn default_device(host: &cpal::Host, source: Source) -> Option<cpal::Device> {
 struct Open {
     stream: cpal::Stream,
     stats: Arc<TapStats>,
+    /// The stream ended by itself: it is opened again
+    dead: Arc<AtomicBool>,
 }
 
 impl Drop for Open {
@@ -243,7 +256,7 @@ fn open(source: Source, wanted: Option<String>, feed: SyncSender<Feed>) -> Resul
         .name(format!("recording-{source:?}").to_lowercase())
         .spawn(move || {
             let host = cpal::default_host();
-            let device = match (&wanted, source) {
+            let pick = || match (&wanted, source) {
                 (Some(w), Source::Microphone) => host
                     .input_devices()
                     .ok()
@@ -257,6 +270,7 @@ fn open(source: Source, wanted: Option<String>, feed: SyncSender<Feed>) -> Resul
                     .or_else(|| host.default_output_device()),
                 _ => default_device(&host, source),
             };
+            let device = pick();
             let Some(device) = device else {
                 let _ = ready_tx.send(Err(anyhow!(match source {
                     Source::Microphone => "No microphone was found.",
@@ -266,7 +280,7 @@ fn open(source: Source, wanted: Option<String>, feed: SyncSender<Feed>) -> Resul
             };
             let mut current = name_of(&device).unwrap_or_else(|| "Unnamed device".into());
             let mut open = match build(&device, source, &current, &feed) {
-                Ok((stream, stats)) => Open { stream, stats },
+                Ok(opened) => opened,
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
                     return;
@@ -279,28 +293,36 @@ fn open(source: Source, wanted: Option<String>, feed: SyncSender<Feed>) -> Resul
             // A device nobody chose follows the default device, and so does the computer's sound
             // when the chosen output was not there
             let follows = wanted.is_none() || (source == Source::System && wanted.as_deref() != Some(current.as_str()));
+            let mut told = false;
             loop {
                 match stop_rx.recv_timeout(FOLLOW_EVERY) {
-                    Err(RecvTimeoutError::Timeout) if follows => {}
+                    Err(RecvTimeoutError::Timeout) if follows || open.dead.load(Ordering::Relaxed) => {}
                     Err(RecvTimeoutError::Timeout) => continue,
                     _ => break,
                 }
-                let Some(device) = default_device(&host, source) else { continue };
+                let ended = open.dead.load(Ordering::Relaxed);
+                let Some(device) = (if ended { pick() } else { default_device(&host, source) }) else { continue };
                 let Some(now) = name_of(&device) else { continue };
-                if now == current {
+                if now == current && !ended {
                     continue;
                 }
                 // The new stream opens before the old one closes, so nothing falls between them
                 match build(&device, source, &now, &feed) {
-                    Ok((stream, stats)) => {
-                        eprintln!("recording: {source:?} moved to the new default device");
-                        open = Open { stream, stats };
+                    Ok(opened) => {
+                        eprintln!("recording: {source:?} {}", if ended { "opened again" } else { "moved to the new default device" });
+                        open = opened;
+                        told = false;
                         current = now;
                         if let Ok(mut n) = shown.lock() {
                             *n = current.clone();
                         }
                     }
-                    Err(e) => eprintln!("recording: {source:?} could not follow the default device: {e:#}"),
+                    // Tried again every second, and said once
+                    Err(e) if !told => {
+                        told = true;
+                        eprintln!("recording: {source:?} could not be opened again: {e:#}");
+                    }
+                    Err(_) => {}
                 }
             }
             drop(open);
