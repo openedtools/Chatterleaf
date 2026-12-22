@@ -388,6 +388,7 @@ pub fn run() {
             who_spoke::commands::speakers_set_detect_on_save,
             // ===== Parity: recording =====
             note_pictures::notes_add_picture,
+            note_pictures::notes_add_picture_file,
             note_pictures::notes_picture,
             recording::commands::recording_set_output,
             recording::commands::recording_set_language,

@@ -300,6 +300,32 @@ pub async fn notes_add_picture(state: tauri::State<'_, crate::State>, meeting_id
     })?
 }
 
+/// Adds a picture file dropped on the window. Read only as far as a picture may be large, and kept
+/// only when its bytes are a picture's.
+#[tauri::command]
+pub async fn notes_add_picture_file(state: tauri::State<'_, crate::State>, meeting_id: String, path: String) -> Result<String, String> {
+    let bytes = tokio::task::spawn_blocking(move || read_file(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())??;
+    library(&state)?.add_note_picture(&meeting_id, bytes).await.map_err(|e| {
+        eprintln!("notes: a dropped picture was not added: {e:#}");
+        "The picture could not be added.".to_string()
+    })?
+}
+
+fn read_file(path: &Path) -> std::result::Result<Vec<u8>, String> {
+    use std::io::Read;
+    let unread = |_| "The picture could not be read.".to_string();
+    if !std::fs::metadata(path).map_err(unread)?.is_file() {
+        return Err("Only PNG, JPEG, GIF and WebP pictures can go into notes.".into());
+    }
+    let mut bytes = Vec::new();
+    // One byte more than allowed is enough to know it is too large
+    let file = std::fs::File::open(path).map_err(unread)?;
+    file.take(MOST_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(unread)?;
+    Ok(bytes)
+}
+
 /// The picture a line in the notes names, as a data address; none when its file is not there
 #[tauri::command]
 pub async fn notes_picture(state: tauri::State<'_, crate::State>, meeting_id: String, line: String) -> Result<Option<String>, String> {
@@ -455,6 +481,24 @@ mod tests {
         assert!(library.add_note_picture("meeting-far", PNG.to_vec()).await.unwrap().is_err());
         assert!(library.add_note_picture("meeting-gone", PNG.to_vec()).await.unwrap().is_err());
         assert!(!dir.path().join(FOLDER).exists());
+    }
+
+    #[test]
+    fn a_dropped_file_is_read_whole_and_never_much_past_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("heron.png");
+        std::fs::write(&file, PNG).unwrap();
+        assert_eq!(read_file(&file).unwrap(), PNG);
+        std::fs::File::create(&file).unwrap().set_len(MOST_BYTES as u64 + 5000).unwrap();
+        let bytes = read_file(&file).unwrap();
+        assert_eq!(bytes.len(), MOST_BYTES + 1);
+        assert!(keep(dir.path(), "meeting-1", &bytes).unwrap_err().contains("20 MB"));
+        assert!(read_file(dir.path()).is_err(), "a folder");
+        assert!(read_file(&dir.path().join("gone.png")).is_err());
+        std::fs::write(&file, b"only text").unwrap();
+        assert!(keep(dir.path(), "meeting-1", &read_file(&file).unwrap())
+            .unwrap_err()
+            .contains("Only PNG"));
     }
 
     #[test]

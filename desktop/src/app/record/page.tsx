@@ -17,6 +17,7 @@ import { clock, readyNote } from '@/lib/recording';
 import { AskBox } from '@/components/AskBox';
 import { ConsentReminder } from '@/components/ConsentReminder';
 import { copyForAI } from '@/components/Handoff';
+import { LiveLanguage } from '@/components/LiveLanguage';
 import { MyNotes } from '@/components/MyNotes';
 
 export default function RecordPage() {
@@ -30,6 +31,8 @@ export default function RecordPage() {
   const [marked, setMarked] = useState<string | null>(null);
   // AE5b: My notes open beside the live transcript, with Ask under them
   const [notesOpen, setNotesOpen] = useState(true);
+  // Parity: the transcript can be hidden too; the notes then have the whole width
+  const [transcriptOpen, setTranscriptOpen] = useState(true);
   // AE5b: the divider between them, where it was last left
   const [share, setShare] = useState(DEFAULT_SHARE);
   useEffect(() => setShare(readShare()), []);
@@ -38,7 +41,7 @@ export default function RecordPage() {
   useEffect(() => {
     const el = list.current;
     if (el && following) el.scrollTop = el.scrollHeight;
-  }, [lines.length, live?.preview?.text, following]);
+  }, [lines.length, live?.preview?.text, following, transcriptOpen]);
 
   useEffect(() => {
     if (!marked) return;
@@ -125,8 +128,22 @@ export default function RecordPage() {
       ))}
 
       <ConsentReminder />
-      <div className={`rec-body${notesOpen ? ' with-notes' : ''}`}>
+      <div className={`rec-body${notesOpen && transcriptOpen ? ' with-notes' : ''}`}>
+      {transcriptOpen && (
       <section className="live-transcript" aria-label="Live transcript" style={notesOpen ? { flex: `${share} 1 0` } : undefined}>
+        <div className="live-head">
+          <LiveLanguage key={live.meeting_id} now={live.language ?? null} disabled={saving} />
+          <button
+            type="button"
+            className="quiet-button"
+            onClick={() => {
+              setTranscriptOpen(false);
+              setNotesOpen(true);
+            }}
+          >
+            Hide transcript
+          </button>
+        </div>
         <div
           className="live-lines"
           ref={list}
@@ -166,7 +183,8 @@ export default function RecordPage() {
         </div>
         <GrowingVine seconds={live.seconds} />
       </section>
-      {notesOpen && <Divider share={share} onShare={setShare} />}
+      )}
+      {notesOpen && transcriptOpen && <Divider share={share} onShare={setShare} />}
       {notesOpen && (
         <aside className="rec-notes" aria-label="My notes and Ask" style={{ flex: `${100 - share} 1 0` }}>
           <div className="rec-notes-head">
@@ -175,7 +193,10 @@ export default function RecordPage() {
               <button type="button" className="quiet-button" onClick={() => void copyForAI(live.meeting_id)}>
                 Copy notes and transcript
               </button>
-              <button type="button" className="quiet-button" onClick={() => setNotesOpen(false)}>
+              <button type="button" className="quiet-button" onClick={() => {
+                setNotesOpen(false);
+                setTranscriptOpen(true);
+              }}>
                 Hide notes
               </button>
             </span>
@@ -185,6 +206,11 @@ export default function RecordPage() {
         </aside>
       )}
       </div>
+      {!transcriptOpen && (
+        <button type="button" className="text-link float-toggle" onClick={() => setTranscriptOpen(true)}>
+          Show the transcript
+        </button>
+      )}
       {!notesOpen && (
         <button type="button" className="text-link float-toggle" onClick={() => setNotesOpen(true)}>
           Show my notes

@@ -2,14 +2,17 @@
 
 // My notes (plan AE5b): a plain page to type on, saved by itself a moment after typing stops,
 // on a saved meeting and beside the live transcript while recording. Markdown lines become the
-// earlier app's blocks in the core. Notes holding a picture or a table are shown, not edited.
+// earlier app's blocks in the core. Notes holding a table are shown, not edited. A picture is a
+// line of its own in the text (`[image 3f2a9c1b]`) and shown under it (parity).
 // "Add to note" from an answer comes here when the editor is open, so nothing typed is lost.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inApp, problemText } from '@/lib/api';
 import { addAnswer, ADD_TO_NOTE, getNotes, notesFlushed, notesPending, onNotesFlush, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
 import { parseBlocks } from '@/lib/markdown';
+import { addNotePicture, addNotePictureFile, PICTURE_KINDS, refusal, takePictures, withLine, withoutLine } from '@/lib/parity-recording';
 import { Blocks } from './Markdown';
+import { NotePictures } from './NotePictures';
 import { markNotesUnsaved } from '@/lib/meetings';
 
 type Props = {
@@ -25,6 +28,16 @@ type Props = {
 };
 
 type Status = 'idle' | 'saving' | 'saved' | 'problem';
+
+/** A file's bytes as base64 */
+function base64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => reject(new Error('The picture could not be read.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false }: Props) {
   const [text, setText] = useState<string | null>(null);
@@ -154,6 +167,66 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
     return () => window.removeEventListener(ADD_TO_NOTE, take);
   }, [meetingId, editable, text, flush]);
 
+  const change = useCallback(
+    (v: string) => {
+      latest.current = v;
+      setText(v);
+      setPending(true);
+      // AE6: kept from the empty-meeting tidy-up until this text is saved
+      markNotesUnsaved(meetingId, true);
+      setStatus('idle');
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => void flush(), SAVE_AFTER_MS);
+    },
+    [meetingId, flush, setPending],
+  );
+
+  // Parity: pictures, one after another, each on a line of its own where the cursor is
+  const picker = useRef<HTMLInputElement>(null);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const addPictures = useCallback(
+    async (adds: (() => Promise<string>)[]) => {
+      setProblem(null);
+      for (const add of adds) {
+        try {
+          const line = await add();
+          // The page was left meanwhile: its text is saved, so nothing is put in it now
+          if (!here.current) return;
+          const el = area.current;
+          const put = withLine(latest.current, el ? el.selectionStart : latest.current.length, line);
+          change(put.text);
+          window.requestAnimationFrame(() => el?.setSelectionRange(put.at, put.at));
+          await new Promise((next) => window.requestAnimationFrame(next));
+        } catch (e) {
+          setProblem(problemText(e));
+        }
+      }
+    },
+    [change],
+  );
+  const addFiles = useCallback(
+    (files: File[]) =>
+      addPictures(
+        files.map((f) => async () => {
+          const why = refusal(f);
+          if (why) throw new Error(why);
+          return addNotePicture(meetingId, await base64(f));
+        }),
+      ),
+    [addPictures, meetingId],
+  );
+  const editing = text !== null && editable;
+  useEffect(() => {
+    if (!editing) return;
+    return takePictures((paths) => void addPictures(paths.map((p) => () => addNotePictureFile(meetingId, p))));
+  }, [editing, addPictures, meetingId]);
+
   // The page grows with what is typed
   useEffect(() => {
     const el = area.current;
@@ -180,21 +253,39 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
           placeholder="Write your notes..."
           value={text}
           spellCheck
-          onChange={(e) => {
-            const v = e.target.value;
-            latest.current = v;
-            setText(v);
-            setPending(true);
-            // AE6: kept from the empty-meeting tidy-up until this text is saved
-            markNotesUnsaved(meetingId, true);
-            setStatus('idle');
-            window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => void flush(), SAVE_AFTER_MS);
+          onChange={(e) => change(e.target.value)}
+          onPaste={(e) => {
+            // Copied text wins over the picture of it some apps put beside it
+            const files = [...e.clipboardData.files];
+            if (!files.length || e.clipboardData.getData('text/plain')) return;
+            e.preventDefault();
+            void addFiles(files);
           }}
           onBlur={() => {
             if (timer.current !== undefined) void flush();
           }}
         />
+      )}
+      <NotePictures meetingId={meetingId} text={text ?? shown ?? ''} onRemove={editing ? (line) => change(withoutLine(latest.current, line)) : undefined} />
+      {editing && (
+        <p className="notes-add">
+          <button type="button" className="text-link" onClick={() => picker.current?.click()}>
+            Add a picture
+          </button>
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            multiple
+            accept={PICTURE_KINDS.join(',')}
+            aria-label="Pictures for the notes"
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              e.target.value = '';
+              void addFiles(files);
+            }}
+          />
+        </p>
       )}
       <p className="notes-status" role="status" aria-live="polite">
         {status === 'saving' ? 'Saving\u2026' : status === 'saved' ? 'Saved' : '\u00a0'}

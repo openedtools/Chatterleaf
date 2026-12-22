@@ -139,6 +139,7 @@
     "allow-speaker-two-people",
     "allow-speakers-set-detect-on-save",
     "allow-notes-add-picture",
+    "allow-notes-add-picture-file",
     "allow-notes-picture",
     "allow-recording-set-output",
     "allow-recording-set-language",

@@ -188,7 +188,7 @@ async fn sweep_holding(
                 *sweeper.bin_again() = report.bin_again.iter().cloned().collect();
                 *sweeper.held() = report.held.clone();
             }
-            if report.deleted > 0 || !report.held.is_empty() || report.clock_went_back || report.clock_jumped {
+            if report.deleted > 0 || report.waiting > 0 || !report.held.is_empty() || report.clock_went_back || report.clock_jumped {
                 let _ = app.emit(EVENT, &report);
             }
             // AE6 package 5: detection on save cut short by a quit runs again, one at a time,

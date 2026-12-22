@@ -138,6 +138,7 @@ const COMMANDS: &[&str] = &[
     "speakers_set_detect_on_save",
     // Parity: recording
     "notes_add_picture",
+    "notes_add_picture_file",
     "notes_picture",
     "recording_set_output",
     "recording_set_language",

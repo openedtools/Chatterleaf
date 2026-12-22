@@ -78,7 +78,11 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
         if (e.kind === 'quit_asked') setQuitAsked(true);
         if (e.kind === 'recovered') setInfo((i) => (i ? { ...i, recovered: e.meetings } : i));
         // Another window started the recording: fetch it whole
-        if (e.kind === 'state' && e.phase === 'recording' && liveId.current !== e.meeting_id) void refresh();
+        if (e.kind === 'state' && e.phase === 'recording' && liveId.current !== e.meeting_id) {
+          // Parity: the one saved before is over with, or this one's saving would show that meeting
+          setSaved(null);
+          void refresh();
+        }
         // Saved, from whichever window pressed Stop
         if (e.kind === 'saved') {
           setSaved((s) => s ?? { meeting_id: e.meeting_id, folder: '', seconds: 0, lines: 0, audio_file: e.audio_file, problem: e.problem });

@@ -10,6 +10,7 @@ import { aiSetCloud, retentionApply, retentionConfirm, retentionKeepHeld, retent
 import { size } from '@/lib/format';
 import { privacySentence, RETENTION_CHOICES } from '@/lib/settings';
 import type { AiView, ApplyPreview, RetentionChoice, RetentionView } from '@/lib/types';
+import { DeletingWords, StorageSettings } from './Storage';
 import { Choices, Problem, Setting, Switch } from './parts';
 
 export function PrivacySentence({
@@ -150,6 +151,7 @@ export function PrivacySection({
 
       <Setting id="retention" label="Keep recordings" wide hint="Only the audio is deleted. Transcripts, summaries and notes stay. For recordings made from now on.">
         <Choices name="retention" labelledBy="retention-label" value={retention?.setting ?? null} onChange={choose} options={RETENTION_CHOICES.map(({ value, label, hint }) => ({ value, label, hint, disabled: working }))} />
+        {retention && <DeletingWords setting={retention.setting} />}
         {retention && (
           <div className="retention-more">
             {!preview ? (
@@ -228,6 +230,7 @@ export function PrivacySection({
         {working && <p className="settings-note">Working on it. If a clean-up of recordings is already going, this waits for it, up to a minute.</p>}
       </div>
       <Problem text={problem} />
+      <StorageSettings retention={retention} />
 
       <Setting id="reminder" label="Remind me to tell people" hint="A short note when a recording starts: let everyone know they are being recorded.">
         <Switch on={reminder} onChange={setReminder} labelledBy="reminder-label" />

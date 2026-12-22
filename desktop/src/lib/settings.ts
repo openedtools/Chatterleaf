@@ -51,6 +51,9 @@ export const SETTINGS: SettingInfo[] = [
   // ===== AE6 package 5 =====
   { id: 'speaker-model', section: 'transcription', label: 'Speaker model', hint: 'Tells voices apart, so Detect speakers can say who spoke each line.', words: 'speakers voices who spoke diarization people download' },
   { id: 'detect-on-save', section: 'transcription', label: 'Detect speakers when a recording ends', hint: 'Works out who spoke each line right after a recording is saved.', words: 'speakers voices who spoke diarization automatic' },
+  // ===== Parity: recording =====
+  { id: 'sound-check', section: 'recording', label: 'Check the sound', hint: 'See how loud the microphone and the computer are.', words: 'level meter volume test microphone speakers headphones output' },
+  { id: 'storage-lists', section: 'privacy', label: 'Audio still here, and why', hint: 'Recordings without a meeting, and audio kept or still to be deleted.', words: 'storage disk space unmanaged orphan pending kept' },
 ];
 
 const fold = (s: string) => s.toLocaleLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');

@@ -10,6 +10,7 @@ import { QuitQuestion, RecorderProvider } from './Recorder';
 import { Said } from './Handoff';
 import { FirstRun } from './FirstRun';
 import { ImportProgress } from './ImportProgress';
+import { SavingNote } from './SavingNote';
 import { Corner } from './Paper';
 import { Sidebar } from './Sidebar';
 import { UpdateNotice } from './UpdateNotice';
@@ -39,6 +40,7 @@ function Frame({ children }: { children: ReactNode }) {
         {!plain && !welcome && <Corner />}
         {children}
         {!welcome && <ImportProgress />}
+        {!welcome && <SavingNote />}
         <Said />
         <FirstRun />
         {!welcome && <UpdateNotice />}

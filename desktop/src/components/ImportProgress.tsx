@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { inApp, problemText } from '@/lib/api';
 import { cancelImport, ended, importFile, importing, importLine, importStatus, isAudioFile, onImport, stopImportAndQuit, type ImportEvent } from '@/lib/importing';
+import { looksLikePicture, pictureTaker } from '@/lib/parity-recording';
 import { useLibrary } from './Library';
 import { recordOptions } from './RecordChoices';
 
@@ -49,7 +50,7 @@ export function ImportProgress() {
   const { reload, folder } = useLibrary();
   const [event, setEvent] = useState<ImportEvent | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [over, setOver] = useState(false);
+  const [over, setOver] = useState<'audio' | 'picture' | null>(null);
   const [stopping, setStopping] = useState(false);
   const [quitAsked, setQuitAsked] = useState(false);
   const shownDone = useRef<string | null>(null);
@@ -114,12 +115,22 @@ export function ImportProgress() {
   useEffect(() => {
     if (!inApp()) return;
     const stops = [
-      listen<{ paths?: string[] }>('tauri://drag-enter', (e) => setOver((e.payload.paths ?? []).some(isAudioFile))),
-      listen('tauri://drag-leave', () => setOver(false)),
+      listen<{ paths?: string[] }>('tauri://drag-enter', (e) => {
+        const paths = e.payload.paths ?? [];
+        // Parity: a picture goes into the notes, when they are open
+        setOver(paths.some(isAudioFile) ? 'audio' : pictureTaker() && paths.some(looksLikePicture) ? 'picture' : null);
+      }),
+      listen('tauri://drag-leave', () => setOver(null)),
       listen<{ paths?: string[] }>('tauri://drag-drop', (e) => {
-        setOver(false);
+        setOver(null);
         const paths = e.payload.paths ?? [];
         const audio = paths.filter(isAudioFile);
+        const pictures = paths.filter(looksLikePicture);
+        const taker = pictureTaker();
+        if (pictures.length && taker) {
+          taker(pictures);
+          if (!audio.length) return;
+        }
         if (!audio.length) {
           if (paths.length) setProblem('Only audio files can be imported: MP4, M4A, WAV, MP3, FLAC, OGG, AAC, MKV, WebM or WMA.');
           return;
@@ -151,7 +162,7 @@ export function ImportProgress() {
     <>
       {over && (
         <div className="import-drop" aria-hidden="true">
-          <p>Drop to import this recording</p>
+          <p>{over === 'audio' ? 'Drop to import this recording' : 'Drop to add it to your notes'}</p>
         </div>
       )}
       {quitAsked && (
