@@ -220,6 +220,30 @@ pub fn keep(data_dir: &Path, meeting_id: &str, bytes: &[u8]) -> std::result::Res
     Ok(file)
 }
 
+/// Removes the pictures of a meeting being deleted, then their folder if that empties it. Only the
+/// four kinds of picture under plain names; nothing through a link; anything else stays. How many
+/// could not be removed.
+pub fn remove_all(data_dir: &Path, meeting_id: &str) -> usize {
+    let home = data_dir.join(FOLDER);
+    let folder = home.join(meeting_id);
+    if !plain_name(meeting_id) || crate::retention::files::is_link(&home) || crate::retention::files::is_link(&folder) {
+        return 0;
+    }
+    let mut left = 0;
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let ending = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+        let ours = entry.file_name().to_str().is_some_and(plain_name)
+            && entry.file_type().is_ok_and(|t| t.is_file())
+            && matches!(ending.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp"));
+        if ours && std::fs::remove_file(&path).is_err() {
+            left += 1;
+        }
+    }
+    let _ = std::fs::remove_dir(&folder);
+    left
+}
+
 /// A picture's bytes and kind, from this app's own folder only
 fn read_picture(data_dir: &Path, block: &Value) -> Option<(Vec<u8>, &'static str)> {
     let (key, file) = place_in_notes(block["props"]["url"].as_str()?)?;

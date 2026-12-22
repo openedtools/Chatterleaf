@@ -418,6 +418,19 @@ impl Library {
                 return Ok(Deleted::Waiting);
             }
         }
+        // The pictures in its notes are the meeting's too, unless another meeting's notes show them
+        let (shown,): (bool,) =
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM meeting_user_notes WHERE meeting_id <> ? AND INSTR(body_blocks, ?) > 0)")
+                .bind(id)
+                .bind(id)
+                .fetch_one(pool)
+                .await?;
+        let (dir, key) = (self.data_dir().to_path_buf(), id.to_string());
+        let left = if shown { 0 } else { on_disk(move || crate::note_pictures::remove_all(&dir, &key), 1).await };
+        if left > 0 {
+            eprintln!("meetings: {left} picture(s) of {id} are in use; deleting it is tried again later");
+            return Ok(Deleted::Waiting);
+        }
 
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         for table in [

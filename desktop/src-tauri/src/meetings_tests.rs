@@ -847,3 +847,44 @@ async fn deleting_waits_for_the_earlier_app_to_close() {
     );
     assert!(!folder.exists());
 }
+
+#[tokio::test]
+async fn deleting_a_meeting_removes_its_note_pictures_and_nothing_else() {
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &[0; 16]].concat();
+    let lib = lib().await;
+    let made = |name: &'static str| async { lib.library.meeting_create(name, None).await.unwrap().meeting.id };
+    let (gone, shown, other) = (made("Pond").await, made("Heron").await, made("Reeds").await);
+    let folder = |id: &str| lib.dir.path().join("note-images").join(id);
+    let mut lines = Vec::new();
+    for id in [&gone, &shown, &other] {
+        let line = lib.library.add_note_picture(id, png.clone()).await.unwrap().unwrap();
+        lib.library.save_notes(id, &line, None).await.unwrap();
+        lines.push(line);
+    }
+    // A picture taken out of the notes is still the meeting's; a file that is no picture is not ours
+    lib.library.add_note_picture(&gone, png.clone()).await.unwrap().unwrap();
+    std::fs::write(folder(&gone).join("mine.txt"), b"kept").unwrap();
+    assert_eq!(lib.library.meeting_delete(&gone, &lib.roots).await.unwrap(), Deleted::Gone);
+    let left: Vec<_> = std::fs::read_dir(folder(&gone)).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["mine.txt"]);
+    assert_eq!(std::fs::read_dir(folder(&shown)).unwrap().count(), 1);
+
+    // Another meeting's notes show the picture: it stays with them
+    let blocks: (String,) = sqlx::query_as("SELECT body_blocks FROM meeting_user_notes WHERE meeting_id = ?")
+        .bind(&shown)
+        .fetch_one(lib.library.writer().await.unwrap())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE meeting_user_notes SET body_blocks = ? WHERE meeting_id = ?")
+        .bind(blocks.0)
+        .bind(&other)
+        .execute(lib.library.writer().await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(lib.library.meeting_delete(&shown, &lib.roots).await.unwrap(), Deleted::Gone);
+    assert!(lib.library.note_picture(&other, &lines[1]).await.unwrap().is_some());
+
+    // With no notes pointing at it any more, the folder goes when it is empty
+    assert_eq!(lib.library.meeting_delete(&other, &lib.roots).await.unwrap(), Deleted::Gone);
+    assert!(!folder(&other).exists());
+}

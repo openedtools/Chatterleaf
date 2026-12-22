@@ -202,6 +202,21 @@ pub async fn daily_check(dir: tauri::State<'_, crate::settings::DataDir>, on: Op
     .map_err(|e| e.to_string())?
 }
 
+/// How the uninstaller asks for the daily check to be taken away (windows/hooks.nsh)
+pub const REMOVE_FLAG: &str = "--remove-daily-check";
+
+/// Takes the daily check away and returns true when started with `--remove-daily-check`: the
+/// program is being uninstalled, and the task would start one that is gone
+pub fn remove_if_asked() -> bool {
+    if !std::env::args().skip(1).any(|a| a == REMOVE_FLAG) {
+        return false;
+    }
+    if AVAILABLE {
+        settle(&System, false);
+    }
+    true
+}
+
 /// The definition as Task Scheduler reads a file: UTF-16, little end first, with its mark
 pub fn file_bytes(definition: &str) -> Vec<u8> {
     let mut bytes = vec![0xFF, 0xFE];
