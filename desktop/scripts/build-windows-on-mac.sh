@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Builds the Windows installer on a Mac, from the current commit. A build made on a Windows PC stays
+# the reference; this one cannot be run or tested here. Set-up and reasons are in CLAUDE.md.
+#   desktop/scripts/build-windows-on-mac.sh [output folder]     (the Desktop when left out)
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+OUT="${1:-$HOME/Desktop}"
+WORK="${CHATTERLEAF_WIN_WORKTREE:-$HOME/Developer/chatterleaf-win}"
+TARGET=x86_64-pc-windows-msvc
+BREW="$(brew --prefix)"
+XWIN="$HOME/Library/Caches/cargo-xwin/xwin"
+
+export PATH="$BREW/opt/llvm/bin:$BREW/opt/lld/bin:$BREW/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="${CHATTERLEAF_WIN_TARGET_DIR:-$HOME/Developer/cargo-target/chatterleaf-win}"
+# Runs on any 64-bit PC of the last fifteen years, and carries no home folder (it names the owner)
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-cpu=x86-64-v2 --remap-path-prefix=$HOME=~"
+export CL_FLAGS="/clang:-ffile-prefix-map=$HOME=~"
+# Homebrew's Clang refuses pointer casts in llama.cpp that Microsoft's compiler accepts, and its
+# libclang leaves whisper's settings empty, so the bindings are read with Xcode's
+export CFLAGS="-Wno-incompatible-pointer-types"
+export LIBCLANG_PATH=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
+export BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc="--target=$TARGET -isystem $XWIN/crt/include -isystem $XWIN/sdk/include/ucrt -isystem $XWIN/sdk/include/um -isystem $XWIN/sdk/include/shared"
+# The installer maker crashes without a UTF-8 locale
+export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
+
+commit="$(git -C "$REPO" rev-parse --short HEAD)"
+[ -d "$WORK" ] && git -C "$REPO" worktree remove --force "$WORK"
+git -C "$REPO" worktree add --detach "$WORK" HEAD >/dev/null
+export CMAKE_PROJECT_INCLUDE="$WORK/.github/force-portable-ggml.cmake"
+# The engines keep their CMake set-up between builds; started fresh, the settings above reach them
+rm -rf "$CARGO_TARGET_DIR/$TARGET/release/build"/{llama-cpp-sys-2,whisper-rs-sys}-* 2>/dev/null || true
+
+"$WORK/desktop/scripts/get-ffmpeg.sh" windows
+(cd "$WORK/desktop/model-runner" && cargo xwin build --release --target "$TARGET")
+cp "$CARGO_TARGET_DIR/$TARGET/release/chatterleaf-model.exe" "$WORK/desktop/src-tauri/binaries/chatterleaf-model-$TARGET.exe"
+
+cd "$WORK/desktop"
+bun install --frozen-lockfile
+# The signing script needs PowerShell. Without the update key there is no update file either
+settings='{"bundle":{"windows":{"signCommand":null}}}'
+[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || settings='{"bundle":{"createUpdaterArtifacts":false,"windows":{"signCommand":null}}}'
+bun tauri build --runner cargo-xwin --target "$TARGET" --bundles nsis --config src-tauri/tauri.release.conf.json --config "$settings"
+
+version="$(node "$WORK/scripts/lint/versions.mjs" print)"
+installer="$CARGO_TARGET_DIR/$TARGET/release/bundle/nsis/Chatterleaf_${version}_x64-setup.exe"
+[ -f "$installer" ] || { echo "No installer at $installer" >&2; exit 1; }
+node scripts/check-bundle.mjs --windows "$installer" "$version"
+mkdir -p "$OUT"
+cp "$installer" "$OUT/Chatterleaf_${version}_x64-setup-$commit.exe"
+[ -f "$installer.sig" ] && cp "$installer.sig" "$OUT/Chatterleaf_${version}_x64-setup-$commit.exe.sig"
+echo "Windows installer: $OUT/Chatterleaf_${version}_x64-setup-$commit.exe"

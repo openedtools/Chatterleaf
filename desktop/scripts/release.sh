@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Releases the new desktop app (plan AE6) the way frontend/scripts/release.sh releases the earlier
-# one, so installed copies of the earlier app update to it: the same version number (both apps
-# carry it; raise it with `node frontend/scripts/lint/versions.mjs set 0.15.0`), tag v<version>,
+# Releases the new desktop app (plan AE6) on the earlier app's address and with its key,
+# so installed copies of the earlier app update to it. One version number, raised with
+# `node scripts/lint/versions.mjs set 0.15.0`, tag v<version>,
 # title "Chatterleaf <version>", the same installer names and fixed-name "latest" copies, the
 # signed update files and latest.json on the same release address, and FFmpeg's licence, source
 # and notice.
@@ -30,8 +30,6 @@ done
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/Developer/cargo-target/chatterleaf-desktop}"
 FFMPEG_SRC="${CHATTERLEAF_FFMPEG_SRC:-$HOME/Developer/cargo-target/ffmpeg-src}"
-# The FFmpeg program bundled beside the app: a GPL build for Apple silicon (the earlier app's)
-FFMPEG_BIN="${CHATTERLEAF_FFMPEG_BIN:-$REPO/frontend/src-tauri/binaries/ffmpeg-aarch64-apple-darwin}"
 WIN_INSTALLER="${CHATTERLEAF_WIN_INSTALLER:-}"
 WIN_SHOWN="${WIN_INSTALLER:-<the Windows installer>}"
 OUT_ROOT="${CHATTERLEAF_RELEASE_OUT:-$HOME/Developer/cargo-target/release}"
@@ -74,11 +72,11 @@ else
 fi
 
 say "== The version (both apps carry one number)"
-version="$(node frontend/scripts/lint/versions.mjs print)" || { echo "Not releasing: the versions disagree (node frontend/scripts/lint/versions.mjs)." >&2; exit 1; }
+version="$(node scripts/lint/versions.mjs print)" || { echo "Not releasing: the versions disagree (node scripts/lint/versions.mjs)." >&2; exit 1; }
 tag="v$version"
 say "   version $version, tag $tag, title \"Chatterleaf $version\""
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-  refuse "version $version is already released (tag $tag); raise it with node frontend/scripts/lint/versions.mjs set <version>"
+  refuse "version $version is already released (tag $tag); raise it with node scripts/lint/versions.mjs set <version>"
 fi
 if [ "$PUBLISH" = yes ]; then
   [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ] || refuse "version $version is already released on GitHub (tag $tag)"
@@ -93,7 +91,6 @@ say "== What the release needs"
 for f in ffmpeg-8.0.tar.xz ffmpeg-8.0.1.tar.xz; do
   [ -f "$FFMPEG_SRC/$f" ] || refuse "missing FFmpeg's source $FFMPEG_SRC/$f (from https://ffmpeg.org/releases/)"
 done
-[ -x "$FFMPEG_BIN" ] || refuse "missing the FFmpeg program to bundle ($FFMPEG_BIN; set CHATTERLEAF_FFMPEG_BIN)"
 if [ -f "$UPDATER_KEY" ] && [ -f "$UPDATER_PASS" ]; then
   say "   the update signing key is there (its contents are not read in a dry run)"
 else
@@ -110,7 +107,7 @@ if [ -n "$WIN_INSTALLER" ] && [ -f "$WIN_INSTALLER" ] && [ -f "$WIN_INSTALLER.si
 else
   refuse "no Windows installer (build it on the PC with the release configuration, then set CHATTERLEAF_WIN_INSTALLER to the -setup.exe with its .sig beside it; it is checked with 7zz)"
 fi
-(cd frontend && node scripts/lint/privacy.mjs >/dev/null) || refuse "the privacy check failed"
+node scripts/lint/privacy.mjs >/dev/null || refuse "the privacy check failed"
 
 if [ "$PUBLISH" = yes ]; then
   TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY")"
@@ -127,7 +124,7 @@ say "== The Mac build of $short (shipped, from tauri.release.conf.json)"
 step mkdir -p "$DESKTOP/src-tauri/binaries"
 step bash -c "cd '$DESKTOP/model-runner' && CARGO_TARGET_DIR='$TARGET_DIR' cargo build --release --features metal"
 step cp "$TARGET_DIR/release/chatterleaf-model" "$DESKTOP/src-tauri/binaries/chatterleaf-model-$TRIPLE"
-step cp "$FFMPEG_BIN" "$DESKTOP/src-tauri/binaries/ffmpeg-$TRIPLE"
+step "$DESKTOP/scripts/get-ffmpeg.sh" mac
 step bash -c "cd '$DESKTOP' && bun install --frozen-lockfile"
 step bash -c "cd '$DESKTOP' && CARGO_TARGET_DIR='$TARGET_DIR' bun tauri build --config src-tauri/tauri.release.conf.json"
 app="$TARGET_DIR/release/bundle/macos/Chatterleaf.app"

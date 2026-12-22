@@ -1,4 +1,6 @@
 # Plan: Quire desktop, Phase A (from spec.md, accepted 2026-11-01)
+
+> The earlier app (0.14 and before) was removed from this repository when the new one replaced it, so paths under `frontend/` below name files that are no longer here.
 Status: approved by the owner on 2026-11-01 at the plan gate. P1 (identifier `com.openedtools.notes`), P2 (branch `enhance/quire-phase-a`) and P3 (classify the failing tests, fix causes, delete only tests of removed code) accepted as recommended. The spec amendments below are applied to `spec.md` section 11.
 
 

@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 use super::catalog::{self, EngineKind, ModelSpec};
 use super::store::ModelStore;
 
-const FIXTURES: [&str; 2] = ["garden-club-monologue.m4a", "he_aac_48k_5s.m4a"];
+const FIXTURES: [&str; 2] = ["garden-club-monologue.m4a", "pond-chime-he-aac.m4a"];
 
 pub(crate) fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/tests/fixtures")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/audio")
 }
 
 /// Expected text by model id, then by fixture

@@ -1,5 +1,7 @@
 # Desktop parity checklist (gate for Phase AE6)
 
+> The earlier app (0.14 and before) was removed from this repository when the new one replaced it, so paths under `frontend/` below name files that are no longer here.
+
 The new desktop app in `desktop/` replaces the old one in `frontend/` only when every item below passes in the new app (plan.md, AE6). The list was made on 2026-12-19 by reading the old app: every route in `frontend/src/app`, the components they reach, every Tauri command the window invokes (223 of the 269 registered in `src-tauri/src/lib.rs`), every event it listens to, the tray, the command-line switches, the settings it stores, `spec.md`, `plan.md` and `sync-format.md`.
 
 How to read an item: what the person can do, in plain words, then where it lives in the old app or which spec or plan id promised it, then the test that checks it today. Tests named `*.ui.ts` are Playwright tests in `frontend/tests/ui`; `*.test.ts` are bun tests in `frontend/tests/lib`, `hooks` or `keys`. "none" means it is checked by hand. Rust behaviour also has inline `cargo test --lib` tests in the module named as the source; they carry over with the code they test.

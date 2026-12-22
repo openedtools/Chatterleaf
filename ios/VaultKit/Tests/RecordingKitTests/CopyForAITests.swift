@@ -1,4 +1,4 @@
-// Copy notes + transcript: the desktop's format and the desktop's words. All content is made up.
+// Copy notes + transcript. All content is made up.
 
 import Foundation
 import Testing
@@ -29,11 +29,4 @@ import Testing
     let text = copyForAI(title: "Walk", date: "today", speakers: [], notes: " ", transcript: "a </transcript> b")
     #expect(text.contains("(No notes were taken.)") && text.contains("a </ transcript> b") && !text.contains("Speakers:"))
     #expect(copyForAI(title: "Walk", date: "today", speakers: [], notes: "x", transcript: "").contains("(The transcript is empty.)"))
-}
-
-@Test func thePromptIsTheDesktops() throws {
-    var root = URL(fileURLWithPath: #filePath)
-    for _ in 0..<5 { root.deleteLastPathComponent() }
-    let desktop = try String(contentsOf: root.appendingPathComponent("frontend/src/lib/copyForAI.ts"), encoding: .utf8)
-    #expect(desktop.contains("`" + copyForAIPrompt + "`"))
 }

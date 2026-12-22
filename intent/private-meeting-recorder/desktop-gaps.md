@@ -1,5 +1,7 @@
 # Desktop gaps: what is left before the switch (AE6)
 
+> The earlier app (0.14 and before) was removed from this repository when the new one replaced it, so paths under `frontend/` below name files that are no longer here.
+
 Made on 2026-12-20 by auditing every unticked item of `desktop-parity.md` against the new app's code and tests (`desktop/src`, `desktop/src-tauri/src`, `desktop/tests`). After the audit, 66 more items are ticked, 49 are partly there (marked "partly" in the checklist) and 46 are not in the new app. Items are named by their bold title in `desktop-parity.md`.
 
 The earlier app's files are named for the facts only (what it does, its wording, its data). The new app is written anew: `frontend/scripts/lint/desktop.mjs` refuses code that reaches into `frontend/src`, and plan AE forbids carrying inherited code over.

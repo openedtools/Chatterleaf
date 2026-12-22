@@ -117,7 +117,7 @@ fn line_times_count_from_the_meetings_start() {
 async fn an_imported_file_becomes_a_meeting_the_earlier_app_reads() {
     let (dir, path) = sample_library().await;
     let library = Library::open(&path).await.unwrap();
-    let fixture = crate::speech::parity::fixtures().join("he_aac_48k_5s.m4a");
+    let fixture = crate::speech::parity::fixtures().join("pond-chime-he-aac.m4a");
     let outside = dir.path().join("Pond walk.m4a");
     std::fs::copy(&fixture, &outside).unwrap();
     let root = dir.path().join("recordings");
@@ -349,7 +349,7 @@ fn read_all(path: &Path) -> Vec<f32> {
 
 #[test]
 fn the_stream_reads_as_the_whole_file_reader_does() {
-    let path = crate::speech::parity::fixtures().join("he_aac_48k_5s.m4a");
+    let path = crate::speech::parity::fixtures().join("pond-chime-he-aac.m4a");
     let streamed = read_all(&path);
     let whole = crate::speech::audio::read_file(&path).unwrap();
     let diff = (streamed.len() as i64 - whole.len() as i64).abs();

@@ -1,5 +1,5 @@
 {
-  "note": "Token pairs of the new desktop app, checked in light and dark by frontend/scripts/lint/contrast.mjs (spec F-UI-3). Tokens are at the top of globals.css.",
+  "note": "Token pairs of the new desktop app, checked in light and dark by scripts/lint/contrast.mjs (spec F-UI-3). Tokens are at the top of globals.css.",
   "thresholds": {
     "text": 4.5,
     "large": 3.0,

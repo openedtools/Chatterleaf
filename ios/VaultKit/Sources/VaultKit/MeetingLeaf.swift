@@ -1,6 +1,5 @@
 // A meeting's own leaf (plan PY1): the app's leaf with a vein drawn from the rhythm of the talk.
-// The desktop draws the same one (frontend/src/lib/leaf.ts); both are tested with
-// frontend/tests/fixtures/leaf.json.
+// Tested with shared/leaf.json.
 
 import Foundation
 
