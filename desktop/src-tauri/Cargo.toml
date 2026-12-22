@@ -1,6 +1,6 @@
 [package]
 name = "chatterleaf"
-version = "0.14.1"
+version = "0.14.2"
 description = "Chatterleaf, a private meeting recorder (the new desktop app)"
 authors = ["openedtools"]
 license = "AGPL-3.0-only"
