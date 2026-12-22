@@ -83,6 +83,7 @@
       ],
       "summary_error": null,
       "summary_markdown": null,
+      "summary_pasted": false,
       "summary_status": null,
       "title": "Heron sighting follow-up"
     },
@@ -112,6 +113,7 @@
       ],
       "summary_error": null,
       "summary_markdown": "Counted 42 lily pads on the east side.",
+      "summary_pasted": false,
       "summary_status": "processing",
       "title": "Lily pad survey"
     },
@@ -159,6 +161,7 @@
       ],
       "summary_error": null,
       "summary_markdown": null,
+      "summary_pasted": false,
       "summary_status": null,
       "title": "Planting plan"
     },
@@ -278,6 +281,7 @@
       ],
       "summary_error": null,
       "summary_markdown": "A short meeting to agree next steps for the pond area, including seating, a tap repair and a spring seed swap.\n\n## Decisions\n\n- Buy two benches for the pond.\n- Fix the water tap by the gate.\n- Seed swap on the second Saturday of March.\n\n## Action items\n\n- [ ] **Sam**: Research and order two benches.\n- [ ] **Priya**: Arrange the tap repair by the gate.\n- [ ] **Lou**: Organise the seed swap for 8 March.",
+      "summary_pasted": false,
       "summary_status": "completed",
       "title": "Pond committee"
     },
@@ -307,6 +311,7 @@
       ],
       "summary_error": null,
       "summary_markdown": null,
+      "summary_pasted": false,
       "summary_status": null,
       "title": "Show prep"
     }

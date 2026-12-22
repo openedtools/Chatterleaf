@@ -1,0 +1,50 @@
+{
+  "checked": "2026-11-30",
+  "meeting": { "input": 12000, "output": 1000 },
+  "providers": {
+    "openai": {
+      "page": "https://developers.openai.com/api/docs/pricing",
+      "models": [
+        { "id": "gpt-5-nano", "input": 0.05, "output": 0.4, "recommended": true },
+        { "id": "gpt-6-luna", "input": 0.1, "output": 0.5 },
+        { "id": "gpt-4o-mini", "input": 0.15, "output": 0.6 },
+        { "id": "gpt-5-mini", "input": 0.25, "output": 2 },
+        { "id": "gpt-5.4-mini", "input": 0.75, "output": 4.5 }
+      ]
+    },
+    "claude": {
+      "page": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "models": [
+        { "id": "claude-haiku-5-5", "input": 0.1, "output": 0.5, "tokens": 1.3, "recommended": true },
+        { "id": "claude-haiku-4-5", "input": 1, "output": 5 },
+        { "id": "claude-sonnet-5-5", "input": 2, "output": 10, "tokens": 1.3 }
+      ]
+    },
+    "gemini": {
+      "page": "https://aistudio.google.com/docs/pricing",
+      "note": "On Google's free tier, Google may use what you send to improve its products.",
+      "models": [
+        { "id": "gemini-2.5-flash-lite", "input": 0.1, "output": 0.4, "recommended": true },
+        { "id": "gemini-3.1-flash-lite", "input": 0.25, "output": 1.5 },
+        { "id": "gemini-3.5-flash-lite", "input": 0.3, "output": 2.5 }
+      ]
+    },
+    "groq": {
+      "page": "https://console.groq.com/docs/models",
+      "note": "Groq's free plan allows only a little text each minute, so it can refuse a long meeting.",
+      "models": [
+        { "id": "openai/gpt-oss-20b", "input": 0.17, "output": 0.36 },
+        { "id": "openai/gpt-oss-120b", "input": 0.33, "output": 0.71, "recommended": true }
+      ]
+    },
+    "openrouter": {
+      "page": "https://openrouter.ai/models",
+      "models": [
+        { "id": "openai/gpt-6-luna", "input": 0.1, "output": 0.5, "recommended": true },
+        { "id": "anthropic/claude-haiku-5.5", "input": 0.1, "output": 0.5, "tokens": 1.3 },
+        { "id": "mistralai/mistral-small-2603", "input": 0.15, "output": 0.6 },
+        { "id": "google/gemini-3.1-flash-lite", "input": 0.25, "output": 1.5 }
+      ]
+    }
+  }
+}

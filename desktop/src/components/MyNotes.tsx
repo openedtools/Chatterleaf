@@ -25,6 +25,8 @@ type Props = {
   live?: boolean;
   /** AE6: a new meeting: ready to type at once */
   focus?: boolean;
+  /** Parity: the notes as they are now saved, so the summary knows there are some */
+  onSaved?: (markdown: string) => void;
 };
 
 type Status = 'idle' | 'saving' | 'saved' | 'problem';
@@ -39,7 +41,9 @@ function base64(file: Blob): Promise<string> {
   });
 }
 
-export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false }: Props) {
+export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false, onSaved }: Props) {
+  const told = useRef(onSaved);
+  told.current = onSaved;
   const [text, setText] = useState<string | null>(null);
   const [editable, setEditable] = useState(true);
   const [reason, setReason] = useState<string | null>(null);
@@ -110,6 +114,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
       }
       setPending(latest.current !== base.current);
       markNotesUnsaved(meetingId, latest.current !== base.current);
+      told.current?.(n.markdown);
       setStatus('saved');
       setProblem(null);
     } catch (e) {
@@ -160,6 +165,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
         base.current = n.markdown;
         latest.current = n.markdown;
         setText(n.markdown);
+        told.current?.(n.markdown);
         setStatus('saved');
       })();
     };

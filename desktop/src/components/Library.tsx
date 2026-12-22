@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { inApp, libraryStatus, listMeetings, moveMeeting } from '@/lib/api';
+import { inApp, libraryStatus, listMeetings, moveMeeting, onSummary } from '@/lib/api';
 import type { LibraryStatus, Listing, MeetingRow } from '@/lib/types';
 
 type Library = {
@@ -90,6 +90,14 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const renameMeeting = useCallback((id: string, title: string) => {
     setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === id ? { ...m, title } : m)) } : l));
   }, []);
+  // Parity: a recording named by itself, whichever page is open
+  useEffect(() => {
+    if (!inApp()) return;
+    const stop = onSummary((e) => {
+      if (e.state === 'renamed' && e.title) renameMeeting(e.meeting_id, e.title);
+    });
+    return () => void stop.then((un) => un()).catch(() => {});
+  }, [renameMeeting]);
   const fileMeeting = useCallback(async (meetingId: string, folderId: string | null) => {
     await moveMeeting(meetingId, folderId);
     setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === meetingId ? { ...m, folder_id: folderId } : m)) } : l));

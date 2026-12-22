@@ -17,6 +17,9 @@ pub enum EngineKind {
     /// A speaker model (`speaker-models.json`, plan AE6 package 5): not speech to text, but kept
     /// and checked by the same rules, in the earlier app's `speaker/` folder
     Speaker,
+    /// A built-in summary model (`summary-models.json`), kept and checked by the same rules in the
+    /// earlier app's `summary/` folder
+    Summary,
 }
 
 /// Which languages a model understands

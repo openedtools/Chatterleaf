@@ -397,6 +397,27 @@ pub fn run() {
             recording::levels::levels_stop,
             retention::lists::storage_lists,
             retention::task::daily_check,
+            // ===== Parity: summaries and models =====
+            summary::more::summary_paste,
+            summary::more::summary_language,
+            summary::more::summary_set_language,
+            summary::more::summary_model_download,
+            summary::more::summary_model_cancel,
+            summary::more::summary_model_delete,
+            summary::more::ollama_models,
+            summary::more::ollama_pull,
+            summary::more::ollama_pull_cancel,
+            summary::more::ollama_delete,
+            summary::more::ai_test,
+            summary::more::model_guide,
+            summary::more::price_page_open,
+            summary::more::model_speed_test,
+            summary::more::model_speed_stop,
+            summary::more::name_format,
+            summary::more::name_format_try,
+            summary::more::name_format_set,
+            summary::more::meeting_suggest_name,
+            summary::more::after_recordings,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

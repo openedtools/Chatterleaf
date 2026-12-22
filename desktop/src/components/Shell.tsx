@@ -8,6 +8,7 @@ import { usePathname } from 'next/navigation';
 import { LibraryProvider, useLibrary } from './Library';
 import { QuitQuestion, RecorderProvider } from './Recorder';
 import { Said } from './Handoff';
+import { AfterRecording } from './AfterRecording';
 import { FirstRun } from './FirstRun';
 import { ImportProgress } from './ImportProgress';
 import { SavingNote } from './SavingNote';
@@ -58,6 +59,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <RecorderProvider>
         <Frame>{children}</Frame>
         <QuitQuestion />
+        <AfterRecording />
       </RecorderProvider>
     </LibraryProvider>
   );

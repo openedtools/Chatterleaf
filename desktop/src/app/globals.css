@@ -4064,3 +4064,269 @@ kbd {
 .storage-list li span {
   color: rgb(var(--ink-muted));
 }
+
+
+/* ===== Parity: summaries and models ===== */
+
+/* What the model added, beside the lines that come from the person's own notes */
+.md [data-source='added'] {
+  color: rgb(var(--ink-muted));
+}
+
+.notes-key {
+  margin: 0 0 6px;
+}
+
+.summary-ask {
+  margin: 8px 0 12px;
+}
+
+.summary-panel {
+  margin: 8px 0 16px;
+  padding: 10px 0 12px;
+  border-top: 1px solid rgb(var(--line));
+  border-bottom: 1px solid rgb(var(--line));
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-head h3 {
+  margin: 0 0 4px;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.summary-panel .setting {
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border: 0;
+}
+
+.summary-head .summary-controls {
+  flex-wrap: wrap;
+}
+
+.summary-head .paper-button {
+  white-space: nowrap;
+}
+
+.summary-head .template-pick select {
+  max-width: 150px;
+}
+
+.summary-edit .summary-note {
+  margin: 6px 0 8px;
+}
+
+.language-find {
+  width: min(260px, 100%);
+  margin: 8px 0 6px;
+  padding: 4px 8px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 3px;
+  background: rgb(var(--paper));
+  font: inherit;
+  font-size: 13.5px;
+  color: rgb(var(--ink));
+}
+
+.language-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0 12px;
+  max-height: 210px;
+  margin-bottom: 8px;
+  overflow-y: auto;
+}
+
+.suggest-name {
+  align-self: flex-start;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+
+.summary-models {
+  margin: 0;
+  padding: 0 0 6px 24px;
+}
+
+.summary-models .model:last-child {
+  border-bottom: 0;
+}
+
+.start-here {
+  margin: 14px 0 2px;
+  padding: 0 10px;
+  font-size: 13.5px;
+}
+
+.summary-panel .start-here {
+  padding: 0;
+}
+
+.summary-panel .summary-models,
+.summary-panel .ai-detail {
+  padding-left: 0;
+}
+
+.ai-detail input.short {
+  width: 96px;
+}
+
+.ai-detail .beside {
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.ai-detail .hint .progress {
+  display: block;
+  margin-top: 6px;
+}
+
+.ollama-list {
+  grid-column: 2;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ollama-list li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 3px 0;
+}
+
+.ollama-list li > :first-child {
+  margin-right: auto;
+}
+
+.cost,
+.ai-detail .test-line {
+  grid-column: 1 / -1;
+}
+
+.cost {
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
+.cost p {
+  margin: 0 0 4px;
+}
+
+.test-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 13px;
+  color: rgb(var(--ink-muted));
+}
+
+.guide {
+  font-size: 13.5px;
+}
+
+.guide p {
+  margin: 0 0 6px;
+}
+
+.guide dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0 0 10px;
+}
+
+.guide dt {
+  color: rgb(var(--ink-muted));
+}
+
+.guide dd {
+  margin: 0;
+}
+
+.name-format {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+}
+
+.name-format input {
+  width: min(380px, 100%);
+  padding: 4px 8px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 3px;
+  background: rgb(var(--paper));
+  font: inherit;
+  color: rgb(var(--ink));
+}
+
+.name-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12.5px;
+  color: rgb(var(--ink-muted));
+}
+
+.name-example {
+  min-height: 1.5em;
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 16px;
+}
+
+@media (max-width: 760px) {
+  .guide dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .guide dd {
+    margin-bottom: 6px;
+  }
+}
+
+.ai-detail #ollama-pull {
+  width: min(220px, 100%);
+}
+
+/* A narrow window: names above their fields, and a model's buttons under its text */
+@media (max-width: 860px) {
+  .settings .ai-detail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .settings .ai-detail > .field,
+  .settings .ai-detail > .hint {
+    margin-bottom: 8px;
+  }
+
+  .settings .ai-detail .hint,
+  .settings .ai-detail .ollama-list {
+    grid-column: 1;
+  }
+
+  .summary-models {
+    padding-left: 0;
+  }
+
+  .summary-models .model {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}

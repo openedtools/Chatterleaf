@@ -72,6 +72,19 @@ impl Library {
         .await?;
         Ok(())
     }
+
+    /// Saves the name format ("{date} {topic}"), leaving the switch as it is
+    pub async fn set_name_format(&self, format: &str) -> Result<()> {
+        let pool = self.writer().await?;
+        sqlx::query(
+            "INSERT INTO naming_settings (id, auto_name, title_format) VALUES (1, 1, ?1)
+             ON CONFLICT(id) DO UPDATE SET title_format = excluded.title_format",
+        )
+        .bind(format)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
 }
 
 /// The data folder, for the commands here

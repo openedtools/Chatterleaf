@@ -11,7 +11,7 @@ import { useLibrary } from './Library';
 import { Menu } from './Menu';
 import { MoreIcon } from './Icons';
 import { meetingItems, say } from './Handoff';
-import { createMeeting, deleteMeeting, problemText, renameMeeting } from '@/lib/api';
+import { createMeeting, deleteMeeting, problemText, renameMeeting, suggestName } from '@/lib/api';
 import { clamp, defaultMeetingTitle, forgetFresh, forKey, keep, markFresh, readKept, SIDEBAR } from '@/lib/meetings';
 import type { MeetingRow } from '@/lib/types';
 
@@ -48,6 +48,28 @@ function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: string |
   const [name, setName] = useState(row.title);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Parity: a name from the meeting's words, put in the field for the person to keep or change
+  const [thinking, setThinking] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const typed = useRef(false);
+  const suggest = async () => {
+    if (thinking) return;
+    setThinking(true);
+    setProblem(null);
+    typed.current = false;
+    try {
+      const found = await suggestName(row.id);
+      // What was typed meanwhile is the person's, and stays
+      if (!typed.current) {
+        setName(found);
+        requestAnimationFrame(() => field.current?.select());
+      }
+    } catch (err) {
+      setProblem(problemText(err));
+    } finally {
+      setThinking(false);
+    }
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -67,12 +89,14 @@ function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: string |
   return (
     <form className="folder-name-form meeting-name-form" onSubmit={(e) => void submit(e)}>
       <input
+        ref={field}
         autoFocus
         aria-label={`New name for ${row.title}`}
         value={name}
         maxLength={300}
         onChange={(e) => {
           setName(e.target.value);
+          typed.current = true;
           setProblem(null);
         }}
         onKeyDown={(e) => {
@@ -83,6 +107,9 @@ function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: string |
         }}
         onFocus={(e) => e.target.select()}
       />
+      <button type="button" className="text-link suggest-name" disabled={thinking} onClick={() => void suggest()}>
+        {thinking ? 'Reading the meeting\u2026' : 'Suggest a name'}
+      </button>
       {problem && (
         <p className="side-problem" role="alert">
           {problem}

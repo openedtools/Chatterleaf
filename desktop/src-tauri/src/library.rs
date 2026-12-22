@@ -83,6 +83,8 @@ pub struct Meeting {
     pub summary_error: Option<String>,
     /// When each decision in the summary was made, where the summary says
     pub decision_times: Vec<DecisionTime>,
+    /// The person pasted this summary in themselves, so it is replaced only after a yes
+    pub summary_pasted: bool,
 }
 
 /// A decision and the time in the recording it was made
@@ -229,6 +231,7 @@ impl Library {
         };
         let summary_markdown = summary_json.as_deref().and_then(summary_text);
         let decision_times = summary_json.as_deref().map(decision_times).unwrap_or_default();
+        let summary_pasted = summary_markdown.is_some() && summary_json.as_deref().is_some_and(crate::summary_formats::pasted);
 
         let notes: Option<(String,)> = sqlx::query_as("SELECT body_markdown FROM meeting_user_notes WHERE meeting_id = ?")
             .bind(&id)
@@ -252,6 +255,7 @@ impl Library {
             summary_status,
             summary_error,
             decision_times,
+            summary_pasted,
         }))
     }
 }
@@ -707,6 +711,7 @@ pub mod tests_support {
             summary_status: None,
             summary_error: None,
             decision_times: Vec::new(),
+            summary_pasted: false,
         }
     }
 }

@@ -18,6 +18,7 @@ use crate::providers::claude::{self, ClaudeConnection};
 use crate::providers::keys::{self, KeyStore};
 use crate::providers::openai::{OpenAiConnection, Tuning};
 use crate::providers::{self, AiError, Connection, Kind, Timeouts};
+use crate::speech::store::ModelState;
 use crate::writes::{AiChoice, CustomServer};
 
 /// The event a summary reports through
@@ -31,12 +32,16 @@ pub struct Ai {
     pub models_dir: PathBuf,
     pub keys: Arc<dyn KeyStore>,
     pub helper: Arc<Helper>,
+    /// The built-in models' files and downloads
+    pub built_in: Arc<super::models::SummaryModels>,
     jobs: Mutex<HashMap<String, CancellationToken>>,
 }
 
 impl Ai {
     pub fn new(data_dir: PathBuf, models_dir: PathBuf, keys: Arc<dyn KeyStore>, helper: Arc<Helper>) -> Ai {
+        let built_in = super::models::SummaryModels::new(models_dir.clone(), crate::speech::download::Downloader::default());
         Ai {
+            built_in: Arc::new(built_in),
             data_dir,
             models_dir,
             keys,
@@ -50,7 +55,7 @@ impl Ai {
     }
 
     /// A saved key, read off the async threads (the system may ask the person first)
-    async fn key(&self, provider: &str) -> Result<Option<String>, AiError> {
+    pub(super) async fn key(&self, provider: &str) -> Result<Option<String>, AiError> {
         let store = self.keys.clone();
         let account = keys::account(provider);
         tokio::task::spawn_blocking(move || store.get(&account))
@@ -71,11 +76,16 @@ impl Ai {
         }
         let timeouts = Timeouts::default();
         match info.id {
-            "builtin-ai" => Ok(Connection::BuiltIn(BuiltInConnection::new(
-                &choice.model,
-                &self.models_dir,
-                self.helper.clone(),
-            )?)),
+            "builtin-ai" => {
+                let connection = BuiltInConnection::new(&choice.model, &self.models_dir, self.helper.clone())?;
+                // Never run a file that is not the published one
+                let (models, id) = (self.built_in.clone(), connection.model.id);
+                tokio::task::spawn_blocking(move || models.check(id))
+                    .await
+                    .map_err(|_| AiError::Other("The model could not be checked.".into()))?
+                    .map_err(AiError::Other)?;
+                Ok(Connection::BuiltIn(connection))
+            }
             "ollama" => {
                 let endpoint = choice.ollama_endpoint.clone().unwrap_or_else(|| providers::OLLAMA_DEFAULT.into());
                 if !providers::is_local_address(&endpoint) && !choice.allow_cloud {
@@ -176,6 +186,14 @@ pub struct BuiltInRow {
     pub label: &'static str,
     pub size_mb: u64,
     pub downloaded: bool,
+    pub note: String,
+    /// Bytes to download
+    pub size: u64,
+    #[serde(flatten)]
+    pub state: ModelState,
+    pub downloading: bool,
+    /// The one that suits this computer
+    pub recommended: bool,
 }
 
 /// Everything Settings shows about summaries. Keys are never in it, only whether one is saved.
@@ -203,6 +221,42 @@ pub struct ChoiceForm {
     pub endpoint: Option<String>,
     #[serde(default)]
     pub context_size: Option<u32>,
+    /// A custom server's finer settings, all at once: one left out goes back to the server's own
+    #[serde(default)]
+    pub tuning: Option<TuningForm>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct TuningForm {
+    #[serde(default)]
+    pub context_size: Option<u32>,
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    #[serde(default)]
+    pub temperature: Option<f32>,
+    #[serde(default)]
+    pub top_p: Option<f32>,
+}
+
+/// Puts the finer settings into a custom server's, or says which one is out of range
+pub fn tune(server: &mut CustomServer, form: &TuningForm) -> Result<(), String> {
+    if form.context_size.is_some_and(|n| n < 512) {
+        return Err("The context size should be 512 or more.".into());
+    }
+    if form.max_tokens == Some(0) {
+        return Err("The longest answer should be 1 token or more.".into());
+    }
+    if form.temperature.is_some_and(|t| !(0.0..=2.0).contains(&t)) {
+        return Err("The temperature should be between 0 and 2.".into());
+    }
+    if form.top_p.is_some_and(|p| !(p > 0.0 && p <= 1.0)) {
+        return Err("Top P should be above 0 and at most 1.".into());
+    }
+    server.context_size = form.context_size;
+    server.max_tokens = form.max_tokens.map(i64::from);
+    server.temperature = form.temperature;
+    server.top_p = form.top_p;
+    Ok(())
 }
 
 fn library<'a>(state: &'a tauri::State<'_, crate::State>) -> Result<&'a Arc<Library>, String> {
@@ -219,7 +273,7 @@ fn write_failed(e: anyhow::Error) -> String {
     "The AI settings could not be saved.".to_string()
 }
 
-async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
+pub(super) async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
     let choice = library.ai_choice().await.map_err(read_failed)?;
     let mut rows = Vec::new();
     for p in providers::PROVIDERS {
@@ -237,7 +291,7 @@ async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
             has_key,
         });
     }
-    let summary_dir = ai.models_dir.join("summary");
+    let suggested = super::machine::summary_model(&super::machine::this_machine());
     Ok(AiView {
         provider: choice.provider.as_deref().and_then(providers::provider).map(|p| p.id.to_string()),
         model: match choice.provider.as_deref() {
@@ -250,11 +304,20 @@ async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
         providers: rows,
         built_in: builtin::MODELS
             .iter()
-            .map(|m| BuiltInRow {
-                id: m.id,
-                label: m.label,
-                size_mb: m.size_mb,
-                downloaded: summary_dir.join(m.file).is_file(),
+            .filter_map(|m| {
+                let spec = super::models::find(m.id).ok()?;
+                let state = ai.built_in.state(spec);
+                Some(BuiltInRow {
+                    id: m.id,
+                    label: m.label,
+                    size_mb: m.size_mb,
+                    downloaded: state == ModelState::Installed,
+                    note: spec.note.clone(),
+                    size: spec.bytes(),
+                    state,
+                    downloading: ai.built_in.downloading(m.id),
+                    recommended: m.id == suggested,
+                })
             })
             .collect(),
         helper_found: ai.helper.found(),
@@ -277,7 +340,7 @@ pub async fn ai_choose(state: tauri::State<'_, crate::State>, ai: tauri::State<'
         model = claude::DEFAULT_MODEL.to_string();
     }
     if info.id == "builtin-ai" && model.is_empty() {
-        model = builtin::MODELS[0].id.to_string();
+        model = ai.built_in.default_id(super::machine::summary_model(&super::machine::this_machine())).to_string();
     }
     let endpoint = choice.endpoint.as_deref().map(str::trim).filter(|e| !e.is_empty());
     if let Some(e) = endpoint {
@@ -301,6 +364,9 @@ pub async fn ai_choose(state: tauri::State<'_, crate::State>, ai: tauri::State<'
             c.model = model.clone();
             if choice.context_size.is_some() {
                 c.context_size = choice.context_size.filter(|n| *n >= 512);
+            }
+            if let Some(form) = &choice.tuning {
+                tune(&mut c, form)?;
             }
             (None, Some(c))
         }
@@ -349,10 +415,9 @@ pub async fn ai_models(
     let mut choice = library.ai_choice().await.map_err(read_failed)?;
     let info = providers::provider(&provider).ok_or("That provider is not one this app knows.")?;
     if info.id == "builtin-ai" {
-        let dir = ai.models_dir.join("summary");
         return Ok(builtin::MODELS
             .iter()
-            .filter(|m| dir.join(m.file).is_file())
+            .filter(|m| ai.built_in.installed(m.id))
             .map(|m| m.id.to_string())
             .collect());
     }
@@ -391,8 +456,22 @@ pub async fn summary_write(
     ai: tauri::State<'_, Arc<Ai>>,
     meeting_id: String,
     template_id: Option<String>,
+    language: Option<String>,
 ) -> Result<(), String> {
-    let library = library(&state)?.clone();
+    start_summary(&app, library(&state)?, ai.inner(), &meeting_id, template_id, language).await
+}
+
+/// Starts a summary, asked for or by itself after a recording. `language` is the one to write in
+/// when the meeting has no choice of its own.
+pub(super) async fn start_summary(
+    app: &tauri::AppHandle,
+    library: &Arc<Library>,
+    ai: &Arc<Ai>,
+    meeting_id: &str,
+    template_id: Option<String>,
+    language: Option<String>,
+) -> Result<(), String> {
+    let (app, library, meeting_id) = (app.clone(), library.clone(), meeting_id.to_string());
     let meeting = library
         .meeting(&meeting_id)
         .await
@@ -434,13 +513,10 @@ pub async fn summary_write(
     let origin = Origin {
         template_id,
         provider: choice.provider.clone().unwrap_or_default(),
-        model: match &connection {
-            Connection::BuiltIn(c) => c.model.id.to_string(),
-            Connection::OpenAi(c) => c.model.clone(),
-            Connection::Claude(c) => c.model.clone(),
-        },
+        model: model_name(&connection),
+        language,
     };
-    let ai = ai.inner().clone();
+    let ai = ai.clone();
     tauri::async_runtime::spawn(async move {
         let emit = |e: SummaryEvent| {
             let _ = app.emit(SUMMARY_EVENT, e);
@@ -449,6 +525,14 @@ pub async fn summary_write(
         ai.jobs.lock().map(|mut j| j.remove(&meeting.id)).ok();
     });
     Ok(())
+}
+
+pub(super) fn model_name(connection: &Connection) -> String {
+    match connection {
+        Connection::BuiltIn(c) => c.model.id.to_string(),
+        Connection::OpenAi(c) => c.model.clone(),
+        Connection::Claude(c) => c.model.clone(),
+    }
 }
 
 /// Stops a summary being written; the earlier one stays. False when none was being written here
@@ -573,7 +657,7 @@ pub async fn person_meetings(state: tauri::State<'_, crate::State>, person_id: S
 
 /// Connects for a feature (Ask, the transcript check), saying plainly what to set up when no
 /// model is ready
-async fn connect_for(ai: &Ai, choice: &AiChoice, feature: &str) -> Result<Connection, String> {
+pub(super) async fn connect_for(ai: &Ai, choice: &AiChoice, feature: &str) -> Result<Connection, String> {
     if choice.provider.is_none() {
         return Err(format!(
             "{feature} needs an AI model, and none is chosen yet. In Settings, Summaries, \
@@ -623,7 +707,7 @@ impl CheckEvent {
 
 impl Ai {
     /// Registers a job under `key`; false when one is already running
-    fn start_job(&self, key: String, cancel: &CancellationToken) -> bool {
+    pub(super) fn start_job(&self, key: String, cancel: &CancellationToken) -> bool {
         let Ok(mut jobs) = self.jobs.lock() else { return false };
         if jobs.contains_key(&key) {
             return false;
@@ -632,13 +716,18 @@ impl Ai {
         true
     }
 
-    fn end_job(&self, key: &str) {
+    pub(super) fn end_job(&self, key: &str) {
         if let Ok(mut jobs) = self.jobs.lock() {
             jobs.remove(key);
         }
     }
 
-    fn cancel_job(&self, key: &str) -> bool {
+    /// True while any model is at work (Ollama fetching one is not)
+    pub(super) fn working(&self) -> bool {
+        self.jobs.lock().map(|j| j.keys().any(|k| k != super::more::PULL_JOB)).unwrap_or(true)
+    }
+
+    pub(super) fn cancel_job(&self, key: &str) -> bool {
         let Ok(jobs) = self.jobs.lock() else { return false };
         jobs.get(key).map(CancellationToken::cancel).is_some()
     }
@@ -904,6 +993,50 @@ mod tests {
     fn a_custom_server_s_parts_fit_its_window() {
         assert_eq!(custom_chunk_tokens(None, None), 8192 - 2048 - 1200);
         assert_eq!(custom_chunk_tokens(Some(2048), Some(4000)), 512);
+    }
+
+    #[test]
+    fn a_custom_server_s_finer_settings_are_checked_and_cleared() {
+        let mut c = CustomServer::default();
+        let form = TuningForm {
+            context_size: Some(16_384),
+            max_tokens: Some(2_000),
+            temperature: Some(0.3),
+            top_p: Some(0.9),
+        };
+        tune(&mut c, &form).unwrap();
+        let saved = serde_json::to_value(&c).unwrap();
+        assert_eq!((&saved["contextSize"], &saved["maxTokens"]), (&16_384.into(), &2_000.into()));
+        for bad in [
+            TuningForm { temperature: Some(3.0), ..Default::default() },
+            TuningForm { top_p: Some(0.0), ..Default::default() },
+            TuningForm { context_size: Some(100), ..Default::default() },
+            TuningForm { max_tokens: Some(0), ..Default::default() },
+        ] {
+            assert!(tune(&mut c, &bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(c.temperature, Some(0.3), "a refused form changes nothing");
+        tune(&mut c, &TuningForm::default()).unwrap();
+        assert_eq!((c.context_size, c.max_tokens, c.temperature, c.top_p), (None, None, None, None));
+    }
+
+    #[tokio::test]
+    async fn a_built_in_model_with_the_wrong_bytes_is_never_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("helper");
+        std::fs::write(&program, "").unwrap();
+        let ai = Ai::new(dir.path().into(), dir.path().into(), Arc::new(MemoryKeys::default()), Arc::new(Helper::new(Some(program))));
+        std::fs::create_dir_all(dir.path().join("summary")).unwrap();
+        // A larger file than the published one is known to be wrong without reading it
+        let file = &super::super::models::find("gemma3:1b").unwrap().files[0];
+        let path = dir.path().join("summary").join(&file.name);
+        std::fs::File::create(&path).unwrap().set_len(file.bytes + 1).unwrap();
+        let e = ai.connect(&choice("builtin-ai", "gemma3:1b", false)).await.err().unwrap();
+        assert!(e.to_string().contains("did not match its published checksum"), "{e}");
+        assert!(!path.exists(), "set aside");
+        std::fs::write(&path, "part of it").unwrap();
+        let e = ai.connect(&choice("builtin-ai", "gemma3:1b", false)).await.err().unwrap();
+        assert!(e.to_string().contains("not downloaded yet"), "{e}");
     }
 
     /// The whole path through a real connection: a summary streamed from a local server

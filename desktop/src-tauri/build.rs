@@ -147,6 +147,27 @@ const COMMANDS: &[&str] = &[
     "levels_stop",
     "storage_lists",
     "daily_check",
+    // Parity: summaries and models
+    "summary_paste",
+    "summary_language",
+    "summary_set_language",
+    "summary_model_download",
+    "summary_model_cancel",
+    "summary_model_delete",
+    "ollama_models",
+    "ollama_pull",
+    "ollama_pull_cancel",
+    "ollama_delete",
+    "ai_test",
+    "model_guide",
+    "price_page_open",
+    "model_speed_test",
+    "model_speed_stop",
+    "name_format",
+    "name_format_try",
+    "name_format_set",
+    "meeting_suggest_name",
+    "after_recordings",
 ];
 
 fn main() {

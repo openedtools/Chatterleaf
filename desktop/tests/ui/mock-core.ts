@@ -336,7 +336,7 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             const p = ai.providers.find((r) => r.id === c.provider);
             if (!p) throw new Error('That provider is not one this app knows.');
             ai.provider = c.provider;
-            ai.model = c.model || (c.provider === 'claude' ? 'claude-sonnet-5-5' : c.provider === 'builtin-ai' ? 'qwen3.5:2b' : '');
+            ai.model = c.model || (c.provider === 'claude' ? 'claude-sonnet-5-5' : c.provider === 'builtin-ai' ? 'qwen3.5:4b' : '');
             if (c.provider === 'ollama' && c.endpoint) ai.ollama_endpoint = c.endpoint;
             return aiView();
           }

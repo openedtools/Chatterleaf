@@ -12,6 +12,7 @@
 pub mod builtin;
 pub mod claude;
 pub mod keys;
+pub mod ollama;
 pub mod openai;
 pub mod sse;
 
