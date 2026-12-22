@@ -72,6 +72,15 @@ export function PrivacySection({
   const [includeKept, setIncludeKept] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
+  /** Audio is being deleted: this waits for a clean-up already going, so the page says so */
+  const [working, setWorking] = useState(false);
+
+  const deleteAudio = async (work: () => Promise<RetentionView>) => {
+    setWorking(true);
+    await run(work);
+    setWorking(false);
+  };
+
   const run = async (work: () => Promise<RetentionView>) => {
     setProblem(null);
     try {
@@ -140,11 +149,11 @@ export function PrivacySection({
       )}
 
       <Setting id="retention" label="Keep recordings" wide hint="Only the audio is deleted. Transcripts, summaries and notes stay. For recordings made from now on.">
-        <Choices name="retention" labelledBy="retention-label" value={retention?.setting ?? null} onChange={choose} options={RETENTION_CHOICES.map(({ value, label, hint }) => ({ value, label, hint }))} />
+        <Choices name="retention" labelledBy="retention-label" value={retention?.setting ?? null} onChange={choose} options={RETENTION_CHOICES.map(({ value, label, hint }) => ({ value, label, hint, disabled: working }))} />
         {retention && (
           <div className="retention-more">
             {!preview ? (
-              <button type="button" className="text-link" onClick={() => void askApply()}>
+              <button type="button" className="text-link" disabled={working} onClick={() => void askApply()}>
                 Keep the recordings I already have {current?.short} too
               </button>
             ) : (
@@ -169,7 +178,7 @@ export function PrivacySection({
                       className="settings-button"
                       onClick={() => {
                         setPreview(null);
-                        void run(() => retentionApply(retention.setting, includeKept));
+                        void deleteAudio(() => retentionApply(retention.setting, includeKept));
                       }}
                     >
                       Apply
@@ -190,10 +199,10 @@ export function PrivacySection({
             {retention.held.length} recordings reached their time at once, so their audio waits for your yes: {retention.held.map(([, title]) => title).join(', ')}. A yes moves it to the Bin.
           </p>
           <div className="buttons">
-            <button type="button" className="settings-button" onClick={() => void run(retentionConfirm)}>
+            <button type="button" className="settings-button" disabled={working} onClick={() => void deleteAudio(retentionConfirm)}>
               Delete their audio
             </button>
-            <button type="button" className="quiet-button" onClick={() => void run(retentionKeepHeld)}>
+            <button type="button" className="quiet-button" disabled={working} onClick={() => void run(retentionKeepHeld)}>
               Keep these recordings
             </button>
           </div>
@@ -215,6 +224,9 @@ export function PrivacySection({
           </div>
         </div>
       )}
+      <div role="status">
+        {working && <p className="settings-note">Working on it. If a clean-up of recordings is already going, this waits for it, up to a minute.</p>}
+      </div>
       <Problem text={problem} />
 
       <Setting id="reminder" label="Remind me to tell people" hint="A short note when a recording starts: let everyone know they are being recorded.">

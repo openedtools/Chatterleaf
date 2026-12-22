@@ -18,8 +18,10 @@ use crate::who_spoke::commands::AudioDelete;
 
 const EVERY: Duration = Duration::from_secs(60 * 60);
 const FOCUS_GAP: Duration = Duration::from_secs(5 * 60);
-/// How long a yes waits for a sweep already going
+/// How long a yes waits for a sweep already going; the page says it may wait this long
 const AGREED_WAIT: Duration = Duration::from_secs(60);
+/// Said when a sweep already going outlasts that wait
+pub const STILL_GOING: &str = "A clean-up of recordings is still going, so nothing was changed. Try again in a few minutes.";
 /// Told to the window when a sweep did something it shows
 pub const EVENT: &str = "retention";
 
@@ -73,6 +75,35 @@ impl Sweeper {
     fn held(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
         self.held.lock().unwrap_or_else(|p| p.into_inner())
     }
+
+    /// The turn to sweep; one already going is waited for up to `wait`
+    async fn turn(self: &Arc<Self>, wait: Duration) -> Option<Turn> {
+        let until = Instant::now() + wait;
+        while self.running.swap(true, Ordering::SeqCst) {
+            if Instant::now() >= until {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Some(Turn(self.clone()))
+    }
+
+    /// What a yes to deleting audio needs before anything changes: no speaker detection reading
+    /// audio (one starting meanwhile waits), and the turn to sweep. Otherwise why not, to be shown.
+    pub(crate) async fn for_a_yes(self: &Arc<Self>, wait: Duration) -> Result<(AudioDelete, Turn), String> {
+        let busy = AudioDelete::begin().ok_or_else(|| crate::who_spoke::commands::DETECTING_NOW.to_string())?;
+        let turn = self.turn(wait).await.ok_or_else(|| STILL_GOING.to_string())?;
+        Ok((busy, turn))
+    }
+}
+
+/// Held by the one sweep going; the next may start when it is dropped
+pub(crate) struct Turn(Arc<Sweeper>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.0.running.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Retention as Settings shows it
@@ -121,32 +152,26 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
     // AE6 package 5: a speaker detection is reading a meeting's audio; the next sweep goes ahead.
     // Held to the end, so a detection starting meanwhile waits for the sweep.
     let busy = AudioDelete::begin()?;
-    sweep_holding(app, library, agreed, busy, Duration::ZERO).await
+    let turn = app.state::<Arc<Sweeper>>().inner().turn(Duration::ZERO).await?;
+    sweep_holding(app, library, agreed, busy, turn).await
 }
 
-/// As `sweep_once`, by a caller that already holds off speaker detection. A sweep already going
-/// is waited for up to `wait`, so what the person just said yes to is not dropped.
+/// As `sweep_once`, by a caller that already holds off speaker detection and has the turn.
+/// None: the sweep failed.
 async fn sweep_holding(
     app: &tauri::AppHandle,
     library: &Library,
     agreed: HashSet<String>,
     busy: AudioDelete,
-    wait: Duration,
+    turn: Turn,
 ) -> Option<SweepReport> {
     let sweeper = app.state::<Arc<Sweeper>>().inner().clone();
-    let until = Instant::now() + wait;
-    while sweeper.running.swap(true, Ordering::SeqCst) {
-        if Instant::now() >= until {
-            return None;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
     let roots = app.state::<Arc<Recorder>>().roots();
     let now = chrono::Utc::now();
     let guards = guards(app, now).await;
     let result = library.retention_sweep(&roots, now, &agreed, guards).await;
     drop(busy);
-    sweeper.running.store(false, Ordering::SeqCst);
+    drop(turn);
     match result {
         Ok(report) => {
             sweeper.clock_went_back.store(report.clock_went_back, Ordering::SeqCst);
@@ -230,6 +255,23 @@ mod tests {
         assert_eq!(next_to_detect(&mut tried, &[]), None);
     }
 
+    #[tokio::test]
+    async fn a_sweep_waits_its_turn_and_gives_up_when_the_wait_is_over() {
+        let sweeper = Arc::new(Sweeper::default());
+        let going = sweeper.turn(Duration::ZERO).await.expect("nothing is going");
+        assert!(sweeper.turn(Duration::ZERO).await.is_none(), "an hourly sweep skips");
+        assert!(sweeper.turn(Duration::from_millis(250)).await.is_none(), "the wait ends");
+        let waiting = tokio::spawn({
+            let sweeper = sweeper.clone();
+            async move { sweeper.turn(Duration::from_secs(20)).await.is_some() }
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!waiting.is_finished());
+        drop(going);
+        assert!(waiting.await.unwrap(), "it goes once the other is done");
+        assert!(sweeper.turn(Duration::ZERO).await.is_some(), "and gives the turn back");
+    }
+
     #[test]
     fn a_wall_clock_that_leaps_ahead_pauses_deleting_until_trusted() {
         let sweeper = Sweeper::default();
@@ -300,10 +342,10 @@ pub async fn retention_apply(
     if earlier_app_not_closed().await {
         return Err("Not while the earlier Chatterleaf app is open: it may be using these recordings. Close it, then apply.".into());
     }
-    // Not while speakers are being detected: the sweep below would be put off, and what was agreed
-    // to here would later go for good instead of to the Bin. Held through that sweep, so a
-    // detection starting meanwhile waits for it.
-    let busy = AudioDelete::begin().ok_or_else(|| crate::who_spoke::commands::DETECTING_NOW.to_string())?;
+    // Before anything is stamped: were the sweep below put off, by a detection or by a sweep
+    // already going, what was agreed to here would later go for good instead of to the Bin.
+    // Held through that sweep.
+    let (busy, turn) = sweeper.for_a_yes(AGREED_WAIT).await?;
     let done = library
         .retention_apply(setting, chrono::Utc::now(), true, include_kept.unwrap_or(false))
         .await
@@ -311,9 +353,8 @@ pub async fn retention_apply(
     // Only the setting: the recordings were just stamped, so leaving Keep re-stamps nothing
     library.save_retention_setting(setting).await.map_err(plain)?;
     let agreed: HashSet<String> = done.due.into_iter().map(|(id, _)| id).collect();
-    if !agreed.is_empty() && sweep_holding(&app, &library, agreed, busy, AGREED_WAIT).await.is_none() {
-        // Never seen in practice: another sweep ran for a whole minute. They are due all the same
-        eprintln!("retention: the recordings applied to wait for the next sweep");
+    if !agreed.is_empty() && sweep_holding(&app, &library, agreed, busy, turn).await.is_none() {
+        return Err("The setting was saved, but moving the audio to the Bin did not finish.".into());
     }
     view(&library, &sweeper).await
 }
@@ -340,8 +381,12 @@ pub async fn retention_confirm(
     sweeper: tauri::State<'_, Arc<Sweeper>>,
 ) -> Result<RetentionView, String> {
     let library = library(&state)?;
+    // Those shown when the person said yes, not ones a sweep holds back while this waits
     let agreed: HashSet<String> = sweeper.held().iter().cloned().collect();
-    sweep_once(&app, &library, agreed).await;
+    let (busy, turn) = sweeper.for_a_yes(AGREED_WAIT).await?;
+    if sweep_holding(&app, &library, agreed, busy, turn).await.is_none() {
+        return Err("Moving the audio to the Bin did not finish. Try again.".into());
+    }
     view(&library, &sweeper).await
 }
 

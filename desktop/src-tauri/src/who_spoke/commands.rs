@@ -582,7 +582,15 @@ mod tests {
         let running = Running::take().expect("no other detection in the tests");
         assert!(AudioDelete::begin().is_none(), "refused while detecting");
         assert_eq!(AudioDelete::begin_for("meeting-a").err().as_deref(), Some(DETECTING_NOW));
+        // A yes to deleting recordings is refused with the reason, never dropped (retention)
+        let sweeper = std::sync::Arc::new(crate::retention::commands::Sweeper::default());
+        let wait = std::time::Duration::ZERO;
+        assert_eq!(sweeper.for_a_yes(wait).await.err().as_deref(), Some(DETECTING_NOW));
         drop(running);
+        let going = sweeper.for_a_yes(wait).await.expect("no detection now");
+        let still = crate::retention::commands::STILL_GOING;
+        assert_eq!(sweeper.for_a_yes(wait).await.err().as_deref(), Some(still));
+        drop(going);
         let waiting = Pending::start("meeting-saved");
         assert!(AudioDelete::begin_for("meeting-saved").is_err(), "detection on save has yet to run");
         drop(waiting);
