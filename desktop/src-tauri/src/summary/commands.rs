@@ -335,6 +335,14 @@ pub async fn ai_settings(state: tauri::State<'_, crate::State>, ai: tauri::State
     view(library(&state)?, &ai).await
 }
 
+/// Removes a provider's key, saved for an address it no longer has
+async fn forget_key(ai: &Ai, provider: &'static str) -> Result<(), String> {
+    let store = ai.keys.clone();
+    tokio::task::spawn_blocking(move || store.delete(&keys::account(provider)))
+        .await
+        .map_err(|_| "The old key could not be removed.".to_string())?
+}
+
 #[tauri::command]
 pub async fn ai_choose(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, choice: ChoiceForm) -> Result<AiView, String> {
     let library = library(&state)?;
@@ -349,21 +357,26 @@ pub async fn ai_choose(state: tauri::State<'_, crate::State>, ai: tauri::State<'
     }
     let endpoint = choice.endpoint.as_deref().map(str::trim).filter(|e| !e.is_empty());
     if let Some(e) = endpoint {
-        if reqwest::Url::parse(e).is_err() {
+        if !reqwest::Url::parse(e).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
             return Err("That address is not a web address (it should start with http:// or https://).".into());
         }
     }
     let (ollama, custom) = match info.id {
-        "ollama" => (Some(endpoint.unwrap_or(providers::OLLAMA_DEFAULT).to_string()), None),
+        "ollama" => {
+            let new_endpoint = endpoint.unwrap_or(providers::OLLAMA_DEFAULT).to_string();
+            let before = saved.ollama_endpoint.as_deref().unwrap_or(providers::OLLAMA_DEFAULT);
+            // A key is never sent to an address it was not saved for
+            if providers::ollama::native_base(before) != providers::ollama::native_base(&new_endpoint) {
+                forget_key(&ai, "ollama").await?;
+            }
+            (Some(new_endpoint), None)
+        }
         "custom-openai" => {
             let mut c = saved.custom.clone().unwrap_or_default();
             let new_endpoint = endpoint.unwrap_or(providers::LM_STUDIO_DEFAULT).to_string();
             // A key is never sent to an address it was not saved for
             if !c.endpoint.is_empty() && c.endpoint.trim_end_matches('/') != new_endpoint.trim_end_matches('/') {
-                let store = ai.keys.clone();
-                tokio::task::spawn_blocking(move || store.delete(&keys::account("custom-openai")))
-                    .await
-                    .map_err(|_| "The old key could not be removed.".to_string())??;
+                forget_key(&ai, "custom-openai").await?;
             }
             c.endpoint = new_endpoint;
             c.model = model.clone();

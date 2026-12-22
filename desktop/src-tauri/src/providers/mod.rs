@@ -264,13 +264,34 @@ impl AiError {
 }
 
 /// A client for one provider: timeouts, and no redirects, so a server cannot send the
-/// transcript on to another address
-pub(crate) fn client(timeouts: &Timeouts) -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+/// transcript on to another address. A model on this computer is spoken to directly: a proxy set
+/// on the computer would carry the meeting's text off it.
+pub(crate) fn client(timeouts: &Timeouts, address: &str) -> reqwest::Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder();
+    if is_local_address(address) {
+        builder = builder.no_proxy();
+    }
+    builder
         .connect_timeout(timeouts.connect)
         .read_timeout(timeouts.idle)
         .redirect(reqwest::redirect::Policy::none())
         .build()
+}
+
+/// The most read of an answer that comes whole (a list of models, an error, a short answer)
+const MOST_BODY: usize = 8 * 1024 * 1024;
+
+/// A response's text, read no further than `MOST_BODY`, so a broken server cannot fill the memory
+pub(crate) async fn body_text(mut response: reqwest::Response) -> reqwest::Result<String> {
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(piece) = response.chunk().await? {
+        body.extend_from_slice(&piece);
+        if body.len() > MOST_BODY {
+            body.truncate(MOST_BODY);
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Turns a failed HTTP call into an error that names the provider and never the request
@@ -395,6 +416,40 @@ pub(crate) async fn or_cancel<T>(cancel: &CancellationToken, work: impl std::fut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_model_on_this_computer_is_never_reached_through_a_proxy() {
+        // The proxy settings are read when a client is made, so the test runs itself again with one set
+        if std::env::var("CHATTERLEAF_PROXY_TEST").is_err() {
+            let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            proxy.set_nonblocking(true).unwrap();
+            let at = format!("http://{}", proxy.local_addr().unwrap());
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["providers::tests::a_model_on_this_computer_is_never_reached_through_a_proxy", "--exact"])
+                .env("CHATTERLEAF_PROXY_TEST", "1")
+                .env("HTTP_PROXY", &at)
+                .env("http_proxy", &at)
+                .env("ALL_PROXY", &at)
+                .env_remove("NO_PROXY")
+                .env_remove("no_proxy")
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+            assert!(proxy.accept().is_err(), "the proxy heard from the app");
+            return;
+        }
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let model = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", model.local_addr().unwrap());
+        let answers = tokio::spawn(async move {
+            let (mut s, _) = model.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 4096]).await;
+            s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok").await.unwrap();
+        });
+        let said = client(&Timeouts::default(), &address).unwrap().get(&address).send().await.unwrap();
+        assert_eq!(body_text(said).await.unwrap(), "ok");
+        answers.await.unwrap();
+    }
 
     #[test]
     fn every_saved_name_the_earlier_app_uses_is_known() {

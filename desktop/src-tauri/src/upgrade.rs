@@ -283,7 +283,7 @@ async fn apply(conn: &mut SqliteConnection, version: i64, description: &str, tex
     let sql = as_embedded(text, windows);
     let started = Instant::now();
     let mut tx = conn.begin().await?;
-    sqlx::raw_sql(&sql).execute(&mut *tx).await.with_context(|| format!("schema change {version} ({description})"))?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await.with_context(|| format!("schema change {version} ({description})"))?;
     record(&mut tx, version, description, checksum(text, windows), started.elapsed()).await?;
     tx.commit().await?;
     Ok(())
@@ -441,14 +441,14 @@ mod tests {
             library_with(path, 0, windows).await.unwrap();
         }
         let foundation = FOUNDATION.iter().map(|(v, d, mac, win)| {
-            let mut m = Migration::new(*v, Cow::Owned(d.replace('_', " ")), MigrationType::Simple, Cow::Borrowed(""), false);
+            let mut m = Migration::new(*v, Cow::Owned(d.replace('_', " ")), MigrationType::Simple, sqlx::SqlStr::from_static(""), false);
             m.checksum = Cow::Owned(from_hex(if windows { win } else { mac }).unwrap());
             m
         });
         let later = MIGRATIONS
             .iter()
             .take(n - FOUNDATION.len())
-            .map(|(v, d, t)| Migration::new(*v, Cow::Owned(d.replace('_', " ")), MigrationType::Simple, Cow::Owned(as_embedded(t, windows)), false));
+            .map(|(v, d, t)| Migration::new(*v, Cow::Owned(d.replace('_', " ")), MigrationType::Simple, sqlx::SqlSafeStr::into_sql_str(sqlx::AssertSqlSafe(as_embedded(t, windows))), false));
         let mut migrator = Migrator::DEFAULT;
         migrator.migrations = Cow::Owned(foundation.chain(later).collect());
         let pool = SqlitePoolOptions::new()

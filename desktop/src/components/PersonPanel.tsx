@@ -13,6 +13,7 @@ import { forgetVoice, mergePeople, personPage, setMe, setPersonNotes, type Perso
 import type { Person, PersonMeeting } from '@/lib/types';
 import { longEnough } from '@/lib/keys';
 import { count, meetingHref, personHref, personLinks, personSaid, removePerson, renamePerson, type PersonLinks } from '@/lib/peopleMap';
+import { SamePerson } from './SamePerson';
 import { findFolded, Marked } from './SidebarSearch';
 
 /** Lines under the meetings they were said in */
@@ -366,17 +367,7 @@ export function PersonPanel({ person, others, onChanged, onRemoved }: { person: 
               This is me
             </label>
             {others.length > 0 && (
-              <label className="speaker-merge">
-                Same person as{' '}
-                <select value="" onChange={(e) => e.target.value && void act(() => mergePeople(person.id, e.target.value))}>
-                  <option value="">Choose someone</option>
-                  {others.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <SamePerson name={person.name} others={others.map((o) => [o.id, o.name])} prompt="Choose someone" onJoin={(id) => void act(() => mergePeople(person.id, id))} />
             )}
             {page.voice &&
               (forgetting ? (

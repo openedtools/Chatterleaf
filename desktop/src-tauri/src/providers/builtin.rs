@@ -253,7 +253,9 @@ impl Helper {
                     Err(e) => return Err(e),
                 }
             }
-            let running = slot.as_mut().expect("started above");
+            // Out of its place while an answer is due: if this request is dropped half way, the
+            // program goes with it, and its late answer is never taken for the next one's
+            let mut running = slot.take().expect("started above");
             let sent = async {
                 running.input.write_all(line.as_bytes()).await?;
                 running.input.write_all(b"\n").await?;
@@ -272,7 +274,6 @@ impl Helper {
                     stopped => {
                         // Stopping mid-answer: the program cannot be interrupted, so it goes
                         let _ = running.child.start_kill();
-                        *slot = None;
                         return Err(match stopped {
                             None => AiError::Cancelled,
                             _ => AiError::Timeout("The built-in model".into()),
@@ -281,9 +282,11 @@ impl Helper {
                 }
             };
             match answer {
-                Reply::Text(text) => return Ok(text),
+                Reply::Text(text) => {
+                    *slot = Some(running);
+                    return Ok(text);
+                }
                 Reply::Gone => {
-                    *slot = None;
                     // One kept from before had been idle and left; one just started has failed
                     if !kept && self.leave_card("stopped") {
                         continue;
@@ -295,11 +298,10 @@ impl Helper {
                 }
                 // Too long is too long for the processor as well
                 Reply::Failed(detail) if !detail.contains("too long") && self.leave_card("reported an error") => {
-                    if let Some(mut running) = slot.take() {
-                        let _ = running.child.start_kill();
-                    }
+                    let _ = running.child.start_kill();
                 }
                 Reply::Failed(detail) => {
+                    *slot = Some(running);
                     // The helper's own words can name files in the person's home folder: the
                     // log gets them without paths, the library a plain sentence
                     eprintln!("built-in model: the helper reported: {}", without_paths(&detail)); // log-ok: paths removed
@@ -443,6 +445,19 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn an_answer_nobody_waited_for_is_never_given_to_the_next_question() {
+        let dir = tempfile::tempdir().unwrap();
+        // Each start answers its first line late, naming the question it was asked
+        let script = r#"while read line; do sleep 1; n=$(echo "$line" | tr -cd '0-9'); echo "{\"type\":\"response\",\"text\":\"answer $n\",\"error\":null}"; done"#;
+        let helper = Helper::new(Some(fake_helper(dir.path(), script)));
+        let none = CancellationToken::new();
+        let dropped = tokio::time::timeout(Duration::from_millis(300), helper.ask("1", &none, Duration::from_secs(20))).await;
+        assert!(dropped.is_err());
+        assert_eq!(helper.ask("2", &none, Duration::from_secs(20)).await.unwrap(), "answer 2");
+        assert_eq!(helper.ask("3", &none, Duration::from_secs(20)).await.unwrap(), "answer 3");
+    }
 
     /// A stand-in for the helper program: a shell script that answers in its format
     fn fake_helper(dir: &Path, script: &str) -> PathBuf {
