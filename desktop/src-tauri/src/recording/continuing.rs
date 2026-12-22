@@ -72,7 +72,32 @@ impl Continues {
 
 type MeetingRow = (String, Option<String>, Option<String>, Option<String>, Option<String>);
 
+/// Parity: the recording Home offers to record more onto
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Latest {
+    pub id: String,
+    pub title: String,
+}
+
 impl Library {
+    /// Parity: the most recent recording made on this computer (the last one started, or continued),
+    /// when more can be recorded onto it. Only that one is looked at: an older meeting is
+    /// never offered in its place, since the person would not expect it.
+    pub async fn latest_recording(&self) -> Result<Option<Latest>> {
+        let row: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT m.id, m.title, m.folder_path FROM meetings m
+             WHERE m.delete_requested_at IS NULL AND COALESCE(m.origin_device, '') = '' AND TRIM(COALESCE(m.folder_path, '')) <> ''
+             ORDER BY MAX(julianday(m.created_at),
+                          COALESCE((SELECT MAX(julianday(p.started_at)) FROM meeting_parts p WHERE p.meeting_id = m.id), 0)) DESC
+             LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row
+            .filter(|(_, _, folder)| Path::new(folder).is_dir())
+            .map(|(id, title, _)| Latest { id, title }))
+    }
+
     /// Whether `meeting_id` can be continued here, and where its new part starts; in plain words
     /// why not
     pub async fn continue_prepare(&self, meeting_id: &str) -> Result<std::result::Result<Continues, String>> {
@@ -480,6 +505,16 @@ pub fn join_part(folder: &Path, earlier: Option<&Path>, offset: f64, part: &Path
 /// Starts a part: the folder name says which meeting it continues
 pub fn part_title(c: &Continues) -> String {
     format!("{} (part {})", c.title, c.part)
+}
+
+/// Parity: the recording Home offers to record more onto, when there is one
+#[tauri::command]
+pub async fn latest_recording(state: tauri::State<'_, crate::State>) -> std::result::Result<Option<Latest>, String> {
+    let library = state.0.as_ref().map_err(Clone::clone)?.clone();
+    library.latest_recording().await.map_err(|e| {
+        eprintln!("recording: the latest recording could not be read: {e:#}");
+        "The latest recording could not be read.".to_string()
+    })
 }
 
 #[cfg(test)]

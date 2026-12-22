@@ -61,6 +61,24 @@ pub fn microphones() -> Vec<Microphone> {
     out
 }
 
+/// Parity: the sound outputs on this computer, whose sound can be recorded, the default first
+pub fn outputs() -> Vec<Microphone> {
+    let host = cpal::default_host();
+    let default = host.default_output_device().and_then(|d| name_of(&d));
+    let names = host.output_devices().map(|all| all.filter_map(|d| name_of(&d)).collect::<Vec<_>>());
+    let mut out: Vec<Microphone> = Vec::new();
+    for name in names.unwrap_or_default() {
+        if !out.iter().any(|o| o.name == name) {
+            out.push(Microphone {
+                default: Some(&name) == default.as_ref(),
+                name,
+            });
+        }
+    }
+    out.sort_by_key(|o| !o.default);
+    out
+}
+
 /// Milliseconds since the recorder's clock started (for "when did this stream last speak")
 pub fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -231,6 +249,12 @@ fn open(source: Source, wanted: Option<String>, feed: SyncSender<Feed>) -> Resul
                     .ok()
                     .and_then(|mut all| all.find(|d| name_of(d).as_deref() == Some(w.as_str())))
                     .or_else(|| host.default_input_device()),
+                // Parity: the output chosen in Settings, or the default when it is gone
+                (Some(w), Source::System) => host
+                    .output_devices()
+                    .ok()
+                    .and_then(|mut all| all.find(|d| name_of(d).as_deref() == Some(w.as_str())))
+                    .or_else(|| host.default_output_device()),
                 _ => default_device(&host, source),
             };
             let Some(device) = device else {
@@ -252,8 +276,9 @@ fn open(source: Source, wanted: Option<String>, feed: SyncSender<Feed>) -> Resul
                 *n = current.clone();
             }
             let _ = ready_tx.send(Ok(current.clone()));
-            // The computer's sound, and a microphone nobody chose, follow the default device
-            let follows = source == Source::System || wanted.is_none();
+            // A device nobody chose follows the default device, and so does the computer's sound
+            // when the chosen output was not there
+            let follows = wanted.is_none() || (source == Source::System && wanted.as_deref() != Some(current.as_str()));
             loop {
                 match stop_rx.recv_timeout(FOLLOW_EVERY) {
                     Err(RecvTimeoutError::Timeout) if follows => {}
@@ -300,9 +325,10 @@ pub fn open_microphone(name: Option<&str>, feed: SyncSender<Feed>) -> Result<Cap
     open(Source::Microphone, name.map(str::to_string), feed)
 }
 
-/// Opens the computer's sound
-pub fn open_system_audio(feed: SyncSender<Feed>) -> Result<Capture> {
-    open(Source::System, None, feed)
+/// Opens the computer's sound: the named output's, or the system's default when it is gone or
+/// none is named
+pub fn open_system_audio(name: Option<&str>, feed: SyncSender<Feed>) -> Result<Capture> {
+    open(Source::System, name.map(str::to_string), feed)
 }
 
 /// Plays an audio file into a recording as if it were a microphone, at the speed it was
@@ -339,6 +365,7 @@ mod tests {
         // A computer with no microphone (a build machine) gives an empty list
         let mics = microphones();
         assert!(mics.iter().filter(|m| m.default).count() <= 1);
+        assert!(outputs().iter().filter(|o| o.default).count() <= 1);
     }
 
     #[test]

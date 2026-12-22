@@ -137,6 +137,16 @@
     "allow-speakers-detect",
     "allow-speakers-detect-stop",
     "allow-speaker-two-people",
-    "allow-speakers-set-detect-on-save"
+    "allow-speakers-set-detect-on-save",
+    "allow-notes-add-picture",
+    "allow-notes-add-picture-file",
+    "allow-notes-picture",
+    "allow-recording-set-output",
+    "allow-recording-set-language",
+    "allow-latest-recording",
+    "allow-levels-start",
+    "allow-levels-stop",
+    "allow-storage-lists",
+    "allow-daily-check"
   ]
 }

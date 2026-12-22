@@ -38,6 +38,16 @@ pub fn reminder_on(data_dir: &Path) -> bool {
 /// Turns the reminder on or off, keeping every other key in the file. A file that cannot be read
 /// as settings is left alone rather than replaced.
 pub fn set_reminder(data_dir: &Path, on: bool) -> Result<()> {
+    set_preference(data_dir, REMINDER_KEY, Value::Bool(on))
+}
+
+/// Parity: one key of the file
+pub(crate) fn preference(data_dir: &Path, key: &str) -> Option<Value> {
+    read_preferences(data_dir).get(key).cloned()
+}
+
+/// Parity: sets one key, as `set_reminder` does
+pub(crate) fn set_preference(data_dir: &Path, key: &str, value: Value) -> Result<()> {
     let path = data_dir.join(PREFERENCES_FILE);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if !serde_json::from_str::<Value>(&text).is_ok_and(|v| v.is_object()) {
@@ -45,7 +55,7 @@ pub fn set_reminder(data_dir: &Path, on: bool) -> Result<()> {
         }
     }
     let mut all = read_preferences(data_dir);
-    all.insert(REMINDER_KEY.into(), Value::Bool(on));
+    all.insert(key.into(), value);
     crate::recording::files::write_atomic(&path, &serde_json::to_vec_pretty(&Value::Object(all))?)
 }
 

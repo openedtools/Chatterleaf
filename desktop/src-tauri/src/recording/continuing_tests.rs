@@ -358,3 +358,41 @@ async fn a_part_cut_off_by_a_crash_is_finished_at_the_next_start_on_the_meetings
         .unwrap();
     assert!(again.is_none());
 }
+
+#[tokio::test]
+async fn home_offers_the_latest_recording_made_here_and_never_an_older_one_instead() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let pool = raw(&path).await;
+    // The made-up library's own meetings are not in the way
+    sqlx::query("UPDATE meetings SET folder_path = NULL").execute(&pool).await.unwrap();
+    assert_eq!(library.latest_recording().await.unwrap(), None);
+    let make = |id: &'static str, created: &'static str| {
+        let folder = dir.path().join("recordings").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        let library = library.clone();
+        async move {
+            let at = folder.to_string_lossy().into_owned();
+            library.recording_create(id, id, created, Some(&at)).await.unwrap();
+            folder
+        }
+    };
+    make("meeting-older", "2026-12-01T10:00:00Z").await;
+    let newer = make("meeting-newer", "2026-12-02T10:00:00Z").await;
+    let latest = || async { library.latest_recording().await.unwrap().map(|l| l.id) };
+    assert_eq!(latest().await.as_deref(), Some("meeting-newer"));
+    // More recorded onto the older one since: that is the latest now
+    sqlx::query("INSERT INTO meeting_parts (meeting_id, part, offset_s, started_at) VALUES ('meeting-older', 2, 60, '2026-12-03T10:00:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(latest().await.as_deref(), Some("meeting-older"));
+    sqlx::query("DELETE FROM meeting_parts WHERE meeting_id = 'meeting-older'").execute(&pool).await.unwrap();
+    // From another device, or deleted: not one of ours
+    sqlx::query("UPDATE meetings SET origin_device = 'other' WHERE id = 'meeting-newer'").execute(&pool).await.unwrap();
+    assert_eq!(latest().await.as_deref(), Some("meeting-older"));
+    sqlx::query("UPDATE meetings SET origin_device = NULL WHERE id = 'meeting-newer'").execute(&pool).await.unwrap();
+    // Its folder is away: nothing is offered, rather than a meeting the person does not expect
+    std::fs::remove_dir_all(newer).unwrap();
+    assert_eq!(latest().await, None);
+}

@@ -59,6 +59,9 @@ pub struct SweepReport {
     pub deleted: usize,
     /// A file in use: tried again next time
     pub waiting: usize,
+    /// Parity: of those, the ones the person had said yes to, by meeting id: the next try puts
+    /// them in the Bin too, as promised
+    pub bin_again: Vec<String>,
     /// Due, but the folder is shared or not in a recordings folder: kept
     pub kept_by_rules: usize,
     /// Recordings stamped by this sweep
@@ -556,7 +559,12 @@ impl Library {
             }
             match Self::remove_audio(pool, audio, roots, now, way).await? {
                 Removal::Done => report.deleted += 1,
-                Removal::Waiting => report.waiting += 1,
+                Removal::Waiting => {
+                    report.waiting += 1;
+                    if way == files::Way::Bin {
+                        report.bin_again.push(audio.id.clone());
+                    }
+                }
                 Removal::Kept(_) => report.kept_by_rules += 1,
             }
         }
@@ -1333,5 +1341,101 @@ mod tests {
             .flatten()
             .any(|d| std::fs::read(d.path().join("audio.mp4")).is_ok_and(|b| b == b"bin me, meeting-bin"));
         assert!(in_bin);
+    }
+
+    // Parity: a deletion that fails is tried again, and what Settings lists about storage
+
+    #[cfg(unix)]
+    fn lock(folder: &Path, locked: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        // Nothing can be taken out of a folder that cannot be written
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(if locked { 0o500 } else { 0o700 })).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_deletion_that_fails_is_pending_and_tried_again_by_the_next_sweep() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Day).await.unwrap();
+        let folder = recording(&lib, "meeting-a", at(1, 9), 2).await;
+        let sweep = |when| lib.library.retention_sweep(&lib.roots, when, &NONE, Guards::default());
+        sweep(at(1, 10)).await.unwrap();
+        lock(&folder, true);
+        let first = sweep(at(2, 11)).await.unwrap();
+        assert_eq!((first.deleted, first.waiting), (0, 1));
+        assert!(first.bin_again.is_empty(), "nobody was asked about this one");
+        assert_eq!(state(&lib, "meeting-a").await, (Some("h24".into()), "present".into()), "not said to be gone");
+        let lists = lib.library.storage_lists(&lib.roots, at(2, 11)).await.unwrap();
+        assert_eq!(lists.pending.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["meeting-a"]);
+        lock(&folder, false);
+        let second = sweep(at(2, 12)).await.unwrap();
+        assert_eq!((second.deleted, second.waiting), (1, 0));
+        assert!(!folder.join("audio.mp4").exists());
+        assert!(folder.join("transcripts.json").exists());
+        assert!(lib.library.storage_lists(&lib.roots, at(2, 12)).await.unwrap().pending.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_move_to_the_bin_is_named_so_the_next_try_is_the_bin_too() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Day).await.unwrap();
+        let folder = recording(&lib, "meeting-a", at(1, 9), 2).await;
+        let yes = HashSet::from(["meeting-a".to_string()]);
+        lib.library.retention_sweep(&lib.roots, at(1, 10), &NONE, Guards::default()).await.unwrap();
+        lock(&folder, true);
+        let r = lib.library.retention_sweep(&lib.roots, at(2, 11), &yes, Guards::default()).await.unwrap();
+        lock(&folder, false);
+        assert_eq!(r.bin_again, ["meeting-a"]);
+        // Switched to Keep meanwhile: a yes given before deletes nothing now
+        lib.library.set_retention(Retention::Always).await.unwrap();
+        let r = lib.library.retention_sweep(&lib.roots, at(2, 12), &yes, Guards::default()).await.unwrap();
+        assert_eq!(r.deleted, 0);
+        assert!(folder.join("audio.mp4").exists());
+    }
+
+    static NONE: std::sync::LazyLock<HashSet<String>> = std::sync::LazyLock::new(HashSet::new);
+
+    #[tokio::test]
+    async fn storage_lists_only_look_and_say_why_audio_stays() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Day).await.unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let moved = recording_in(&lib, elsewhere.path(), "meeting-moved", at(1, 9), 2).await;
+        let plain = recording(&lib, "meeting-plain", at(1, 9), 2).await;
+        lib.library.retention_sweep(&lib.roots, at(1, 10), &NONE, Guards::default()).await.unwrap();
+        // A recording folder with no meeting, one still recording, and a folder of something else
+        let lost = lib.roots[0].join("Seed swap 2026-11-02");
+        std::fs::create_dir(&lost).unwrap();
+        std::fs::write(lost.join("metadata.json"), b"{}").unwrap();
+        std::fs::write(lost.join("audio.mp4"), b"12345").unwrap();
+        let going = lib.roots[0].join("Going");
+        std::fs::create_dir(&going).unwrap();
+        std::fs::write(going.join("metadata.json"), b"{}").unwrap();
+        std::fs::write(going.join(crate::recording::session::LOCK_FILE), b"").unwrap();
+        std::fs::create_dir(lib.roots[0].join("Holiday photos")).unwrap();
+
+        let early = lib.library.storage_lists(&lib.roots, at(1, 11)).await.unwrap();
+        assert!(early.pending.is_empty() && early.kept_by_rules.is_empty(), "nothing is due yet");
+        let lists = lib.library.storage_lists(&lib.roots, at(3, 9)).await.unwrap();
+        assert_eq!(lists.unmanaged, [crate::retention::lists::Unmanaged { name: "Seed swap 2026-11-02".into(), bytes: 5 }]);
+        assert_eq!(lists.kept_by_rules.len(), 1);
+        assert_eq!(lists.kept_by_rules[0].id, "meeting-moved");
+        assert!(lists.kept_by_rules[0].why.contains("not in the recordings folder"));
+        assert_eq!(lists.pending[0].id, "meeting-plain");
+        assert!(lists.past_but_kept.is_empty());
+        // The setting becomes Keep without the recordings being changed
+        lib.library.save_retention_setting(Retention::Always).await.unwrap();
+        let lists = lib.library.storage_lists(&lib.roots, at(3, 9)).await.unwrap();
+        assert_eq!(lists.past_but_kept.len(), 2);
+        assert!(lists.pending.is_empty() && lists.kept_by_rules.is_empty());
+        for folder in [&moved, &plain, &lost, &going] {
+            assert!(folder.join("metadata.json").exists(), "only looked at");
+        }
+        assert!(moved.join("audio.mp4").exists() && plain.join("audio.mp4").exists() && lost.join("audio.mp4").exists());
+        // The sweep itself never touches a folder without a meeting
+        lib.library.save_retention_setting(Retention::Day).await.unwrap();
+        lib.library.retention_sweep(&lib.roots, at(3, 9), &NONE, Guards::default()).await.unwrap();
+        assert!(lost.join("audio.mp4").exists());
     }
 }

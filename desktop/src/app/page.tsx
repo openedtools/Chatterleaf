@@ -15,6 +15,7 @@ import { MicrophoneChoice, RecordingNote, SystemAudioChoice } from '@/components
 import { clock } from '@/lib/recording';
 import { startImport, useImportRunning } from '@/components/ImportProgress';
 import { cancelImport, pickAudioFile } from '@/lib/importing';
+import { ContinueLatest, LibraryOffer } from '@/components/HomeMore';
 import { useNewMeeting } from '@/components/MeetingActions';
 import { LanguageChoice, PermissionWarning, RecordLinks, recordOptions, TranscriptOnlyChoice } from '@/components/RecordChoices';
 
@@ -57,6 +58,14 @@ function HomePage() {
       router.push('/record/');
     }
   };
+  // Parity: another part of the latest recording, as "Record more" on its own page
+  const more = async (id: string) => {
+    const { language } = await recordOptions(r.info?.transcript_only ?? false);
+    if (await r.start(null, { language, continues: id })) {
+      void reload();
+      router.push('/record/');
+    }
+  };
   return (
     <div className="home" data-testid="home">
       <h1>Record &amp; Transcribe</h1>
@@ -89,7 +98,9 @@ function HomePage() {
           ) : (
             <p className="home-hint">{r.busy ? 'Starting\u2026' : 'Tap the leaf to record'}</p>
           )}
+          {!recording && !importRunning && <ContinueLatest onContinue={(id) => void more(id)} busy={r.busy} />}
           {r.problem && <RecordingNote text={r.problem} />}
+          {!recording && <LibraryOffer onJoined={() => void reload()} />}
           {!recording && (
             <div className="home-options">
               <RecordLinks

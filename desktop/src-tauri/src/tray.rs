@@ -30,9 +30,27 @@ pub fn rows(phase: TrayPhase) -> [(&'static str, &'static str, bool); 4] {
     ]
 }
 
-fn menu(app: &AppHandle, phase: TrayPhase) -> tauri::Result<Menu<Wry>> {
+/// Parity: the rows while the model that is to transcribe is still downloading: the first says so
+/// and cannot be chosen. A recording already going keeps its own rows.
+pub fn rows_now(phase: TrayPhase, model_downloading: bool) -> [(&'static str, &'static str, bool); 4] {
+    let mut rows = rows(phase);
+    if phase == TrayPhase::Idle && model_downloading {
+        rows[0] = ("start", "Downloading transcription model\u{2026}", false);
+    }
+    rows
+}
+
+/// Parity: said when recording is asked for from outside the window before the welcome is done
+pub const SETUP_FIRST: &str = "Please complete setup first.";
+
+/// Why a recording may not be started from the tray yet
+fn refused_before_setup(data_dir: &std::path::Path) -> Option<&'static str> {
+    (!crate::onboarding::read(data_dir).completed).then_some(SETUP_FIRST)
+}
+
+fn menu(app: &AppHandle, phase: TrayPhase, model_downloading: bool) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
-    for (id, text, enabled) in rows(phase) {
+    for (id, text, enabled) in rows_now(phase, model_downloading) {
         menu.append(&MenuItem::with_id(app, id, text, enabled, None::<&str>)?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -80,7 +98,10 @@ fn chosen(app: &AppHandle, id: &str) {
             let app = app.clone();
             let id = id.to_string();
             tauri::async_runtime::spawn(async move {
-                let result = if id == "start" {
+                let refused = refused_before_setup(app.state::<Arc<Recorder>>().data_dir().0).filter(|_| id == "start");
+                let result = if let Some(why) = refused {
+                    Err(why.to_string())
+                } else if id == "start" {
                     // The remembered "transcript only" applies; the language chosen in the window is
                     // kept there, so a tray recording finds its language by itself
                     rec::recording_start(app.clone(), app.state(), app.state(), app.state(), None, None).await.map(|_| ())
@@ -102,7 +123,7 @@ fn chosen(app: &AppHandle, id: &str) {
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Chatterleaf")
-        .menu(&menu(app, TrayPhase::Idle)?)
+        .menu(&menu(app, TrayPhase::Idle, false)?)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| chosen(app, event.id().as_ref()));
     if let Some(icon) = app.default_window_icon() {
@@ -111,15 +132,16 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     builder.build(app)?;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut shown = TrayPhase::Idle;
+        let mut shown = (TrayPhase::Idle, false);
         loop {
             tokio::time::sleep(Duration::from_millis(700)).await;
             let phase = app.state::<Arc<Recorder>>().tray_phase();
-            if phase == shown {
+            let downloading = app.state::<Arc<crate::speech::commands::Speech>>().waiting_for_model();
+            if (phase, downloading) == shown {
                 continue;
             }
-            shown = phase;
-            if let (Some(tray), Ok(m)) = (app.tray_by_id(TRAY_ID), menu(&app, phase)) {
+            shown = (phase, downloading);
+            if let (Some(tray), Ok(m)) = (app.tray_by_id(TRAY_ID), menu(&app, phase, downloading)) {
                 let _ = tray.set_menu(Some(m));
             }
         }
@@ -183,6 +205,24 @@ mod tests {
         assert!(enabled(TrayPhase::Starting).is_empty());
         assert!(enabled(TrayPhase::Saving).is_empty());
         assert_eq!(rows(TrayPhase::Saving)[0].1, "Saving the recording\u{2026}");
+    }
+
+    #[test]
+    fn a_model_on_its_way_is_said_instead_of_start() {
+        let first = rows_now(TrayPhase::Idle, true)[0];
+        assert_eq!(first, ("start", "Downloading transcription model\u{2026}", false));
+        assert_eq!(rows_now(TrayPhase::Idle, false), rows(TrayPhase::Idle));
+        assert_eq!(rows_now(TrayPhase::Recording, true), rows(TrayPhase::Recording), "a recording can still be stopped");
+    }
+
+    #[test]
+    fn recording_from_the_tray_waits_for_the_welcome() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(refused_before_setup(dir.path()), Some(SETUP_FIRST));
+        crate::onboarding::write(dir.path(), 2, false).unwrap();
+        assert_eq!(refused_before_setup(dir.path()), Some(SETUP_FIRST));
+        crate::onboarding::write(dir.path(), 4, true).unwrap();
+        assert_eq!(refused_before_setup(dir.path()), None);
     }
 
     #[test]

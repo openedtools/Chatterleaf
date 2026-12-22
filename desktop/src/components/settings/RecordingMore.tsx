@@ -11,7 +11,7 @@ import { useRecorder } from '../Recorder';
 import { LanguageChoice, TRANSCRIPT_ONLY_NOTE } from '../RecordChoices';
 import { Problem, Setting, Switch } from './parts';
 
-type Place = { path: string; default: boolean; cloud: string | null; test_build: boolean };
+type Place = { path: string; default: boolean; cloud: string | null; test_build: boolean; missing?: boolean };
 type Picked = { path: string; cloud: string | null };
 
 export function RecordingMore() {
@@ -99,6 +99,11 @@ export function RecordingMore() {
           </button>
         )}
       </Setting>
+      {place?.missing && !asking && (
+        <p className="settings-problem" role="status">
+          This folder is not available now. Until it is back, recordings are saved in Chatterleaf&apos;s own folder.
+        </p>
+      )}
       {place?.cloud && !asking && <p className="settings-problem">This folder is synced by {place.cloud}, so recordings saved in it are uploaded there.</p>}
       {asking && (
         <div className="side-ask settings-ask" role="group" aria-label={`This folder is synced by ${asking.cloud}`}>

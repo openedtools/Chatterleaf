@@ -23,6 +23,8 @@ export type Snapshot = {
   bookmarks: number[];
   waiting_seconds: number;
   problems: string[];
+  /** Parity: the language Whisper is told; null when the model finds it */
+  language?: string | null;
   /** Words still being spoken, shown lighter until their line comes (window only, AE5b) */
   preview?: { start: number; text: string } | null;
 };
@@ -35,6 +37,9 @@ export type Overview = {
   live: Snapshot | null;
   microphones: { name: string; default: boolean }[];
   microphone: string | null;
+  /** Parity: the outputs whose sound can be recorded, and the one chosen (null: the default) */
+  outputs?: { name: string; default: boolean }[];
+  output?: string | null;
   system_audio: boolean;
   /** "Transcript only: do not save audio", remembered */
   transcript_only: boolean;

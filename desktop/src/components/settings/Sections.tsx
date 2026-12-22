@@ -12,6 +12,7 @@ import type { Preferences, UpdateCheck } from '@/lib/types';
 import { useRecorder } from '../Recorder';
 import { Problem, Setting, Switch } from './parts';
 import { SpeechModels } from './SpeechModels';
+import { SoundCheck } from './SoundCheck';
 import { LanguageSetting, RecordingMore } from './RecordingMore';
 import { SpeakerSettings } from './SpeakerSettings';
 
@@ -42,6 +43,7 @@ export function RecordingSection() {
       >
         <Switch on={info.system_audio && info.permissions.system_audio_supported} disabled={busy || !info.permissions.system_audio_supported} onChange={(on) => void setSystemAudio(on)} labelledBy="system-audio-label" />
       </Setting>
+      <SoundCheck />
       <RecordingMore />
     </>
   );

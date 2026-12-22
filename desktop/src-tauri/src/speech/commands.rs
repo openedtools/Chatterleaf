@@ -155,6 +155,14 @@ impl Speech {
         }
     }
 
+    /// Parity: the model that is to transcribe is on its way, so nothing can be recorded yet (the
+    /// tray says so)
+    pub fn waiting_for_model(&self) -> bool {
+        let chosen = self.settings().chosen();
+        let downloading = self.downloads.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&chosen.id);
+        downloading && self.store.state(chosen) != ModelState::Installed
+    }
+
     /// Starts downloading a model in the background. `emit` receives its progress.
     pub fn start_download(self: &Arc<Self>, id: &str, emit: impl Fn(DownloadEvent) + Send + Sync + 'static) -> Result<(), String> {
         let spec = find(id)?;
@@ -321,6 +329,20 @@ mod tests {
         let json = serde_json::to_value(base).unwrap();
         assert_eq!(json["state"], "installed");
         assert_eq!(json["size"], 59_707_625);
+    }
+
+    #[test]
+    fn the_tray_waits_only_for_the_model_that_is_to_transcribe() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = speech(dir.path());
+        assert!(!s.waiting_for_model());
+        let going = |id: &str| s.downloads.lock().unwrap().insert(id.to_string(), CancellationToken::new());
+        going("base-q5_1");
+        assert!(!s.waiting_for_model(), "another model");
+        going(catalog::DEFAULT_PARAKEET);
+        assert!(s.waiting_for_model());
+        install(dir.path(), catalog::DEFAULT_PARAKEET);
+        assert!(!s.waiting_for_model(), "already here");
     }
 
     #[test]
