@@ -113,8 +113,8 @@ pub fn recover_at_start(app: tauri::AppHandle, library: Arc<crate::library::Libr
         let ffmpeg = super::join::find_ffmpeg();
         let speech = app.state::<Arc<Speech>>().inner().clone();
         let loader: Option<super::queue::Loader> = speech.settings().ready_model(speech.store()).ok().map(|spec| {
-            let store = speech.store().clone();
-            Box::new(move || crate::speech::load(&store, spec)) as super::queue::Loader
+            let speech = speech.clone();
+            Box::new(move || speech.engine(spec)) as super::queue::Loader
         });
         let earlier = tauri::async_runtime::spawn_blocking(recover::earlier_app_running)
             .await
@@ -151,6 +151,8 @@ pub struct Overview {
     pub transcript_only: bool,
     /// Words shown as they are spoken (AE5b)
     pub live_preview: bool,
+    /// The speech model stays loaded between recordings (PL3)
+    pub keep_model_ready: bool,
     pub permissions: Permissions,
     /// The speech model that will transcribe, or why none can
     pub model: Option<String>,
@@ -179,6 +181,7 @@ pub async fn recorder_overview(recorder: RecorderState<'_>, speech: tauri::State
             system_audio: p.system_audio,
             transcript_only: p.transcript_only,
             live_preview,
+            keep_model_ready: p.keep_model_ready,
             permissions: permissions::current(),
             model,
             model_problem,
@@ -278,7 +281,7 @@ pub async fn recording_start(
         let loaded = if keep_audio {
             None
         } else {
-            Some(crate::speech::load(speech.store(), spec).map_err(|e| {
+            Some(speech.engine(spec).map_err(|e| {
                 eprintln!("recording: the speech model did not load for a transcript-only recording: {e:#}");
                 "The speech model could not be loaded, and a transcript-only recording keeps no audio to transcribe later. Check the model under Settings, Transcription.".to_string()
             })?)
@@ -317,10 +320,9 @@ pub async fn recording_start(
             live_preview: prefs::live_preview_on(&p, whisper_on_processor(spec)),
             into: into.map(|(id, _)| id),
         };
-        let store = speech.store().clone();
         let loader: super::queue::Loader = match loaded {
             Some(engine) => Box::new(move || Ok(engine)),
-            None => Box::new(move || crate::speech::load(&store, spec)),
+            None => Box::new(move || speech.engine(spec)),
         };
         let emit = emitter(&app2);
         let session = Session::start(plan, library, rt, loader, emit.clone(), (tx, rx)).map_err(|e| {
@@ -482,6 +484,17 @@ pub fn recording_set_live_preview(recorder: RecorderState<'_>, on: bool) -> Resu
         eprintln!("recording: live words choice not saved: {e:#}");
         "The choice could not be saved.".to_string()
     })
+}
+
+/// Remembers "Keep the speech model ready", and loads or lets go of the model now (PL3)
+#[tauri::command]
+pub fn recording_set_keep_model_ready(recorder: RecorderState<'_>, speech: tauri::State<'_, Arc<Speech>>, on: bool) -> Result<(), String> {
+    prefs::remember_keep_model_ready(&recorder.data_dir, on).map_err(|e| {
+        eprintln!("recording: keeping the model ready not saved: {e:#}");
+        "The choice could not be saved.".to_string()
+    })?;
+    speech.inner().set_keep_ready(on);
+    Ok(())
 }
 
 /// Remembers "Transcript only: do not save audio" for the next recordings

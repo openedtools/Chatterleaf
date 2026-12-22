@@ -50,6 +50,11 @@ test('Transcript only and the language are set in Settings too', async ({ page }
   // Words as they are spoken: off in this stand-in overview, turned on here
   await page.getByRole('switch', { name: 'Show words as they are spoken' }).click();
   expect(await moreCalls(page)).toContainEqual({ cmd: 'recording_set_live_preview', args: { on: true } });
+  // Kept ready unless turned off
+  const ready = page.getByRole('switch', { name: 'Keep the speech model ready' });
+  await expect(ready).toHaveAttribute('aria-checked', 'true');
+  await ready.click();
+  expect(await moreCalls(page)).toContainEqual({ cmd: 'recording_set_keep_model_ready', args: { on: false } });
   await page.goto('/settings/?section=transcription');
   await page.getByRole('group', { name: 'Language of your meetings' }).getByLabel('Language').selectOption('fr');
   expect(await page.evaluate(() => localStorage.getItem('primaryLanguage'))).toBe('fr');

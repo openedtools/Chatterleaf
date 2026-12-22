@@ -153,11 +153,10 @@ pub fn run() {
                 }
             };
             let settings = dir.join(speech::settings::SETTINGS_FILE);
-            app.manage(Arc::new(Speech::new(
-                models.clone(),
-                settings,
-                speech::download::Downloader::default(),
-            )));
+            let speech = Arc::new(Speech::new(models.clone(), settings, speech::download::Downloader::default()));
+            // Loaded in the background now, so the first recording transcribes at once (PL3)
+            speech.set_keep_ready(recording::prefs::read(&dir).keep_model_ready);
+            app.manage(speech);
             // AE6 package 5: speaker models live beside the speech models
             app.manage(Arc::new(who_spoke::commands::Detector::new(models.clone())));
             let helper_env = std::env::var(providers::builtin::HELPER_VAR).ok();
@@ -338,6 +337,7 @@ pub fn run() {
             speakers::commands::person_forget_voice,
             speakers::commands::people_folders,
             recording::commands::recording_set_live_preview,
+            recording::commands::recording_set_keep_model_ready,
             // ===== AE5c =====
             vault::commands::sync_status,
             vault::commands::sync_preview,
@@ -425,6 +425,17 @@ pub fn run() {
                     ..
                 } if label == recording::commands::MAIN_WINDOW && recorder.is_recording() => {
                     recording::commands::main_window_closed(app);
+                }
+                // Quit in the first seconds, while the speech model loads: the windows go at once
+                // and the app once the load is over (exiting in the middle of one crashes)
+                tauri::RunEvent::Exit => {
+                    let speech = app.state::<Arc<Speech>>();
+                    if speech.ready().is_loading() {
+                        for window in app.webview_windows().values() {
+                            let _ = window.hide();
+                        }
+                    }
+                    speech.ready().close();
                 }
                 _ => {}
             }

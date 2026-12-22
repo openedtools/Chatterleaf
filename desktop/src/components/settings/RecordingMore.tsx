@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { inApp, problemText } from '@/lib/api';
-import { setLivePreview } from '@/lib/recording';
+import { setKeepModelReady, setLivePreview } from '@/lib/recording';
 import { useRecorder } from '../Recorder';
 import { LanguageChoice, TRANSCRIPT_ONLY_NOTE } from '../RecordChoices';
 import { Problem, Setting, Switch } from './parts';
@@ -57,6 +57,22 @@ export function RecordingMore() {
               .catch((e) => setProblem(problemText(e)))
           }
           labelledBy="live-preview-label"
+        />
+      </Setting>
+      <Setting
+        id="keep-model-ready"
+        label="Keep the speech model ready"
+        hint="Recordings are transcribed from the first words. Parakeet stays loaded while Chatterleaf is open, using about 1 GB of memory; turn this off on a computer with 8 GB or less."
+      >
+        <Switch
+          on={info?.keep_model_ready !== false}
+          disabled={!info}
+          onChange={(on) =>
+            void setKeepModelReady(on)
+              .then(refresh)
+              .catch((e) => setProblem(problemText(e)))
+          }
+          labelledBy="keep-model-ready-label"
         />
       </Setting>
       <Setting

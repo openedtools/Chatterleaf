@@ -97,6 +97,7 @@
     "allow-person-forget-voice",
     "allow-people-folders",
     "allow-recording-set-live-preview",
+    "allow-recording-set-keep-model-ready",
     "allow-sync-status",
     "allow-sync-preview",
     "allow-sync-turn-on",

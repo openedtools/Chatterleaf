@@ -203,7 +203,7 @@ fn start(
         return Err(RECORDING.into());
     }
     let root = recorder.recordings_root();
-    let store = speech.store().clone();
+    let speech = speech.clone();
     let rt = tokio::runtime::Handle::current();
     let job_id = id.clone();
     let emit = move |event: ImportEvent| {
@@ -247,7 +247,7 @@ fn start(
                 return give_up(cancelled());
             }
             // The model first, so each piece goes straight to it and nothing waits in memory
-            let mut engine = match crate::speech::load(&store, spec) {
+            let mut engine = match speech.engine(spec) {
                 Ok(e) => e,
                 Err(e) => {
                     eprintln!("import: the speech model did not load: {e:#}");

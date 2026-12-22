@@ -6,6 +6,7 @@
 //! * `download`: fetching a model with progress, resume and cancel
 //! * `settings`: which engine and model transcribe
 //! * `audio`: turning an audio file into what the engines read
+//! * `ready`: keeping the chosen model loaded between recordings
 //! * `commands`: what the window can ask for
 
 pub mod audio;
@@ -13,6 +14,7 @@ pub mod catalog;
 pub mod commands;
 pub mod download;
 pub mod parakeet;
+pub mod ready;
 pub mod settings;
 pub mod store;
 pub mod whisper;
