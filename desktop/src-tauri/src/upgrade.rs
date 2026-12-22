@@ -2,9 +2,8 @@
 //! the earlier app lacks some of its schema changes; the new app replaces the earlier one through
 //! an ordinary update, so it has to apply them itself, the way the earlier app would have.
 //!
-//! * The schema changes are the earlier app's own files, kept byte for byte in `migrations/` as
-//!   data (a test checks them against the earlier app's while it is in the repository). They are
-//!   applied as the earlier app's database library applies them: each in its own transaction,
+//! * The schema changes since the first public version are kept as data in `migrations/`, their
+//!   checksums pinned by a test. They are applied as the earlier app's database library applies them: each in its own transaction,
 //!   recorded in `_sqlx_migrations` with the same checksum, so the earlier app still accepts the
 //!   library. Windows builds of the earlier app embedded the files with CRLF line endings and Mac
 //!   builds with LF, so the checksum follows the system (plan PK2).
@@ -15,8 +14,8 @@
 //!   is.
 //! * A library with a change this app does not know, or one that did not finish, is never touched
 //!   (`schema::check` refuses it as before).
-//! * A shipped build with no library yet (a first start on a new computer) makes an empty one from
-//!   the same files, as the earlier app did; so it does over a file with no tables at all (a
+//! * A shipped build with no library yet (a first start on a new computer) makes an empty one:
+//!   the tables the first public version had (`schema/foundation.sql`), then the same files; so it does over a file with no tables at all (a
 //!   zero-byte file from a first start that failed). A file with tables but no record of changes
 //!   is someone else's and is refused. A development build never makes one.
 
@@ -31,18 +30,76 @@ use sqlx::{Connection, SqliteConnection};
 
 use crate::schema::{self, SchemaProblem};
 
-/// Every schema change, oldest first: version, description and the file's text
+/// The changes the first public version already carried: version, description, and the checksums
+/// recorded for them on a Mac and on Windows. Every library ever released has them, so they are
+/// never applied here: a new library is laid down from `schema/foundation.sql`, which leaves the
+/// same tables, and their record is written as if they had been.
+const FOUNDATION: &[(i64, &str, &str, &str)] = &[
+    (
+        20250916100000,
+        "initial_schema",
+        "7458ff9ff8c4fc1d0c21fba3078b72555ed8e7585c05c12f21e92a6406ce2fa5bdb37b1a571d0fd37be9f1142786685b",
+        "298f47afaa1fe9b3312bc1d9d23d0bc780bdd12f54206df690b5aa7c1117bc3d1c40d99918d7266e5522bd86ef8d7793",
+    ),
+    (
+        20250920155811,
+        "add_openrouter_api_key",
+        "214d65142af1c9f35bf70c8b56742f90cea59ad238f88474f4a4e68d0d2379daf2cce26aa019f86cfca02a2bea380bd2",
+        "e006a52615896541acce6ea2ba1e918109976d78792b70a41ecc94f07ed255dbd79038a6022f1c7c5e9e8803d0b2d3d0",
+    ),
+    (
+        20251006000000,
+        "add_audio_sync_fields",
+        "8a82ee1452083b05f6ac4a1ff84cdb08ae1c579b9e8405f11a91d612f8d4ffe1dcbaa864b6661bcc1465b5a325aa54d4",
+        "9ac46a88e49d20e3b665d79912134c14106460675dd8aa70ecb3eb25e934bd9fda102a6c2a932078f44671c30c8640a4",
+    ),
+    (
+        20251010153942,
+        "add_ollama_endpoint",
+        "27c924fdd27b50288ef0bbaccde5731acccfc1e72a7c41018e69638c72b6c074d851e8536f840c8663a829ffd55e43e5",
+        "eb12baae2c08a0487c28ae64eb18c1f115cb110c5bc6ba127322b1952e06367b1e26c45c0642c26ea153e7729edb2cc2",
+    ),
+    (
+        20251101000000,
+        "add_summary_backup",
+        "dab914be5bdf2f3b718f2c6b30f62e30750b2ff24af94b83a82e4a7f30a336dcab1187dcb32959a1c3bdcfd78ec62139",
+        "07d6ed23b60c0af3de7cb1891c9c3a79c0310c9d6e857e0441e1615f7574cb62f44329cc318af386f3d23a9b7c8a3950",
+    ),
+    (
+        20251105120000,
+        "add_pro_license_custom_openai",
+        "f5de8e11d508dd1bef80b8b95ba33675b24fea4d63742c7d16b2cdfd8054c5a02415daf9b7becc8277beef7beb446e91",
+        "e91730ceb5dca556da33c49daa79db820b8d499f8a246e6397168a1b56b3b15a4001dc20dc74b7877206e8bc2213fa2f",
+    ),
+    (
+        20251110000000,
+        "add_grace_period_to_licensing",
+        "0b7283bccaede4f067c375539736e2da7a77bd0aa2d52643aafcf9d379b8bbbf9251b04f0a08057ef0dfb1b182d1ec3d",
+        "f11c86bf0ef57c6daec61a7f1de4f403c5fe6d9aafdf1677229db777b711935be633279a37efcb8e6555b1438fb0bea8",
+    ),
+    (
+        20251110000001,
+        "add_speaker_field",
+        "8c7e0dd650585576c55da259a091618cc6597f13a77d62bdb1ed4c827ed77e5e4e759bcd418eb79e2158fb2f3801f667",
+        "c5d436603d3fc94728c62eb1cbeb22245ad345dfabefdc2d29e679204af24c5c966c8b4b1caeed4bde1f2a706c24613e",
+    ),
+    (
+        20251223000000,
+        "add_meeting_notes",
+        "9a2891ab5801b6c987ec9c4aca34581ca41ff7f25385e039340da9688cc19df4b590b9e98d5f01bf5f33a7e985d3d15c",
+        "d9024f5483da5adcfe3cae4fccea9c5be755d9e46f25aa666b4d40a466dd3fc2039e1a2998d7c5ac63c4777eb9392377",
+    ),
+    (
+        20251229000000,
+        "add_gemini_api_key",
+        "f24ee2cf9a10d33141258f0edfc59bdd3354dfb0bd4307e82b5a0d9aede013df91252ce84f2382613e3f04e4f61c331b",
+        "806e0cfce84a9a7a8cbc7bd19c33a040963913b57a6f28932b5ff3fbdaa111aff290fc5fd8d5b4491b61b8aa69b5a6a9",
+    ),
+];
+const FOUNDATION_SQL: &str = include_str!("../schema/foundation.sql");
+
+/// Every schema change since, oldest first: version, description and the file's text
 pub const MIGRATIONS: &[(i64, &str, &str)] = &[
-    (20250916100000, "initial_schema", include_str!("../migrations/20250916100000_initial_schema.sql")),
-    (20250920155811, "add_openrouter_api_key", include_str!("../migrations/20250920155811_add_openrouter_api_key.sql")),
-    (20251006000000, "add_audio_sync_fields", include_str!("../migrations/20251006000000_add_audio_sync_fields.sql")),
-    (20251010153942, "add_ollama_endpoint", include_str!("../migrations/20251010153942_add_ollama_endpoint.sql")),
-    (20251101000000, "add_summary_backup", include_str!("../migrations/20251101000000_add_summary_backup.sql")),
-    (20251105120000, "add_pro_license_custom_openai", include_str!("../migrations/20251105120000_add_pro_license_custom_openai.sql")),
-    (20251110000000, "add_grace_period_to_licensing", include_str!("../migrations/20251110000000_add_grace_period_to_licensing.sql")),
-    (20251110000001, "add_speaker_field", include_str!("../migrations/20251110000001_add_speaker_field.sql")),
-    (20251223000000, "add_meeting_notes", include_str!("../migrations/20251223000000_add_meeting_notes.sql")),
-    (20251229000000, "add_gemini_api_key", include_str!("../migrations/20251229000000_add_gemini_api_key.sql")),
     (20261027000000, "add_speakers_and_people", include_str!("../migrations/20261027000000_add_speakers_and_people.sql")),
     (20261028000000, "add_folders", include_str!("../migrations/20261028000000_add_folders.sql")),
     (20261031000000, "add_person_notes", include_str!("../migrations/20261031000000_add_person_notes.sql")),
@@ -62,7 +119,8 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     (20261201000000, "add_meeting_parts", include_str!("../migrations/20261201000000_add_meeting_parts.sql")),
     (20261215000000, "add_synced_meetings", include_str!("../migrations/20261215000000_add_synced_meetings.sql")),
     (20261217000000, "add_speaker_by_hand", include_str!("../migrations/20261217000000_add_speaker_by_hand.sql")),
-    (20261218000000, "shorter_meeting_names", include_str!("../migrations/20261218000000_shorter_meeting_names.sql")),];
+    (20261218000000, "shorter_meeting_names", include_str!("../migrations/20261218000000_shorter_meeting_names.sql")),
+];
 
 /// How many copies made before a schema change are kept (the earlier app's number)
 pub const KEEP_BACKUPS: usize = 3;
@@ -183,6 +241,10 @@ async fn bring_up_to_date_on(path: &Path, create: bool, now: DateTime<Utc>, wind
             conn.close().await.ok();
             return Ok(Outcome::UpToDate);
         }
+        Err(SchemaProblem::Older(v)) if FOUNDATION.iter().any(|f| f.0 == v) => {
+            conn.close().await.ok();
+            bail!("{}", SchemaProblem::NotALibrary);
+        }
         Err(SchemaProblem::Older(_)) => MIGRATIONS.iter().filter(|(v, _, _)| !applied.iter().any(|(a, _)| a == v)).collect::<Vec<_>>(),
         Err(problem) => {
             conn.close().await.ok();
@@ -222,15 +284,50 @@ async fn apply(conn: &mut SqliteConnection, version: i64, description: &str, tex
     let started = Instant::now();
     let mut tx = conn.begin().await?;
     sqlx::raw_sql(&sql).execute(&mut *tx).await.with_context(|| format!("schema change {version} ({description})"))?;
+    record(&mut tx, version, description, checksum(text, windows), started.elapsed()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Writes down one finished schema change
+async fn record(conn: &mut SqliteConnection, version: i64, description: &str, checksum: Vec<u8>, took: Duration) -> Result<()> {
     sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?1, ?2, TRUE, ?3, ?4)")
         .bind(version)
         // Named as the earlier app's library names it, from the file name
         .bind(description.replace('_', " "))
-        .bind(checksum(text, windows))
-        .bind(i64::try_from(started.elapsed().as_nanos()).unwrap_or(i64::MAX))
-        .execute(&mut *tx)
+        .bind(checksum)
+        .bind(i64::try_from(took.as_nanos()).unwrap_or(i64::MAX))
+        .execute(conn)
         .await?;
+    Ok(())
+}
+
+/// The first public version's tables in an empty database, with the record of how they came to be
+async fn lay_foundation(conn: &mut SqliteConnection, windows: bool) -> Result<()> {
+    let mut tx = conn.begin().await?;
+    sqlx::raw_sql(RECORD_TABLE).execute(&mut *tx).await?;
+    sqlx::raw_sql(FOUNDATION_SQL).execute(&mut *tx).await.context("the first tables")?;
+    for (version, description, mac, win) in FOUNDATION {
+        record(&mut tx, *version, description, from_hex(if windows { win } else { mac })?, Duration::ZERO).await?;
+    }
     tx.commit().await?;
+    Ok(())
+}
+
+fn from_hex(hex: &str) -> Result<Vec<u8>> {
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).context("a checksum is not hexadecimal")).collect()
+}
+
+/// An empty database with the first `changes` schema changes after the foundation, for tests and
+/// the sample library
+#[cfg(any(test, feature = "sample"))]
+pub async fn library_with(path: &Path, changes: usize, windows: bool) -> Result<()> {
+    let mut conn = connect(path, true).await?;
+    lay_foundation(&mut conn, windows).await?;
+    for (version, description, text) in MIGRATIONS.iter().take(changes) {
+        apply(&mut conn, *version, description, text, windows).await?;
+    }
+    conn.close().await?;
     Ok(())
 }
 
@@ -244,7 +341,7 @@ async fn make_new(path: &Path, windows: bool, replacing: bool) -> Result<Outcome
     let _ = std::fs::remove_file(&part);
     let mut conn = connect(&part, true).await?;
     let made = async {
-        sqlx::raw_sql(RECORD_TABLE).execute(&mut conn).await?;
+        lay_foundation(&mut conn, windows).await?;
         for (version, description, text) in MIGRATIONS {
             apply(&mut conn, *version, description, text, windows).await?;
         }
@@ -323,10 +420,6 @@ mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
     use std::borrow::Cow;
 
-    fn earlier_files() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/migrations")
-    }
-
     fn allow() -> Result<()> {
         Ok(())
     }
@@ -339,15 +432,25 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
     }
 
-    /// The earlier app's own way of applying the first `n` changes (its database library, sqlx)
+    const ALL: usize = 30;
+
+    /// A library as the earlier app leaves it with its first `n` changes: its foundation, then the
+    /// rest through its own database library (sqlx), which also checks what is recorded already
     async fn earlier_app_library(path: &Path, n: usize, windows: bool) {
-        let migrations: Vec<Migration> = MIGRATIONS
+        if !path.exists() {
+            library_with(path, 0, windows).await.unwrap();
+        }
+        let foundation = FOUNDATION.iter().map(|(v, d, mac, win)| {
+            let mut m = Migration::new(*v, Cow::Owned(d.replace('_', " ")), MigrationType::Simple, Cow::Borrowed(""), false);
+            m.checksum = Cow::Owned(from_hex(if windows { win } else { mac }).unwrap());
+            m
+        });
+        let later = MIGRATIONS
             .iter()
-            .take(n)
-            .map(|(v, d, t)| Migration::new(*v, Cow::Owned(d.replace('_', " ")), MigrationType::Simple, Cow::Owned(as_embedded(t, windows)), false))
-            .collect();
+            .take(n - FOUNDATION.len())
+            .map(|(v, d, t)| Migration::new(*v, Cow::Owned(d.replace('_', " ")), MigrationType::Simple, Cow::Owned(as_embedded(t, windows)), false));
         let mut migrator = Migrator::DEFAULT;
-        migrator.migrations = Cow::Owned(migrations);
+        migrator.migrations = Cow::Owned(foundation.chain(later).collect());
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(SqliteConnectOptions::new().filename(path).create_if_missing(true).foreign_keys(true))
@@ -367,33 +470,49 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_files_are_the_earlier_apps_byte_for_byte_and_the_known_list() {
-        let known: Vec<(i64, &str)> = schema::KNOWN.to_vec();
-        let ours: Vec<(i64, &str)> = MIGRATIONS.iter().map(|(v, d, _)| (*v, *d)).collect();
-        assert_eq!(ours, known);
-        let Ok(_) = std::fs::read_dir(earlier_files()) else {
-            // The earlier app is deleted in the last phase; then these copies are the record
-            return;
-        };
-        for (version, description, text) in MIGRATIONS {
-            let theirs = std::fs::read_to_string(earlier_files().join(format!("{version}_{description}.sql"))).unwrap();
-            assert_eq!(theirs.replace("\r\n", "\n"), text.replace("\r\n", "\n"), "{version} differs from the earlier app's file");
-        }
+    fn the_foundation_and_the_files_together_are_the_known_list() {
+        let ours: Vec<(i64, &str)> = FOUNDATION.iter().map(|f| (f.0, f.1)).chain(MIGRATIONS.iter().map(|(v, d, _)| (*v, *d))).collect();
+        assert_eq!(ours, schema::KNOWN);
+        assert_eq!(ours.len(), ALL);
+    }
+
+    /// Libraries on people's computers have exactly these columns (name, type, required, default,
+    /// place in the key) and links; a new library must be the same
+    #[tokio::test]
+    async fn the_foundation_has_the_columns_of_every_released_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite");
+        library_with(&path, 0, false).await.unwrap();
+        let mut conn = connect(&path, false).await.unwrap();
+        let columns: Vec<String> = sqlx::query_scalar(COLUMNS).fetch_all(&mut conn).await.unwrap();
+        let links: Vec<String> = sqlx::query_scalar(LINKS).fetch_all(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+        assert_eq!(columns, include_str!("../tests/foundation-columns.txt").lines().collect::<Vec<_>>());
+        assert_eq!(links, ["summary_processes.meeting_id > meetings.id CASCADE", "transcript_chunks.meeting_id > meetings.id CASCADE", "transcripts.meeting_id > meetings.id CASCADE"]);
+    }
+
+    const COLUMNS: &str = "SELECT m.name || '.' || c.name || ' ' || c.type || ' ' || c.\"notnull\" || ' ' || COALESCE(c.dflt_value, '-') || ' ' || c.pk
+        FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND m.name <> '_sqlx_migrations' ORDER BY m.name, c.cid";
+    const LINKS: &str = "SELECT m.name || '.' || f.\"from\" || ' > ' || f.\"table\" || '.' || f.\"to\" || ' ' || f.on_delete
+        FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' ORDER BY m.name";
+
+    #[tokio::test]
+    async fn a_file_from_before_any_released_version_is_refused_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        library_with(&path, 0, false).await.unwrap();
+        let mut conn = connect(&path, false).await.unwrap();
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?").bind(FOUNDATION[9].0).execute(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let e = bring_up_to_date(&path, true, Utc::now(), allow).await.unwrap_err();
+        assert!(format!("{e:#}").contains("not a Chatterleaf library"), "{e:#}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     /// The SHA-384 of each schema file (LF line endings), pinned here so the copies are checked
     /// even after the earlier app's folder is deleted
     const PINNED: &[(i64, &str)] = &[
-        (20250916100000, "7458ff9ff8c4fc1d0c21fba3078b72555ed8e7585c05c12f21e92a6406ce2fa5bdb37b1a571d0fd37be9f1142786685b"),
-        (20250920155811, "214d65142af1c9f35bf70c8b56742f90cea59ad238f88474f4a4e68d0d2379daf2cce26aa019f86cfca02a2bea380bd2"),
-        (20251006000000, "8a82ee1452083b05f6ac4a1ff84cdb08ae1c579b9e8405f11a91d612f8d4ffe1dcbaa864b6661bcc1465b5a325aa54d4"),
-        (20251010153942, "27c924fdd27b50288ef0bbaccde5731acccfc1e72a7c41018e69638c72b6c074d851e8536f840c8663a829ffd55e43e5"),
-        (20251101000000, "dab914be5bdf2f3b718f2c6b30f62e30750b2ff24af94b83a82e4a7f30a336dcab1187dcb32959a1c3bdcfd78ec62139"),
-        (20251105120000, "f5de8e11d508dd1bef80b8b95ba33675b24fea4d63742c7d16b2cdfd8054c5a02415daf9b7becc8277beef7beb446e91"),
-        (20251110000000, "0b7283bccaede4f067c375539736e2da7a77bd0aa2d52643aafcf9d379b8bbbf9251b04f0a08057ef0dfb1b182d1ec3d"),
-        (20251110000001, "8c7e0dd650585576c55da259a091618cc6597f13a77d62bdb1ed4c827ed77e5e4e759bcd418eb79e2158fb2f3801f667"),
-        (20251223000000, "9a2891ab5801b6c987ec9c4aca34581ca41ff7f25385e039340da9688cc19df4b590b9e98d5f01bf5f33a7e985d3d15c"),
-        (20251229000000, "f24ee2cf9a10d33141258f0edfc59bdd3354dfb0bd4307e82b5a0d9aede013df91252ce84f2382613e3f04e4f61c331b"),
         (20261027000000, "f1ef45ed4955ffa5052567972473d0743b5a73d22d2a72b6c9af6a85ffb326383c3d32ff985c3383f5165d63f9064c27"),
         (20261028000000, "a2104681c6035cecf9d912fd6b9f904c890a0776af24f63f4e05d3b215543f6bb297f64ea06bb46a004a18d7d60198d6"),
         (20261031000000, "2f53a35842fec2d5c488b4905d04ce6a16a479a4175a41832df2f7302dd7cb3f9dd5dcf730e0bcd30fe67cbcf49fba1d"),
@@ -430,7 +549,7 @@ mod tests {
     async fn an_empty_file_or_one_with_no_tables_is_a_fresh_library() {
         let dir = tempfile::tempdir().unwrap();
         let reference = dir.path().join("reference.sqlite");
-        earlier_app_library(&reference, MIGRATIONS.len(), cfg!(windows)).await;
+        earlier_app_library(&reference, ALL, cfg!(windows)).await;
         // A zero-byte file left by a first start that failed
         let empty = dir.path().join("empty/meeting_minutes.sqlite");
         std::fs::create_dir_all(empty.parent().unwrap()).unwrap();
@@ -476,18 +595,18 @@ mod tests {
         std::fs::create_dir_all(older.parent().unwrap()).unwrap();
         std::fs::create_dir_all(reference.parent().unwrap()).unwrap();
         earlier_app_library(&older, 20, windows).await;
-        earlier_app_library(&reference, MIGRATIONS.len(), windows).await;
+        earlier_app_library(&reference, ALL, windows).await;
 
         let outcome = bring_up_to_date_on(&older, false, at("2026-12-20T10:00:00Z"), windows, allow).await.unwrap();
         let Outcome::Upgraded { applied, backup } = outcome else { panic!("not upgraded: {outcome:?}") };
-        assert_eq!(applied, MIGRATIONS[20..].iter().map(|(v, _, _)| *v).collect::<Vec<_>>());
+        assert_eq!(applied, MIGRATIONS[10..].iter().map(|(v, _, _)| *v).collect::<Vec<_>>());
         assert_eq!(backup.file_name().unwrap().to_string_lossy(), format!("meeting_minutes.pre-{}.20261220T100000Z.bak", MIGRATIONS.last().unwrap().0));
         assert_eq!(shape(&older).await, shape(&reference).await);
         // The copy is the library as it was
         assert_eq!(shape(&backup).await.1.len(), 20);
 
         // The earlier app (all its changes, same line endings) opens it without complaint
-        earlier_app_library(&older, MIGRATIONS.len(), windows).await;
+        earlier_app_library(&older, ALL, windows).await;
         // And it is up to date for this app
         assert_eq!(bring_up_to_date_on(&older, false, at("2026-12-20T11:00:00Z"), windows, refuse).await.unwrap(), Outcome::UpToDate);
         crate::library::Library::open(&older).await.unwrap().close().await;
@@ -528,7 +647,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // A newer app's change
         let newer = dir.path().join("newer.sqlite");
-        earlier_app_library(&newer, MIGRATIONS.len(), false).await;
+        earlier_app_library(&newer, ALL, false).await;
         let mut conn = connect(&newer, false).await.unwrap();
         sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (20991231000000, 'later', TRUE, x'00', 0)").execute(&mut conn).await.unwrap();
         conn.close().await.unwrap();
@@ -586,7 +705,7 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(bring_up_to_date(&path, true, Utc::now(), refuse).await.unwrap(), Outcome::Created);
         let reference = dir.path().join("reference.sqlite");
-        earlier_app_library(&reference, MIGRATIONS.len(), cfg!(windows)).await;
+        earlier_app_library(&reference, ALL, cfg!(windows)).await;
         assert_eq!(shape(&path).await, shape(&reference).await);
         assert!(!path.with_extension("sqlite.part").exists());
         crate::library::Library::open(&path).await.unwrap().close().await;
