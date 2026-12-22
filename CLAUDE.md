@@ -21,7 +21,7 @@ macOS set-up (Apple silicon, 2026-11-02):
 - The programs bundled beside the app go in `desktop/src-tauri/binaries/` (not tracked): `desktop/scripts/get-ffmpeg.sh mac` fetches FFmpeg, and `cargo build --release --features metal` in `desktop/model-runner` builds `chatterleaf-model`.
 
 Windows installer built on the Mac (a build made on the PC stays the reference):
-- Once: `rustup target add x86_64-pc-windows-msvc`, `brew install llvm lld ninja nsis`, `cargo install cargo-xwin --locked` (it downloads Microsoft's CRT and Windows SDK, under Microsoft's licence).
+- Once: `rustup target add x86_64-pc-windows-msvc`, `brew install llvm lld ninja nsis sevenzip shaderc vulkan-headers`, `cargo install cargo-xwin --locked` (it downloads Microsoft's CRT and Windows SDK, under Microsoft's licence).
 - `desktop/scripts/build-windows-on-mac.sh` builds the current commit in its own worktree. The result cannot be run or tested on the Mac.
 
 ## Conventions

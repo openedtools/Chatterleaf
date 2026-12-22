@@ -45,17 +45,30 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="$CARGO_TARGET_X86_64_PC_WI
 (cd "$WORK/desktop/model-runner" && cargo xwin build --release --target "$TARGET")
 cp "$CARGO_TARGET_DIR/$TARGET/release/chatterleaf-model.exe" "$WORK/desktop/src-tauri/binaries/chatterleaf-model-$TARGET.exe"
 
+# The same program for the graphics card, in a target folder of its own so neither build undoes the
+# other. It needs the card's driver to start, so the ordinary one always ships beside it
+CARD_TARGET="$CARGO_TARGET_DIR/graphics-card"
+rm -rf "$CARD_TARGET/$TARGET/release/build"/llama-cpp-sys-2-* 2>/dev/null || true
+VULKAN_SDK="$("$WORK/desktop/scripts/vulkan-for-windows.sh")"
+(cd "$WORK/desktop/model-runner" && VULKAN_SDK="$VULKAN_SDK" CARGO_TARGET_DIR="$CARD_TARGET" cargo xwin build --release --features vulkan --target "$TARGET")
+cp "$CARD_TARGET/$TARGET/release/chatterleaf-model.exe" "$WORK/desktop/src-tauri/binaries/chatterleaf-model-gpu-$TARGET.exe"
+
 cd "$WORK/desktop"
 bun install --frozen-lockfile
 # The signing script needs PowerShell. Without the update key there is no update file either
-settings='{"bundle":{"windows":{"signCommand":null}}}'
-[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || settings='{"bundle":{"createUpdaterArtifacts":false,"windows":{"signCommand":null}}}'
+programs='"externalBin":["binaries/ffmpeg","binaries/chatterleaf-model","binaries/chatterleaf-model-gpu"]'
+settings="{\"bundle\":{$programs,\"windows\":{\"signCommand\":null}}}"
+[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || settings="{\"bundle\":{$programs,\"createUpdaterArtifacts\":false,\"windows\":{\"signCommand\":null}}}"
 bun tauri build --runner cargo-xwin --target "$TARGET" --bundles nsis --config src-tauri/tauri.release.conf.json --config "$settings"
 
 version="$(node "$WORK/scripts/lint/versions.mjs" print)"
 installer="$CARGO_TARGET_DIR/$TARGET/release/bundle/nsis/Chatterleaf_${version}_x64-setup.exe"
 [ -f "$installer" ] || { echo "No installer at $installer" >&2; exit 1; }
 node scripts/check-bundle.mjs --windows "$installer" "$version"
+inside="$(7zz l "$installer")"
+for program in ffmpeg chatterleaf-model chatterleaf-model-gpu; do
+  grep -q "[[:space:]]$program\.exe" <<< "$inside" || { echo "The installer has no $program.exe" >&2; exit 1; }
+done
 mkdir -p "$OUT"
 cp "$installer" "$OUT/Chatterleaf_${version}_x64-setup-$commit.exe"
 [ -f "$installer.sig" ] && cp "$installer.sig" "$OUT/Chatterleaf_${version}_x64-setup-$commit.exe.sig"

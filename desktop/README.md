@@ -72,7 +72,7 @@ To try a copy of a real library, copy `meeting_minutes.sqlite` to a new folder a
 
 ## Release (AE6)
 
-- A release build merges `src-tauri/tauri.release.conf.json`: the `shipped` feature, installers with signed update files, FFmpeg and the summary models' program bundled beside the app (in `src-tauri/binaries/` as `ffmpeg-<target>`, fetched by `scripts/get-ffmpeg.sh`, and `chatterleaf-model-<target>`; the folder is not tracked). The program is named `quire`, as the earlier app's.
+- A release build merges `src-tauri/tauri.release.conf.json`: the `shipped` feature, installers with signed update files, FFmpeg and the summary models' program bundled beside the app (in `src-tauri/binaries/` as `ffmpeg-<target>`, fetched by `scripts/get-ffmpeg.sh`, and `chatterleaf-model-<target>`; the folder is not tracked). The Windows build adds `chatterleaf-model-gpu-<target>`, the same program built with `--features vulkan`: the app uses it when the PC has a Vulkan driver, and goes back to the ordinary one if it fails (F-MOD-10). The program is named `quire`, as the earlier app's.
 - `quire --build-info` prints the version and whether it is shipped; `node scripts/check-bundle.mjs <Chatterleaf.app> <version>` checks a built app with it.
 - `scripts/release.sh` prints what a release would do and changes nothing; `--publish` makes the real release and needs the owner's yes, the update signing key in `~/.config/quire`, FFmpeg's sources and a Windows installer built on the PC. Tested in `tests/unit/release.test.ts`.
 - The log is `quire.log` in the earlier app's log folder (`<data folder>/logs` for a development build): the version first, never transcript text, names or keys.
