@@ -10,6 +10,10 @@ fn main() {
     if chatterleaf_lib::retention::headless::run_if_asked() {
         return;
     }
+    // Started by the Windows uninstaller: the daily task goes with the app, no window
+    if chatterleaf_lib::retention::task::remove_if_asked() {
+        return;
+    }
     // Started by Claude Desktop as the meeting connector: answer it, and open no window
     if chatterleaf_lib::connector::run_if_asked() {
         return;

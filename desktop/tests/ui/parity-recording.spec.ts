@@ -144,6 +144,10 @@ test('someone on another page sees the saving, then the way to the meeting', asy
   await expect(page.getByText('Saving the recording', { exact: false })).toHaveCount(1);
   await page.getByRole('navigation').getByRole('link', { name: 'Home' }).click();
   await expect(page.getByRole('complementary', { name: 'Saving the recording' })).toBeVisible();
+  // Home and the sidebar say the same, not that it still records
+  await expect(page.getByRole('link', { name: 'Saving the recording. Open it' })).toBeVisible();
+  await expect(page.getByRole('navigation').getByRole('link', { name: /^Saving/ })).toBeVisible();
+  await expect(page.getByText('Recording now')).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { __parity: { finishSaving: () => void } }).__parity.finishSaving());
   const slip = page.getByRole('complementary', { name: 'Recording saved' });
   await expect(slip).toContainText('The recording is saved.');

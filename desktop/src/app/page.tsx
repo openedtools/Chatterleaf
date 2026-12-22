@@ -86,7 +86,9 @@ function HomePage() {
           )}
           {recording ? (
             <p className="home-hint">
-              <Link href="/record/">Recording now, {clock(r.live?.seconds ?? 0)}. Open it</Link>
+              <Link href="/record/">
+                {r.live?.phase === 'saving' ? 'Saving the recording' : `${r.live?.phase === 'paused' ? 'Paused' : 'Recording now'}, ${clock(r.live?.seconds ?? 0)}`}. Open it
+              </Link>
             </p>
           ) : importRunning ? (
             <p className="home-hint" role="status">
