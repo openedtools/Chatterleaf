@@ -31,6 +31,16 @@ export CMAKE_PROJECT_INCLUDE="$WORK/desktop/scripts/any-pc.cmake"
 # The engines keep their CMake set-up between builds; started fresh, the settings above reach them
 rm -rf "$CARGO_TARGET_DIR/$TARGET/release/build"/{llama-cpp-sys-2,whisper-rs-sys}-* 2>/dev/null || true
 
+# whisper's build looks at the computer building, not the one built for, so on a Mac it always asks
+# for the Mac's maths library. An empty one answers it; nothing in the Windows engine uses it
+STAND_IN="$CARGO_TARGET_DIR/stand-in"
+mkdir -p "$STAND_IN"
+echo 'typedef int chatterleaf_nothing;' > "$STAND_IN/nothing.c"
+clang --target="$TARGET" -c "$STAND_IN/nothing.c" -o "$STAND_IN/nothing.obj"
+rm -f "$STAND_IN/ggml-blas.lib"
+llvm-lib "/out:$STAND_IN/ggml-blas.lib" "$STAND_IN/nothing.obj"
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="$CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS -L native=$STAND_IN"
+
 "$WORK/desktop/scripts/get-ffmpeg.sh" windows
 (cd "$WORK/desktop/model-runner" && cargo xwin build --release --target "$TARGET")
 cp "$CARGO_TARGET_DIR/$TARGET/release/chatterleaf-model.exe" "$WORK/desktop/src-tauri/binaries/chatterleaf-model-$TARGET.exe"
