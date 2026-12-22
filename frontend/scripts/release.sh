@@ -146,8 +146,14 @@ EOF
 
 # The release before this one: tags are v0.5.0 and up; older ones were quire-v0.4.1-<commit>
 previous="$(git tag --list 'v[0-9]*' 'quire-v*' --sort=-creatordate | head -1)"
-if [ -n "$previous" ]; then
-  changes="$(git log --format='- %s' "$previous..$commit")"
+# People see these in the update message. A release can say them in its own words
+# (frontend/release-notes/<version>.md); otherwise they are the changes to this app alone, never
+# those to the new desktop app beside it or the iPhone app
+own_notes="frontend/release-notes/$version.md"
+if [ -f "$own_notes" ]; then
+  changes="$(cat "$own_notes")"
+elif [ -n "$previous" ]; then
+  changes="$(git log --no-merges --format='- %s' "$previous..$commit" -- frontend llama-helper Cargo.toml Cargo.lock)"
 else
   changes="$(git log --format='- %s' -15 "$commit")"
 fi
