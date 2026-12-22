@@ -64,6 +64,11 @@ impl Ai {
             .map_err(AiError::Other)
     }
 
+    /// Whether a key is saved for a provider, never the key itself
+    pub async fn has_key(&self, provider: &str) -> Result<bool, String> {
+        self.key(provider).await.map(|k| k.is_some()).map_err(|e| e.to_string())
+    }
+
     /// The chosen model, ready to answer, or why it cannot be used
     pub async fn connect(&self, choice: &AiChoice) -> Result<Connection, AiError> {
         let Some(id) = choice.provider.as_deref() else {
@@ -605,6 +610,17 @@ pub async fn transcript_replace_lines(
         .replace_in_lines(&meeting_id, &find, &replace, &line_ids)
         .await
         .map_err(change_failed)
+}
+
+/// Replace everywhere: the same fix in every line of the meeting; returns the batch, for Undo
+#[tauri::command]
+pub async fn transcript_replace_everywhere(
+    state: tauri::State<'_, crate::State>,
+    meeting_id: String,
+    find: String,
+    replace: String,
+) -> Result<Vec<crate::edits::LineChange>, String> {
+    library(&state)?.replace_everywhere(&meeting_id, &find, &replace).await.map_err(change_failed)
 }
 
 /// Undo for an "accept all" batch, in one go; returns the lines put back

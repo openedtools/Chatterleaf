@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -40,7 +40,13 @@ pub enum WorkerEvent {
         end: f64,
         text: String,
         side: Option<String>,
+        /// How sure the model was, 0 to 1, when it says
+        confidence: Option<f32>,
+        /// Who spoke, as the engine numbers them, when it tells voices apart
+        speaker: Option<String>,
     },
+    /// Something the engine wants the person to know (the cloud service was let go)
+    Note(String),
     /// A stretch the model failed on twice: noted in the meeting and on screen
     Untranscribed {
         start: f64,
@@ -68,6 +74,9 @@ pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Engine>> + Send>;
 
 /// Seconds of speech that may wait in memory before the rest waits on disk
 pub const MAX_WAITING: f64 = 300.0;
+
+/// How long without speech before the engine is told (a cloud connection needs a sign of life)
+const IDLE: std::time::Duration = std::time::Duration::from_secs(6);
 
 enum Job {
     Piece(QueuedPiece),
@@ -149,7 +158,20 @@ impl Transcriber {
                 // Progress never passes a stretch that failed, so recovery after a crash tries it
                 // again
                 let mut stuck: Option<f64> = None;
-                for job in rx {
+                loop {
+                    let job = match rx.recv_timeout(IDLE) {
+                        Ok(job) => job,
+                        Err(RecvTimeoutError::Timeout) => {
+                            if let Some(engine) = engine.as_mut() {
+                                engine.idle();
+                                if let Some(note) = engine.note() {
+                                    report(WorkerEvent::Note(note));
+                                }
+                            }
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    };
                     let language = language_now(&language);
                     let done = match job {
                         Job::Preview(piece) => {
@@ -157,7 +179,7 @@ impl Transcriber {
                             // finished piece sent meanwhile goes first, and this preview is dropped.
                             let line_waits = waiting.load(Ordering::SeqCst) > 0;
                             if let Some(engine) = engine.as_mut().filter(|_| !line_waits) {
-                                if let Ok(t) = engine.transcribe(&piece.samples, language.as_deref()) {
+                                if let Ok(t) = engine.preview(&piece.samples, language.as_deref()) {
                                     let text = t.text.trim().to_string();
                                     if !text.is_empty() {
                                         report(WorkerEvent::Preview { start: piece.start, text });
@@ -170,15 +192,17 @@ impl Transcriber {
                         Job::Piece(q) => {
                             let ms = (q.piece.end() - q.piece.start).max(0.0) * 1000.0;
                             if let Some(engine) = engine.as_mut() {
-                                match super::saved::transcribe_piece(engine.as_mut(), &q.piece.samples, language.as_deref()) {
-                                    Ok(text) => {
-                                        if !text.is_empty() {
+                                match super::saved::hear_piece(engine.as_mut(), &q.piece.samples, language.as_deref()) {
+                                    Ok(t) => {
+                                        if !t.text.is_empty() {
                                             report(WorkerEvent::Line {
                                                 sequence,
                                                 start: q.piece.start,
                                                 end: q.piece.end(),
-                                                text,
+                                                text: t.text,
                                                 side: q.side.clone(),
+                                                confidence: t.confidence,
+                                                speaker: t.speaker,
                                             });
                                         }
                                     }
@@ -206,6 +230,9 @@ impl Transcriber {
                                         end: h.end,
                                         text: h.text,
                                         side: None,
+                                        // Late lines from the saved audio say only their words
+                                        confidence: None,
+                                        speaker: None,
                                     });
                                     sequence += 1;
                                 });
@@ -225,6 +252,9 @@ impl Transcriber {
                             end
                         }
                     };
+                    if let Some(note) = engine.as_mut().and_then(|e| e.note()) {
+                        report(WorkerEvent::Note(note));
+                    }
                     // Only once the model is there: without it nothing was transcribed
                     if let (Some(folder), true) = (worker_folder.as_ref(), engine.is_some()) {
                         if let Err(e) = super::saved::mark_progress(folder, stuck.unwrap_or(done)) {
@@ -355,6 +385,8 @@ pub(crate) mod tests {
             Ok(Transcript {
                 text: if loud { format!("{} samples", audio.len()) } else { String::new() },
                 pieces: vec![],
+                confidence: loud.then_some(0.9),
+                speaker: None,
             })
         }
     }
@@ -598,7 +630,7 @@ pub(crate) mod tests {
         fn transcribe(&mut self, _audio: &[f32], language: Option<&str>) -> Result<Transcript> {
             Ok(Transcript {
                 text: language.unwrap_or("found").to_string(),
-                pieces: vec![],
+                ..Default::default()
             })
         }
     }

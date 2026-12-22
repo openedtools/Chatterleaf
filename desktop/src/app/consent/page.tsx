@@ -5,6 +5,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { openLink, problemText } from '@/lib/api';
 
 const SPOKEN = 'Before we start: I am recording this meeting so I can write up notes afterwards. Is everyone happy with that?';
 const INVITE = 'I record and transcribe our meetings on my own computer to keep accurate notes. Tell me if you would rather I did not.';
@@ -31,6 +32,7 @@ function CopyLine({ text }: { text: string }) {
 }
 
 export default function ConsentPage() {
+  const [problem, setProblem] = useState<string | null>(null);
   return (
     <article className="consent-page" data-testid="consent">
       <h1>Telling people you are recording</h1>
@@ -55,6 +57,19 @@ export default function ConsentPage() {
       <p>
         With &ldquo;Transcript only&rdquo; no audio is kept, only the words. That keeps less, but it does not change whether you need people&apos;s agreement.
       </p>
+      <h2>State by state</h2>
+      <p>
+        In the United States the rules are set by each state. The Reporters Committee for Freedom of the Press keeps a{' '}
+        <button type="button" className="text-link" onClick={() => openLink('recording-guide').then(() => setProblem(null), (e) => setProblem(problemText(e)))}>
+          guide to recording in every state
+        </button>
+        . It opens in your browser.
+      </p>
+      {problem && (
+        <p className="settings-problem" role="alert">
+          {problem}
+        </p>
+      )}
       <p className="consent-foot">This is general guidance, not legal advice.</p>
       <p>
         <Link className="text-link" href="/record/">

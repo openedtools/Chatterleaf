@@ -6,12 +6,12 @@ export type SectionId = 'recording' | 'transcription' | 'summaries' | 'library' 
 
 export const SECTIONS: { id: SectionId; title: string; lede: string }[] = [
   { id: 'recording', title: 'Recording', lede: 'What Chatterleaf listens to when you record.' },
-  { id: 'transcription', title: 'Transcription', lede: 'How speech becomes text. It all happens on this computer.' },
+  { id: 'transcription', title: 'Transcription', lede: 'How speech becomes text: on this computer, unless you choose a service.' },
   { id: 'summaries', title: 'Summaries', lede: 'Which model writes summaries and names, and Ask.' },
   { id: 'library', title: 'Library', lede: 'Where your meetings and models are kept.' },
   { id: 'privacy', title: 'Privacy', lede: 'What leaves this computer, and how long recordings are kept.' },
   { id: 'connections', title: 'Connections', lede: 'Your other devices, and other apps that can read your meetings.' },
-  { id: 'general', title: 'General', lede: 'How the window looks, and the keys that reach everything.' },
+  { id: 'general', title: 'General', lede: 'How the window looks, its notifications, and the keys that reach everything.' },
   { id: 'about', title: 'About', lede: 'The version, updates, the licence and the notices.' },
 ];
 
@@ -35,12 +35,14 @@ export const SETTINGS: SettingInfo[] = [
   { id: 'cloud', section: 'privacy', label: 'Send to cloud services', hint: 'Off: summaries and Ask can only use models on this computer.', words: 'internet online upload openai claude privacy' },
   { id: 'retention', section: 'privacy', label: 'Keep recordings', hint: 'Only the audio is deleted. Transcripts, summaries and notes stay.', words: 'delete audio retention storage space days' },
   { id: 'reminder', section: 'privacy', label: 'Remind me to tell people', hint: 'A short note when a recording starts: let everyone know they are recorded.', words: 'consent notice law permission' },
+  { id: 'first-run', section: 'privacy', label: 'What Chatterleaf is for', hint: 'The notice from the first start.', words: 'personal use welcome first run notice work' },
   { id: 'sync', section: 'connections', label: 'Sync with my other devices', hint: 'Meetings, folders and people shared with the iPhone, the iPad and other computers.', words: 'icloud vault iphone ipad phone library share devices folder' },
   { id: 'markdown-export', section: 'connections', label: 'Copy meetings as Markdown', hint: 'One file per meeting for Obsidian or any notes app.', words: 'obsidian export notes md files folder' },
   { id: 'claude-connector', section: 'connections', label: 'Let Claude read my meetings', hint: 'Claude Desktop can search and read your meetings, never change them.', words: 'mcp connector anthropic assistant claude desktop config' },
   { id: 'appearance', section: 'general', label: 'Appearance', hint: 'Light, dark, or as the system is.', words: 'theme dark mode light colour color night' },
   { id: 'text-size', section: 'general', label: 'Text size', hint: 'Everything in the window larger or smaller.', words: 'font zoom bigger smaller accessibility read' },
   { id: 'less-motion', section: 'general', label: 'Less motion', hint: 'Pages appear without the paper unfolding.', words: 'animation reduce motion accessibility' },
+  { id: 'notifications', section: 'general', label: 'Notify me when a recording starts and ends', hint: 'A system notification, without the name of the meeting.', words: 'notification alert banner sound' },
   { id: 'close-window', section: 'general', label: 'Closing the window', hint: 'Chatterleaf keeps running in the menu bar.', words: 'tray menu bar background quit' },
   { id: 'keys', section: 'general', label: 'Keys', hint: 'The keys that reach everything.', words: 'keyboard shortcuts accessibility tab' },
   // ===== AE5b =====
@@ -58,6 +60,11 @@ export const SETTINGS: SettingInfo[] = [
   // ===== Parity: recording =====
   { id: 'sound-check', section: 'recording', label: 'Check the sound', hint: 'See how loud the microphone and the computer are.', words: 'level meter volume test microphone speakers headphones output' },
   { id: 'storage-lists', section: 'privacy', label: 'Audio still here, and why', hint: 'Recordings without a meeting, and audio kept or still to be deleted.', words: 'storage disk space unmanaged orphan pending kept' },
+  // ===== Parity: speech engines and settings =====
+  { id: 'live-service', section: 'transcription', label: 'Who writes down live recordings', hint: 'This computer, or Soniox, which is sent the sound.', words: 'soniox cloud service api key online' },
+  { id: 'speech-prices', section: 'transcription', label: 'What such services cost', hint: 'Speech services compared by the hour.', words: 'price sheet cost deepgram assemblyai groq soniox compare' },
+  { id: 'live-preview', section: 'recording', label: 'Show words as they are spoken', hint: 'Lighter words appear about once a second.', words: 'live preview partial instant transcript' },
+  { id: 'keep-model-ready', section: 'recording', label: 'Keep the speech model ready', hint: 'The next recording starts showing words sooner.', words: 'memory load fast quick start' },
 ];
 
 const fold = (s: string) => s.toLocaleLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
@@ -103,6 +110,8 @@ export type PrivacyFacts = {
   endpoint: string | null;
   /** Both the summary and the recordings settings were read */
   loaded: boolean;
+  /** Live recordings are sent to this service ("Soniox"), or null */
+  soundTo?: string | null;
 };
 
 /** True when an address names this computer: localhost, 127.x.x.x or ::1 */
@@ -148,7 +157,9 @@ export function privacySentence(f: PrivacyFacts): Part[] {
   if (!f.loaded) {
     return [{ text: 'Your privacy settings could not be read, so this summary is not shown. Each setting below says what it does.' }];
   }
-  const parts: Part[] = [{ text: 'Speech is turned into text ' }, { text: 'on this computer', setting: 'speech-model' }, { text: ', ' }];
+  const parts: Part[] = f.soundTo
+    ? [{ text: 'The sound of live recordings ' }, { text: `goes to ${f.soundTo}`, setting: 'live-service' }, { text: ' to be turned into text, ' }]
+    : [{ text: 'Speech is turned into text ' }, { text: 'on this computer', setting: 'speech-model' }, { text: ', ' }];
   // A model server on another computer receives the transcript, cloud switch or not
   const remote = !f.providerCloud && f.endpoint !== null && !isLoopback(f.endpoint);
   if (!f.provider) parts.push({ text: 'summaries are not set up yet', setting: 'summary-model' });

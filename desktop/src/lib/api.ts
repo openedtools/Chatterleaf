@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Found, Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
+import type { Found, Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo, SpeechServiceView } from './types';
 import type { LanguageView, ModelGuide, NameFormat, OllamaModel, Tried } from './types';
 import type { AudioDone, MeetingDeleted, AudioView, LineCursor, LinePage, Made, Opened } from './types';
 
@@ -302,3 +302,23 @@ export const suggestName = (meetingId: string) => invoke<string>('meeting_sugges
 /** Writes a summary (when `auto`) or a name for each recording saved since this was last asked */
 export const afterRecordings = (auto: boolean, language: string | null) => invoke<string[]>('after_recordings', { auto, language });
 export const onRecordingKept = (handler: () => void) => listen('recording-kept', () => handler());
+
+// ===== Parity: speech engines and settings =====
+
+/** The same fix in every line of the meeting; returns what changed, for undoing it at once */
+export const replaceEverywhere = (meetingId: string, find: string, replace: string) => invoke<LineChange[]>('transcript_replace_everywhere', { meetingId, find, replace });
+
+/** Opens a page from the core's own list ("recording-guide", "model:<id>", "price:<id>") in the browser */
+export const openLink = (which: string) => invoke<void>('open_link', { which });
+
+/** The cloud service someone already used before the switch, until they answer; null otherwise */
+export const cloudNotice = () => invoke<string | null>('cloud_notice');
+export const answerCloudNotice = (keepOn: boolean) => invoke<void>('cloud_notice_answer', { keepOn });
+
+export const setNotifications = (on: boolean) => invoke<void>('set_notifications_on', { on });
+
+/** Who transcribes live recordings: this computer (null) or "soniox"; never the key itself */
+export const speechService = () => invoke<SpeechServiceView>('speech_service');
+export const chooseSpeechService = (service: string | null) => invoke<SpeechServiceView>('speech_service_choose', { service });
+/** Saves the Soniox key in the system's credential store; an empty one removes it */
+export const setSpeechServiceKey = (key: string) => invoke<SpeechServiceView>('speech_service_key', { key });

@@ -7,6 +7,8 @@
 //! * `settings`: which engine and model transcribe
 //! * `audio`: turning an audio file into what the engines read
 //! * `ready`: keeping the chosen model loaded between recordings
+//! * `service`: whether live recordings use this computer or Soniox
+//! * `soniox`: the one cloud service that can transcribe a live recording
 //! * `commands`: what the window can ask for
 
 pub mod audio;
@@ -15,7 +17,9 @@ pub mod commands;
 pub mod download;
 pub mod parakeet;
 pub mod ready;
+pub mod service;
 pub mod settings;
+pub mod soniox;
 pub mod store;
 pub mod whisper;
 
@@ -41,6 +45,20 @@ pub struct Piece {
 pub struct Transcript {
     pub text: String,
     pub pieces: Vec<Piece>,
+    /// How sure the model was of these words, 0 to 1: the mean of the probabilities it gave them.
+    /// None when nothing was heard or the engine does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+    /// Who spoke most of it, as the engine numbers them; only an engine that tells voices apart
+    /// says
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+}
+
+/// The mean of the words' probabilities, or None without any
+pub(crate) fn mean(probabilities: impl IntoIterator<Item = f32>) -> Option<f32> {
+    let (sum, n) = probabilities.into_iter().filter(|p| p.is_finite()).fold((0.0, 0), |(s, n), p| (s + p, n + 1));
+    (n > 0).then(|| (sum / n as f32).clamp(0.0, 1.0))
 }
 
 /// The longest piece an engine takes at once. Recording cuts at pauses well before this; longer
@@ -55,6 +73,16 @@ pub trait Engine: Send {
     /// `language` is a hint such as "de"; engines that find the language themselves ignore it.
     /// A piece longer than `MAX_PIECE_SECONDS` is an error.
     fn transcribe(&mut self, audio: &[f32], language: Option<&str>) -> Result<Transcript>;
+    /// The words of speech still going, for the screen only
+    fn preview(&mut self, audio: &[f32], language: Option<&str>) -> Result<Transcript> {
+        self.transcribe(audio, language)
+    }
+    /// Called every few seconds while no speech comes
+    fn idle(&mut self) {}
+    /// Something the person should know, said once
+    fn note(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// Refuses a piece longer than `MAX_PIECE_SECONDS`

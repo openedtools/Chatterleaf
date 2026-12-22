@@ -8,9 +8,9 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { isFindKey } from '@/lib/keys';
-import { aiSettings, inApp, onRetention, preferences, retentionView, setAutoName, setReminder } from '@/lib/api';
+import { aiSettings, inApp, onRetention, preferences, retentionView, setAutoName, setReminder, speechService } from '@/lib/api';
 import { SECTIONS, searchSettings, sectionsWith, SETTINGS, type SectionId } from '@/lib/settings';
-import type { AiView, Preferences, RetentionView } from '@/lib/types';
+import type { AiView, Preferences, RetentionView, SpeechServiceView } from '@/lib/types';
 import { GearIcon, InfoIcon, LinesIcon, LinkIcon, ListIcon, LockIcon, FolderIcon, MicIcon, SearchIcon } from '@/components/Icons';
 import { Problem, Sheet } from '@/components/settings/parts';
 import { PrivacySection, PrivacySentence } from '@/components/settings/Privacy';
@@ -78,6 +78,12 @@ function SettingsPage() {
       stop?.();
     };
   }, [load]);
+
+  // Parity: whether live recordings go to Soniox, for the sentence under Privacy
+  const [service, setService] = useState<SpeechServiceView | null>(null);
+  useEffect(() => {
+    if (inApp()) speechService().then(setService, () => setUnread(true));
+  }, []);
 
   const open = useCallback((id: SectionId) => router.replace(`${path}?section=${id}`, { scroll: false }), [router, path]);
 
@@ -215,12 +221,12 @@ function SettingsPage() {
           </Sheet>
         ) : (
           <Sheet label={info.title}>
-            {section === 'privacy' && <PrivacySentence ai={ai} retention={retention} unread={unread} goTo={goTo} />}
+            {section === 'privacy' && <PrivacySentence service={service} ai={ai} retention={retention} unread={unread} goTo={goTo} />}
             <h2>{info.title}</h2>
             <p className="settings-lede">{info.lede}</p>
             <Problem text={problem} />
             {section === 'recording' && <RecordingSection />}
-            {section === 'transcription' && <TranscriptionSection />}
+            {section === 'transcription' && <TranscriptionSection allowCloud={ai?.allow_cloud ?? false} goTo={goTo} onService={setService} />}
             {section === 'summaries' &&
               (ai ? (
                 <SummariesSection
@@ -243,7 +249,7 @@ function SettingsPage() {
               />
             )}
             {section === 'connections' && <ConnectionsSection />}
-            {section === 'general' && <GeneralSection />}
+            {section === 'general' && <GeneralSection prefs={prefs} savePref={(change, work) => void savePref(change, work)} />}
             {section === 'about' && <AboutSection prefs={prefs} />}
           </Sheet>
         )}

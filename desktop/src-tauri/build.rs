@@ -168,6 +168,15 @@ const COMMANDS: &[&str] = &[
     "name_format_set",
     "meeting_suggest_name",
     "after_recordings",
+    // Parity: speech engines and settings
+    "transcript_replace_everywhere",
+    "open_link",
+    "set_notifications_on",
+    "cloud_notice",
+    "cloud_notice_answer",
+    "speech_service",
+    "speech_service_choose",
+    "speech_service_key",
 ];
 
 fn main() {

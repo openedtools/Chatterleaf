@@ -167,6 +167,14 @@
     "allow-name-format-try",
     "allow-name-format-set",
     "allow-meeting-suggest-name",
-    "allow-after-recordings"
+    "allow-after-recordings",
+    "allow-open-link",
+    "allow-set-notifications-on",
+    "allow-cloud-notice",
+    "allow-cloud-notice-answer",
+    "allow-speech-service",
+    "allow-speech-service-choose",
+    "allow-speech-service-key",
+    "allow-transcript-replace-everywhere"
   ]
 }

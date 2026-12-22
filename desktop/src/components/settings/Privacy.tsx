@@ -8,8 +8,10 @@
 import { useState } from 'react';
 import { aiSetCloud, retentionApply, retentionConfirm, retentionKeepHeld, retentionPreview, retentionTrustClock, setRetention } from '@/lib/api';
 import { size } from '@/lib/format';
+import { FIRST_RUN_NOTICE } from '@/lib/onboarding';
 import { privacySentence, RETENTION_CHOICES } from '@/lib/settings';
-import type { AiView, ApplyPreview, RetentionChoice, RetentionView } from '@/lib/types';
+import { sendsSound } from '@/lib/speechPrices';
+import type { AiView, ApplyPreview, RetentionChoice, RetentionView, SpeechServiceView } from '@/lib/types';
 import { DeletingWords, StorageSettings } from './Storage';
 import { Choices, Problem, Setting, Switch } from './parts';
 
@@ -17,11 +19,13 @@ export function PrivacySentence({
   ai,
   retention,
   unread,
+  service,
   goTo,
 }: {
   ai: AiView | null;
   retention: RetentionView | null;
   unread: boolean;
+  service: SpeechServiceView | null;
   goTo: (setting: string) => void;
 }) {
   // Nothing is said until both are read: a guess could reassure wrongly
@@ -36,6 +40,7 @@ export function PrivacySentence({
     retention: retention?.setting ?? null,
     endpoint,
     loaded: !unread && !!ai && !!retention,
+    soundTo: sendsSound(service && ai ? { ...service, allow_cloud: ai.allow_cloud } : null) ? 'Soniox' : null,
   });
   return (
     <p className="privacy-sentence" data-testid="privacy-sentence">
@@ -111,7 +116,7 @@ export function PrivacySection({
 
   return (
     <>
-      <Setting id="cloud" label="Send to cloud services" hint="Off: summaries, names and Ask use only models on this computer.">
+      <Setting id="cloud" label="Send to cloud services" hint="Off: transcription, summaries, names and Ask use only models on this computer.">
         <Switch
           on={ai?.allow_cloud ?? false}
           disabled={!ai}
@@ -129,7 +134,7 @@ export function PrivacySection({
         <div className="settings-ask" role="group" aria-label="Allow cloud services?">
           <p>
             When you ask for a summary, a name or an answer with a cloud model, the meeting&apos;s transcript and your notes go to that company. Nothing is sent until you
-            choose one and ask.
+            choose one and ask. If you choose Soniox under Transcription, the sound of your live recordings goes there too.
           </p>
           <div className="buttons">
             <button
@@ -234,6 +239,9 @@ export function PrivacySection({
 
       <Setting id="reminder" label="Remind me to tell people" hint="A short note when a recording starts: let everyone know they are being recorded.">
         <Switch on={reminder} onChange={setReminder} labelledBy="reminder-label" />
+      </Setting>
+      <Setting id="first-run" label="What Chatterleaf is for" wide hint="The notice from the first start.">
+        <p className="first-run-notice">{FIRST_RUN_NOTICE}</p>
       </Setting>
     </>
   );

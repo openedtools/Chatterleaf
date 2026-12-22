@@ -165,6 +165,8 @@ export type PersonMeeting = { id: string; title: string; created_at: string | nu
 export type Preferences = {
   reminder: boolean;
   auto_name: boolean;
+  /** Parity: notifications for recordings */
+  notifications?: boolean;
   version: string;
   recordings_folder: string;
   models_folder: string;
@@ -243,3 +245,6 @@ export type Advice = { id: string; label: string; why: string };
 export type ModelGuide = { memory_gb: number | null; graphics: 'apple_silicon' | 'nvidia' | 'other'; computer: string; summary: Advice; speech: Advice; other_languages: Advice };
 
 export type NameFormat = { format: string; example: string };
+
+/** Parity: who transcribes live recordings */
+export type SpeechServiceView = { chosen: string | null; has_key: boolean; allow_cloud: boolean };
