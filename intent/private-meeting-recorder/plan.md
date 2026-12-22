@@ -1502,6 +1502,7 @@ Six AMI clips, ten minutes each, four people, from the part AMI keeps back for t
     * Export refuses places inside the vault folder, read from `vault_settings` (enabled and folder), so it works before AE5c's vault code lands.
     * The leaf on Home, the recording screen and the floating recorder is torn paper, as on the iPhone (owner, 2026-12-20).
     * The welcome has three steps (what the app does, a speech model, the Mac's permissions); the summary model is chosen in Settings, not in the welcome.
+    * The welcome redrawn (owner, 2026-12-22: the first one was "lame compared to home"): Home's paper scene with the window to itself, no sidebar. Tap the leaf to begin; its wave fills as the chosen speech model downloads, and the person can carry on meanwhile; other models are a click away; two torn slips for the microphone and the computer's sound; then the sidebar slides in beside Home. The same three steps, remembered as before. With reduced motion nothing slides.
     * Fixed on the way: AE5a's commands were missing from `build.rs` and the capability file, so the app refused them; a test now checks every command is listed in both.
     * `tauri-plugin-dialog` is added exactly as AE5c adds it (same lines in Cargo.toml and lib.rs), so the merge sees one change; Cargo.lock will need regenerating.
     * Playwright takes `PW_PORT` (3128 by default), so two worktrees can test at once.

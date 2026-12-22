@@ -29,6 +29,9 @@ export function hash(v: number) {
   return s - Math.floor(s);
 }
 
+/** When the opening began: one clock, so going from Home to the welcome carries it on, not over again */
+let began: number | null = null;
+
 /** Seconds since the opening began, on a 12 frame clock; a large number once it is over */
 function useStopMotion() {
   const [t, setT] = useState(0);
@@ -39,7 +42,7 @@ function useStopMotion() {
       setT(100);
       return;
     }
-    const start = performance.now();
+    const start = (began ??= performance.now());
     const id = window.setInterval(() => {
       const s = (performance.now() - start) / 1000;
       if (s * 1000 >= LENGTH_MS) {
@@ -150,8 +153,11 @@ export function LeafMark({ size = 32, colour = 'rgb(var(--accent))', vein = true
   );
 }
 
-/** The leaf in cut paper: it drops onto the paper, then its vein draws itself */
-function RecordLeaf({ size }: { size: number }) {
+/**
+ * The leaf in cut paper: it drops onto the paper, then its vein draws itself. With `progress` (0
+ * to 1) the vein is drawn only that far, over a faint one: how much of a download is here.
+ */
+function RecordLeaf({ size, progress }: { size: number; progress?: number }) {
   const t = useStopMotion();
   const land = settle(t, 0.55, 0.35);
   const vein = settle(t, 0.85, 0.7);
@@ -170,23 +176,28 @@ function RecordLeaf({ size }: { size: number }) {
       }}
     >
       <PaperLeaf size={size} seed={1} />
+      {progress !== undefined && (
+        <path d={WAVE} fill="none" style={{ stroke: 'rgb(var(--paper))' }} strokeOpacity="0.32" strokeWidth="26" strokeLinecap="round" strokeLinejoin="round" />
+      )}
       <path
         d={WAVE}
         pathLength={1}
+        data-vein
+        visibility={progress === 0 ? 'hidden' : undefined}
         fill="none"
         style={{ stroke: 'rgb(var(--paper))' }}
         strokeWidth="26"
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeDasharray="1 1"
-        strokeDashoffset={1 - vein}
+        strokeDashoffset={1 - vein * (progress ?? 1)}
       />
     </svg>
   );
 }
 
 /** Home's paper scene, the full width of its box, with the leaf in the middle */
-export function PaperBand({ height, leaf = 170, onLeaf, leafLabel = 'Record', busy = false }: { height: number; leaf?: number; onLeaf?: () => void; leafLabel?: string; busy?: boolean }) {
+export function PaperBand({ height, leaf = 170, onLeaf, leafLabel = 'Record', busy = false, progress }: { height: number; leaf?: number; onLeaf?: () => void; leafLabel?: string; busy?: boolean; progress?: number }) {
   const t = useStopMotion();
   const W = 1200;
   const sun = settle(t, 0.35, 0.6);
@@ -223,10 +234,10 @@ export function PaperBand({ height, leaf = 170, onLeaf, leafLabel = 'Record', bu
       <div style={{ position: 'absolute', left: '50%', top: height * 0.52, transform: 'translate(-50%, -50%)' }}>
         {onLeaf ? (
           <button type="button" className="leaf-button" aria-label={leafLabel} onClick={onLeaf} disabled={busy} aria-busy={busy}>
-            <RecordLeaf size={leaf} />
+            <RecordLeaf size={leaf} progress={progress} />
           </button>
         ) : (
-          <RecordLeaf size={leaf} />
+          <RecordLeaf size={leaf} progress={progress} />
         )}
       </div>
     </div>

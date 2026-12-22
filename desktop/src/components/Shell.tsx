@@ -1,8 +1,9 @@
 'use client';
 
-// The window: the sidebar beside the page, and the torn paper corner at the top right.
+// The window: the sidebar beside the page, and the torn paper corner at the top right. The welcome
+// has the whole window to itself; when it ends, the sidebar slides in beside Home.
 
-import { Suspense, type ReactNode } from 'react';
+import { Suspense, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { LibraryProvider, useLibrary } from './Library';
 import { QuitQuestion, RecorderProvider } from './Recorder';
@@ -16,20 +17,31 @@ import { UpdateNotice } from './UpdateNotice';
 function Frame({ children }: { children: ReactNode }) {
   const { reading } = useLibrary();
   // Settings stays plain: no art in the corner
-  const plain = usePathname().startsWith('/settings');
+  const path = usePathname();
+  const plain = path.startsWith('/settings');
+  const welcome = path.startsWith('/welcome');
+  // Set in the same render that leaves the welcome, and kept, so nothing cuts the slide short
+  const [was, setWas] = useState(welcome);
+  const [arriving, setArriving] = useState(false);
+  if (was !== welcome) {
+    setWas(welcome);
+    setArriving(was);
+  }
   return (
-    <div className="shell" data-reading={reading}>
-      <Suspense fallback={<nav className="sidebar" />}>
-        <Sidebar />
-      </Suspense>
+    <div className="shell" data-reading={reading} data-welcome={welcome || undefined} data-arriving={arriving || undefined}>
+      {!welcome && (
+        <Suspense fallback={<nav className="sidebar" />}>
+          <Sidebar />
+        </Suspense>
+      )}
       <main className="page">
         <div className="grain" aria-hidden="true" style={{ position: 'fixed' }} />
-        {!plain && <Corner />}
+        {!plain && !welcome && <Corner />}
         {children}
-        <ImportProgress />
+        {!welcome && <ImportProgress />}
         <Said />
         <FirstRun />
-        <UpdateNotice />
+        {!welcome && <UpdateNotice />}
       </main>
     </div>
   );
