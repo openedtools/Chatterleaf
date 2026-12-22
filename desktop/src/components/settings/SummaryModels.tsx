@@ -439,7 +439,7 @@ export function Guide({ view, goTo }: { view: AiView; goTo: (setting: string) =>
                 {busy
                   ? 'Summarising a made-up three-minute meeting'
                   : tried
-                    ? `${tried.model} summarised a made-up three-minute meeting in ${seconds(tried.seconds)}.`
+                    ? `${view.built_in.find((m) => m.id === tried.model)?.label.split(',')[0] ?? tried.model} summarised a made-up three-minute meeting in ${seconds(tried.seconds)}.`
                     : 'Times the chosen model on a made-up meeting.'}
               </span>
               {problem && (

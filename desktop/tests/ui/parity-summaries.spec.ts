@@ -306,7 +306,7 @@ test('the guide says what suits this computer and times the chosen model', async
   await expect(guide.getByRole('alert')).toHaveCount(0);
   await guide.getByRole('button', { name: 'Test speed' }).click();
   await page.evaluate(() => (window as unknown as { __sum: { endTest: () => void } }).__sum.endTest());
-  await expect(guide.getByRole('status')).toHaveText('qwen3.5:4b summarised a made-up three-minute meeting in 12 seconds.');
+  await expect(guide.getByRole('status')).toHaveText('Qwen 3.5 4B summarised a made-up three-minute meeting in 12 seconds.');
   await guide.scrollIntoViewIfNeeded();
   await shoot(page, 'guide');
 });
