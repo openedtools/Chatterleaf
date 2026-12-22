@@ -134,7 +134,7 @@ final class Recorder {
     /// What the heat means for this recording, shown on its own line beside other notes
     private(set) var heatNote: String?
     /// The speech model is being prepared before the microphone starts (the first run after an
-    /// update can take a minute); the recording screen says so instead of sitting silent
+    /// update can take a few seconds); the recording screen says so instead of sitting silent
     private(set) var preparingModel = false
     /// Seconds of speech waiting to be transcribed, the piece being transcribed included (Ask
     /// waits while this is over 10 s)
@@ -341,7 +341,7 @@ final class Recorder {
                 prepareFallback = { try? await transcriber.prepare(from: modelDirectory) }
                 use(SonioxStream(key: key, socket: SonioxConnection()))
             } else if let transcriber, !Recorder.pretends {
-                // The first time after an update the model can take a minute to prepare. The
+                // The first time after an update the model can take a few seconds to prepare. The
                 // microphone no longer waits for it: speech is kept as it comes, and the first lines
                 // are written once the model is ready (plan PAD10). A model that cannot be loaded
                 // ends the recording as before, with a note.
@@ -351,6 +351,7 @@ final class Recorder {
                         do {
                             try await transcriber.prepare(from: modelDirectory)
                             self?.preparingModel = false
+                            self?.report("model-ready", await transcriber.timings)
                             self?.drain()
                         } catch {
                             self?.preparingModel = false
@@ -1085,6 +1086,7 @@ final class Recorder {
         // Now, not once the transcript is done: iOS may put the app to sleep before that
         if note != nil { sayItStopped() }
         if let note { interruptionNote = note }
+        if let transcriber { report("speech-model", await transcriber.timings) }
         // At "serious" the last lines are finished now; at "critical" they wait for the phone to cool
         heatNote = heat == .stop ? heatFinishNote : nil
         if !working && queue.isEmpty { finishSave() } else { drain() }
@@ -1131,7 +1133,7 @@ final class Recorder {
     nonisolated static func importRecording(from url: URL, transcriptOnly: Bool, transcriber: Transcriber, modelDirectory: URL, retention: Retention = .keep, folderID: String? = nil, title: String? = nil) async throws -> String {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        try await transcriber.load(from: modelDirectory)
+        try await transcriber.prepare(from: modelDirectory)
         let samples = try readSamples(from: url)
         let created = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
         var session = RecordingSession(folder: localVaultFolder(), title: title ?? url.deletingPathExtension().lastPathComponent, started: created, deviceID: phoneDeviceID(), transcriptOnly: transcriptOnly, imported: true, retention: retention)

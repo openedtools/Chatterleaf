@@ -2,6 +2,7 @@
 // (no download of its own). One piece of audio at a time (plan PI7).
 
 import AVFoundation
+import CoreML
 import FluidAudio
 import Foundation
 import os
@@ -17,62 +18,130 @@ func failureKind(_ error: Error) -> String {
     return "\(e.domain) \(e.code)"
 }
 
+/// A loaded speech model: 16 kHz samples in, text out
+typealias SpeechModel = @Sendable ([Float]) async throws -> String
+
+/// What a speech model runs on
+enum SpeechHardware: Sendable { case neuralEngine, processor }
+
+/// The speech model, ready as soon as anything can transcribe (plan PAD15).
+///
+/// The first time after an install or an update, iOS prepares the model for the Neural Engine,
+/// which takes 20 seconds or more; after that it loads in a tenth of a second. So a copy for the
+/// processor is loaded first, which takes a few seconds the first time and a tenth of a second
+/// after that, and transcribes until the Neural Engine takes over. One after the other, because
+/// Core ML loads one model at a time: side by side, the quick one waited for the slow one. They
+/// load away from this actor: a load on it would hold up everyone who only asks whether the model
+/// is ready.
 actor Transcriber {
-    private var manager: AsrManager?
-    private var warm = false
-    private var preparing: Task<Void, Error>?
+    typealias Opener = @Sendable (URL, SpeechHardware) async throws -> SpeechModel
 
-    func load(from directory: URL) throws {
-        guard manager == nil else { return }
-        let models = try AsrModels.loadLocal(from: directory, version: .v3)
-        manager = AsrManager(config: .default, models: models)
+    private let open: Opener
+    private let roomForTwo: @Sendable () -> Bool
+    private var full: SpeechModel?
+    private var quick: SpeechModel?
+    private var loading = false
+    private var waiting: [CheckedContinuation<Void, Error>] = []
+    private var began = Date()
+    /// How long each took to be ready, for the recording report: numbers only
+    private(set) var timings = "not ready"
+
+    init(roomForTwo: @escaping @Sendable () -> Bool = Transcriber.memoryForTwo,
+         open: @escaping Opener = Transcriber.openParakeet) {
+        self.roomForTwo = roomForTwo
+        self.open = open
     }
 
-    /// True once the model is loaded and has run once, so the next piece is not the one that pays
-    /// for preparing it on the Neural Engine (the first run after an app update is slow).
-    var isReady: Bool { warm }
+    /// True once something can transcribe
+    var isReady: Bool { full != nil || quick != nil }
 
-    /// Loads the model (one retry) and puts one second of silence through it. Safe to call from
-    /// several places at once: the work runs once and everyone waits for it; after a failure the
-    /// next call tries again. Logs timings only, never text.
+    /// Returns once something can transcribe. Safe to call from several places at once: the work
+    /// runs once and everyone waits for it; after a failure the next call tries again.
     func prepare(from directory: URL) async throws {
-        if warm { return }
-        if let task = preparing { return try await task.value }
-        let task = Task { try await self.prepareOnce(from: directory) }
-        preparing = task
-        defer { preparing = nil }
-        try await task.value
+        if isReady { return }
+        if !loading { begin(directory) }
+        try await withCheckedThrowingContinuation { waiting.append($0) }
     }
 
-    private func prepareOnce(from directory: URL) async throws {
-        let started = Date()
-        do {
-            try load(from: directory)
-        } catch {
-            transcriptionLog.error("model load failed once (\(failureKind(error), privacy: .public)); trying again")
-            try load(from: directory)
+    private func begin(_ directory: URL) {
+        began = Date()
+        loading = true
+        let (open, two) = (open, roomForTwo())
+        Task.detached(priority: .userInitiated) {
+            if two, let model = try? await open(directory, .processor) { await self.arrived(model, on: .processor) }
+            do {
+                let model: SpeechModel
+                do {
+                    model = try await open(directory, .neuralEngine)
+                } catch {
+                    transcriptionLog.error("model load failed once (\(failureKind(error), privacy: .public)); trying again")
+                    model = try await open(directory, .neuralEngine)
+                }
+                // One second of silence, so the first real piece is not the one that pays for the
+                // first run. A failure here still leaves the normal retry for real pieces.
+                _ = try? await model([Float](repeating: 0, count: PauseSegmenter.sampleRate))
+                await self.arrived(model, on: .neuralEngine)
+                await self.ended(nil)
+            } catch {
+                await self.ended(error)
+            }
         }
-        let loaded = Date().timeIntervalSince(started)
-        do {
-            _ = try await transcribe([Float](repeating: 0, count: PauseSegmenter.sampleRate))
-            let warmUp = Date().timeIntervalSince(started) - loaded
-            transcriptionLog.info("model ready: load \(loaded, format: .fixed(precision: 1)) s, warm-up \(warmUp, format: .fixed(precision: 1)) s")
-        } catch {
-            // The model is loaded; a warm-up that fails still leaves the normal retry for real pieces
-            transcriptionLog.error("warm-up failed (\(failureKind(error), privacy: .public)) after load \(loaded, format: .fixed(precision: 1)) s")
+    }
+
+    private func arrived(_ model: @escaping SpeechModel, on hardware: SpeechHardware) {
+        let name = hardware == .neuralEngine ? "neural-engine" : "processor"
+        let took = "\(name)=\(String(format: "%.1f", Date().timeIntervalSince(began)))s"
+        timings = isReady ? "\(timings) \(took)" : took
+        transcriptionLog.info("model ready: \(took, privacy: .public)")
+        if hardware == .neuralEngine {
+            full = model
+            // Its memory is given back once a piece it is on is done
+            quick = nil
+        } else {
+            quick = model
         }
-        warm = true
+        for w in waiting { w.resume() }
+        waiting = []
+    }
+
+    /// Loading is over. With an error and nothing to transcribe with, those waiting are told.
+    private func ended(_ error: Error?) {
+        loading = false
+        guard let error else { return }
+        transcriptionLog.error("model not loaded (\(failureKind(error), privacy: .public))")
+        if isReady { timings += " neural-engine=failed" }
+        for w in waiting { w.resume(throwing: error) }
+        waiting = []
     }
 
     /// The text of one piece. Very short pieces are padded with silence to a full second.
     func transcribe(_ samples: [Float]) async throws -> String {
-        guard let manager else { return "" }
+        guard let model = full ?? quick else { return "" }
         var audio = samples
         if audio.count < PauseSegmenter.sampleRate {
             audio += [Float](repeating: 0, count: PauseSegmenter.sampleRate - audio.count)
         }
-        var state = TdtDecoderState.make()
-        return try await manager.transcribe(audio, decoderState: &state).text
+        return try await model(audio)
+    }
+
+    static let openParakeet: Opener = { directory, hardware in
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = hardware == .neuralEngine ? .cpuAndNeuralEngine : .cpuOnly
+        let models = try AsrModels.loadLocal(from: directory, version: .v3, configuration: configuration)
+        let manager = AsrManager(config: .default, models: models)
+        return { audio in
+            var state = TdtDecoderState.make()
+            return try await manager.transcribe(audio, decoderState: &state).text
+        }
+    }
+
+    /// Two copies for a few seconds need room; on a phone short of memory the wait is safer
+    static let memoryForTwo: @Sendable () -> Bool = {
+        #if os(iOS)
+        os_proc_available_memory() > 600_000_000
+        #else
+        true
+        #endif
     }
 }
 

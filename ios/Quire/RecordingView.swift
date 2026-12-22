@@ -267,7 +267,7 @@ extension Recorder {
         case .finishing: return "Finishing the transcript"
         default:
             if preparingModel {
-                return "Getting ready to transcribe. The first time after an update this can take a minute. You are being recorded meanwhile, and your words appear once it is ready."
+                return "Getting ready to transcribe. The first time after an update this can take a few seconds. You are being recorded meanwhile, and your words appear once it is ready."
             }
             return Recorder.waitingForFirstLine(wordsWaiting: backlogSeconds > 0)
         }

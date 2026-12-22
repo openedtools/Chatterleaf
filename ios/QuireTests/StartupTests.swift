@@ -56,6 +56,71 @@ func theRealModelIsPreparedOnceAndStillTranscribes() async throws {
     #expect(text.contains("garden club"))
 }
 
+private func block(for wait: Duration) {
+    Thread.sleep(forTimeInterval: Double(wait.components.attoseconds) / 1e18 + Double(wait.components.seconds))
+}
+
+/// A stand-in for the two copies of the model: each says what it runs on, after its own wait
+private actor StandIn {
+    private(set) var opened: [SpeechHardware] = []
+    func note(_ hardware: SpeechHardware) { opened.append(hardware) }
+    nonisolated func opener(neuralEngine: Duration, processor: Duration, neuralEngineFails: Bool = false) -> Transcriber.Opener {
+        { _, hardware in
+            await self.note(hardware)
+            // Blocks its thread, as loading a real model does
+            let wait = hardware == .neuralEngine ? neuralEngine : processor
+            block(for: wait)
+            if hardware == .neuralEngine, neuralEngineFails { throw NSError(domain: "Test", code: 1) }
+            return { _ in hardware == .neuralEngine ? "neural engine" : "processor" }
+        }
+    }
+}
+
+private let nowhere = URL(fileURLWithPath: "/nowhere")
+
+@Test func theProcessorTranscribesUntilASlowNeuralEngineTakesOver() async throws {
+    let standIn = StandIn()
+    let transcriber = Transcriber(roomForTwo: { true }, open: standIn.opener(neuralEngine: .seconds(2), processor: .milliseconds(50)))
+    let began = Date()
+    try await transcriber.prepare(from: nowhere)
+    #expect(Date().timeIntervalSince(began) < 1.5, "it does not wait for the Neural Engine")
+    #expect(try await transcriber.transcribe([0]) == "processor")
+    for _ in 0..<100 where try await transcriber.transcribe([0]) != "neural engine" { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(try await transcriber.transcribe([0]) == "neural engine")
+    #expect(await transcriber.timings.contains("processor="))
+    #expect(await transcriber.timings.contains("neural-engine="))
+}
+
+@Test func askingWhetherTheModelIsReadyNeverWaitsForTheLoad() async throws {
+    let transcriber = Transcriber(roomForTwo: { false }, open: StandIn().opener(neuralEngine: .seconds(2), processor: .zero))
+    let preparing = Task { try await transcriber.prepare(from: nowhere) }
+    try await Task.sleep(for: .milliseconds(200))
+    let asked = Date()
+    #expect(await transcriber.isReady == false)
+    #expect(Date().timeIntervalSince(asked) < 1, "or the microphone would wait too")
+    try await preparing.value
+    #expect(await transcriber.isReady)
+}
+
+@Test func theProcessorComesFirstAndOnlyWhenThereIsRoomForTwo() async throws {
+    for room in [true, false] {
+        let standIn = StandIn()
+        let transcriber = Transcriber(roomForTwo: { room }, open: standIn.opener(neuralEngine: .zero, processor: .zero))
+        try await transcriber.prepare(from: nowhere)
+        for _ in 0..<100 where await !transcriber.timings.contains("neural-engine=") { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await standIn.opened == (room ? [.processor, .neuralEngine] : [.neuralEngine]))
+    }
+}
+
+@Test func aNeuralEngineThatFailsLeavesTheProcessorTranscribing() async throws {
+    let transcriber = Transcriber(roomForTwo: { true },
+                                  open: StandIn().opener(neuralEngine: .milliseconds(20), processor: .zero, neuralEngineFails: true))
+    try await transcriber.prepare(from: nowhere)
+    for _ in 0..<100 where await !transcriber.timings.contains("failed") { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(await transcriber.timings.contains("neural-engine=failed"))
+    #expect(try await transcriber.transcribe([0]) == "processor")
+}
+
 @Test @MainActor func aNewRecorderIsNotPreparingTheModel() {
     let recorder = Recorder(transcriber: Transcriber())
     #expect(recorder.preparingModel == false)

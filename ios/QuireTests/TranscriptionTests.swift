@@ -19,7 +19,7 @@ private var clip: URL {
 @Test(.enabled(if: modelDirectory != nil, "set TEST_RUNNER_QUIRE_MODEL_DIR to the model folder"))
 func aSpokenSentenceComesBackAsText() async throws {
     let transcriber = Transcriber()
-    try await transcriber.load(from: modelDirectory!)
+    try await transcriber.prepare(from: modelDirectory!)
     let samples = try readSamples(from: clip)
     #expect(samples.count > 16_000 * 3, "the clip decodes to 16 kHz samples")
     let text = try await transcriber.transcribe(samples).lowercased()
