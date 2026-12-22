@@ -103,6 +103,8 @@ pub struct LiveLine {
     pub start: f64,
     pub end: f64,
     pub side: Option<String>,
+    /// How sure the speech model was, 0 to 1, when it says (the dot beside unsure lines)
+    pub confidence: Option<f32>,
 }
 
 /// What the window hears about a recording (one event, `recording`, with a `kind`)
@@ -589,6 +591,7 @@ fn line_writer(
             end,
             text,
             side,
+            confidence,
         } => {
             let now = Utc::now();
             let line = NewLine {
@@ -614,7 +617,8 @@ fn line_writer(
                 audio_end_time: end,
                 duration: end - start,
                 display_time: line.clock.clone(),
-                confidence: 1.0,
+                // Written as the earlier app writes it: 1 when the engine does not say
+                confidence: confidence.unwrap_or(1.0),
                 sequence_id: sequence,
                 speaker: side.clone(),
             };
@@ -633,6 +637,7 @@ fn line_writer(
                 start,
                 end,
                 side,
+                confidence,
             };
             if let Ok(mut s) = snapshot.lock() {
                 s.lines.push(live.clone());

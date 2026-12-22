@@ -72,12 +72,21 @@ impl Engine for Whisper {
             .full(params, audio)
             .map_err(|e| anyhow!("Whisper could not transcribe: {e}"))?;
         let mut pieces = Vec::new();
+        let mut sure = Vec::new();
+        // Ids from the end-of-text mark on are marks, not words
+        let marks = self.context.token_eot();
         for segment in state.as_iter() {
             let text = segment.to_str_lossy().map_err(|e| anyhow!("Whisper gave unreadable text: {e}"))?;
             let text = text.trim();
             if text.is_empty() {
                 continue;
             }
+            sure.extend(
+                (0..segment.n_tokens())
+                    .filter_map(|i| segment.get_token(i))
+                    .filter(|t| t.token_id() < marks)
+                    .map(|t| t.token_probability()),
+            );
             // Segment times are in hundredths of a second
             pieces.push(Piece {
                 start_s: segment.start_timestamp() as f32 / 100.0,
@@ -86,7 +95,11 @@ impl Engine for Whisper {
             });
         }
         let text = pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
-        Ok(Transcript { text, pieces })
+        Ok(Transcript {
+            text,
+            pieces,
+            confidence: super::mean(sure),
+        })
     }
 }
 

@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event';
 
 export type Phase = 'recording' | 'paused' | 'saving' | 'saved';
 
-export type LiveLine = { id: string; text: string; start: number; end: number; side: string | null };
+export type LiveLine = { id: string; text: string; start: number; end: number; side: string | null; /** How sure the model was, 0 to 1, when it says */ confidence?: number | null };
 
 export type Snapshot = {
   phase: Phase;
@@ -97,6 +97,16 @@ export const stopAndQuit = () => invoke<void>('recording_stop_and_quit');
 
 export async function onRecording(handler: (event: RecEvent) => void): Promise<() => void> {
   return listen<RecEvent>('recording', (e) => handler(e.payload));
+}
+
+/** Under these a line is marked: the model was a little unsure of it, or very unsure */
+export const UNSURE = 0.75;
+export const VERY_UNSURE = 0.5;
+
+/** What the dot beside a live line says, or null for no dot (sure enough, or the engine does not say) */
+export function unsure(confidence: number | null | undefined): { level: 'some' | 'very'; words: string } | null {
+  if (confidence == null || !(confidence >= 0) || confidence >= UNSURE) return null;
+  return confidence < VERY_UNSURE ? { level: 'very', words: 'The model was very unsure of this line' } : { level: 'some', words: 'The model was a little unsure of this line' };
 }
 
 /** Folds one event into the live recording (null when none is going) */

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { apply, clock, readyNote, type Snapshot } from '../../src/lib/recording';
+import { apply, clock, readyNote, UNSURE, unsure, type Snapshot } from '../../src/lib/recording';
 import { VoiceGate } from '../../src/lib/voiceGate';
 
 const start: Snapshot = {
@@ -89,4 +89,13 @@ test('a preview of words still spoken is replaced by their line, and a late one 
   expect(s.preview?.text).toBe('And the gate');
   s = apply(s, { kind: 'state', phase: 'paused', seconds: 8, meeting_id: start.meeting_id })!;
   expect(s.preview).toBeNull();
+});
+
+test('a dot only for a line the model was unsure of, and none when the engine does not say', () => {
+  expect(unsure(0.97)).toBeNull();
+  expect(unsure(UNSURE)).toBeNull();
+  expect(unsure(0.6)?.level).toBe('some');
+  expect(unsure(0.2)?.level).toBe('very');
+  expect(unsure(0)?.level).toBe('very');
+  for (const none of [null, undefined, Number.NaN]) expect(unsure(none)).toBeNull();
 });

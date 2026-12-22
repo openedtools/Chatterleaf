@@ -41,6 +41,16 @@ pub struct Piece {
 pub struct Transcript {
     pub text: String,
     pub pieces: Vec<Piece>,
+    /// How sure the model was of these words, 0 to 1: the mean of the probabilities it gave them.
+    /// None when nothing was heard or the engine does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+}
+
+/// The mean of the words' probabilities, or None without any
+pub(crate) fn mean(probabilities: impl IntoIterator<Item = f32>) -> Option<f32> {
+    let (sum, n) = probabilities.into_iter().filter(|p| p.is_finite()).fold((0.0, 0), |(s, n), p| (s + p, n + 1));
+    (n > 0).then(|| (sum / n as f32).clamp(0.0, 1.0))
 }
 
 /// The longest piece an engine takes at once. Recording cuts at pauses well before this; longer

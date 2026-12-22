@@ -4033,3 +4033,20 @@ kbd {
   text-wrap: balance;
   color: rgb(var(--ink-muted));
 }
+
+/* Beside a live line the speech model was unsure of */
+.unsure-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 7px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: rgb(var(--warning));
+}
+
+.unsure-dot[data-level='very'] {
+  width: 9px;
+  height: 9px;
+  background: rgb(var(--accent-strong));
+}

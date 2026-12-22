@@ -40,6 +40,8 @@ pub enum WorkerEvent {
         end: f64,
         text: String,
         side: Option<String>,
+        /// How sure the model was, 0 to 1, when it says
+        confidence: Option<f32>,
     },
     /// A stretch the model failed on twice: noted in the meeting and on screen
     Untranscribed {
@@ -151,15 +153,16 @@ impl Transcriber {
                         Job::Piece(q) => {
                             let ms = (q.piece.end() - q.piece.start).max(0.0) * 1000.0;
                             if let Some(engine) = engine.as_mut() {
-                                match super::saved::transcribe_piece(engine.as_mut(), &q.piece.samples, language.as_deref()) {
-                                    Ok(text) => {
-                                        if !text.is_empty() {
+                                match super::saved::hear_piece(engine.as_mut(), &q.piece.samples, language.as_deref()) {
+                                    Ok(t) => {
+                                        if !t.text.is_empty() {
                                             report(WorkerEvent::Line {
                                                 sequence,
                                                 start: q.piece.start,
                                                 end: q.piece.end(),
-                                                text,
+                                                text: t.text,
                                                 side: q.side.clone(),
+                                                confidence: t.confidence,
                                             });
                                         }
                                     }
@@ -187,6 +190,8 @@ impl Transcriber {
                                         end: h.end,
                                         text: h.text,
                                         side: None,
+                                        // Late lines from the saved audio say only their words
+                                        confidence: None,
                                     });
                                     sequence += 1;
                                 });
@@ -336,6 +341,7 @@ pub(crate) mod tests {
             Ok(Transcript {
                 text: if loud { format!("{} samples", audio.len()) } else { String::new() },
                 pieces: vec![],
+                confidence: loud.then_some(0.9),
             })
         }
     }

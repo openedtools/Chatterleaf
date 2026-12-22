@@ -18,6 +18,8 @@ import { AskBox } from '@/components/AskBox';
 import { ConsentReminder } from '@/components/ConsentReminder';
 import { copyForAI } from '@/components/Handoff';
 import { MyNotes } from '@/components/MyNotes';
+import { UnsureDot } from '@/components/UnsureDot';
+import { CONFIDENCE_KEY, readFlag } from '@/lib/settings';
 
 export default function RecordPage() {
   const r = useRecorder();
@@ -33,6 +35,9 @@ export default function RecordPage() {
   // AE5b: the divider between them, where it was last left
   const [share, setShare] = useState(DEFAULT_SHARE);
   useEffect(() => setShare(readShare()), []);
+  // Parity: a dot beside lines the model was unsure of
+  const [dots, setDots] = useState(false);
+  useEffect(() => setDots(readFlag(CONFIDENCE_KEY, true)), []);
 
   // Follow the newest words until the person scrolls up; scrolling back down follows again
   useEffect(() => {
@@ -140,12 +145,12 @@ export default function RecordPage() {
             i >= newest ? (
               <PaperNote key={l.id} index={i}>
                 <span className="line-time">{clock(l.start)}</span>
-                <p>{l.text}</p>
+                <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
               </PaperNote>
             ) : (
               <div key={l.id} className="older-line">
                 <span className="line-time">{clock(l.start)}</span>
-                <p>{l.text}</p>
+                <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
               </div>
             ),
           )}
