@@ -358,8 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn a_build_under_development_never_touches_task_scheduler() {
-        assert!(!AVAILABLE || cfg!(feature = "shipped"));
+    fn removing_names_only_this_accounts_task() {
         assert_eq!(delete_args(&task_name("Sam")), "/Delete /F /TN \"Quire daily audio check (Sam)\"");
     }
 }

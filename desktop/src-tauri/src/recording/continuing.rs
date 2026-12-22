@@ -507,10 +507,6 @@ pub fn part_title(c: &Continues) -> String {
     format!("{} (part {})", c.title, c.part)
 }
 
-#[cfg(test)]
-#[path = "continuing_tests.rs"]
-mod tests;
-
 /// Parity: the recording Home offers to record more onto, when there is one
 #[tauri::command]
 pub async fn latest_recording(state: tauri::State<'_, crate::State>) -> std::result::Result<Option<Latest>, String> {
@@ -520,3 +516,7 @@ pub async fn latest_recording(state: tauri::State<'_, crate::State>) -> std::res
         "The latest recording could not be read.".to_string()
     })
 }
+
+#[cfg(test)]
+#[path = "continuing_tests.rs"]
+mod tests;
