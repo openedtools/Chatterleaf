@@ -95,6 +95,7 @@ impl ModelStore {
             EngineKind::Whisper => self.root.clone(),
             EngineKind::Parakeet => self.root.join("parakeet").join(&spec.id),
             EngineKind::Speaker => self.root.join("speaker"),
+            EngineKind::Summary => self.root.join("summary"),
         }
     }
 
@@ -114,7 +115,8 @@ impl ModelStore {
     /// model at once. The lock files sit hidden at the top of the models folder and stay there.
     pub fn lock(&self, spec: &ModelSpec) -> std::result::Result<ModelLock, Busy> {
         let _ = std::fs::create_dir_all(&self.root);
-        let path = self.root.join(format!(".{}.chatterleaf-lock", spec.id));
+        // Summary models' names hold a colon, which Windows does not allow in a file's name
+        let path = self.root.join(format!(".{}.chatterleaf-lock", spec.id.replace(':', "-")));
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)

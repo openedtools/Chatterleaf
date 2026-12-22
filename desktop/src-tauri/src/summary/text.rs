@@ -270,6 +270,12 @@ pub fn language_name(code: &str) -> String {
         "vi" => "Vietnamese",
         "th" => "Thai",
         "id" => "Indonesian",
+        "hr" => "Croatian",
+        "sl" => "Slovenian",
+        "et" => "Estonian",
+        "lv" => "Latvian",
+        "lt" => "Lithuanian",
+        "mt" => "Maltese",
         _ => return code.trim().to_string(),
     };
     name.to_string()

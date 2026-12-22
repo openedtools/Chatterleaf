@@ -1,0 +1,64 @@
+{
+  "models": [
+    {
+      "id": "qwen3.5:2b",
+      "engine": "summary",
+      "label": "Qwen 3.5 2B, balanced",
+      "languages": "many",
+      "note": "Good summaries on most computers.",
+      "files": [
+        {
+          "name": "Qwen3.5-2B-Q4_K_M.gguf",
+          "bytes": 1280835840,
+          "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5:4b",
+      "engine": "summary",
+      "label": "Qwen 3.5 4B, best quality",
+      "languages": "many",
+      "note": "The best summaries here. Wants 16 GB of memory.",
+      "files": [
+        {
+          "name": "Qwen3.5-4B-Q4_K_M.gguf",
+          "bytes": 2740937888,
+          "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"
+        }
+      ]
+    },
+    {
+      "id": "gemma3:4b",
+      "engine": "summary",
+      "label": "Gemma 3 4B, balanced",
+      "languages": "many",
+      "note": "Another way of writing, about as fast as the 4B Qwen.",
+      "files": [
+        {
+          "name": "gemma-3-4b-it-Q4_K_M.gguf",
+          "bytes": 2489758112,
+          "sha256": "4996030242583a40aa151ff93f49ed787ac8c25e4120c3ae4588b2e2a7d1ae94",
+          "url": "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/71506238f970075ca85125cd749c28b1b0eee84e/google_gemma-3-4b-it-Q4_K_M.gguf"
+        }
+      ]
+    },
+    {
+      "id": "gemma3:1b",
+      "engine": "summary",
+      "label": "Gemma 3 1B, fastest",
+      "languages": "many",
+      "note": "Small and quick, for older computers. Its summaries are plainer.",
+      "files": [
+        {
+          "name": "gemma-3-1b-it-Q8_0.gguf",
+          "bytes": 1069306624,
+          "sha256": "375e12a4a18929a641f9744b060d4a7cf4e279530750555828ec0c117870bc96",
+          "url": "https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/116f76234503685a98f572982177b11d44ec8ff1/google_gemma-3-1b-it-Q8_0.gguf"
+        }
+      ]
+    }
+  ]
+}

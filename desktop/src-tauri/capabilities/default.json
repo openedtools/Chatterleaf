@@ -137,6 +137,26 @@
     "allow-speakers-detect",
     "allow-speakers-detect-stop",
     "allow-speaker-two-people",
-    "allow-speakers-set-detect-on-save"
+    "allow-speakers-set-detect-on-save",
+    "allow-summary-paste",
+    "allow-summary-language",
+    "allow-summary-set-language",
+    "allow-summary-model-download",
+    "allow-summary-model-cancel",
+    "allow-summary-model-delete",
+    "allow-ollama-models",
+    "allow-ollama-pull",
+    "allow-ollama-pull-cancel",
+    "allow-ollama-delete",
+    "allow-ai-test",
+    "allow-model-guide",
+    "allow-price-page-open",
+    "allow-model-speed-test",
+    "allow-model-speed-stop",
+    "allow-name-format",
+    "allow-name-format-try",
+    "allow-name-format-set",
+    "allow-meeting-suggest-name",
+    "allow-after-recordings"
   ]
 }

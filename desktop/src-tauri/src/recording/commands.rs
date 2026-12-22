@@ -424,6 +424,8 @@ pub async fn recording_stop(app: tauri::AppHandle, recorder: RecorderState<'_>) 
     // AE6 package 5: "Detect speakers when a recording ends"
     if let Ok(saved) = &stopped {
         crate::who_spoke::commands::after_save(&app, &saved.meeting_id);
+        // Parity: an automatic summary or name, once detection (above) is through
+        crate::summary::more::recording_saved(&app, &saved.meeting_id);
     }
     stopped
 }
