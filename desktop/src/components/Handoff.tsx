@@ -16,6 +16,7 @@ import {
   cleanName,
   readCopyOptions,
   transcriptText,
+  wordCount,
   writeCopyOptions,
   type CopyOptions,
 } from '@/lib/copying';
@@ -84,6 +85,16 @@ async function notesOf(meeting: Meeting): Promise<string | null> {
 async function attempt(work: () => Promise<void>) {
   try {
     await work();
+  } catch (e) {
+    say(problemText(e));
+  }
+}
+
+/** Parity: a summary as Markdown, on the clipboard */
+export async function copySummary(text: string) {
+  try {
+    await copyText(text);
+    say(copiedNote(wordCount(text), 'Copied the summary'));
   } catch (e) {
     say(problemText(e));
   }

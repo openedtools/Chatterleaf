@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelSummary, inApp, onSummary, summaryTemplates, writeSummary } from '@/lib/api';
+import { languageToSend } from '@/lib/summaryLanguage';
 import { apply, type Phase } from '@/lib/summary';
 import type { DecisionTime, Meeting, TemplateInfo } from '@/lib/types';
 
@@ -26,6 +27,10 @@ export type Writer = {
   stop: () => void;
   /** AE6: a summary changed by hand */
   replace: (text: string) => void;
+  /** Parity: the summary shown is one the person pasted in */
+  pasted: boolean;
+  /** Parity: a summary just pasted in, instead of whatever was there or being written */
+  paste: (text: string) => void;
 };
 
 export function useSummaryWriter(meeting: Meeting, onRenamed: (title: string) => void): Writer {
@@ -37,6 +42,7 @@ export function useSummaryWriter(meeting: Meeting, onRenamed: (title: string) =>
     problem: meeting.summary_status === 'failed' ? meeting.summary_error : null,
     times: meeting.decision_times,
   }));
+  const [pasted, setPasted] = useState(meeting.summary_pasted ?? false);
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [template, setTemplate] = useState(meeting.kind === 'thoughts' ? 'thought_prompt' : 'standard_meeting');
   const renamed = useRef(onRenamed);
@@ -52,6 +58,7 @@ export function useSummaryWriter(meeting: Meeting, onRenamed: (title: string) =>
     onSummary((e) => {
       if (e.meeting_id !== meeting.id) return;
       if (e.state === 'renamed' && e.title) renamed.current(e.title);
+      if (e.state === 'done') setPasted(false);
       setState((s) => apply(s, e));
     }).then((unlisten) => {
       if (live) stop = unlisten;
@@ -65,7 +72,7 @@ export function useSummaryWriter(meeting: Meeting, onRenamed: (title: string) =>
 
   const write = useCallback(() => {
     setState((s) => ({ ...s, phase: 'starting', problem: null, live: '' }));
-    writeSummary(meeting.id, template).catch((e) => setState((s) => ({ ...s, phase: 'failed', problem: String(e) })));
+    writeSummary(meeting.id, template, languageToSend(meeting.id)).catch((e) => setState((s) => ({ ...s, phase: 'failed', problem: String(e) })));
   }, [meeting.id, template]);
 
   const stop = useCallback(() => {
@@ -91,5 +98,10 @@ export function useSummaryWriter(meeting: Meeting, onRenamed: (title: string) =>
     stop,
     // AE6: a summary changed by hand, shown at once
     replace: (text: string) => setState((s) => ({ ...s, text })),
+    pasted,
+    paste: (text: string) => {
+      setPasted(true);
+      setState((s) => ({ ...s, phase: 'idle', text, live: '', step: null, problem: null, times: [] }));
+    },
   };
 }

@@ -9,6 +9,8 @@ import { useEffect, useState } from 'react';
 import { aiChoose, aiModels, aiSetKey } from '@/lib/api';
 import type { AiView, ProviderRow } from '@/lib/types';
 import { Choices, Setting, Switch } from './parts';
+import { BuiltInModels, Cost, Guide, OllamaModels, readTuning, TestConnection, TuningFields, tuningText } from './SummaryModels';
+import { NameFormatSetting, SummaryHabits } from './SummaryHabits';
 
 /** The order people look for them in: this computer first, then the best-known services */
 const ORDER = ['builtin-ai', 'claude', 'openai', 'gemini', 'ollama', 'custom-openai', 'groq', 'openrouter'];
@@ -17,7 +19,7 @@ function note(p: ProviderRow): string {
   if (p.kind === 'built_in') return 'Runs on this computer. Nothing leaves it.';
   if (p.id === 'ollama') return 'Runs on this computer through Ollama.';
   if (p.id === 'custom-openai') return 'LM Studio, or another server that speaks the OpenAI format.';
-  return `Sends the transcript and notes to ${p.label} when you ask.`;
+  return `Sends the transcript and notes to ${p.label}, also for automatic names and summaries.`;
 }
 
 type Act = (work: () => Promise<AiView>) => Promise<void>;
@@ -35,6 +37,21 @@ export function SummariesSection({
   setAutoName: (on: boolean) => void;
   goTo: (setting: string) => void;
 }) {
+  return (
+    <>
+      <ModelChoice view={view} act={act} goTo={goTo} />
+      <Guide view={view} goTo={goTo} />
+      <SummaryHabits />
+      <Setting id="auto-name" label="Name meetings automatically" hint="A meeting with its first, dated name gets one from its topic, once it is recorded or summarised. A name you typed is never changed.">
+        <Switch on={autoName} onChange={setAutoName} labelledBy="auto-name-label" />
+      </Setting>
+      <NameFormatSetting />
+    </>
+  );
+}
+
+/** Who writes summaries, and that model's details (also shown from a meeting's summary) */
+export function ModelChoice({ view, act, goTo }: { view: AiView; act: Act; goTo: (setting: string) => void }) {
   const rank = (id: string) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
   const providers = [...view.providers].sort((a, b) => rank(a.id) - rank(b.id));
   const chosen = view.providers.find((p) => p.id === view.provider) ?? null;
@@ -71,9 +88,13 @@ export function SummariesSection({
         />
       </Setting>
       {chosen && <Detail key={chosen.id} view={view} provider={chosen} act={act} />}
-      <Setting id="auto-name" label="Name meetings automatically" hint="After a summary, a meeting with its first, dated name gets one from its topic. A name you typed is never changed.">
-        <Switch on={autoName} onChange={setAutoName} labelledBy="auto-name-label" />
-      </Setting>
+      {/* Nothing chosen yet: a model to download is the way to start without a key */}
+      {!chosen && (
+        <>
+          <p className="start-here">To start without a key, download a model that runs on this computer. The first one is then used by itself.</p>
+          <BuiltInModels view={view} act={act} />
+        </>
+      )}
     </>
   );
 }
@@ -85,7 +106,8 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
   const [listProblem, setListProblem] = useState<string | null>(null);
   const [key, setKey] = useState('');
   const [endpoint, setEndpoint] = useState(p.id === 'ollama' ? view.ollama_endpoint : view.custom?.endpoint ?? 'http://localhost:1234/v1');
-  const [context, setContext] = useState(String(view.custom?.contextSize ?? ''));
+  const [tuning, setTuning] = useState(() => tuningText(view.custom));
+  const [tuningProblem, setTuningProblem] = useState<string | null>(null);
 
   useEffect(() => setModel(view.model), [view.model]);
 
@@ -104,38 +126,51 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
   if (p.kind === 'built_in') {
     const downloaded = view.built_in.filter((m) => m.downloaded);
     return (
-      <div className="ai-detail">
-        <label htmlFor="builtin-model">Model</label>
-        <div className="field">
-          {downloaded.length > 0 ? (
-            <select id="builtin-model" value={view.model} onChange={(e) => act(() => aiChoose({ provider: p.id, model: e.target.value }))}>
-              {downloaded.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span>None downloaded yet.</span>
-          )}
-        </div>
-        <p className="hint">
-          {view.helper_found ? '' : 'The helper that runs these models is not in this copy of the app. '}
-          Downloading built-in models comes in a later step; models the earlier app downloaded are used as they are.
-        </p>
-      </div>
+      <>
+        {(downloaded.length > 0 || !view.helper_found) && (
+          <div className="ai-detail">
+            {downloaded.length > 0 && (
+              <>
+                <label htmlFor="builtin-model">Model</label>
+                <div className="field">
+                  <select id="builtin-model" value={view.model} onChange={(e) => act(() => aiChoose({ provider: p.id, model: e.target.value }))}>
+                    {!downloaded.some((m) => m.id === view.model) && <option value={view.model}>Choose a model</option>}
+                    {downloaded.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+            {!view.helper_found && <p className="hint">The helper that runs these models is not in this copy of the app.</p>}
+          </div>
+        )}
+        <BuiltInModels view={view} act={act} />
+      </>
     );
   }
 
-  const saveModel = (value: string) =>
-    act(() =>
-      aiChoose({
+  /** Saves the model with the address and, for a server, its finer settings; false when a number is wrong */
+  const saveModel = async (value: string): Promise<boolean> => {
+    const fine = p.id === 'custom-openai' ? readTuning(tuning) : null;
+    setTuningProblem(fine && 'problem' in fine ? fine.problem : null);
+    if (fine && 'problem' in fine) return false;
+    let saved = false;
+    await act(async () => {
+      const next = await aiChoose({
         provider: p.id,
         model: value,
         endpoint: p.id === 'ollama' || p.id === 'custom-openai' ? endpoint : null,
-        context_size: p.id === 'custom-openai' && context ? Number(context) : null,
-      }),
-    );
+        context_size: null,
+        tuning: fine ? fine.tuning : null,
+      });
+      saved = true;
+      return next;
+    });
+    return saved;
+  };
 
   return (
     <div className="ai-detail">
@@ -144,7 +179,7 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
           <label htmlFor="ai-endpoint">Address</label>
           <div className="field">
             <input id="ai-endpoint" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} spellCheck={false} />
-            <button type="button" className="quiet-button" onClick={() => saveModel(model)}>
+            <button type="button" className="quiet-button" onClick={() => void saveModel(model)}>
               Save
             </button>
           </div>
@@ -153,7 +188,7 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
       <label htmlFor="ai-model">Model</label>
       <div className="field">
         {listed && listed.length > 0 ? (
-          <select id="ai-model" value={listed.includes(model) ? model : ''} onChange={(e) => saveModel(e.target.value)}>
+          <select id="ai-model" value={listed.includes(model) ? model : ''} onChange={(e) => void saveModel(e.target.value)}>
             {!listed.includes(model) && <option value="">{model || 'Choose a model'}</option>}
             {listed.map((m) => (
               <option key={m} value={m}>
@@ -164,7 +199,7 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
         ) : (
           <>
             <input id="ai-model" value={model} placeholder="Model name" onChange={(e) => setModel(e.target.value)} spellCheck={false} />
-            <button type="button" className="quiet-button" onClick={() => saveModel(model)}>
+            <button type="button" className="quiet-button" onClick={() => void saveModel(model)}>
               Save
             </button>
           </>
@@ -176,15 +211,21 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
       {listProblem && <p className="hint model-problem">{listProblem}</p>}
       {p.id === 'custom-openai' && (
         <>
-          <label htmlFor="ai-context">Context size</label>
-          <div className="field">
-            <input id="ai-context" inputMode="numeric" value={context} placeholder="8192" onChange={(e) => setContext(e.target.value.replace(/\D/g, ''))} style={{ width: 120 }} />
-            <button type="button" className="quiet-button" onClick={() => saveModel(model)}>
-              Save
+          <TuningFields value={tuning} onChange={setTuning} />
+          <div className="hint">
+            <button type="button" className="quiet-button" onClick={() => void saveModel(model)}>
+              Save these
             </button>
+            {tuningProblem && (
+              <span className="model-problem" role="alert">
+                {' '}
+                {tuningProblem}
+              </span>
+            )}
           </div>
         </>
       )}
+      {p.id === 'ollama' && <OllamaModels onReady={(m) => !view.model && void saveModel(m)} />}
       <label htmlFor="ai-key">API key</label>
       <div className="field">
         <input
@@ -214,6 +255,8 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
         )}
       </div>
       <p className="hint">Kept in the system&apos;s credential store, never shown again.</p>
+      {p.cloud && <Cost provider={p.id} model={view.model} onUse={(m) => void saveModel(m)} />}
+      <TestConnection before={() => saveModel(model)} />
     </div>
   );
 }

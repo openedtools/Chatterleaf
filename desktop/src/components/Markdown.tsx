@@ -39,7 +39,12 @@ function inline(nodes: Inline[], onTime?: OnTime): ReactNode {
   });
 }
 
-export function Blocks({ blocks, style = 'plain', onTime }: { blocks: Block[]; style?: 'plain' | 'dots' | 'tasks'; onTime?: OnTime }) {
+/** Parity: true for a line that comes from the person's own notes; the rest is drawn softer */
+export type FromNotes = (line: Inline[]) => boolean;
+
+export function Blocks({ blocks, style = 'plain', onTime, fromNotes }: { blocks: Block[]; style?: 'plain' | 'dots' | 'tasks'; onTime?: OnTime; fromNotes?: FromNotes }) {
+  const source = (line: Inline[]) => (fromNotes ? (fromNotes(line) ? 'notes' : 'added') : undefined);
+  const mark = (line: Inline[]) => (source(line) === 'notes' ? <span role="img" aria-label="From your notes: " /> : null);
   return (
     <div className="md">
       {blocks.map((b, i) => {
@@ -47,7 +52,12 @@ export function Blocks({ blocks, style = 'plain', onTime }: { blocks: Block[]; s
           case 'heading':
             return b.level <= 3 ? <h3 key={i}>{inline(b.children, onTime)}</h3> : <h4 key={i}>{inline(b.children, onTime)}</h4>;
           case 'paragraph':
-            return <p key={i}>{inline(b.children, onTime)}</p>;
+            return (
+              <p key={i} data-source={source(b.children)}>
+                {mark(b.children)}
+                {inline(b.children, onTime)}
+              </p>
+            );
           case 'quote':
             return <blockquote key={i}>{inline(b.children, onTime)}</blockquote>;
           case 'rule':
@@ -56,9 +66,12 @@ export function Blocks({ blocks, style = 'plain', onTime }: { blocks: Block[]; s
             const tasks = style === 'tasks' || b.items.some((it) => it.task);
             const className = tasks ? 'tasks' : style === 'dots' && !b.ordered ? 'dots' : undefined;
             const items = b.items.map((it, j) => (
-              <li key={j}>
+              <li key={j} data-source={source(it.children)}>
                 {tasks && <span className="box" data-done={it.done} role="img" aria-label={it.done ? 'Done' : 'To do'} />}
-                <span>{inline(it.children, onTime)}</span>
+                <span>
+                  {mark(it.children)}
+                  {inline(it.children, onTime)}
+                </span>
               </li>
             ));
             return b.ordered && !tasks ? <ol key={i}>{items}</ol> : <ul key={i} className={className}>{items}</ul>;
