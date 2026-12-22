@@ -91,10 +91,12 @@ fn check_engine(engine: EngineKind) {
                 Some(want) => assert_eq!(words(&got.text), words(want), "{} on {name} differs from the earlier app", spec.id),
                 None => println!("parity: no transcript from the earlier app for {} on {name}; not compared", spec.id),
             }
-            // Clear speech, so the model is sure of most of it
-            let sure = got.confidence.expect("words were heard, so how sure the model was is said");
-            println!("parity: {} was {:.2} sure of {name}", spec.id, sure);
-            assert!(sure > 0.5 && sure <= 1.0, "{sure}");
+            // Clear speech, so the model is sure of most of it; with no words there is nothing to be sure of
+            assert_eq!(got.confidence.is_some(), !got.text.trim().is_empty(), "{} on {name}", spec.id);
+            if let Some(sure) = got.confidence {
+                println!("parity: {} was {:.2} sure of {name}", spec.id, sure);
+                assert!(sure > 0.5 && sure <= 1.0, "{sure}");
+            }
             // Word times stay inside the audio and in order
             let length = audio.len() as f32 / super::audio::SAMPLE_RATE as f32;
             assert!(got.pieces.windows(2).all(|w| w[0].start_s <= w[1].start_s));

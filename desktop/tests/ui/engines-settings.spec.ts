@@ -163,7 +163,7 @@ test('the corner notices and longer texts fit the smallest window', async ({ pag
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.y).toBeGreaterThanOrEqual(0);
   await page.goto('/settings/?section=summaries');
-  await expect(page.getByRole('textbox', { name: 'Name format' })).toBeAttached();
+  await expect(page.getByRole('switch', { name: 'Name meetings automatically' })).toBeAttached();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

@@ -178,6 +178,10 @@ export async function setAutoName(on: boolean): Promise<void> {
   return invoke('set_auto_name', { on });
 }
 
+// Parity, Folders: a folder's files while the Markdown export is on
+export const markdownOn = () => invoke<boolean>('markdown_on');
+export const showFolderFiles = (folderId: string) => invoke<void>('markdown_show_folder', { folderId });
+
 /** Shows "recordings", "models" or "library" in Finder or Explorer */
 export async function showFolder(which: 'recordings' | 'models' | 'library'): Promise<void> {
   return invoke('show_folder', { which });

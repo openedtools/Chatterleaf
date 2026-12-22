@@ -306,13 +306,13 @@ export function SidebarResizer() {
   );
 }
 
-/** "New meeting" at the top of the sidebar */
-export function NewMeetingRow() {
+/** "New meeting" at the top of the sidebar; `folded`, only its icon shows */
+export function NewMeetingRow({ folded = false }: { folded?: boolean }) {
   const { make, busy } = useNewMeeting();
   return (
-    <button type="button" className="row new-meeting-row" disabled={busy} onClick={() => void make(null)}>
+    <button type="button" className="row new-meeting-row" aria-label={folded ? 'New meeting' : undefined} title={folded ? 'New meeting' : undefined} disabled={busy} onClick={() => void make(null)}>
       <NotesPlus />
-      New meeting
+      {!folded && 'New meeting'}
     </button>
   );
 }

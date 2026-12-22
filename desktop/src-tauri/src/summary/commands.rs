@@ -673,7 +673,7 @@ pub async fn person_meetings(state: tauri::State<'_, crate::State>, person_id: S
 
 /// Connects for a feature (Ask, the transcript check), saying plainly what to set up when no
 /// model is ready
-pub(super) async fn connect_for(ai: &Ai, choice: &AiChoice, feature: &str) -> Result<Connection, String> {
+pub(crate) async fn connect_for(ai: &Ai, choice: &AiChoice, feature: &str) -> Result<Connection, String> {
     if choice.provider.is_none() {
         return Err(format!(
             "{feature} needs an AI model, and none is chosen yet. In Settings, Summaries, \
@@ -723,7 +723,7 @@ impl CheckEvent {
 
 impl Ai {
     /// Registers a job under `key`; false when one is already running
-    pub(super) fn start_job(&self, key: String, cancel: &CancellationToken) -> bool {
+    pub(crate) fn start_job(&self, key: String, cancel: &CancellationToken) -> bool {
         let Ok(mut jobs) = self.jobs.lock() else { return false };
         if jobs.contains_key(&key) {
             return false;
@@ -732,7 +732,7 @@ impl Ai {
         true
     }
 
-    pub(super) fn end_job(&self, key: &str) {
+    pub(crate) fn end_job(&self, key: &str) {
         if let Ok(mut jobs) = self.jobs.lock() {
             jobs.remove(key);
         }
@@ -743,7 +743,7 @@ impl Ai {
         self.jobs.lock().map(|j| j.keys().any(|k| k != super::more::PULL_JOB)).unwrap_or(true)
     }
 
-    pub(super) fn cancel_job(&self, key: &str) -> bool {
+    pub(crate) fn cancel_job(&self, key: &str) -> bool {
         let Ok(jobs) = self.jobs.lock() else { return false };
         jobs.get(key).map(CancellationToken::cancel).is_some()
     }

@@ -175,6 +175,20 @@
     "allow-speech-service",
     "allow-speech-service-choose",
     "allow-speech-service-key",
-    "allow-transcript-replace-everywhere"
+    "allow-transcript-replace-everywhere",
+    "allow-people-map",
+    "allow-person-links",
+    "allow-person-said",
+    "allow-person-rename",
+    "allow-person-remove",
+    "allow-topics-list",
+    "allow-topic-use",
+    "allow-topic-rename",
+    "allow-topic-remove",
+    "allow-topics-find",
+    "allow-topics-now",
+    "allow-topics-stop",
+    "allow-markdown-on",
+    "allow-markdown-show-folder"
   ]
 }

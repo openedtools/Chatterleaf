@@ -42,7 +42,7 @@ pub struct Snippet {
 
 /// Spellings of the words to look for exactly, for scripts SQLite's LOWER leaves alone: as typed,
 /// all small letters, all capitals, and With Each Word Starting Big
-fn spellings(query: &str) -> [String; 4] {
+pub(crate) fn spellings(query: &str) -> [String; 4] {
     let mut title = String::with_capacity(query.len());
     let mut word_start = true;
     for c in query.chars() {
@@ -120,9 +120,14 @@ pub fn snippet(text: &str, query: &str, start: Option<f64>) -> Option<Snippet> {
 }
 
 /// Escapes LIKE's own characters, so "50%" means 50%
-fn like_pattern(query: &str) -> String {
+pub(crate) fn like_pattern(query: &str) -> String {
+    like_exact(&query.to_lowercase())
+}
+
+/// The same without changing the case (LIKE itself ignores it for ASCII)
+pub(crate) fn like_exact(query: &str) -> String {
     let mut out = String::from("%");
-    for c in query.to_lowercase().chars() {
+    for c in query.chars() {
         if matches!(c, '%' | '_' | '\\') {
             out.push('\\');
         }
@@ -130,6 +135,13 @@ fn like_pattern(query: &str) -> String {
     }
     out.push('%');
     out
+}
+
+/// SQL for "this column holds the words": the pattern is parameter `first`, the four `spellings`
+/// the ones after it
+pub(crate) fn holds(column: &str, first: usize) -> String {
+    let exact: String = (first + 1..first + 5).map(|n| format!(" OR instr({column}, ?{n}) > 0")).collect();
+    format!("(LOWER({column}) LIKE ?{first} ESCAPE '\\'{exact})")
 }
 
 impl Library {
@@ -142,11 +154,6 @@ impl Library {
         }
         let pattern = like_pattern(&query);
         let [typed, lower, upper, title_case] = spellings(&query);
-        let holds = |column: &str| {
-            format!(
-                "(LOWER({column}) LIKE ?1 ESCAPE '\\' OR instr({column}, ?2) > 0 OR instr({column}, ?3) > 0 OR instr({column}, ?4) > 0 OR instr({column}, ?5) > 0)"
-            )
-        };
         type Row = (
             String,
             String,
@@ -173,8 +180,8 @@ impl Library {
               WHERE m.delete_requested_at IS NULL AND ({title} OR l.n IS NOT NULL)
               ORDER BY m.created_at DESC, m.id
               LIMIT {MOST}",
-            title = holds("m.title"),
-            line = holds("t.transcript"),
+            title = holds("m.title", 1),
+            line = holds("t.transcript", 1),
         ))
         .bind(&pattern)
         .bind(&typed)

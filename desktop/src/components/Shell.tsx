@@ -3,7 +3,7 @@
 // The window: the sidebar beside the page, and the torn paper corner at the top right. The welcome
 // has the whole window to itself; when it ends, the sidebar slides in beside Home.
 
-import { Suspense, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { LibraryProvider, useLibrary } from './Library';
 import { QuitQuestion, RecorderProvider } from './Recorder';
@@ -15,6 +15,9 @@ import { SavingNote } from './SavingNote';
 import { Corner } from './Paper';
 import { Sidebar } from './Sidebar';
 import { CornerNotices } from './CornerNotices';
+import { keepFlag, readFlag, SIDEBAR_FOLDED_KEY } from '@/lib/meetings';
+
+const useBeforePaint = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 function Frame({ children }: { children: ReactNode }) {
   const { reading } = useLibrary();
@@ -29,11 +32,20 @@ function Frame({ children }: { children: ReactNode }) {
     setWas(welcome);
     setArriving(was);
   }
+  // The sidebar folded to its icons, as it was left (parity, Navigation)
+  const [folded, setFolded] = useState(false);
+  useBeforePaint(() => setFolded(readFlag(SIDEBAR_FOLDED_KEY)), []);
+  const fold = useCallback((on: boolean) => {
+    setFolded(on);
+    keepFlag(SIDEBAR_FOLDED_KEY, on);
+    // Only the welcome's end slides it in
+    setArriving(false);
+  }, []);
   return (
-    <div className="shell" data-reading={reading} data-welcome={welcome || undefined} data-arriving={arriving || undefined}>
+    <div className="shell" data-folded={folded || undefined} data-reading={reading} data-welcome={welcome || undefined} data-arriving={arriving || undefined}>
       {!welcome && (
         <Suspense fallback={<nav className="sidebar" />}>
-          <Sidebar />
+          <Sidebar folded={folded} onFold={fold} />
         </Suspense>
       )}
       <main className="page">

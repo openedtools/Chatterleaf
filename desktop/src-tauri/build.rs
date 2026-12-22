@@ -177,6 +177,21 @@ const COMMANDS: &[&str] = &[
     "speech_service",
     "speech_service_choose",
     "speech_service_key",
+    // Parity, People
+    "people_map",
+    "person_links",
+    "person_said",
+    "person_rename",
+    "person_remove",
+    "topics_list",
+    "topic_use",
+    "topic_rename",
+    "topic_remove",
+    "topics_find",
+    "topics_now",
+    "topics_stop",
+    "markdown_on",
+    "markdown_show_folder",
 ];
 
 fn main() {
