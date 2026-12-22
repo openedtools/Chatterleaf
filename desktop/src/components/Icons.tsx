@@ -133,3 +133,11 @@ export const MoreIcon = () => (
     <circle cx="12.4" cy="8" r=".6" />
   </svg>
 );
+
+// Parity, Navigation: hide or show the meeting list
+export const PanelIcon = () => (
+  <svg {...base}>
+    <rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.2" />
+    <path d="M6 2.6v10.8M3.4 5.4h1M3.4 7.6h1" />
+  </svg>
+);

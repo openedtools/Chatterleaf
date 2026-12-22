@@ -10,18 +10,21 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { leafColour, useLibrary } from './Library';
 import { useRecorder } from './Recorder';
 import { clock } from '@/lib/recording';
-import { createFolder, deleteFolder, problemText, renameFolder } from '@/lib/api';
-import { GearIcon, HomeIcon, MoreIcon, PeopleIcon, PlusIcon, StackIcon } from './Icons';
+import { createFolder, deleteFolder, markdownOn, problemText, renameFolder, showFolderFiles } from '@/lib/api';
+import { GearIcon, HomeIcon, MoreIcon, PanelIcon, PeopleIcon, PlusIcon, StackIcon } from './Icons';
 import { LeafMark, SidebarEdge } from './Paper';
 import { Menu } from './Menu';
-import { folderItems } from './Handoff';
+import { PaperScrap } from './PaperScrap';
+import { folderItems, say } from './Handoff';
 import { SearchField, SearchResults, useSidebarSearch } from './SidebarSearch';
-import { length, shortDate } from '@/lib/format';
+import { length } from '@/lib/format';
+import { isFindKey, showInFiles } from '@/lib/keys';
+import { listRow } from '@/lib/listRow';
 import type { Folder, MeetingRow } from '@/lib/types';
 import { AppVersion } from './AppVersion';
 // AE6: New meeting, each meeting's menu, and the sidebar's width
@@ -140,11 +143,13 @@ function NameField({ label, initial, onSave, onCancel }: { label: string; initia
   );
 }
 
-function FolderRow({ folder, count, chosen, over, onChoose, onNewMeeting, onChanged }: {
+function FolderRow({ folder, count, chosen, over, exported, onChoose, onNewMeeting, onChanged }: {
   folder: Folder;
   count: number;
   chosen: boolean;
   over: boolean;
+  /** The Markdown export is on, so the folder has files to show (parity, Folders) */
+  exported: boolean;
   onChoose: () => void;
   onNewMeeting: () => void;
   onChanged: (said: string) => Promise<void>;
@@ -191,6 +196,7 @@ function FolderRow({ folder, count, chosen, over, onChoose, onNewMeeting, onChan
             { key: 'delete', label: 'Delete folder', onChoose: () => setMode('delete') },
             // AE5b: the folder's meetings for an AI, copied or saved
             ...folderItems(folder, (listing?.meetings ?? []).filter((m) => m.folder_id === folder.id).map((m) => m.id)),
+            ...(exported ? [{ key: 'files', label: showInFiles(), onChoose: () => void showFolderFiles(folder.id).catch((e) => say(problemText(e))) }] : []),
           ]}
         />
       </span>
@@ -231,7 +237,7 @@ function FolderRow({ folder, count, chosen, over, onChoose, onNewMeeting, onChan
   );
 }
 
-export function Sidebar() {
+export function Sidebar({ folded, onFold }: { folded: boolean; onFold: (on: boolean) => void }) {
   const { status, listing, folder, setFolder, reload, fileMeeting } = useLibrary();
   const path = usePathname();
   const params = useSearchParams();
@@ -250,6 +256,43 @@ export function Sidebar() {
     const t = window.setTimeout(() => setSaid(null), 5000);
     return () => window.clearTimeout(t);
   }, [said]);
+
+  // Whether folders have files to show may change in Settings, so it is asked on each page
+  const [exported, setExported] = useState(false);
+  const ready = status?.ready ?? false;
+  useEffect(() => {
+    if (!ready) return;
+    let on = true;
+    markdownOn()
+      .then((yes) => on && setExported(yes === true))
+      .catch(() => on && setExported(false));
+    return () => {
+      on = false;
+    };
+  }, [path, ready]);
+
+  // Folding and unfolding keep the keyboard on the button that did it; the find keys unfold and
+  // go to the search field
+  const foldButton = useRef<HTMLButtonElement>(null);
+  const [after, setAfter] = useState<'button' | 'search' | null>(null);
+  const fold = (on: boolean) => {
+    setAfter('button');
+    onFold(on);
+  };
+  useEffect(() => {
+    if (after === 'button') foldButton.current?.focus();
+  }, [after, folded]);
+  useEffect(() => {
+    if (!folded || path.startsWith('/settings')) return;
+    const key = (e: KeyboardEvent) => {
+      if (!isFindKey(e)) return;
+      e.preventDefault();
+      setAfter('search');
+      onFold(false);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [folded, path, onFold]);
 
   // Command (or Control) and comma opens Settings, as in most Mac apps
   useEffect(() => {
@@ -286,12 +329,43 @@ export function Sidebar() {
     setSaid(text);
   };
 
+  if (folded) {
+    const at = (href: string) => (href === '/' ? path === '/' : path.startsWith(href.slice(0, -1)));
+    const icon = (href: string, name: string, picture: ReactNode) => (
+      <Link href={href} className="row" aria-label={name} title={name} aria-current={at(href) ? 'page' : undefined}>
+        {picture}
+      </Link>
+    );
+    return (
+      <nav className="sidebar sidebar-folded" aria-label="Library">
+        <div className="grain" aria-hidden="true" />
+        <SidebarEdge />
+        <div className="folded-rows">
+          <span className="folded-leaf">
+            <LeafMark size={28} />
+          </span>
+          <button ref={foldButton} type="button" className="row" aria-label="Show meeting list" title="Show meeting list" onClick={() => fold(false)}>
+            <PanelIcon />
+          </button>
+          {icon('/', 'Home', <HomeIcon />)}
+          {listing && <NewMeetingRow folded />}
+          {live && icon('/record/', `${live.phase === 'paused' ? 'Paused' : 'Recording'}, ${clock(live.seconds)}`, <span className={`float-dot${live.phase === 'paused' ? ' paused' : ''}`} aria-hidden="true" />)}
+          {icon('/people/', 'People', <PeopleIcon />)}
+        </div>
+        <div className="folded-foot">{icon('/settings/', 'Settings', <GearIcon />)}</div>
+      </nav>
+    );
+  }
+
   return (
     <nav className="sidebar" aria-label="Library" data-dragging={drag ? true : undefined}>
       <div className="grain" aria-hidden="true" />
       <SidebarEdge />
       <SidebarResizer />
       <div className="sidebar-scroll">
+        <button ref={foldButton} type="button" className="folder-action side-fold" aria-label="Hide meeting list" title="Hide meeting list" onClick={() => fold(true)}>
+          <PanelIcon />
+        </button>
         <Link href="/" className="brand">
           <LeafMark size={34} />
           <span>
@@ -300,7 +374,7 @@ export function Sidebar() {
           </span>
         </Link>
 
-        {listing && <SearchField query={search.query} setQuery={search.setQuery} />}
+        {listing && <SearchField query={search.query} setQuery={search.setQuery} focusNow={after === 'search'} />}
         <Link href="/" className="row" aria-current={path === '/' ? 'page' : undefined}>
           <HomeIcon />
           Home
@@ -344,6 +418,7 @@ export function Sidebar() {
             count={listing.meetings.filter((m) => m.folder_id === f.id).length}
             chosen={folder === f.id}
             over={drag?.over === f.id}
+            exported={exported}
             onChoose={() => setFolder(f.id)}
             onNewMeeting={() => void newMeeting.make(f.id)}
             onChanged={changed}
@@ -379,32 +454,44 @@ export function Sidebar() {
               {chosen ? chosen.name : 'Recent meetings'}
             </h2>
             {status && !status.ready && <p className="side-note">{status.problem}</p>}
-            {listing && meetings.length === 0 && <p className="side-note">No meetings here yet.</p>}
+            {listing && meetings.length === 0 && (
+              <div className="side-empty">
+                <PaperScrap width={120} seed={2} />
+                <p className="side-note">No meetings here yet.</p>
+              </div>
+            )}
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-              {meetings.map((m) => (
-                <li key={m.id}>
-                  <MeetingListItem
-                    row={m}
-                    open={openId === m.id}
-                    onSaid={setSaid}
-                    link={(extra) => (
-                      <Link
-                        href={`/meeting/?id=${encodeURIComponent(m.id)}`}
-                        className="meeting-row"
-                        aria-current={openId === m.id ? 'page' : undefined}
-                        draggable={false}
-                        data-dragged={drag?.id === m.id || undefined}
-                        onPointerDown={press(m)}
-                        onClick={click}
-                        {...extra}
-                      >
-                        <span className="title">{m.title}</span>
-                        <span className="when">{[shortDate(m.created_at), length(m.length_s)].filter(Boolean).join(' \u00b7 ')}</span>
-                      </Link>
-                    )}
-                  />
-                </li>
-              ))}
+              {meetings.map((m) => {
+                const shown = listRow(m);
+                const inFolder = listing?.folders.find((f) => f.id === m.folder_id);
+                return (
+                  <li key={m.id}>
+                    <MeetingListItem
+                      row={m}
+                      open={openId === m.id}
+                      onSaid={setSaid}
+                      link={(extra) => (
+                        <Link
+                          href={`/meeting/?id=${encodeURIComponent(m.id)}`}
+                          className="meeting-row leaf-row"
+                          // The leaf's colour in words, and the saved name where the list shortens it
+                          title={[shown.name === m.title ? null : m.title, inFolder?.name].filter(Boolean).join(' \u00b7 ') || undefined}
+                          aria-current={openId === m.id ? 'page' : undefined}
+                          draggable={false}
+                          data-dragged={drag?.id === m.id || undefined}
+                          onPointerDown={press(m)}
+                          onClick={click}
+                          {...extra}
+                        >
+                          <LeafMark size={15} colour={leafColour(inFolder?.leaf)} vein={false} />
+                          <span className="title">{shown.name}</span>
+                          <span className="when">{[shown.when, length(m.length_s)].filter(Boolean).join(' \u00b7 ')}</span>
+                        </Link>
+                      )}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           </>
         )}

@@ -426,7 +426,7 @@ impl Library {
     }
 
     /// A person may be changed here: they exist and are not from another device
-    async fn own_person(tx: &mut Tx, id: &str) -> Result<(String, Option<String>, bool)> {
+    pub(crate) async fn own_person(tx: &mut Tx, id: &str) -> Result<(String, Option<String>, bool)> {
         let row: Option<(String, Option<String>, bool, bool)> =
             sqlx::query_as("SELECT name, notes, is_me = 1, origin_device IS NOT NULL FROM people WHERE id = ?")
                 .bind(id)
@@ -439,9 +439,25 @@ impl Library {
         }
     }
 
-    async fn person_change(&self) -> Result<Tx> {
+    pub(crate) async fn person_change(&self) -> Result<Tx> {
         let pool = self.writer().await?;
         Ok(pool.begin_with("BEGIN IMMEDIATE").await?)
+    }
+
+    /// Refuses when a person is named in a meeting recorded on another device: their name there
+    /// changes there, not here
+    pub(crate) async fn only_named_here(tx: &mut Tx, id: &str, name: &str, done: &str) -> Result<()> {
+        let (elsewhere,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM meeting_speakers s JOIN meetings m ON m.id = s.meeting_id
+             WHERE s.person_id = ? AND m.origin_device IS NOT NULL",
+        )
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?;
+        if elsewhere > 0 {
+            return Err(anyhow!("{name} is named in meetings recorded on another device, so they can only be {done} there."));
+        }
+        Ok(())
     }
 
     /// Merges person `from` into `into`: their meetings, their notes, and "This is me"
@@ -452,19 +468,7 @@ impl Library {
         let mut tx = self.person_change().await?;
         let (from_name, from_notes, from_me) = Self::own_person(&mut tx, from).await?;
         let (_, into_notes, _) = Self::own_person(&mut tx, into).await?;
-        // Their name in a meeting recorded on another device changes there, not here
-        let (elsewhere,): (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM meeting_speakers s JOIN meetings m ON m.id = s.meeting_id
-             WHERE s.person_id = ? AND m.origin_device IS NOT NULL",
-        )
-        .bind(from)
-        .fetch_one(&mut *tx)
-        .await?;
-        if elsewhere > 0 {
-            return Err(anyhow!(
-                "{from_name} is named in meetings recorded on another device, so they can only be merged there."
-            ));
-        }
+        Self::only_named_here(&mut tx, from, &from_name, "merged").await?;
         // The meetings that change: their time moves (the earlier app syncs and exports by it)
         sqlx::query("UPDATE meetings SET updated_at = ? WHERE id IN (SELECT meeting_id FROM meeting_speakers WHERE person_id = ?)")
             .bind(now_text())

@@ -4,6 +4,7 @@
 // transcript for another AI, and whole meetings or folders for an AI to read, copied or saved as
 // Markdown. What happened is said in a short note at the foot of the window.
 
+import { withoutPictures } from '@/lib/parity-recording';
 import { useEffect, useId, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getMeeting, problemText } from '@/lib/api';
@@ -16,6 +17,7 @@ import {
   cleanName,
   readCopyOptions,
   transcriptText,
+  wordCount,
   writeCopyOptions,
   type CopyOptions,
 } from '@/lib/copying';
@@ -75,15 +77,26 @@ const saveEach = (folder: string, files: { name: string; text: string }[]) => in
 /** The notes as the editor last saved them */
 async function notesOf(meeting: Meeting): Promise<string | null> {
   try {
-    return (await getNotes(meeting.id)).markdown;
+    // Parity: a copy says [image] where the editor names a picture
+    return withoutPictures((await getNotes(meeting.id)).markdown);
   } catch {
-    return meeting.notes_markdown;
+    return meeting.notes_markdown && withoutPictures(meeting.notes_markdown);
   }
 }
 
 async function attempt(work: () => Promise<void>) {
   try {
     await work();
+  } catch (e) {
+    say(problemText(e));
+  }
+}
+
+/** Parity: a summary as Markdown, on the clipboard */
+export async function copySummary(text: string) {
+  try {
+    await copyText(text);
+    say(copiedNote(wordCount(text), 'Copied the summary'));
   } catch (e) {
     say(problemText(e));
   }

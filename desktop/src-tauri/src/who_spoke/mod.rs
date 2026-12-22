@@ -6,6 +6,8 @@
 //!   speech models
 //! * `fbank`, `voice`: the speaker model's sound features and the voiceprint of a stretch of speech
 //! * `group`, `label`: grouping voiceprints into people, the ordinary way (one voiceprint a line)
+//! * `turns`: Better detection's own part (who speaks when, lines cut at word times), not yet
+//!   connected to a model
 //! * `detect`: one detection, from audio and lines to who said what
 //! * `apply`: reading a meeting for detection and writing what it found
 //! * `commands`: what the window can ask for, and the background worker
@@ -25,6 +27,7 @@ pub mod fbank;
 pub mod group;
 pub mod label;
 pub mod models;
+pub mod turns;
 pub mod voice;
 
 #[cfg(test)]

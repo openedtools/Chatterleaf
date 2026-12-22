@@ -19,6 +19,9 @@ pub struct SpeechSettings {
     /// The meeting language for Whisper ("de"), or none to detect it
     #[serde(default)]
     pub language: Option<String>,
+    /// A cloud service for live recordings ("soniox"); none for this computer
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_service: Option<String>,
 }
 
 impl Default for SpeechSettings {
@@ -28,6 +31,7 @@ impl Default for SpeechSettings {
             parakeet_model: DEFAULT_PARAKEET.to_string(),
             whisper_model: DEFAULT_WHISPER.to_string(),
             language: None,
+            live_service: None,
         }
     }
 }
@@ -55,7 +59,7 @@ impl SpeechSettings {
             EngineKind::Parakeet => self.parakeet_model = spec.id.clone(),
             EngineKind::Whisper => self.whisper_model = spec.id.clone(),
             // A speaker model never transcribes
-            EngineKind::Speaker => return,
+            EngineKind::Speaker | EngineKind::Summary => return,
         }
         self.engine = spec.engine;
     }
@@ -63,11 +67,11 @@ impl SpeechSettings {
     /// The chosen model of an engine. An id the catalogue no longer has falls back to the default.
     pub fn model_for(&self, engine: EngineKind) -> &'static ModelSpec {
         let (id, default) = match engine {
-            EngineKind::Parakeet | EngineKind::Speaker => (&self.parakeet_model, DEFAULT_PARAKEET),
+            EngineKind::Parakeet | EngineKind::Speaker | EngineKind::Summary => (&self.parakeet_model, DEFAULT_PARAKEET),
             EngineKind::Whisper => (&self.whisper_model, DEFAULT_WHISPER),
         };
         let engine = match engine {
-            EngineKind::Speaker => EngineKind::Parakeet,
+            EngineKind::Speaker | EngineKind::Summary => EngineKind::Parakeet,
             other => other,
         };
         catalog::find(id)

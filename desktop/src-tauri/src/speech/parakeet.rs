@@ -129,8 +129,9 @@ impl Parakeet {
         ))
     }
 
-    /// Greedy token-and-duration decoding. Returns (token, frame) pairs.
-    fn decode(&mut self, frames: &[Vec<f32>]) -> Result<Vec<(usize, usize)>> {
+    /// Greedy token-and-duration decoding. Returns each token with its frame and how likely the
+    /// model found it.
+    fn decode(&mut self, frames: &[Vec<f32>]) -> Result<Vec<(usize, usize, f32)>> {
         let [(l1, w1), (l2, w2)] = self.state_shapes;
         let mut state = DecoderState {
             a: vec![0.0; l1 * w1],
@@ -152,7 +153,7 @@ impl Parakeet {
                 // Only a real token moves the decoder's memory on
                 state = next_state;
                 previous = token;
-                found.push((token, t));
+                found.push((token, t, probability(token_scores, token)));
                 taken_here += 1;
             }
             // TDT models also choose how far to move; plain transducers have no step scores
@@ -186,7 +187,9 @@ impl Engine for Parakeet {
         }
         let frames = self.encode(audio)?;
         let found = self.decode(&frames)?;
-        Ok(assemble(found.iter().map(|&(token, frame)| (self.tokens[token].as_str(), frame))))
+        let mut transcript = assemble(found.iter().map(|&(token, frame, _)| (self.tokens[token].as_str(), frame)));
+        transcript.confidence = super::mean(found.iter().map(|f| f.2));
+        Ok(transcript)
     }
 }
 
@@ -228,7 +231,11 @@ fn assemble<'a>(tokens: impl Iterator<Item = (&'a str, usize)>) -> Transcript {
             text,
         })
         .collect();
-    Transcript { text, pieces }
+    Transcript {
+        text,
+        pieces,
+        ..Default::default()
+    }
 }
 
 /// Reads `vocab.txt`: one "token id" per line; `<blk>` is the blank. The word-start mark
@@ -282,6 +289,13 @@ fn state_shape(session: &Session, name: &str) -> Result<(usize, usize)> {
     }
 }
 
+/// The share of one score among all of them (softmax), whether they are raw scores or logarithms
+fn probability(scores: &[f32], chosen: usize) -> f32 {
+    let top = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let sum: f32 = scores.iter().map(|s| (s - top).exp()).sum();
+    (scores[chosen] - top).exp() / sum
+}
+
 fn argmax(values: &[f32]) -> usize {
     let mut best = 0;
     for (i, v) in values.iter().enumerate() {
@@ -319,6 +333,17 @@ mod tests {
     fn spaces_before_punctuation_and_doubled_spaces_go() {
         let t = assemble([(" Yes", 0), (" ?", 1), ("  no", 2), (" 3", 3)].into_iter());
         assert_eq!(t.text, "Yes? no 3");
+    }
+
+    #[test]
+    fn a_tokens_probability_is_its_share_of_the_scores() {
+        assert!((probability(&[0.0, 0.0], 0) - 0.5).abs() < 1e-6);
+        assert!((probability(&[1000.0, 0.0, 0.0], 0) - 1.0).abs() < 1e-6, "large scores do not overflow");
+        // Logarithms of probabilities give those probabilities back
+        let logs = [0.7f32.ln(), 0.2f32.ln(), 0.1f32.ln()];
+        assert!((probability(&logs, 1) - 0.2).abs() < 1e-5);
+        assert_eq!(crate::speech::mean([]), None);
+        assert!((crate::speech::mean([0.5, 1.0]).unwrap() - 0.75).abs() < 1e-6);
     }
 
     #[test]

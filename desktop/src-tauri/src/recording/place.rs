@@ -37,6 +37,8 @@ pub struct Place {
     pub cloud: Option<&'static str>,
     /// A test build: recordings go into its own folder, whatever is chosen
     pub test_build: bool,
+    /// Parity: the folder is not there or cannot be written now, so recordings go to the app's own
+    pub missing: bool,
 }
 
 fn place(recorder: &Recorder) -> Place {
@@ -44,6 +46,7 @@ fn place(recorder: &Recorder) -> Place {
     let chosen = prefs::read(dir).save_folder.filter(|p| p.is_absolute());
     let path = recorder.recordings_root();
     Place {
+        missing: prefs::root_for_recording(dir, &prefs::read(dir), development).1.is_some(),
         cloud: cloud_of(&path),
         default: chosen.is_none(),
         path: path.to_string_lossy().into_owned(),
@@ -92,11 +95,9 @@ pub fn recordings_folder_set(recorder: tauri::State<'_, Arc<Recorder>>, path: Op
         if !f.is_absolute() || !f.is_dir() {
             return Err("That folder is not there.".into());
         }
-        let probe = f.join(".chatterleaf-write-check");
-        if std::fs::write(&probe, b"").is_err() {
+        if !prefs::can_write_into(f) {
             return Err("Chatterleaf cannot write into that folder. Choose another.".into());
         }
-        let _ = std::fs::remove_file(probe);
     }
     let (dir, _) = recorder.data_dir();
     prefs::remember_save_folder(dir, folder.as_deref()).map_err(|e| {

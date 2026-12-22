@@ -1,0 +1,10 @@
+{
+  "about": "Speech-to-text prices in US dollars for an hour of audio, from each company's own price page. Only Soniox is built in. When these are checked again, change the numbers and the date here; nothing else.",
+  "checked": "2026-12-22",
+  "services": [
+    { "id": "soniox", "name": "Soniox", "live": 0.12, "file": 0.1, "speakers": "Included", "note": "Built in", "url": "https://soniox.com/pricing" },
+    { "id": "deepgram", "name": "Deepgram Nova-3", "live": 0.29, "file": 0.26, "speakers": "$0.12 more live", "note": "One language; more for several", "url": "https://deepgram.com/pricing" },
+    { "id": "assemblyai", "name": "AssemblyAI", "live": 0.3, "file": 0.21, "speakers": "$0.12 more live, $0.02 from a file", "note": "", "url": "https://www.assemblyai.com/pricing" },
+    { "id": "groq", "name": "Groq Whisper turbo", "live": null, "file": 0.04, "speakers": "None", "note": "No live transcription", "url": "https://console.groq.com/docs/speech-to-text" }
+  ]
+}

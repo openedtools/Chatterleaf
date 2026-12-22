@@ -14,6 +14,7 @@ use super::prefs;
 use super::recover::{self, Recovered};
 use super::session::{Emit, Feed, Plan, RecEvent, Session, Snapshot, Stopped};
 use crate::speech::commands::Speech;
+use crate::speech::{service, soniox};
 
 pub const EVENT: &str = "recording";
 /// The floating recorder's window
@@ -149,6 +150,9 @@ pub struct Overview {
     pub system_audio: bool,
     /// "Transcript only: do not save audio", remembered
     pub transcript_only: bool,
+    /// Parity: the outputs whose sound can be recorded, and the one chosen (None: the default)
+    pub outputs: Vec<Microphone>,
+    pub output: Option<String>,
     /// Words shown as they are spoken (AE5b)
     pub live_preview: bool,
     /// The speech model stays loaded between recordings (PL3)
@@ -180,6 +184,8 @@ pub async fn recorder_overview(recorder: RecorderState<'_>, speech: tauri::State
             microphone: p.microphone,
             system_audio: p.system_audio,
             transcript_only: p.transcript_only,
+            outputs: capture::outputs(),
+            output: p.system_device,
             live_preview,
             keep_model_ready: p.keep_model_ready,
             permissions: permissions::current(),
@@ -216,6 +222,7 @@ pub async fn recording_start(
     let speech = speech.inner().clone();
     let rt = tokio::runtime::Handle::current();
     let app2 = app.clone();
+    let keys = app.state::<Arc<crate::summary::commands::Ai>>().keys.clone();
     // One start at a time: a second press while the first is opening devices is refused
     if recorder
         .starting
@@ -230,10 +237,13 @@ pub async fn recording_start(
         return Err(IMPORT_RUNNING.into());
     }
     let starting = recorder.clone();
+    // Parity: a sound check going lets go of the devices first
+    let levels = app.state::<Arc<super::levels::Levels>>().inner().clone();
     let snapshot = tauri::async_runtime::spawn_blocking(move || -> Result<Snapshot, String> {
         if recorder.live().session.is_some() {
             return Err("A recording is already going.".into());
         }
+        levels.stop();
         // Nothing half-starts: the model and the microphone are checked first
         let spec = speech.settings().ready_model(speech.store())?;
         if permissions::ask_microphone() == Access::Denied {
@@ -286,6 +296,16 @@ pub async fn recording_start(
                 "The speech model could not be loaded, and a transcript-only recording keeps no audio to transcribe later. Check the model under Settings, Transcription.".to_string()
             })?)
         };
+        // Parity: Soniox when it was chosen, allowed and has a key; the local model takes over
+        // whenever it cannot go on. Asked before the microphone opens, as the credential store may
+        // stop to ask the person.
+        let allowed = {
+            let (rt, library) = (rt.clone(), library.clone());
+            move || rt.block_on(library.ai_choice()).is_ok_and(|c| c.allow_cloud)
+        };
+        let service = service::decide(speech.settings().live_service.as_deref(), allowed(), || {
+            keys.get(soniox::KEY_ACCOUNT)
+        });
         let (tx, rx) = std::sync::mpsc::sync_channel::<Feed>(super::session::FEED_SLOTS);
         let microphone = capture::open_microphone(p.microphone.as_deref(), tx.clone()).map_err(|e| {
             eprintln!("recording: microphone not opened: {e:#}");
@@ -293,7 +313,7 @@ pub async fn recording_start(
         })?;
         let mut system_problem = None;
         let system = if p.system_audio && permissions::system_audio_supported() {
-            match capture::open_system_audio(tx.clone()) {
+            match capture::open_system_audio(p.system_device.as_deref(), tx.clone()) {
                 Ok(c) => Some(c),
                 Err(e) => {
                     eprintln!("recording: computer sound not opened: {e:#}");
@@ -304,8 +324,10 @@ pub async fn recording_start(
         } else {
             None
         };
+        // Parity: a recordings folder that is not there never stops the recording
+        let (root, folder_problem) = prefs::root_for_recording(&recorder.data_dir, &p, recorder.development);
         let plan = Plan {
-            root: prefs::recordings_root(&recorder.data_dir, &p, recorder.development),
+            root,
             title: title.unwrap_or_default(),
             devices: Devices {
                 microphone: Some(microphone.name()),
@@ -324,13 +346,27 @@ pub async fn recording_start(
             Some(engine) => Box::new(move || Ok(engine)),
             None => Box::new(move || speech.engine(spec)),
         };
+        let (loader, service_name, service_problem): (super::queue::Loader, _, _) = match service {
+            service::Live::Here => (loader, None, None),
+            service::Live::HereBecause(why) => (loader, None, Some(why.to_string())),
+            service::Live::Soniox { key } => {
+                // With no audio kept there is nothing to go back to: the local model is in memory
+                // already, so it can take over at once
+                let local = if keep_audio { soniox::Local::Later(loader) } else { soniox::Local::Loaded(loader().map_err(|e| e.to_string())?) };
+                let engine = soniox::Soniox::new(soniox::Endpoint::default(), key, Box::new(allowed), local);
+                let loader: super::queue::Loader = Box::new(move || Ok(Box::new(engine)));
+                (loader, Some(soniox::LABEL.to_string()), None)
+            }
+        };
         let emit = emitter(&app2);
         let session = Session::start(plan, library, rt, loader, emit.clone(), (tx, rx)).map_err(|e| {
             eprintln!("recording: not started: {e:#}");
             "The recording could not be started: its folder or the library could not be written.".to_string()
         })?;
-        if let Some(problem) = system_problem {
-            emit(RecEvent::Problem { message: problem });
+        session.set_service(service_name);
+        for message in [system_problem, folder_problem].into_iter().flatten().chain(service_problem) {
+            session.tell(message.clone());
+            emit(RecEvent::Problem { message });
         }
         let snapshot = session.snapshot();
         let mut live = recorder.live();
@@ -349,6 +385,7 @@ pub async fn recording_start(
             eprintln!("recording: floating recorder not shown: {e}");
         }
     }
+    crate::notify::recording(&app, &float_wanted.data_dir, crate::notify::Moment::Started);
     Ok(snapshot)
 }
 
@@ -397,6 +434,11 @@ pub async fn recording_stop(app: tauri::AppHandle, recorder: RecorderState<'_>) 
     })
     .await
     .map_err(|e| e.to_string());
+    // Parity: the notification at the end (also when the app quits after saving)
+    if let Ok(saved) = &stopped {
+        let moment = if saved.problem.is_some() { crate::notify::Moment::SavedWithNote } else { crate::notify::Moment::Saved };
+        crate::notify::recording(&app, &recorder.data_dir, moment);
+    }
     let quit_if_asked = || {
         let asked = recorder.quit_after_save.load(Ordering::SeqCst);
         if asked {
@@ -423,7 +465,9 @@ pub async fn recording_stop(app: tauri::AppHandle, recorder: RecorderState<'_>) 
     }
     // AE6 package 5: "Detect speakers when a recording ends"
     if let Ok(saved) = &stopped {
-        crate::who_spoke::commands::after_save(&app, &saved.meeting_id);
+        crate::who_spoke::commands::after_save(&app, &saved.meeting_id, saved.speakers_known);
+        // Parity: an automatic summary or name, once detection (above) is through
+        crate::summary::more::recording_saved(&app, &saved.meeting_id);
     }
     stopped
 }
@@ -512,6 +556,28 @@ pub fn recording_set_system_audio(recorder: RecorderState<'_>, on: bool) -> Resu
         eprintln!("recording: system audio choice not saved: {e:#}");
         "The choice could not be saved.".to_string()
     })
+}
+
+/// Parity: chooses the output whose sound is recorded (None: the system's default), from the next
+/// recording on
+#[tauri::command]
+pub fn recording_set_output(recorder: RecorderState<'_>, name: Option<String>) -> Result<(), String> {
+    prefs::remember_system_device(&recorder.data_dir, name.as_deref()).map_err(|e| {
+        eprintln!("recording: output choice not saved: {e:#}");
+        "The choice could not be saved.".to_string()
+    })
+}
+
+/// Parity: the language of the recording going on, from its next words (None: found by the model)
+#[tauri::command]
+pub fn recording_set_language(recorder: RecorderState<'_>, language: Option<String>) -> Result<(), String> {
+    let language = super::options::StartOptions {
+        language,
+        ..Default::default()
+    }
+    .language();
+    recorder.controls()?.set_language(language);
+    Ok(())
 }
 
 /// Opens the Mac's privacy settings for the microphone or the computer's sound

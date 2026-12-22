@@ -23,6 +23,7 @@ It uses the components and models below. Models are downloaded only when you ask
 * **ONNX Runtime** 1.22 (Microsoft), bundled with the app. Licence: MIT.
 * **whisper.cpp** and **llama.cpp** (ggml), through the whisper-rs and llama-cpp-2 crates. Licence: MIT.
 * **FluidAudio** 0.18.2 (FluidInference), runs the speech model on iPhone and iPad. Licence: Apache 2.0. It includes fastcluster (Daniel Müllner and Google Inc., BSD licence) and NeMo text processing (Apache 2.0). The full texts are in the app, under Settings, About, Licences.
+* **whatlang** 0.16 (Serhii Potapov), finds the language of a transcript in the desktop app. Licence: MIT.
 * **d3-force** with d3-dispatch, d3-quadtree and d3-timer (Mike Bostock), the layout of the people map. Licence: ISC.
 * **FFmpeg** 8.0.1, bundled as a separate program for audio conversion (the "essentials" build). That build is licensed under the GNU General Public License version 3. FFmpeg is a trademark of Fabrice Bellard.
 * **Tauri**, **Next.js**, **React** and the other open-source packages listed in `desktop/package.json`, `desktop/src-tauri/Cargo.toml` and `desktop/model-runner/Cargo.toml`, each under its own licence (mostly MIT or Apache 2.0).

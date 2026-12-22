@@ -505,7 +505,10 @@ pub const NOTE_EVENT: &str = "speaker-detection-note";
 /// the background. Then, as the earlier app's finalize does, the recording is stamped with the
 /// recordings setting: with "right after save" the audio goes once detection finished, and is
 /// kept, saying why, when it did not.
-pub fn after_save(app: &tauri::AppHandle, meeting_id: &str) {
+///
+/// `known`: the speech engine told the voices apart itself (Soniox), so detection has nothing to
+/// find and only the stamping is left.
+pub fn after_save(app: &tauri::AppHandle, meeting_id: &str, known: bool) {
     let (app, meeting_id) = (app.clone(), meeting_id.to_string());
     // Pending from now, so the retention sweep cannot stamp it first
     let waiting = Pending::start(&meeting_id);
@@ -524,7 +527,9 @@ pub fn after_save(app: &tauri::AppHandle, meeting_id: &str) {
                 return;
             }
         }
-        let detected = if detector.models.ready(VOICES).is_none() {
+        let detected = if known {
+            true
+        } else if detector.models.ready(VOICES).is_none() {
             eprintln!("speakers: detection after the recording skipped: the speaker model is not downloaded");
             false
         } else {

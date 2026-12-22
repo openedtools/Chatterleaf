@@ -1,9 +1,11 @@
 'use client';
 
 // General: how the window looks (light, dark or as the system is; the text size; less motion),
-// what the close button does, and the keys that reach everything.
+// notifications for recordings, what the close button does, and the keys that reach everything.
 
 import { useEffect, useState } from 'react';
+import { setNotifications } from '@/lib/api';
+import type { Preferences } from '@/lib/types';
 import { readLook, saveLook, type Look, type Motion, type TextSize, type Theme } from '@/lib/look';
 import { onMac } from '@/lib/keys';
 import { Choices, Setting, Switch } from './parts';
@@ -21,7 +23,7 @@ const TEXT_CHOICES: { value: TextSize; label: string }[] = [
   { value: 'larger', label: 'Largest' },
 ];
 
-export function GeneralSection() {
+export function GeneralSection({ prefs, savePref }: { prefs: Preferences | null; savePref: (change: Partial<Preferences>, work: () => Promise<void>) => void }) {
   const [look, setLook] = useState<Look | null>(null);
   useEffect(() => setLook(readLook(typeof localStorage === 'undefined' ? null : localStorage)), []);
   if (!look) return null;
@@ -47,6 +49,14 @@ export function GeneralSection() {
       </Setting>
       <Setting id="less-motion" label="Less motion" hint="Pages appear without the paper unfolding. On by itself when the computer asks for reduced motion.">
         <Switch on={look.motion === 'reduce'} labelledBy="less-motion-label" onChange={(on) => change({ motion: (on ? 'reduce' : 'system') as Motion })} />
+      </Setting>
+      <Setting id="notifications" label="Notify me when a recording starts and ends" hint="A system notification, without the name of the meeting.">
+        <Switch
+          on={prefs?.notifications ?? false}
+          disabled={!prefs}
+          labelledBy="notifications-label"
+          onChange={(on) => savePref({ notifications: on }, () => setNotifications(on))}
+        />
       </Setting>
       <Setting id="close-window" label="Closing the window" hint="Chatterleaf keeps running in the menu bar, so a recording and sync go on. Quit it from there.">
         <span className="value">Keeps running</span>

@@ -2,7 +2,8 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Found, Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo } from './types';
+import type { Found, Folder, FolderChange, ApplyPreview, Preferences, RetentionChoice, RetentionView, UpdateCheck, AskEvent, CheckEvent, LineChange, Person, PersonMeeting, AiView, ChoiceForm, DownloadEvent, LibraryStatus, Listing, Meeting, ModelsView, SummaryEvent, TemplateInfo, SpeechServiceView } from './types';
+import type { LanguageView, ModelGuide, NameFormat, OllamaModel, Tried } from './types';
 import type { AudioDone, MeetingDeleted, AudioView, LineCursor, LinePage, Made, Opened } from './types';
 
 /** True inside the app's window; false in a plain browser */
@@ -59,8 +60,8 @@ export async function summaryTemplates(): Promise<TemplateInfo[]> {
 }
 
 /** Starts writing a summary; it reports through `onSummary` */
-export async function writeSummary(meetingId: string, templateId: string | null): Promise<void> {
-  return invoke('summary_write', { meetingId, templateId });
+export async function writeSummary(meetingId: string, templateId: string | null, language: string | null = null): Promise<void> {
+  return invoke('summary_write', { meetingId, templateId, language });
 }
 
 /** Stops a summary being written; true when one was */
@@ -177,6 +178,10 @@ export async function setAutoName(on: boolean): Promise<void> {
   return invoke('set_auto_name', { on });
 }
 
+// Parity, Folders: a folder's files while the Markdown export is on
+export const markdownOn = () => invoke<boolean>('markdown_on');
+export const showFolderFiles = (folderId: string) => invoke<void>('markdown_show_folder', { folderId });
+
 /** Shows "recordings", "models" or "library" in Finder or Explorer */
 export async function showFolder(which: 'recordings' | 'models' | 'library'): Promise<void> {
   return invoke('show_folder', { which });
@@ -271,3 +276,53 @@ export const keepAudio = (meetingId: string) => invoke<AudioView | null>('meetin
 export const deleteAudioNow = (meetingId: string) => invoke<AudioDone>('meeting_delete_audio', { meetingId });
 export const showMeetingFolder = (meetingId: string) => invoke<void>('meeting_show_folder', { meetingId });
 export const saveSummary = (meetingId: string, markdown: string) => invoke<string>('summary_save', { meetingId, markdown });
+
+// ===== Parity: summaries and models =====
+
+export const pasteSummary = (meetingId: string, markdown: string) => invoke<string>('summary_paste', { meetingId, markdown });
+export const summaryLanguage = (meetingId: string) => invoke<LanguageView>('summary_language', { meetingId });
+/** Keeps a meeting's summary language (null: as Settings has it); false when this window must */
+export const setSummaryLanguage = (meetingId: string, language: string | null) => invoke<boolean>('summary_set_language', { meetingId, language });
+export const downloadSummaryModel = (model: string) => invoke<void>('summary_model_download', { model });
+export const cancelSummaryModel = (model: string) => invoke<void>('summary_model_cancel', { model });
+export const deleteSummaryModel = (model: string) => invoke<AiView>('summary_model_delete', { model });
+export const onSummaryModel = (handler: (event: DownloadEvent) => void) => listen<DownloadEvent>('summary-model-download', (e) => handler(e.payload));
+export const ollamaModels = () => invoke<OllamaModel[]>('ollama_models');
+export const pullOllama = (model: string) => invoke<void>('ollama_pull', { model });
+export const cancelPullOllama = () => invoke<boolean>('ollama_pull_cancel');
+export const deleteOllama = (model: string) => invoke<OllamaModel[]>('ollama_delete', { model });
+export const onOllama = (handler: (event: DownloadEvent) => void) => listen<DownloadEvent>('ollama-download', (e) => handler(e.payload));
+/** Asks the chosen model for one word */
+export const testModel = () => invoke<Tried>('ai_test');
+export const modelGuide = () => invoke<ModelGuide>('model_guide');
+/** Times the chosen model on a made-up meeting; only for a model on this computer */
+export const speedTest = () => invoke<Tried>('model_speed_test');
+export const stopSpeedTest = () => invoke<boolean>('model_speed_stop');
+export const openPricePage = (provider: string) => invoke<void>('price_page_open', { provider });
+export const nameFormat = () => invoke<NameFormat>('name_format');
+export const tryNameFormat = (format: string) => invoke<NameFormat>('name_format_try', { format });
+export const setNameFormat = (format: string) => invoke<NameFormat>('name_format_set', { format });
+export const suggestName = (meetingId: string) => invoke<string>('meeting_suggest_name', { meetingId });
+/** Writes a summary (when `auto`) or a name for each recording saved since this was last asked */
+export const afterRecordings = (auto: boolean, language: string | null) => invoke<string[]>('after_recordings', { auto, language });
+export const onRecordingKept = (handler: () => void) => listen('recording-kept', () => handler());
+
+// ===== Parity: speech engines and settings =====
+
+/** The same fix in every line of the meeting; returns what changed, for undoing it at once */
+export const replaceEverywhere = (meetingId: string, find: string, replace: string) => invoke<LineChange[]>('transcript_replace_everywhere', { meetingId, find, replace });
+
+/** Opens a page from the core's own list ("recording-guide", "model:<id>", "price:<id>") in the browser */
+export const openLink = (which: string) => invoke<void>('open_link', { which });
+
+/** The cloud service someone already used before the switch, until they answer; null otherwise */
+export const cloudNotice = () => invoke<string | null>('cloud_notice');
+export const answerCloudNotice = (keepOn: boolean) => invoke<void>('cloud_notice_answer', { keepOn });
+
+export const setNotifications = (on: boolean) => invoke<void>('set_notifications_on', { on });
+
+/** Who transcribes live recordings: this computer (null) or "soniox"; never the key itself */
+export const speechService = () => invoke<SpeechServiceView>('speech_service');
+export const chooseSpeechService = (service: string | null) => invoke<SpeechServiceView>('speech_service_choose', { service });
+/** Saves the Soniox key in the system's credential store; an empty one removes it */
+export const setSpeechServiceKey = (key: string) => invoke<SpeechServiceView>('speech_service_key', { key });

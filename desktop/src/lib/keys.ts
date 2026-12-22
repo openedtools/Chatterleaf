@@ -5,6 +5,11 @@ export function onMac(): boolean {
   return typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 }
 
+/** "Show in Explorer" on Windows, "Show in Finder" elsewhere */
+export function showInFiles(): string {
+  return typeof navigator !== 'undefined' && /Win/.test(navigator.platform) ? 'Show in Explorer' : 'Show in Finder';
+}
+
 /** The find shortcut: Command and F on a Mac (Control and F there moves along a line in a text field), Control and F elsewhere */
 export function isFindKey(e: KeyboardEvent, mac = onMac()): boolean {
   if (e.altKey || e.key.toLowerCase() !== 'f') return false;

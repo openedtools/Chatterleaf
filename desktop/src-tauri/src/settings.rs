@@ -3,7 +3,8 @@
 //! * `preferences.json` in the data folder (the earlier app's settings store): the recording
 //!   reminder under `show_recording_notification` (on unless set to false). Other keys stay as
 //!   they are.
-//! * `naming_settings.auto_name` in the library: name meetings from their summary.
+//! * `naming_settings` in the library: name meetings from their summary (`auto_name`), and how
+//!   those names are put together (`title_format`).
 //!
 //! Also the app's version, the update check (in `updates`), and showing the app's folders.
 
@@ -38,6 +39,22 @@ pub fn reminder_on(data_dir: &Path) -> bool {
 /// Turns the reminder on or off, keeping every other key in the file. A file that cannot be read
 /// as settings is left alone rather than replaced.
 pub fn set_reminder(data_dir: &Path, on: bool) -> Result<()> {
+    set_preference(data_dir, REMINDER_KEY, Value::Bool(on))
+}
+
+/// The earlier app's own first-run notice was read here too (the welcome shows its words), so
+/// that app does not show it again
+pub fn set_first_run_read(data_dir: &Path) -> Result<()> {
+    set_preference(data_dir, "first_run_notice_acknowledged", Value::Bool(true))
+}
+
+/// Parity: one key of the file
+pub(crate) fn preference(data_dir: &Path, key: &str) -> Option<Value> {
+    read_preferences(data_dir).get(key).cloned()
+}
+
+/// Parity: sets one key, as `set_reminder` does
+pub(crate) fn set_preference(data_dir: &Path, key: &str, value: Value) -> Result<()> {
     let path = data_dir.join(PREFERENCES_FILE);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if !serde_json::from_str::<Value>(&text).is_ok_and(|v| v.is_object()) {
@@ -45,7 +62,7 @@ pub fn set_reminder(data_dir: &Path, on: bool) -> Result<()> {
         }
     }
     let mut all = read_preferences(data_dir);
-    all.insert(REMINDER_KEY.into(), Value::Bool(on));
+    all.insert(key.into(), value);
     crate::recording::files::write_atomic(&path, &serde_json::to_vec_pretty(&Value::Object(all))?)
 }
 
@@ -62,6 +79,19 @@ impl Library {
         .await?;
         Ok(())
     }
+
+    /// Saves the name format ("{date} {topic}"), leaving the switch as it is
+    pub async fn set_name_format(&self, format: &str) -> Result<()> {
+        let pool = self.writer().await?;
+        sqlx::query(
+            "INSERT INTO naming_settings (id, auto_name, title_format) VALUES (1, 1, ?1)
+             ON CONFLICT(id) DO UPDATE SET title_format = excluded.title_format",
+        )
+        .bind(format)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
 }
 
 /// The data folder, for the commands here
@@ -72,6 +102,8 @@ pub struct DataDir(pub PathBuf);
 pub struct Preferences {
     pub reminder: bool,
     pub auto_name: bool,
+    /// A system notification when a recording starts and is saved
+    pub notifications: bool,
     pub version: String,
     /// Where recordings are kept, the speech models, and the library file
     pub recordings_folder: String,
@@ -91,13 +123,14 @@ pub async fn preferences(
     recorder: tauri::State<'_, Arc<crate::recording::commands::Recorder>>,
     speech: tauri::State<'_, Arc<crate::speech::commands::Speech>>,
 ) -> Result<Preferences, String> {
-    let auto_name = match library(&state) {
-        Ok(l) => l.naming().await.map(|n| n.auto_name).unwrap_or(true),
-        Err(_) => true,
+    let naming = match library(&state) {
+        Ok(l) => l.naming().await.ok(),
+        Err(_) => None,
     };
     Ok(Preferences {
         reminder: reminder_on(&dir.0),
-        auto_name,
+        auto_name: naming.is_none_or(|n| n.auto_name),
+        notifications: crate::notify::on(&dir.0),
         version: app.package_info().version.to_string(),
         recordings_folder: recorder.roots().first().map(|p| p.display().to_string()).unwrap_or_default(),
         models_folder: speech.store().root().display().to_string(),

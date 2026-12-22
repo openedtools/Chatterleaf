@@ -9,6 +9,7 @@ import { size } from '@/lib/format';
 import type { DownloadEvent } from '@/lib/types';
 import { cancelSpeakerModel, downloadSpeakerModel, onSpeakerModelDownload, setDetectOnSave, speakerSettings, type SpeakerSettings as View } from '@/lib/whoSpoke';
 import { Problem, Setting, Switch } from './parts';
+import { SourceLink } from './SourceLink';
 
 export function SpeakerSettings() {
   const [view, setView] = useState<View | null>(null);
@@ -64,7 +65,7 @@ export function SpeakerSettings() {
                   <div className="model-text">
                     <span className="model-name">{m.label}</span>
                     <span className="model-note">
-                      {m.note} {size(m.size)}.
+                      {m.note} {size(m.size)}. <SourceLink id={m.id} label={m.label} />
                     </span>
                     <span className="model-status" role="status">
                       {status}

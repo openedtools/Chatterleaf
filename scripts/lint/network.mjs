@@ -13,7 +13,7 @@ const CALL = [
   /\.send\(\)/,
   /\breqwest::(?:blocking::)?get\(/,
   /\bCommand::new\("(?:open|explorer|xdg-open|cmd|rundll32|osascript)"\)/,
-  /\bureq::|\bTcpStream::connect\b|\bopen::that\b/,
+  /\bureq::|\bTcpStream::connect(?:_timeout)?\b|\bopen::that\b/,
   // WebSocket connections (Soniox live transcription, plan Q3)
   /\bconnect_async(?:_with_config|_tls_with_config)?\(/,
   /\b(?:check_latest_version|download_ffmpeg_package)\(/,

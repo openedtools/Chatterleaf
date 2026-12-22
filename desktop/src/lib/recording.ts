@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event';
 
 export type Phase = 'recording' | 'paused' | 'saving' | 'saved';
 
-export type LiveLine = { id: string; text: string; start: number; end: number; side: string | null };
+export type LiveLine = { id: string; text: string; start: number; end: number; side: string | null; /** How sure the model was, 0 to 1, when it says */ confidence?: number | null };
 
 export type Snapshot = {
   phase: Phase;
@@ -23,6 +23,10 @@ export type Snapshot = {
   bookmarks: number[];
   waiting_seconds: number;
   problems: string[];
+  /** Parity: the language Whisper is told; null when the model finds it */
+  language?: string | null;
+  /** The cloud service the sound goes to now; none when it stays on this computer */
+  service?: string | null;
   /** Words still being spoken, shown lighter until their line comes (window only, AE5b) */
   preview?: { start: number; text: string } | null;
 };
@@ -35,6 +39,9 @@ export type Overview = {
   live: Snapshot | null;
   microphones: { name: string; default: boolean }[];
   microphone: string | null;
+  /** Parity: the outputs whose sound can be recorded, and the one chosen (null: the default) */
+  outputs?: { name: string; default: boolean }[];
+  output?: string | null;
   system_audio: boolean;
   /** "Transcript only: do not save audio", remembered */
   transcript_only: boolean;
@@ -64,6 +71,7 @@ export type RecEvent =
   | { kind: 'preview'; start: number; text: string }
   | { kind: 'model'; state: string; message: string | null }
   | { kind: 'problem'; message: string }
+  | { kind: 'service'; name: string | null }
   | { kind: 'saved'; meeting_id: string; audio_file: string | null; problem: string | null }
   | { kind: 'recovered'; meetings: Recovered[] }
   | { kind: 'quit_asked' };
@@ -99,6 +107,16 @@ export async function onRecording(handler: (event: RecEvent) => void): Promise<(
   return listen<RecEvent>('recording', (e) => handler(e.payload));
 }
 
+/** Under these a line is marked: the model was a little unsure of it, or very unsure */
+export const UNSURE = 0.75;
+export const VERY_UNSURE = 0.5;
+
+/** What the dot beside a live line says, or null for no dot (sure enough, or the engine does not say) */
+export function unsure(confidence: number | null | undefined): { level: 'some' | 'very'; words: string } | null {
+  if (confidence == null || !(confidence >= 0) || confidence >= UNSURE) return null;
+  return confidence < VERY_UNSURE ? { level: 'very', words: 'The model was very unsure of this line' } : { level: 'some', words: 'The model was a little unsure of this line' };
+}
+
 /** Folds one event into the live recording (null when none is going) */
 export function apply(live: Snapshot | null, e: RecEvent): Snapshot | null {
   if (e.kind === 'recovered' || e.kind === 'quit_asked') return live;
@@ -123,6 +141,8 @@ export function apply(live: Snapshot | null, e: RecEvent): Snapshot | null {
       return { ...live, model: e.state, model_message: e.message };
     case 'problem':
       return live.problems.includes(e.message) ? live : { ...live, problems: [...live.problems, e.message] };
+    case 'service':
+      return { ...live, service: e.name };
     case 'saved':
       return { ...live, phase: 'saved', preview: null, problems: e.problem ? [...live.problems, e.problem] : live.problems };
   }

@@ -66,6 +66,8 @@ export type Bounds = { key: string; least: number; most: number; start: number; 
 
 /** The sidebar's width in pixels (the earlier app's 192 to 480, by 16) */
 export const SIDEBAR: Bounds = { key: 'chatterleaf.sidebarWidth', least: 192, most: 480, start: 236, step: 16 };
+/** Set while the sidebar is folded to its icons (parity, Navigation) */
+export const SIDEBAR_FOLDED_KEY = 'chatterleaf.sidebarFolded';
 /** The transcript's share of a saved meeting's columns, in percent */
 export const SPLIT: Bounds = { key: 'chatterleaf.meeting.transcriptShare', least: 20, most: 80, start: 48, step: 5 };
 export const TRANSCRIPT_HIDDEN_KEY = 'chatterleaf.meeting.transcriptHidden';
@@ -255,4 +257,17 @@ export function markStartingInto(meetingId: string, starting: boolean) {
 /** True while the meeting must be kept whatever it looks like in the library */
 export function meetingInUse(meetingId: string): boolean {
   return unsavedNotes.has(meetingId) || startingInto.has(meetingId);
+}
+
+/** True when the words stand on their own somewhere in the text (case sensitive), near enough to
+ * the core's own rule to say whether offering "Replace everywhere" is worth it */
+export function holdsWords(text: string, words: string): boolean {
+  if (!words.trim()) return false;
+  const letter = /[\p{L}\p{N}_]/u;
+  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
+    const before = text[at - 1] ?? ' ';
+    const after = text[at + words.length] ?? ' ';
+    if (!(letter.test(before) && letter.test(words[0])) && !(letter.test(after) && letter.test(words[words.length - 1]))) return true;
+  }
+  return false;
 }
