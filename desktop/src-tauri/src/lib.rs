@@ -40,6 +40,9 @@ pub mod summary_formats;
 // AE6 package 5: speakers found from a meeting's saved audio
 pub mod who_spoke;
 
+// Parity: recording. Pictures in My notes
+pub mod note_pictures;
+
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
 
@@ -171,6 +174,7 @@ pub fn run() {
                 Arc::new(providers::builtin::Helper::new(helper)),
             )));
             app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
+            app.manage(Arc::new(recording::levels::Levels::default()));
             app.manage(Arc::new(retention::commands::Sweeper::default()));
             app.manage(settings::DataDir(dir.clone()));
             app.manage(Arc::new(vault::Sync::new(dir.clone(), development)));
@@ -382,6 +386,16 @@ pub fn run() {
             who_spoke::commands::speakers_detect_stop,
             who_spoke::commands::speaker_two_people,
             who_spoke::commands::speakers_set_detect_on_save,
+            // ===== Parity: recording =====
+            note_pictures::notes_add_picture,
+            note_pictures::notes_picture,
+            recording::commands::recording_set_output,
+            recording::commands::recording_set_language,
+            recording::continuing::latest_recording,
+            recording::levels::levels_start,
+            recording::levels::levels_stop,
+            retention::lists::storage_lists,
+            retention::task::daily_check,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

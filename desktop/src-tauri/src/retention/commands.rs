@@ -40,6 +40,9 @@ pub struct Sweeper {
     last_focus: Mutex<Option<Instant>>,
     /// Recordings whose detection on save was run again since the app started
     tried_again: Mutex<HashSet<String>>,
+    /// Parity: recordings the person said yes to whose move to the Bin did not work yet. The next
+    /// sweep tries again, into the Bin; it never adds a recording nobody said yes to.
+    bin_again: Mutex<HashSet<String>>,
 }
 
 /// Which recording's detection runs again now: the first not tried yet, and once all were, round
@@ -74,6 +77,10 @@ impl Sweeper {
 
     fn held(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
         self.held.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn bin_again(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.bin_again.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// The turn to sweep; one already going is waited for up to `wait`
@@ -169,6 +176,8 @@ async fn sweep_holding(
     let roots = app.state::<Arc<Recorder>>().roots();
     let now = chrono::Utc::now();
     let guards = guards(app, now).await;
+    let mut agreed = agreed;
+    agreed.extend(sweeper.bin_again().iter().cloned());
     let result = library.retention_sweep(&roots, now, &agreed, guards).await;
     drop(busy);
     drop(turn);
@@ -176,6 +185,7 @@ async fn sweep_holding(
         Ok(report) => {
             sweeper.clock_went_back.store(report.clock_went_back, Ordering::SeqCst);
             if !report.clock_went_back && !report.clock_jumped && !report.earlier_app_open {
+                *sweeper.bin_again() = report.bin_again.iter().cloned().collect();
                 *sweeper.held() = report.held.clone();
             }
             if report.deleted > 0 || !report.held.is_empty() || report.clock_went_back || report.clock_jumped {
@@ -302,14 +312,18 @@ pub async fn retention_view(
 pub async fn retention_set(
     state: tauri::State<'_, crate::State>,
     sweeper: tauri::State<'_, Arc<Sweeper>>,
+    dir: tauri::State<'_, crate::settings::DataDir>,
     setting: Retention,
 ) -> Result<RetentionView, String> {
     let library = library(&state)?;
     library.set_retention(setting).await.map_err(plain)?;
     if setting == Retention::Always {
-        // Nothing is deleted under Keep, so nothing waits for a yes
+        // Nothing is deleted under Keep, so nothing waits for a yes, nor for another try
         sweeper.held().clear();
+        sweeper.bin_again().clear();
     }
+    // Parity: the daily check on Windows is there while audio is deleted, and goes with Keep
+    super::task::follow_setting(dir.0.clone(), setting).await;
     view(&library, &sweeper).await
 }
 
@@ -333,6 +347,7 @@ pub async fn retention_apply(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::State>,
     sweeper: tauri::State<'_, Arc<Sweeper>>,
+    dir: tauri::State<'_, crate::settings::DataDir>,
     setting: Retention,
     include_kept: Option<bool>,
 ) -> Result<RetentionView, String> {
@@ -352,6 +367,7 @@ pub async fn retention_apply(
         .map_err(plain)?;
     // Only the setting: the recordings were just stamped, so leaving Keep re-stamps nothing
     library.save_retention_setting(setting).await.map_err(plain)?;
+    super::task::follow_setting(dir.0.clone(), setting).await;
     let agreed: HashSet<String> = done.due.into_iter().map(|(id, _)| id).collect();
     if !agreed.is_empty() && sweep_holding(&app, &library, agreed, busy, turn).await.is_none() {
         return Err("The setting was saved, but moving the audio to the Bin did not finish.".into());

@@ -161,6 +161,8 @@ pub struct Snapshot {
     pub bookmarks: Vec<f64>,
     pub waiting_seconds: f64,
     pub problems: Vec<String>,
+    /// Parity: the language the words are heard in (None: the model finds it)
+    pub language: Option<String>,
 }
 
 /// What a recording needs to start
@@ -210,6 +212,8 @@ pub struct Session {
     thread: Option<JoinHandle<()>>,
     /// Keeps the meeting's time fresh until the save is done
     heartbeat: Option<super::heartbeat::Heartbeat>,
+    /// Parity: changed from the live transcript's Language
+    language: super::queue::Language,
     pub meeting_id: String,
     pub folder: PathBuf,
 }
@@ -218,9 +222,17 @@ pub struct Session {
 #[derive(Clone)]
 pub struct Controls {
     control: Sender<Control>,
+    language: super::queue::Language,
+    snapshot: Arc<Mutex<Snapshot>>,
 }
 
 impl Controls {
+    /// Parity: the language from the next words on (None: the model finds it)
+    pub fn set_language(&self, language: Option<String>) {
+        *self.language.lock().unwrap_or_else(|p| p.into_inner()) = language.clone();
+        self.snapshot.lock().unwrap_or_else(|p| p.into_inner()).language = language;
+    }
+
     pub fn pause(&self) {
         let _ = self.control.send(Control::Pause);
     }
@@ -391,7 +403,9 @@ impl Session {
                 bookmarks: Vec::new(),
                 waiting_seconds: 0.0,
                 problems: Vec::new(),
+                language: plan.language.clone(),
             }));
+            let language: super::queue::Language = Arc::new(Mutex::new(plan.language.clone()));
             // Said first, before the model's news
             emit(RecEvent::State {
                 phase: Phase::Recording,
@@ -399,9 +413,9 @@ impl Session {
                 meeting_id: meeting_id.clone(),
             });
             let untranscribed = Arc::new(Mutex::new(Vec::new()));
-            let transcriber = Transcriber::start(
+            let transcriber = Transcriber::start_in(
                 loader,
-                plan.language.clone(),
+                language.clone(),
                 plan.keep_audio.then(|| folder.clone()),
                 line_writer(
                     library.clone(),
@@ -464,6 +478,7 @@ impl Session {
                 snapshot,
                 thread: Some(thread),
                 heartbeat: Some(heartbeat),
+                language,
                 meeting_id,
                 folder,
             })
@@ -477,6 +492,13 @@ impl Session {
     /// Where capture streams send their audio
     pub fn feeder(&self) -> SyncSender<Feed> {
         self.feed.clone()
+    }
+
+    /// Parity: something to tell the person, also in a window that opens later
+    pub fn tell(&self, message: String) {
+        if let Ok(mut s) = self.snapshot.lock() {
+            s.problems.push(message);
+        }
     }
 
     /// Notes a new microphone (after the person switched mid-recording)
@@ -495,6 +517,8 @@ impl Session {
     pub fn controls(&self) -> Controls {
         Controls {
             control: self.control.clone(),
+            language: self.language.clone(),
+            snapshot: self.snapshot.clone(),
         }
     }
 

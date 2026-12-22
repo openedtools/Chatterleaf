@@ -80,6 +80,14 @@ enum Job {
     },
 }
 
+/// Parity: the language the words are heard in, which can change while recording (None: the model
+/// finds it). Each piece is transcribed in the language chosen when its turn comes.
+pub type Language = Arc<Mutex<Option<String>>>;
+
+pub(crate) fn language_now(language: &Language) -> Option<String> {
+    language.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 pub struct Transcriber {
     tx: Option<Sender<Job>>,
     handle: Option<JoinHandle<()>>,
@@ -100,6 +108,16 @@ impl Transcriber {
     pub fn start(
         load: Loader,
         language: Option<String>,
+        folder: Option<PathBuf>,
+        report: impl FnMut(WorkerEvent) + Send + 'static,
+    ) -> Self {
+        Self::start_in(load, Arc::new(Mutex::new(language)), folder, report)
+    }
+
+    /// `start`, in a language that can be changed meanwhile
+    pub fn start_in(
+        load: Loader,
+        language: Language,
         folder: Option<PathBuf>,
         mut report: impl FnMut(WorkerEvent) + Send + 'static,
     ) -> Self {
@@ -132,6 +150,7 @@ impl Transcriber {
                 // again
                 let mut stuck: Option<f64> = None;
                 for job in rx {
+                    let language = language_now(&language);
                     let done = match job {
                         Job::Preview(piece) => {
                             // Once, no second try, and nothing noted: the line itself follows. A
@@ -567,5 +586,40 @@ pub(crate) mod tests {
         t.finish();
         assert_eq!(&sent[..3], &[Sent::Queued, Sent::Queued, Sent::Queued]);
         assert!(sent[3..].iter().all(|s| *s == Sent::Dropped), "{sent:?}");
+    }
+
+    /// Says the language each piece was asked for in
+    struct Asked;
+
+    impl Engine for Asked {
+        fn model_id(&self) -> &str {
+            "asked"
+        }
+        fn transcribe(&mut self, _audio: &[f32], language: Option<&str>) -> Result<Transcript> {
+            Ok(Transcript {
+                text: language.unwrap_or("found").to_string(),
+                pieces: vec![],
+            })
+        }
+    }
+
+    #[test]
+    fn a_language_chosen_while_recording_counts_from_the_next_piece() {
+        let (tx, rx) = channel();
+        let language: Language = Arc::new(Mutex::new(None));
+        let t = Transcriber::start_in(Box::new(|| Ok(Box::new(Asked) as Box<dyn Engine>)), language.clone(), None, move |e| {
+            if let WorkerEvent::Line { text, .. } = e {
+                let _ = tx.send(text);
+            }
+        });
+        t.send(piece(0.0, 16_000));
+        assert_eq!(rx.recv().unwrap(), "found");
+        *language.lock().unwrap() = Some("de".into());
+        t.send(piece(2.0, 16_000));
+        assert_eq!(rx.recv().unwrap(), "de");
+        *language.lock().unwrap() = None;
+        t.send(piece(4.0, 16_000));
+        assert_eq!(rx.recv().unwrap(), "found");
+        t.finish();
     }
 }

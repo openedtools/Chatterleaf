@@ -25,6 +25,9 @@ pub struct RecordingPrefs {
     pub live_preview: Option<bool>,
     /// "Keep the speech model ready", the earlier app's `keep_speech_model_ready`
     pub keep_model_ready: bool,
+    /// Parity: the output whose sound is recorded, the earlier app's `preferred_system_device`
+    /// ("Name (output)"); None: the system's default, which is followed when it changes
+    pub system_device: Option<String>,
 }
 
 fn read_all(data_dir: &Path) -> Map<String, Value> {
@@ -62,6 +65,7 @@ pub fn read(data_dir: &Path) -> RecordingPrefs {
             .and_then(|p| p.get("keep_speech_model_ready"))
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        system_device: text("preferred_system_device").map(|d| d.strip_suffix(" (output)").unwrap_or(&d).to_string()),
     }
 }
 
@@ -116,6 +120,45 @@ pub fn remember_system_audio(data_dir: &Path, on: bool) -> Result<()> {
     set(data_dir, "record_system_audio", Value::Bool(on))
 }
 
+pub fn remember_system_device(data_dir: &Path, name: Option<&str>) -> Result<()> {
+    set(
+        data_dir,
+        "preferred_system_device",
+        name.map_or(Value::Null, |n| Value::String(format!("{n} (output)"))),
+    )
+}
+
+/// Whether a recording can be made in the folder: it is there and a file can be written into it
+pub fn can_write_into(folder: &Path) -> bool {
+    if !folder.is_dir() {
+        return false;
+    }
+    let probe = folder.join(".chatterleaf-write-check");
+    let written = std::fs::write(&probe, b"").is_ok();
+    if written {
+        let _ = std::fs::remove_file(probe);
+    }
+    written
+}
+
+/// Where a recording starting now goes. A chosen folder that is not there (its drive is not
+/// attached, say) or cannot be written never stops the recording: it goes into the default
+/// folder, and what to tell the person comes back with it. The choice itself stays, so the next
+/// recording uses the folder again once it is back. The default folder is always among the
+/// folders the sweep and recovery know (`sweep_roots`).
+pub fn root_for_recording(data_dir: &Path, prefs: &RecordingPrefs, development: bool) -> (PathBuf, Option<String>) {
+    let chosen = recordings_root(data_dir, prefs, development);
+    let default = data_dir.join(DEFAULT_FOLDER);
+    if chosen == default || can_write_into(&chosen) {
+        return (chosen, None);
+    }
+    let told = format!(
+        "Your recordings folder is not available, so this recording is being saved in {} instead. The next one goes to your folder again once it is back.",
+        default.display()
+    );
+    (default, Some(told))
+}
+
 /// Where recordings go. A development build always uses `recordings` in its own (test) data
 /// folder, whatever the file says, so it can never write into a real recordings folder.
 pub fn recordings_root(data_dir: &Path, prefs: &RecordingPrefs, development: bool) -> PathBuf {
@@ -153,6 +196,7 @@ mod tests {
                 transcript_only: false,
                 live_preview: None,
                 keep_model_ready: true,
+                system_device: None,
             }
         );
         std::fs::write(
@@ -190,5 +234,50 @@ mod tests {
         // Development never follows the saved folder
         assert_eq!(recordings_root(dir.path(), &p, true), dir.path().join("recordings"));
         assert_eq!(recordings_root(dir.path(), &p, false), PathBuf::from("/Volumes/Made Up/recordings"));
+    }
+
+    #[test]
+    fn a_missing_recordings_folder_never_stops_a_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = dir.path().join("drive").join("Recordings");
+        remember_save_folder(dir.path(), Some(&chosen)).unwrap();
+        let p = read(dir.path());
+        let (root, told) = root_for_recording(dir.path(), &p, false);
+        assert_eq!(root, dir.path().join(DEFAULT_FOLDER));
+        let told = told.expect("the person is told");
+        assert!(told.contains("not available") && told.contains(&*root.to_string_lossy()), "{told}");
+        // Where it went is a folder the sweep and recovery already know
+        assert!(sweep_roots(dir.path(), false).contains(&root));
+        // The choice stays, and is used again once the folder is back
+        assert_eq!(read(dir.path()).save_folder.as_deref(), Some(chosen.as_path()));
+        std::fs::create_dir_all(&chosen).unwrap();
+        assert_eq!(root_for_recording(dir.path(), &p, false), (chosen.clone(), None));
+        assert_eq!(std::fs::read_dir(&chosen).unwrap().count(), 0, "the check leaves nothing behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recordings_folder_that_cannot_be_written_is_as_good_as_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = dir.path().join("locked");
+        std::fs::create_dir(&chosen).unwrap();
+        std::fs::set_permissions(&chosen, std::fs::Permissions::from_mode(0o500)).unwrap();
+        remember_save_folder(dir.path(), Some(&chosen)).unwrap();
+        let (root, told) = root_for_recording(dir.path(), &read(dir.path()), false);
+        std::fs::set_permissions(&chosen, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(root, dir.path().join(DEFAULT_FOLDER));
+        assert!(told.is_some());
+    }
+
+    #[test]
+    fn the_chosen_output_is_kept_in_the_earlier_apps_form() {
+        let dir = tempfile::tempdir().unwrap();
+        remember_system_device(dir.path(), Some("Desk Speakers")).unwrap();
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join(PREFS_FILE)).unwrap()).unwrap();
+        assert_eq!(raw["preferences"]["preferred_system_device"], "Desk Speakers (output)");
+        assert_eq!(read(dir.path()).system_device.as_deref(), Some("Desk Speakers"));
+        remember_system_device(dir.path(), None).unwrap();
+        assert_eq!(read(dir.path()).system_device, None);
     }
 }

@@ -136,6 +136,16 @@ const COMMANDS: &[&str] = &[
     "speakers_detect_stop",
     "speaker_two_people",
     "speakers_set_detect_on_save",
+    // Parity: recording
+    "notes_add_picture",
+    "notes_picture",
+    "recording_set_output",
+    "recording_set_language",
+    "latest_recording",
+    "levels_start",
+    "levels_stop",
+    "storage_lists",
+    "daily_check",
 ];
 
 fn main() {

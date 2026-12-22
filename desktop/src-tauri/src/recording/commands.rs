@@ -149,6 +149,9 @@ pub struct Overview {
     pub system_audio: bool,
     /// "Transcript only: do not save audio", remembered
     pub transcript_only: bool,
+    /// Parity: the outputs whose sound can be recorded, and the one chosen (None: the default)
+    pub outputs: Vec<Microphone>,
+    pub output: Option<String>,
     /// Words shown as they are spoken (AE5b)
     pub live_preview: bool,
     /// The speech model stays loaded between recordings (PL3)
@@ -180,6 +183,8 @@ pub async fn recorder_overview(recorder: RecorderState<'_>, speech: tauri::State
             microphone: p.microphone,
             system_audio: p.system_audio,
             transcript_only: p.transcript_only,
+            outputs: capture::outputs(),
+            output: p.system_device,
             live_preview,
             keep_model_ready: p.keep_model_ready,
             permissions: permissions::current(),
@@ -230,10 +235,13 @@ pub async fn recording_start(
         return Err(IMPORT_RUNNING.into());
     }
     let starting = recorder.clone();
+    // Parity: a sound check going lets go of the devices first
+    let levels = app.state::<Arc<super::levels::Levels>>().inner().clone();
     let snapshot = tauri::async_runtime::spawn_blocking(move || -> Result<Snapshot, String> {
         if recorder.live().session.is_some() {
             return Err("A recording is already going.".into());
         }
+        levels.stop();
         // Nothing half-starts: the model and the microphone are checked first
         let spec = speech.settings().ready_model(speech.store())?;
         if permissions::ask_microphone() == Access::Denied {
@@ -293,7 +301,7 @@ pub async fn recording_start(
         })?;
         let mut system_problem = None;
         let system = if p.system_audio && permissions::system_audio_supported() {
-            match capture::open_system_audio(tx.clone()) {
+            match capture::open_system_audio(p.system_device.as_deref(), tx.clone()) {
                 Ok(c) => Some(c),
                 Err(e) => {
                     eprintln!("recording: computer sound not opened: {e:#}");
@@ -304,8 +312,10 @@ pub async fn recording_start(
         } else {
             None
         };
+        // Parity: a recordings folder that is not there never stops the recording
+        let (root, folder_problem) = prefs::root_for_recording(&recorder.data_dir, &p, recorder.development);
         let plan = Plan {
-            root: prefs::recordings_root(&recorder.data_dir, &p, recorder.development),
+            root,
             title: title.unwrap_or_default(),
             devices: Devices {
                 microphone: Some(microphone.name()),
@@ -329,8 +339,9 @@ pub async fn recording_start(
             eprintln!("recording: not started: {e:#}");
             "The recording could not be started: its folder or the library could not be written.".to_string()
         })?;
-        if let Some(problem) = system_problem {
-            emit(RecEvent::Problem { message: problem });
+        for message in [system_problem, folder_problem].into_iter().flatten() {
+            session.tell(message.clone());
+            emit(RecEvent::Problem { message });
         }
         let snapshot = session.snapshot();
         let mut live = recorder.live();
@@ -512,6 +523,28 @@ pub fn recording_set_system_audio(recorder: RecorderState<'_>, on: bool) -> Resu
         eprintln!("recording: system audio choice not saved: {e:#}");
         "The choice could not be saved.".to_string()
     })
+}
+
+/// Parity: chooses the output whose sound is recorded (None: the system's default), from the next
+/// recording on
+#[tauri::command]
+pub fn recording_set_output(recorder: RecorderState<'_>, name: Option<String>) -> Result<(), String> {
+    prefs::remember_system_device(&recorder.data_dir, name.as_deref()).map_err(|e| {
+        eprintln!("recording: output choice not saved: {e:#}");
+        "The choice could not be saved.".to_string()
+    })
+}
+
+/// Parity: the language of the recording going on, from its next words (None: found by the model)
+#[tauri::command]
+pub fn recording_set_language(recorder: RecorderState<'_>, language: Option<String>) -> Result<(), String> {
+    let language = super::options::StartOptions {
+        language,
+        ..Default::default()
+    }
+    .language();
+    recorder.controls()?.set_language(language);
+    Ok(())
 }
 
 /// Opens the Mac's privacy settings for the microphone or the computer's sound
