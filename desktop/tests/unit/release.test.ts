@@ -108,11 +108,11 @@ describe('the bundle check (desktop/scripts/check-bundle.mjs)', () => {
 
   test('passes a shipped build with the earlier app identity and both programs beside it', () => {
     expect(EXPECTED.program).toBe('quire');
-    expect(bundleProblems(app(['ffmpeg', 'llama-helper']), '0.15.0', { info: good, ask: () => ({ version: '0.15.0', shipped: true }) })).toEqual([]);
+    expect(bundleProblems(app(['ffmpeg', 'chatterleaf-model']), '0.15.0', { info: good, ask: () => ({ version: '0.15.0', shipped: true }) })).toEqual([]);
   });
 
   test('refuses a development build, another name, an older system, a wrong version or a missing program', () => {
-    const problems = bundleProblems(app(['llama-helper']), '0.15.0', {
+    const problems = bundleProblems(app(['chatterleaf-model']), '0.15.0', {
       info: { ...good, CFBundleExecutable: 'chatterleaf', CFBundleIdentifier: 'com.example', LSMinimumSystemVersion: '13.0', CFBundleShortVersionString: '0.14.9' },
       ask: () => ({ version: '0.14.9', shipped: false }),
     });
@@ -120,7 +120,7 @@ describe('the bundle check (desktop/scripts/check-bundle.mjs)', () => {
     for (const want of ['not "quire"', 'identifier', 'minimum macOS', 'bundle says version', 'ffmpeg is not bundled', 'not a shipped build', 'program says version']) {
       expect(text).toContain(want);
     }
-    expect(bundleProblems(app(['ffmpeg', 'llama-helper']), '0.15.0', { info: good, ask: () => null })).toEqual(['the program did not say how it was built (--build-info)']);
+    expect(bundleProblems(app(['ffmpeg', 'chatterleaf-model']), '0.15.0', { info: good, ask: () => null })).toEqual(['the program did not say how it was built (--build-info)']);
   });
 });
 

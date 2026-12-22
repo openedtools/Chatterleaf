@@ -51,7 +51,7 @@ export function findCallSites(text) {
 
 export function inScope(file) {
   // The earlier app, the new desktop app (plan AE) and the summary helper
-  return /^((frontend|desktop)\/src-tauri\/(src|build)\/.*|(frontend|desktop)\/src-tauri\/build|llama-helper\/src\/.*)\.rs$/.test(file);
+  return /^((frontend|desktop)\/src-tauri\/(src|build)\/.*|(frontend|desktop)\/src-tauri\/build|llama-helper\/src\/.*|desktop\/model-runner\/src\/.*)\.rs$/.test(file);
 }
 
 if (isMain(import.meta.url)) {

@@ -46,6 +46,7 @@ describe('inScope', () => {
     expect(inScope('frontend/src-tauri/build/ffmpeg.rs')).toBe(true);
     expect(inScope('frontend/src-tauri/build.rs')).toBe(true);
     expect(inScope('llama-helper/src/main.rs')).toBe(true);
+    expect(inScope('desktop/model-runner/src/main.rs')).toBe(true);
     expect(inScope('desktop/src-tauri/src/settings.rs')).toBe(true);
     expect(inScope('desktop/src-tauri/build.rs')).toBe(true);
     expect(inScope('desktop/src/lib/api.ts')).toBe(false);

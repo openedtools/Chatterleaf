@@ -7,7 +7,7 @@
     "active": true,
     "targets": ["app", "dmg", "nsis"],
     "createUpdaterArtifacts": true,
-    "externalBin": ["binaries/ffmpeg", "binaries/llama-helper"],
+    "externalBin": ["binaries/ffmpeg", "binaries/chatterleaf-model"],
     "macOS": {
       "entitlements": "entitlements.plist",
       "signingIdentity": "-",

@@ -38,7 +38,7 @@ Speaker models are catalogued the same way in `src-tauri/speaker-models.json` an
 
 The library is read through a read-only connection; a second connection that may write is opened only when something is saved (a summary, an automatic name, the AI choice), and only into tables and columns the earlier app already reads. Keys live in the system's credential store, never in the library or a log; a development build uses its own service name (`com.openedtools.notes.development`), so it never sees real keys. Cloud services stay off until switched on.
 
-The built-in model needs the helper program (`llama-helper`) beside the app or named by `CHATTERLEAF_LLAMA_HELPER`, and a model file in `models/summary/`. Tests never reach the network: providers are tested against a small server on localhost and a stand-in helper script.
+The built-in model needs its program (`chatterleaf-model`, built with `cargo build --release --features metal` inside `desktop/model-runner`) beside the app or named by `CHATTERLEAF_MODEL_PROGRAM`, and a model file in `models/summary/`. Tests never reach the network: providers are tested against a small server on localhost and a stand-in helper script.
 
 ## Recording and never losing audio
 

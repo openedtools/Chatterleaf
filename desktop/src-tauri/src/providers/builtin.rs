@@ -1,6 +1,6 @@
-//! The built-in model: a small open model run on this computer by `llama-helper`, the program the
-//! earlier app ships beside itself. This app reuses the same program and the same model files,
-//! talking to it as the earlier app does: one JSON request per line on its input, one JSON reply
+//! The built-in model: a small open model run on this computer by `chatterleaf-model`, a
+//! program of our own that ships beside the app (`desktop/model-runner`), with the model files the
+//! earlier app downloaded. One JSON request per line on its input, one JSON reply
 //! per line on its output.
 //!
 //! * `{"type":"generate","prompt":...,"model_path":...,"max_tokens":...,"context_size":...,
@@ -38,7 +38,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// The program leaves after this long without work, freeing its memory
 const IDLE_SECONDS: u64 = 300;
 /// The environment variable that names the program in development
-pub const HELPER_VAR: &str = "CHATTERLEAF_LLAMA_HELPER";
+pub const HELPER_VAR: &str = "CHATTERLEAF_MODEL_PROGRAM";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -143,7 +143,7 @@ pub fn find_helper(from_env: Option<&str>, exe_dir: Option<&Path>) -> Option<Pat
     } else {
         "x86_64-unknown-linux-gnu"
     };
-    [format!("llama-helper{ext}"), format!("llama-helper-{triple}{ext}")]
+    [format!("chatterleaf-model{ext}"), format!("chatterleaf-model-{triple}{ext}")]
         .into_iter()
         .map(|name| dir.join(name))
         .find(|p| p.is_file())
@@ -503,7 +503,7 @@ mod tests {
         let named = fake_helper(dir.path(), "true");
         assert_eq!(find_helper(named.to_str(), None), Some(named.clone()));
         assert_eq!(find_helper(Some("/no/such/helper"), Some(dir.path())), None);
-        std::fs::write(dir.path().join("llama-helper"), b"").unwrap();
-        assert_eq!(find_helper(None, Some(dir.path())), Some(dir.path().join("llama-helper")));
+        std::fs::write(dir.path().join("chatterleaf-model"), b"").unwrap();
+        assert_eq!(find_helper(None, Some(dir.path())), Some(dir.path().join("chatterleaf-model")));
     }
 }

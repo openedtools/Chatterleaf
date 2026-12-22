@@ -18,7 +18,7 @@ export const EXPECTED = {
   program: 'quire',
   identifier: 'com.openedtools.notes',
   minimumSystem: '14.2',
-  beside: ['ffmpeg', 'llama-helper'],
+  beside: ['ffmpeg', 'chatterleaf-model'],
 };
 
 /** The app's Info.plist as an object (plutil ships with macOS) */
