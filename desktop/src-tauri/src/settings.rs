@@ -5,8 +5,7 @@
 //!   they are.
 //! * `naming_settings.auto_name` in the library: name meetings from their summary.
 //!
-//! Also the app's version, the update check (asks the release address only when the person
-//! presses the button; installing comes with the switch, AE6), and showing the app's folders.
+//! Also the app's version, the update check (in `updates`), and showing the app's folders.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -152,35 +151,11 @@ pub fn show_folder(
     })
 }
 
-/// The answer to "Check for updates"
-#[derive(Serialize)]
-pub struct UpdateCheck {
-    pub current: String,
-    /// The newer version, when there is one
-    pub available: Option<String>,
-    pub notes: Option<String>,
-}
-
 /// Asks the release address whether a newer version is out. Only when the person presses the
-/// button; nothing is downloaded.
+/// button or turned the daily check on; nothing is downloaded (installing: `updates`, AE6).
 #[tauri::command]
-pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateCheck, String> {
-    use tauri_plugin_updater::UpdaterExt;
-    let current = app.package_info().version.to_string();
-    let updater = app.updater().map_err(|e| {
-        eprintln!("updates: the updater is not set up: {e}");
-        "Updates could not be checked.".to_string()
-    })?;
-    // net: "Check for updates" in Settings, About (pressed by the person; one small file)
-    let found = updater.check().await.map_err(|e| {
-        eprintln!("updates: the check failed: {e}");
-        "Updates could not be checked. Check the internet connection and try again.".to_string()
-    })?;
-    Ok(UpdateCheck {
-        current,
-        available: found.as_ref().map(|u| u.version.clone()),
-        notes: found.and_then(|u| u.body),
-    })
+pub async fn check_for_update(app: tauri::AppHandle) -> Result<crate::updates::UpdateCheck, String> {
+    crate::updates::check(&app).await
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Chatterleaf",
-  "version": "0.1.0",
+  "mainBinaryName": "quire",
+  "version": "0.14.1",
   "identifier": "com.openedtools.notes",
   "build": {
     "frontendDist": "../out",
@@ -47,7 +48,10 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcwQjlCMDM3RDE5RUExMwpSV1FUNmhsOUE1c0xCemZxblgyQUtLVW16V0FPNDJNMW5WTFNpK0NaRDc0Z0loVUhYQTJwZUhMNAo=",
       "endpoints": [
         "https://github.com/openedtools/Quire/releases/latest/download/latest.json"
-      ]
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

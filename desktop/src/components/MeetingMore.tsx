@@ -2,7 +2,7 @@
 
 // "More" on a meeting page (plan AE5b): what is done to the meeting as a whole, kept in one menu
 // so the page stays calm: recording more into it, transcribing its audio again into a new
-// meeting, copies and exports.
+// meeting, copies and exports. AE6 package 5 adds Detect speakers (DetectSpeakers.tsx).
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -14,11 +14,13 @@ import { Menu, type MenuItem } from './Menu';
 import { recordOptions } from './RecordChoices';
 import { useRecorder } from './Recorder';
 import { say } from './Handoff';
+import { DetectSpeakers } from './DetectSpeakers';
 
 export function MeetingMore({ meeting, extra = [] }: { meeting: Meeting; extra?: MenuItem[] }) {
   const r = useRecorder();
   const router = useRouter();
   const [asked, setAsked] = useState(false);
+  const [detecting, setDetecting] = useState(false);
   // A refusal (the folder is not there, an import is running) is said where the person is
   useEffect(() => {
     if (asked && r.problem) {
@@ -57,6 +59,15 @@ export function MeetingMore({ meeting, extra = [] }: { meeting: Meeting; extra?:
       },
     });
   }
+  // ===== AE6 package 5: speakers from the saved audio =====
+  if (!meeting.elsewhere && meeting.kind !== 'thoughts') {
+    items.push({ key: 'speakers', label: 'Detect speakers', onChoose: () => setDetecting(true) });
+  }
   if (items.length === 0) return null;
-  return <Menu label="More for this meeting" button={<span>More</span>} items={items} align="right" />;
+  return (
+    <>
+      <Menu label="More for this meeting" button={<span>More</span>} items={items} align="right" />
+      {detecting && <DetectSpeakers meetingId={meeting.id} onClose={() => setDetecting(false)} />}
+    </>
+  );
 }

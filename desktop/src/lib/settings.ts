@@ -12,7 +12,7 @@ export const SECTIONS: { id: SectionId; title: string; lede: string }[] = [
   { id: 'privacy', title: 'Privacy', lede: 'What leaves this computer, and how long recordings are kept.' },
   { id: 'connections', title: 'Connections', lede: 'Your other devices, and other apps that can read your meetings.' },
   { id: 'general', title: 'General', lede: 'How the window looks, and the keys that reach everything.' },
-  { id: 'about', title: 'About', lede: 'The version, updates and the licence.' },
+  { id: 'about', title: 'About', lede: 'The version, updates, the licence and the notices.' },
 ];
 
 export type SettingInfo = { id: string; section: SectionId; label: string; hint: string; words?: string };
@@ -44,8 +44,13 @@ export const SETTINGS: SettingInfo[] = [
   { id: 'save-folder', section: 'recording', label: 'Save recordings in', hint: 'The folder new recordings go into.', words: 'folder location disk storage icloud dropbox onedrive' },
   { id: 'meeting-language', section: 'transcription', label: 'Language of your meetings', hint: 'Told to Whisper models; Parakeet finds it by itself.', words: 'language german french spanish japanese whisper' },
   { id: 'version', section: 'about', label: 'Version', hint: 'The version of Chatterleaf on this computer.', words: 'about release number' },
-  { id: 'updates', section: 'about', label: 'Updates', hint: 'Asks for a newer version only when you press the button.', words: 'update upgrade new version check' },
+  { id: 'updates', section: 'about', label: 'Updates', hint: 'Asks for a newer version only when you press the button. Nothing is installed until you choose.', words: 'update upgrade new version check install restart' },
+  { id: 'daily-check', section: 'about', label: 'Check once a day', hint: 'Off unless you turn it on: asks for a newer version once a day, when Chatterleaf starts.', words: 'update automatic daily install restart' },
   { id: 'licence', section: 'about', label: 'Licence', hint: 'Free software: you may read, change and share it.', words: 'license agpl open source' },
+  { id: 'notices', section: 'about', label: 'Third-party notices', hint: 'The software and models Chatterleaf uses, with their licences.', words: 'credits mit licenses attribution open source' },
+  // ===== AE6 package 5 =====
+  { id: 'speaker-model', section: 'transcription', label: 'Speaker model', hint: 'Tells voices apart, so Detect speakers can say who spoke each line.', words: 'speakers voices who spoke diarization people download' },
+  { id: 'detect-on-save', section: 'transcription', label: 'Detect speakers when a recording ends', hint: 'Works out who spoke each line right after a recording is saved.', words: 'speakers voices who spoke diarization automatic' },
 ];
 
 const fold = (s: string) => s.toLocaleLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');

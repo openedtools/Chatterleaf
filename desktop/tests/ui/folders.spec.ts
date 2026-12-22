@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockCore } from './mock-core';
+import { mockMore } from './mock-ae5b';
+import { mockAe6 } from './mock-ae6';
 
 // Folders (plan AE5): made, renamed and deleted in the sidebar; a meeting dragged onto a folder
 // is filed there (the folder lights up and never opens, Escape cancels, "All meetings" unfiles);
@@ -142,19 +144,20 @@ test('the meeting page moves a meeting with its folder menu', async ({ page }) =
   ]);
 });
 
+// AE6: the folder's "+" makes a meeting with notes only, filed there, as the earlier app does
+// (it used to open Home ready to record into the folder)
 test('a folder’s + starts a new meeting in that folder', async ({ page }) => {
   await mockCore(page);
+  await mockMore(page);
+  await mockAe6(page);
   await page.goto('/');
   await folderButton(page, 'Neighbourhood').hover();
   await side(page).getByRole('button', { name: 'New meeting in Neighbourhood' }).click();
-  await expect(page).toHaveURL(/\?folder=folder-neighbourhood/);
-  const note = page.getByRole('status').filter({ hasText: 'New meeting in Neighbourhood' });
-  await expect(note).toBeVisible();
+  await expect(page).toHaveURL(/\/meeting\/\?id=meeting-new-1/);
+  await expect(page.getByRole('textbox', { name: 'My notes' })).toBeFocused();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae5-folders-new-meeting-light.png` });
-  await page.getByRole('button', { name: 'Record', exact: true }).click();
-  await expect(page).toHaveURL(/\/record\//);
-  const moved = (await calls(page)).find((c) => c.cmd === 'meeting_move');
-  expect((moved?.args as { folderId: string }).folderId).toBe('folder-neighbourhood');
+  const made = await page.evaluate(() => (window as unknown as { __ae6: { calls: { cmd: string; args: { folderId: string } }[] } }).__ae6.calls.find((c) => c.cmd === 'meeting_create'));
+  expect(made?.args.folderId).toBe('folder-neighbourhood');
 });
 
 for (const scheme of ['light', 'dark'] as const) {

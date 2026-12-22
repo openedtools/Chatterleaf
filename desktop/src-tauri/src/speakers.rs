@@ -186,7 +186,7 @@ async fn speakers_in(tx: &mut Tx, meeting_id: &str) -> Result<Vec<Speaker>> {
 }
 
 /// The next free slot number, counting slots and the slots lines name
-async fn next_key(tx: &mut Tx, meeting_id: &str) -> Result<String> {
+pub(crate) async fn next_key(tx: &mut Tx, meeting_id: &str) -> Result<String> {
     let keys: Vec<(String,)> = sqlx::query_as(
         "SELECT speaker_key FROM meeting_speakers WHERE meeting_id = ?
          UNION SELECT DISTINCT speaker FROM transcripts WHERE meeting_id = ? AND speaker IS NOT NULL",

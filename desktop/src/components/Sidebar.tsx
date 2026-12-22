@@ -23,6 +23,9 @@ import { folderItems } from './Handoff';
 import { SearchField, SearchResults, useSidebarSearch } from './SidebarSearch';
 import { length, shortDate } from '@/lib/format';
 import type { Folder, MeetingRow } from '@/lib/types';
+import { AppVersion } from './AppVersion';
+// AE6: New meeting, each meeting's menu, and the sidebar's width
+import { MeetingListItem, NewMeetingRow, SidebarResizer, useNewMeeting } from './MeetingActions';
 
 /** Where a dragged meeting would land: a folder's id, or "all" for no folder */
 type Target = string;
@@ -239,6 +242,7 @@ export function Sidebar() {
   const { live } = useRecorder();
   const [making, setMaking] = useState(false);
   const search = useSidebarSearch();
+  const newMeeting = useNewMeeting();
   const [said, setSaid] = useState<string | null>(null);
 
   useEffect(() => {
@@ -286,6 +290,7 @@ export function Sidebar() {
     <nav className="sidebar" aria-label="Library" data-dragging={drag ? true : undefined}>
       <div className="grain" aria-hidden="true" />
       <SidebarEdge />
+      <SidebarResizer />
       <div className="sidebar-scroll">
         <Link href="/" className="brand">
           <LeafMark size={34} />
@@ -300,6 +305,7 @@ export function Sidebar() {
           <HomeIcon />
           Home
         </Link>
+        {listing && <NewMeetingRow />}
         {live && (
           <Link href="/record/" className="row recording-row" aria-current={path.startsWith('/record') ? 'page' : undefined}>
             <span className={`float-dot${live.phase === 'paused' ? ' paused' : ''}`} aria-hidden="true" style={{ margin: '0 4px' }} />
@@ -339,7 +345,7 @@ export function Sidebar() {
             chosen={folder === f.id}
             over={drag?.over === f.id}
             onChoose={() => setFolder(f.id)}
-            onNewMeeting={() => router.push(`/?folder=${encodeURIComponent(f.id)}`)}
+            onNewMeeting={() => void newMeeting.make(f.id)}
             onChanged={changed}
           />
         ))}
@@ -377,25 +383,35 @@ export function Sidebar() {
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {meetings.map((m) => (
                 <li key={m.id}>
-                  <Link
-                    href={`/meeting/?id=${encodeURIComponent(m.id)}`}
-                    className="meeting-row"
-                    aria-current={openId === m.id ? 'page' : undefined}
-                    draggable={false}
-                    data-dragged={drag?.id === m.id || undefined}
-                    onPointerDown={press(m)}
-                    onClick={click}
-                  >
-                    <span className="title">{m.title}</span>
-                    <span className="when">{[shortDate(m.created_at), length(m.length_s)].filter(Boolean).join(' \u00b7 ')}</span>
-                  </Link>
+                  <MeetingListItem
+                    row={m}
+                    open={openId === m.id}
+                    onSaid={setSaid}
+                    link={(extra) => (
+                      <Link
+                        href={`/meeting/?id=${encodeURIComponent(m.id)}`}
+                        className="meeting-row"
+                        aria-current={openId === m.id ? 'page' : undefined}
+                        draggable={false}
+                        data-dragged={drag?.id === m.id || undefined}
+                        onPointerDown={press(m)}
+                        onClick={click}
+                        {...extra}
+                      >
+                        <span className="title">{m.title}</span>
+                        <span className="when">{[shortDate(m.created_at), length(m.length_s)].filter(Boolean).join(' \u00b7 ')}</span>
+                      </Link>
+                    )}
+                  />
                 </li>
               ))}
             </ul>
           </>
         )}
       </div>
-      <div className="side-foot">Chatterleaf 0.1.0, preview</div>
+      <div className="side-foot">
+        <AppVersion />
+      </div>
       {drag &&
         createPortal(
           <div className="drag-slip" aria-hidden="true" style={{ left: drag.x + 12, top: drag.y + 8 }}>

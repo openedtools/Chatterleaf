@@ -260,7 +260,7 @@ fn read_vocab(text: &str) -> Result<(Vec<String>, usize)> {
 }
 
 /// ONNX Runtime's environment: one per process, made on first use and kept
-fn environment() -> Result<Environment> {
+pub(crate) fn environment() -> Result<Environment> {
     static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
     ENVIRONMENT
         .get_or_init(|| ort::init().with_name("chatterleaf").build().map_err(|e| e.to_string()))

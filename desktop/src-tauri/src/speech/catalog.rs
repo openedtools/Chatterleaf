@@ -14,6 +14,9 @@ pub enum EngineKind {
     Parakeet,
     /// OpenAI's Whisper through whisper.cpp
     Whisper,
+    /// A speaker model (`speaker-models.json`, plan AE6 package 5): not speech to text, but kept
+    /// and checked by the same rules, in the earlier app's `speaker/` folder
+    Speaker,
 }
 
 /// Which languages a model understands

@@ -30,6 +30,10 @@ use crate::recording::checkpoint::CHECKPOINT_DIR;
 
 /// A recording the window never stamped is stamped by the sweep once it has been saved this long
 const LATE_AFTER_MINUTES: i64 = 10;
+/// Why "right after save" kept a recording's audio (the earlier app's words)
+pub const EMPTY_KEPT: &str = "The transcript is empty, so the audio was kept.";
+pub const DETECTION_KEPT: &str = "Speaker detection did not finish, so the audio was kept.";
+pub const ELSEWHERE_KEPT: &str = "The recording could not be deleted from where it is, so the audio was kept.";
 
 /// The retention setting as saved
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -67,6 +71,13 @@ pub struct SweepReport {
     pub clock_jumped: bool,
     /// The earlier app is open: nothing was stamped or deleted
     pub earlier_app_open: bool,
+    /// The deadline came: the sweep stopped between recordings, the rest wait for the next one
+    pub stopped_early: bool,
+    /// AE6 package 5: recordings whose detection on save never finished (the app quit), left
+    /// unstamped for detection to run again
+    pub detect_again: Vec<String>,
+    /// Recordings whose detection on save never finished, stamped with their audio kept
+    pub detection_kept: usize,
 }
 
 /// What the sweep may do this time, from outside the library
@@ -76,6 +87,10 @@ pub struct Guards {
     pub clock_jumped: bool,
     /// The earlier app is open, or holds its lock
     pub earlier_app_open: bool,
+    /// When to stop, between recordings (the closed-app sweep must end inside its task's limit)
+    pub deadline: Option<std::time::Instant>,
+    /// AE6 package 5: the speaker model is there, so detection on save cut short can run again
+    pub detect_again: bool,
 }
 
 /// What applying a setting to the recordings already kept would do
@@ -163,8 +178,7 @@ impl Library {
         })
     }
 
-    /// Saves the setting for recordings made from now on; `detect_on_save` stays as it is
-    /// Saves the setting for recordings made from now on. Leaving Keep marks the recordings that
+    /// Saves the setting for recordings made from now on; `detect_on_save` stays as it is. Leaving Keep marks the recordings that
     /// still carry an older deadline as kept, so none falls due by surprise: changing those is
     /// what "apply to the recordings I have" is for, with its count first.
     pub async fn set_retention(&self, retention: Retention) -> Result<()> {
@@ -210,12 +224,16 @@ impl Library {
         Ok(rows.into_iter().map(to_audio).collect())
     }
 
-    async fn shared(pool: &SqlitePool, id: &str, folder: &str) -> Result<bool> {
-        let others: Vec<(String,)> =
-            sqlx::query_as("SELECT folder_path FROM meetings WHERE id <> ? AND folder_path IS NOT NULL AND folder_path <> ''")
-                .bind(id)
-                .fetch_all(pool)
-                .await?;
+    pub(crate) async fn shared(pool: &SqlitePool, id: &str, folder: &str) -> Result<bool> {
+        // Another meeting's folder, or a part of another meeting kept in a folder of its own
+        let others: Vec<(String,)> = sqlx::query_as(
+            "SELECT folder_path FROM meetings WHERE id <> ?1 AND folder_path IS NOT NULL AND folder_path <> ''
+             UNION ALL
+             SELECT part_folder FROM meeting_parts WHERE meeting_id <> ?1 AND part_folder IS NOT NULL AND part_folder <> ''",
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await?;
         Ok(others.iter().any(|(other,)| same_folder(other, folder)))
     }
 
@@ -266,19 +284,47 @@ impl Library {
     }
 
     /// Stamps a finished recording that was never stamped with the setting, and with "right after
-    /// save" deletes its audio once the transcript is there. True when it stamped it.
+    /// save" deletes its audio once the transcript is there. Returns whether it stamped, and why
+    /// the audio was kept.
     async fn stamp_late(
         pool: &SqlitePool,
         audio: &Audio,
         setting: RetentionSetting,
         roots: &[PathBuf],
         now: DateTime<Utc>,
-    ) -> Result<bool> {
+        detection: Option<bool>,
+    ) -> Result<(bool, Option<&'static str>)> {
+        Self::stamp_one(pool, audio, setting, roots, now, detection).await
+    }
+
+    /// AE6 package 5: how detection on save went for a recording the sweep stamps. None when the
+    /// setting is off; true when it is not for detection (thoughts, transcript only, another
+    /// device), as if the setting were off, or when detected speakers reach its last line; false when
+    /// it never finished.
+    async fn detection_of(&self, id: &str, setting: RetentionSetting) -> Result<Option<bool>> {
+        if !setting.detect_on_save {
+            return Ok(None);
+        }
+        Ok(Some(!self.wants_detection_on_save(id).await? || self.speakers_reach_the_end(id).await?))
+    }
+
+    /// Stamps one recording. `detection` says how speaker detection on save went: `None` when it
+    /// was not asked for (with detection on save on, the audio is then kept, as in the earlier app), true
+    /// when it finished (the audio may go), false when it did not (kept, and said why). Returns
+    /// whether it stamped, and why the audio was kept when "right after save" kept it.
+    async fn stamp_one(
+        pool: &SqlitePool,
+        audio: &Audio,
+        setting: RetentionSetting,
+        roots: &[PathBuf],
+        now: DateTime<Utc>,
+        detection: Option<bool>,
+    ) -> Result<(bool, Option<&'static str>)> {
         let Some(folder) = audio.folder.clone() else {
-            return Ok(false);
+            return Ok((false, None));
         };
         if audio.facts.retention.is_some() {
-            return Ok(false);
+            return Ok((false, None));
         }
         let parts: Vec<(String,)> = sqlx::query_as(
             "SELECT part_folder FROM meeting_parts WHERE meeting_id = ? AND joined = 0 AND part_folder IS NOT NULL AND part_folder <> ''",
@@ -292,7 +338,7 @@ impl Library {
         )
         .await;
         if part_going {
-            return Ok(false);
+            return Ok((false, None));
         }
         let path = PathBuf::from(&folder);
         let (where_, live, pieces, has_audio, mode) = on_disk(
@@ -310,7 +356,7 @@ impl Library {
         .await;
         // A drive that is not attached, a recording still going, or pieces not joined yet: later
         if where_ == Reach::Unreachable || live || pieces {
-            return Ok(false);
+            return Ok((false, None));
         }
         let mode = if mode.as_deref() == Some("transcript_only") {
             "transcript_only".to_string()
@@ -339,30 +385,72 @@ impl Library {
         .rows_affected()
             == 1;
         if !taken || retention != Retention::AfterSave || state != "present" {
-            return Ok(taken);
+            return Ok((taken, None));
         }
         // Right after save: only with a saved transcript, and not when speakers were to be found
         let (lines,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
             .bind(&audio.id)
             .fetch_one(pool)
             .await?;
-        let keep = if lines == 0 || setting.detect_on_save {
-            true
+        let detected = match detection {
+            Some(done) => done,
+            // Detection on save never ran for it: the audio is kept (the earlier app's rule)
+            None => !setting.detect_on_save,
+        };
+        let kept_because = if lines == 0 {
+            Some(EMPTY_KEPT)
+        } else if !detected {
+            Some(DETECTION_KEPT)
         } else {
             let fresh = Self::audio_of(pool, &audio.id).await?.unwrap_or_else(|| audio.clone());
-            matches!(
-                Self::remove_audio(pool, &fresh, roots, now, files::Way::Remove).await?,
-                Removal::Kept(_)
-            )
+            match Self::remove_audio(pool, &fresh, roots, now, files::Way::Remove).await? {
+                Removal::Kept(_) => Some(ELSEWHERE_KEPT),
+                _ => None,
+            }
         };
-        if keep {
+        if kept_because.is_some() {
             // Kept means kept: no deadline left for a later sweep
             sqlx::query("UPDATE meetings SET audio_retention = 'keep', audio_expires_at = NULL WHERE id = ?")
                 .bind(&audio.id)
                 .execute(pool)
                 .await?;
         }
-        Ok(true)
+        Ok((true, kept_because))
+    }
+
+    /// AE6 package 5: stamps a recording once speaker detection on save is over, as the earlier
+    /// app's finalize does. With "right after save", the audio goes only if detection finished;
+    /// otherwise it is kept and the reason is returned, to be shown. The sweep's guards hold here
+    /// too: while one blocks, nothing is stamped, and a later sweep stamps it.
+    pub async fn stamp_after_detection(
+        &self,
+        meeting_id: &str,
+        roots: &[PathBuf],
+        now: DateTime<Utc>,
+        detected: bool,
+        guards: Guards,
+    ) -> Result<Option<&'static str>> {
+        if guards.clock_jumped || guards.earlier_app_open {
+            eprintln!("retention: stamping after detection waits for the next sweep");
+            return Ok(None);
+        }
+        let pool = self.writer().await?;
+        if policy::clock_went_back(now, Self::latest_clock_seen(pool).await?) {
+            eprintln!("retention: the clock reads earlier than before; stamping after detection waits");
+            return Ok(None);
+        }
+        let Some(audio) = Self::audio_of(pool, meeting_id).await? else {
+            return Ok(None);
+        };
+        let setting = self.retention_setting().await?;
+        Ok(Self::stamp_one(pool, &audio, setting, roots, now, Some(detected)).await?.1)
+    }
+
+    async fn latest_clock_seen(pool: &SqlitePool) -> Result<Option<DateTime<Utc>>> {
+        let seen: Option<(Option<String>,)> = sqlx::query_as("SELECT CAST(latest_clock_seen AS TEXT) FROM retention_state WHERE id = 1")
+            .fetch_optional(pool)
+            .await?;
+        Ok(seen.and_then(|(t,)| t).as_deref().and_then(parse_time))
     }
 
     /// One sweep. `agreed` are the meetings the person said yes to after an earlier sweep held them
@@ -387,10 +475,7 @@ impl Library {
             return Ok(report);
         }
         let pool = self.writer().await?;
-        let seen: Option<(Option<String>,)> = sqlx::query_as("SELECT CAST(latest_clock_seen AS TEXT) FROM retention_state WHERE id = 1")
-            .fetch_optional(pool)
-            .await?;
-        let seen = seen.and_then(|(t,)| t).as_deref().and_then(parse_time);
+        let seen = Self::latest_clock_seen(pool).await?;
         if policy::clock_went_back(now, seen) {
             eprintln!("retention: the clock reads earlier than before; nothing deleted");
             report.clock_went_back = true;
@@ -420,9 +505,23 @@ impl Library {
             if saved.is_some_and(|s| now - s < Duration::minutes(LATE_AFTER_MINUTES)) {
                 continue;
             }
+            // AE6 package 5: speaker detection on save has not finished with it yet
+            if crate::who_spoke::commands::pending(&id) {
+                continue;
+            }
+            let detection = self.detection_of(&id, setting).await?;
+            if detection == Some(false) && guards.detect_again {
+                // AE6 package 5: the app quit while detecting; detection runs again first
+                report.detect_again.push(id);
+                continue;
+            }
             if let Some(audio) = Self::audio_of(pool, &id).await? {
-                if Self::stamp_late(pool, &audio, setting, roots, now).await? {
+                let (stamped, kept) = Self::stamp_late(pool, &audio, setting, roots, now, detection).await?;
+                if stamped {
                     report.stamped += 1;
+                }
+                if kept == Some(DETECTION_KEPT) {
+                    report.detection_kept += 1;
                 }
             }
         }
@@ -451,6 +550,10 @@ impl Library {
             .map(|a| (a, files::Way::Bin))
             .chain(due.into_iter().map(|a| (a, files::Way::Remove)));
         for (audio, way) in ways {
+            if guards.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                report.stopped_early = true;
+                break;
+            }
             match Self::remove_audio(pool, audio, roots, now, way).await? {
                 Removal::Done => report.deleted += 1,
                 Removal::Waiting => report.waiting += 1,
@@ -750,6 +853,188 @@ mod tests {
             .unwrap();
         assert_eq!(state(&lib, "meeting-a").await, (Some("keep".into()), "present".into()));
         assert!(folder.join("audio.mp4").exists());
+    }
+
+    // ===== AE6 package 5: right after save waits for speaker detection on save =====
+
+    /// What a finished detection leaves: lines labeled with speakers
+    async fn detected(lib: &Lib, id: &str) {
+        sqlx::query("UPDATE transcripts SET speaker = 'S1' WHERE meeting_id = ?")
+            .bind(id)
+            .execute(lib.library.writer().await.unwrap())
+            .await
+            .unwrap();
+    }
+
+    async fn off_with_detection(lib: &Lib) {
+        lib.library.set_retention(Retention::AfterSave).await.unwrap();
+        lib.library.set_detect_on_save(true).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn once_detection_on_save_finishes_right_after_save_deletes_the_audio() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        let folder = recording(&lib, "meeting-a", at(1, 9), 3).await;
+        let kept = lib
+            .library
+            .stamp_after_detection("meeting-a", &lib.roots, at(1, 9), true, Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(kept, None);
+        assert_eq!(state(&lib, "meeting-a").await, (Some("off".into()), "deleted".into()));
+        assert!(!folder.join("audio.mp4").exists());
+        assert!(folder.join("transcripts.json").exists());
+    }
+
+    #[tokio::test]
+    async fn detection_on_save_that_did_not_finish_keeps_the_audio_and_says_why() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        let folder = recording(&lib, "meeting-a", at(1, 9), 3).await;
+        let kept = lib
+            .library
+            .stamp_after_detection("meeting-a", &lib.roots, at(1, 9), false, Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(kept, Some(DETECTION_KEPT));
+        assert_eq!(state(&lib, "meeting-a").await, (Some("keep".into()), "present".into()));
+        assert!(folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn after_detection_nothing_is_deleted_past_a_guard_and_the_next_sweep_deletes_it() {
+        for guards in [
+            Guards {
+                earlier_app_open: true,
+                ..Guards::default()
+            },
+            Guards {
+                clock_jumped: true,
+                ..Guards::default()
+            },
+        ] {
+            let lib = library().await;
+            off_with_detection(&lib).await;
+            let folder = recording(&lib, "meeting-a", at(1, 9), 3).await;
+            detected(&lib, "meeting-a").await;
+            let kept = lib
+                .library
+                .stamp_after_detection("meeting-a", &lib.roots, at(1, 9), true, guards)
+                .await
+                .unwrap();
+            assert_eq!(kept, None, "not kept for good: {guards:?}");
+            assert_eq!(state(&lib, "meeting-a").await, (None, "present".into()), "{guards:?}");
+            assert!(folder.join("audio.mp4").exists());
+            lib.library
+                .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+                .await
+                .unwrap();
+            assert_eq!(state(&lib, "meeting-a").await, (Some("off".into()), "deleted".into()), "{guards:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn after_detection_a_clock_set_back_deletes_nothing() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        lib.library
+            .retention_sweep(&lib.roots, at(5, 9), &none(), Guards::default())
+            .await
+            .unwrap();
+        // The clock now reads days earlier than a time already seen
+        let folder_b = recording(&lib, "meeting-b", at(1, 9), 3).await;
+        lib.library
+            .stamp_after_detection("meeting-b", &lib.roots, at(1, 9), true, Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(state(&lib, "meeting-b").await, (None, "present".into()));
+        assert!(folder_b.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn thoughts_get_no_detection_so_right_after_save_deletes_their_audio() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        let folder = recording(&lib, "meeting-thoughts", at(1, 9), 2).await;
+        sqlx::query("UPDATE meetings SET kind = 'thoughts' WHERE id = 'meeting-thoughts'")
+            .execute(lib.library.writer().await.unwrap())
+            .await
+            .unwrap();
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(state(&lib, "meeting-thoughts").await, (Some("off".into()), "deleted".into()));
+        assert!(!folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn detection_cut_short_by_a_quit_runs_again_or_says_why_the_audio_was_kept() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        // Saved long ago and never stamped: the app quit while detecting
+        recording(&lib, "meeting-old", at(1, 9), 3).await;
+        // With the model there, the sweep leaves it for detection to run again
+        let again = Guards {
+            detect_again: true,
+            ..Guards::default()
+        };
+        let report = lib.library.retention_sweep(&lib.roots, at(1, 10), &none(), again).await.unwrap();
+        assert_eq!(report.detect_again, ["meeting-old"]);
+        assert_eq!(report.detection_kept, 0);
+        assert_eq!(state(&lib, "meeting-old").await, (None, "present".into()));
+        // Without it, the audio is kept and the sweep says why
+        let report = lib
+            .library
+            .retention_sweep(&lib.roots, at(1, 11), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert!(report.detect_again.is_empty());
+        assert_eq!(report.detection_kept, 1);
+        assert_eq!(state(&lib, "meeting-old").await, (Some("keep".into()), "present".into()));
+    }
+
+    #[tokio::test]
+    async fn detection_that_finished_before_a_quit_is_not_run_again() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        recording(&lib, "meeting-old", at(1, 9), 3).await;
+        detected(&lib, "meeting-old").await;
+        let again = Guards {
+            detect_again: true,
+            ..Guards::default()
+        };
+        let report = lib.library.retention_sweep(&lib.roots, at(1, 10), &none(), again).await.unwrap();
+        assert!(report.detect_again.is_empty());
+        assert_eq!(state(&lib, "meeting-old").await, (Some("off".into()), "deleted".into()));
+    }
+
+    #[tokio::test]
+    async fn the_sweep_leaves_a_recording_alone_while_its_detection_is_pending() {
+        let lib = library().await;
+        off_with_detection(&lib).await;
+        let folder = recording(&lib, "meeting-pending", at(1, 9), 3).await;
+        let waiting = crate::who_spoke::commands::Pending::start("meeting-pending");
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(r.stamped, 0);
+        assert_eq!(
+            state(&lib, "meeting-pending").await,
+            (None, "present".into()),
+            "not stamped keep while waiting"
+        );
+        drop(waiting);
+        // Done (true): the audio goes
+        lib.library
+            .stamp_after_detection("meeting-pending", &lib.roots, at(1, 10), true, Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(state(&lib, "meeting-pending").await, (Some("off".into()), "deleted".into()));
+        assert!(!folder.join("audio.mp4").exists());
     }
 
     #[tokio::test]

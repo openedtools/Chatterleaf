@@ -4,13 +4,16 @@
 // its own file (Connections.tsx).
 
 import { useEffect, useState } from 'react';
-import { checkForUpdate, showFolder } from '@/lib/api';
+import { aboutTexts, checkForUpdate, showFolder, type AboutTexts } from '@/lib/api';
+import { checkWords, markChecked, readAutoCheck, writeAutoCheck } from '@/lib/updates';
+import { InstallButton, ReleaseNotes } from '../UpdateNotice';
 import { CONFIDENCE_KEY, readFlag, writeFlag } from '@/lib/settings';
 import type { Preferences, UpdateCheck } from '@/lib/types';
 import { useRecorder } from '../Recorder';
 import { Problem, Setting, Switch } from './parts';
 import { SpeechModels } from './SpeechModels';
 import { LanguageSetting, RecordingMore } from './RecordingMore';
+import { SpeakerSettings } from './SpeakerSettings';
 
 export function RecordingSection() {
   const { info, chooseMicrophone, setSystemAudio, busy, live } = useRecorder();
@@ -63,6 +66,8 @@ export function TranscriptionSection() {
         />
       </Setting>
       <LanguageSetting />
+      {/* AE6 package 5 */}
+      <SpeakerSettings />
     </>
   );
 }
@@ -105,11 +110,16 @@ export function AboutSection({ prefs }: { prefs: Preferences | null }) {
   const [checking, setChecking] = useState(false);
   const [answer, setAnswer] = useState<UpdateCheck | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [daily, setDaily] = useState(false);
+  const [texts, setTexts] = useState<AboutTexts | null>(null);
+  const [open, setOpen] = useState<'licence' | 'notices' | null>(null);
+  useEffect(() => setDaily(readAutoCheck()), []);
   const check = async () => {
     setChecking(true);
     setProblem(null);
     setAnswer(null);
     try {
+      markChecked(Date.now());
       setAnswer(await checkForUpdate());
     } catch (e) {
       setProblem(String(e));
@@ -117,28 +127,57 @@ export function AboutSection({ prefs }: { prefs: Preferences | null }) {
       setChecking(false);
     }
   };
+  const show = async (which: 'licence' | 'notices') => {
+    if (open === which) return setOpen(null);
+    try {
+      setTexts(texts ?? (await aboutTexts()));
+      setOpen(which);
+    } catch (e) {
+      setProblem(String(e));
+    }
+  };
   return (
     <>
-      <Setting id="version" label="Version" hint="A preview of the new Chatterleaf desktop app.">
+      <Setting id="version" label="Version" hint="The version of Chatterleaf on this computer.">
         <span className="value">Chatterleaf {prefs?.version ?? ''}</span>
       </Setting>
-      <Setting id="updates" label="Updates" hint="Asks for a newer version only when you press the button.">
+      <Setting id="updates" label="Updates" hint="Asks for a newer version only when you press the button. Nothing is installed until you choose.">
         <button type="button" className="quiet-button" disabled={checking} onClick={() => void check()}>
           {checking ? 'Checking\u2026' : 'Check for updates'}
         </button>
         <span className="value" role="status">
-          {answer && (answer.available ? `Chatterleaf ${answer.available} is out. Installing it from here comes in a later step.` : 'You have the latest version.')}
+          {answer && checkWords(answer.available)}
         </span>
-        {answer?.available && answer.notes && (
-          <div className="release-notes" tabIndex={0} role="region" aria-label={`What is new in ${answer.available}`} data-testid="release-notes">
-            {answer.notes}
-          </div>
-        )}
+        {answer?.available && <InstallButton version={answer.available} />}
+        {answer && <ReleaseNotes answer={answer} />}
+      </Setting>
+      <Setting id="daily-check" label="Check once a day" hint="Off unless you turn it on. Then Chatterleaf asks once a day, when it starts, and tells you if there is a newer version.">
+        <Switch
+          on={daily}
+          labelledBy="daily-check-label"
+          onChange={(on) => {
+            writeAutoCheck(on);
+            setDaily(on);
+          }}
+        />
       </Setting>
       <Problem text={problem} />
       <Setting id="licence" label="Licence" hint="Free software: you may read, change and share it.">
         <span className="value">GNU Affero General Public License 3.0</span>
+        <button type="button" className="quiet-button" aria-expanded={open === 'licence'} aria-controls="about-text" onClick={() => void show('licence')}>
+          {open === 'licence' ? 'Hide the licence' : 'Read the licence'}
+        </button>
       </Setting>
+      <Setting id="notices" label="Third-party notices" hint="The software and models Chatterleaf uses, and the open-source project parts of it came from, with their licences.">
+        <button type="button" className="quiet-button" aria-expanded={open === 'notices'} aria-controls="about-text" onClick={() => void show('notices')}>
+          {open === 'notices' ? 'Hide the notices' : 'Read the notices'}
+        </button>
+      </Setting>
+      {open && texts && (
+        <pre className="about-text" id="about-text" tabIndex={0} role="region" aria-label={open === 'licence' ? 'Licence' : 'Third-party notices'} data-testid="about-text">
+          {open === 'licence' ? texts.licence : texts.notices}
+        </pre>
+      )}
     </>
   );
 }

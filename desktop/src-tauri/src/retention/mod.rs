@@ -5,5 +5,8 @@
 
 pub mod commands;
 pub mod files;
+// AE6: the earlier app's daily Windows task starts this app with `--retention-sweep`
+pub mod headless;
+pub mod task;
 pub mod policy;
 pub mod sweep;

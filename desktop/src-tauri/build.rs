@@ -110,6 +110,31 @@ const COMMANDS: &[&str] = &[
     "connector_add",
     "connector_remove",
     "connector_test",
+    // AE6
+    "update_install",
+    "update_blocked",
+    "about_texts",
+    // AE6: meetings made, renamed and deleted; the meeting page's audio, parts and pages
+    "meeting_create",
+    "meeting_rename",
+    "meeting_discard_empty",
+    "meeting_delete",
+    "meeting_open",
+    "meeting_lines",
+    "meeting_audio",
+    "meeting_keep_audio",
+    "meeting_delete_audio",
+    "meeting_show_folder",
+    "summary_save",
+    // AE6 package 5: speakers from saved audio
+    "speaker_detection",
+    "speaker_models",
+    "speaker_model_download",
+    "speaker_model_cancel",
+    "speakers_detect",
+    "speakers_detect_stop",
+    "speaker_two_people",
+    "speakers_set_detect_on_save",
 ];
 
 fn main() {

@@ -1,5 +1,8 @@
 // Applies brand/brand.json to the places that need the app's name and identity:
 //   frontend/src-tauri/tauri.conf.json         productName, mainBinaryName, identifier, window title
+//   desktop/src-tauri/tauri.conf.json          the same, for the new desktop app (plan AE6: its program
+//                                              keeps the earlier app's name, so installed paths and the
+//                                              Claude connector entry `quire --mcp` keep working)
 //   frontend/src/lib/brand.generated.ts        constants for the interface
 //   frontend/src-tauri/src/brand_generated.rs  constants for the Rust core
 // Usage: node scripts/brand-apply.mjs [--check]     (--check fails if anything has drifted)
@@ -16,6 +19,7 @@ const DIR_NAME = new RegExp('^[^<>:"/\\\\|?*\\u0000-\\u001f' + EM + ']{1,80}$');
 const FILES = {
   brand: 'brand/brand.json',
   conf: 'frontend/src-tauri/tauri.conf.json',
+  desktopConf: 'desktop/src-tauri/tauri.conf.json',
   ts: 'frontend/src/lib/brand.generated.ts',
   rs: 'frontend/src-tauri/src/brand_generated.rs',
 };
@@ -100,6 +104,7 @@ function expected(root) {
   const confPath = path.join(root, FILES.conf);
   return [
     { file: FILES.conf, content: applyToTauriConf(readFileSync(confPath, 'utf8'), brand) },
+    { file: FILES.desktopConf, content: applyToTauriConf(readFileSync(path.join(root, FILES.desktopConf), 'utf8'), brand) },
     { file: FILES.ts, content: renderTs(brand) },
     { file: FILES.rs, content: renderRs(brand) },
   ];

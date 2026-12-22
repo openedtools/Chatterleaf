@@ -2,7 +2,7 @@
 
 The new Chatterleaf desktop app, written from scratch (plan Phase AE in `intent/private-meeting-recorder/plan.md`). It will replace the app in `frontend/` once it does everything people use. It has the same name and app identifier (`com.openedtools.notes`) and opens the same library, so the switch can be an ordinary update.
 
-Built so far (AE1): the window, the sidebar with folders and meetings, and a page that shows a saved meeting (summary, notes, transcript, who spoke when, a reading view). It reads and writes the existing library through its own code and never changes the library's schema. No recording yet, and no installers.
+Built so far (AE1): the window, the sidebar with folders and meetings, and a page that shows a saved meeting (summary, notes, transcript, who spoke when, a reading view). It reads and writes the existing library through its own code. Later phases added recording, speech, summaries, sync and the release build (AE6, below).
 
 AE2: speech to text behind one interface (`src-tauri/src/speech`), with two engines, both optional downloads: Parakeet (ONNX Runtime through `ort`, the default, 25 European languages) and Whisper (whisper.cpp through `whisper-rs`, Metal on the Mac, about 100 languages). A plain Speech models page lists the models with size and languages, downloads them with progress (resume, cancel), deletes them, and chooses the one that transcribes. Recording, which uses it, comes in AE4.
 
@@ -16,7 +16,7 @@ Tauri 2 with a Rust core in `src-tauri/`, and a Next.js static export in `src/`,
 
 ## Safety: development never opens the real library
 
-A development build will not start unless `CHATTERLEAF_DATA_DIR` names a folder holding a test library (`meeting_minutes.sqlite`), and it refuses the app's real data folder. The library is opened as it is: the app refuses a missing file (it never creates one), a database that is not a Chatterleaf library, and a library at a schema version it does not know (a newer or an older app's), with a message saying why.
+A development build will not start unless `CHATTERLEAF_DATA_DIR` names a folder holding a test library (`meeting_minutes.sqlite`), and it refuses the app's real data folder. The app refuses a missing file (a development build never creates one), a database that is not a Chatterleaf library, and a library at a schema version it does not know (a newer app's), with a message saying why. An older library is brought up to date first (AE6): a checked copy goes into `backups/` (the newest three kept), then the earlier app's own schema files in `src-tauri/migrations` are applied, recorded as the earlier app records them. Never while the earlier app has the library open.
 
 ## Speech models
 
@@ -31,6 +31,8 @@ Try a model on an audio file (development only; it reads the folder you name):
 ```
 
 The parity test (`speech::parity`) transcribes the repository's fixture recordings with every model already on this computer, from `CHATTERLEAF_TEST_MODELS` or the earlier app's models folder, always through a copy in a temporary folder, and compares the words with the earlier app's (`src-tauri/tests/speech/expected.json`). Without a model it says so and passes. Tests never download: downloads are tested against a small server on localhost.
+
+Speaker models are catalogued the same way in `src-tauri/speaker-models.json` and kept in `models/speaker/`, where the earlier app keeps them. Speaker detection (`src-tauri/src/who_spoke/`) is tested on `src-tauri/tests/speakers/two-voices.m4a` and `three-voices.m4a`, macOS voices made by `make-fixture.py`. The real-model tests need `CHATTERLEAF_TEST_SPEAKER_MODEL_DIR`, a folder holding the speaker model under any name (it is checked against its pinned SHA-256 and copied; nothing is downloaded); without it they say so and pass. Each `<name>.expected.json` is what the earlier app's own code made of the fixture, written by its ignored test `speaker_fixture_expected_for_new_app`.
 
 ## Summaries and AI
 
@@ -67,6 +69,17 @@ To try a copy of a real library, copy `meeting_minutes.sqlite` to a new folder a
 - The repository lint (`cd frontend && pnpm lint`) checks `desktop/` too: no em dashes, no personal data, no trace of the inherited project's name, and no code taken from `frontend/src` or `frontend/src-tauri/src`.
 - Where the code comes from: inherited code is never copied. Chatterleaf's own earlier code (in `frontend/`) is rewritten rather than copied, in this app's own structure and words, so the old folder can be deleted cleanly. The old app is read only to learn facts: what the library stores and how a feature behaves.
 
+## Release (AE6)
+
+- A release build merges `src-tauri/tauri.release.conf.json`: the `shipped` feature, installers with signed update files, FFmpeg and the summary helper bundled beside the app (put them in `src-tauri/binaries/` as `ffmpeg-<target>` and `llama-helper-<target>`; the folder is not tracked). The program is named `quire`, as the earlier app's.
+- `quire --build-info` prints the version and whether it is shipped; `node scripts/check-bundle.mjs <Chatterleaf.app> <version>` checks a built app with it.
+- `scripts/release.sh` prints what a release would do and changes nothing; `--publish` makes the real release and needs the owner's yes, the update signing key in `~/.config/quire`, FFmpeg's sources and a Windows installer built on the PC. Tested in `tests/unit/release.test.ts`.
+- The log is `quire.log` in the earlier app's log folder (`<data folder>/logs` for a development build): the version first, never transcript text, names or keys.
+- Updates install only with a click (Settings, About, or the notice the optional daily check shows) and never during a recording.
+- `quire --build-info` also prints the build mark written into the program; `node scripts/check-bundle.mjs --windows <setup.exe> <version>` finds it in a Windows installer's quire.exe (unpacked with `7zz`), and the release refuses anything but a shipped build of the version.
+- On Windows, every build merges `src-tauri/tauri.windows.conf.json`: the installer hooks in `src-tauri/windows/hooks.nsh` and the signing script `src-tauri/scripts/sign-windows.ps1` (signs only with a DigiCert key pair set up on the PC). Build the installer there with `bun tauri build --config src-tauri/tauri.release.conf.json`.
+- `quire --retention-sweep` (started by the earlier app's daily Windows task) sweeps audio once with no window while no copy of the app is open, then ends.
+
 ## Windows
 
-Not built or tested on Windows yet. The code uses Tauri's path API and `Path` joins, nothing Mac-only. For speech on Windows: `ort` downloads and links a prebuilt ONNX Runtime at build time here; if that clashes with another copy of `onnxruntime.dll` on the PC (the earlier app switched to `load-dynamic` with the DLL shipped beside the app), do the same and call `ort::init_from` before the first session. Whisper builds whisper.cpp for the processor there (no GPU yet); the earlier app's Vulkan build is the model if one is wanted. The parity test looks for the earlier app's models in `%APPDATA%\com.openedtools.notes\models`. The schema check compares versions, not checksums, so a Windows library (whose schema files were checked out with CRLF line endings) passes the same way.
+Not built or tested on Windows yet. The code uses Tauri's path API and `Path` joins, nothing Mac-only. For speech on Windows: `ort` downloads pyke's prebuilt ONNX Runtime and links it statically, so no `onnxruntime.dll` is loaded and none can clash with System32's; the program does import DirectML.dll (ort-sys links it on every Windows build), which is a hand check on the PC (plan AE6). Whisper builds whisper.cpp for the processor there (no GPU yet); the earlier app's Vulkan build is the model if one is wanted. The parity test looks for the earlier app's models in `%APPDATA%\com.openedtools.notes\models`. The schema check compares versions, not checksums, so a Windows library (whose schema files were checked out with CRLF line endings) passes the same way; when it brings one up to date it records CRLF checksums, as the earlier Windows build did.

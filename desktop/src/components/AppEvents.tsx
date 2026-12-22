@@ -13,7 +13,12 @@ export function AppEvents() {
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     if (!inApp()) return;
-    const offs = [listen('open-settings', () => router.push('/settings/')), listen<string>('tray-problem', (e) => setNotice(String(e.payload)))];
+    const offs = [
+      listen('open-settings', () => router.push('/settings/')),
+      listen<string>('tray-problem', (e) => setNotice(String(e.payload))),
+      // AE6 package 5: why detection on save kept a recording's audio
+      listen<string>('speaker-detection-note', (e) => setNotice(String(e.payload))),
+    ];
     return () => offs.forEach((off) => void off.then((f) => f()));
   }, [router]);
   useEffect(() => {

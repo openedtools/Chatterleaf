@@ -74,6 +74,7 @@ pub fn load(store: &ModelStore, spec: &ModelSpec) -> Result<Box<dyn Engine>> {
     Ok(match spec.engine {
         EngineKind::Parakeet => Box::new(parakeet::Parakeet::load(&store.folder_of(spec), &spec.id)?),
         EngineKind::Whisper => Box::new(whisper::Whisper::load(&store.path_of(spec, &spec.files[0]), &spec.id)?),
+        EngineKind::Speaker => anyhow::bail!("{} does not turn speech into text", spec.label),
     })
 }
 

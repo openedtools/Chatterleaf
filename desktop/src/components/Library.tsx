@@ -4,8 +4,9 @@
 // in the sidebar, and whether the reading view is on.
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { libraryStatus, listMeetings, moveMeeting } from '@/lib/api';
-import type { LibraryStatus, Listing } from '@/lib/types';
+import { listen } from '@tauri-apps/api/event';
+import { inApp, libraryStatus, listMeetings, moveMeeting } from '@/lib/api';
+import type { LibraryStatus, Listing, MeetingRow } from '@/lib/types';
 
 type Library = {
   status: LibraryStatus | null;
@@ -21,6 +22,10 @@ type Library = {
   reload: () => Promise<void>;
   /** Files a meeting in a folder (null: in no folder); the list follows at once. Throws why not. */
   fileMeeting: (meetingId: string, folderId: string | null) => Promise<void>;
+  /** AE6: a meeting just made, shown at once */
+  addMeeting: (row: MeetingRow) => void;
+  /** AE6: a meeting deleted or tidied away, gone from the list at once */
+  dropMeeting: (id: string) => void;
 };
 
 /** Folder leaf colours, taking turns by the order folders were made in; no folder is the app's own */
@@ -62,6 +67,26 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       // The list stays as it was; the next reload tries again
     }
   }, []);
+  // AE6: what sync brought in (a rename on another device, a new or deleted meeting) shows at once
+  useEffect(() => {
+    if (!inApp()) return;
+    let gone = false;
+    let stop: (() => void) | null = null;
+    listen('vault-synced', () => void reload()).then((un) => {
+      if (gone) un();
+      else stop = un;
+    });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [reload]);
+  const addMeeting = useCallback((row: MeetingRow) => {
+    setListing((l) => (l ? { ...l, meetings: [row, ...l.meetings.filter((m) => m.id !== row.id)] } : l));
+  }, []);
+  const dropMeeting = useCallback((id: string) => {
+    setListing((l) => (l ? { ...l, meetings: l.meetings.filter((m) => m.id !== id) } : l));
+  }, []);
   const renameMeeting = useCallback((id: string, title: string) => {
     setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === id ? { ...m, title } : m)) } : l));
   }, []);
@@ -70,7 +95,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === meetingId ? { ...m, folder_id: folderId } : m)) } : l));
   }, []);
   return (
-    <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting, reload, fileMeeting }}>{children}</Context.Provider>
+    <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting, reload, fileMeeting, addMeeting, dropMeeting }}>{children}</Context.Provider>
   );
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 // @ts-ignore plain ES module without types
-import { contrast, evaluateContrast, parseTokens } from '../../scripts/lint/contrast.mjs';
+import { chosenThemeDrift, contrast, evaluateContrast, parseDesktopTokens, parseTokens } from '../../scripts/lint/contrast.mjs';
 
 type Tokens = Record<'light' | 'dark', Record<string, number[]>>;
 
@@ -57,5 +57,35 @@ describe('evaluateContrast', () => {
   test('the real token file passes', () => {
     const spec = JSON.parse(readFileSync(path.join(STYLES, 'tokens.contrast.json'), 'utf8'));
     expect(evaluateContrast(tokens, spec).failures).toEqual([]);
+  });
+});
+
+describe('the new desktop app (desktop/src/app)', () => {
+  const APP = path.resolve(import.meta.dir, '../../../desktop/src/app');
+  const css = (light: string, dark: string, chosenLight = light, chosenDark = dark) =>
+    `:root {\n  --w: 1px;\n}\n:root {\n${light}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n${dark}\n  }\n}\n` +
+    `:root[data-theme='light'] {\n${chosenLight}\n}\n:root[data-theme='dark'] {\n${chosenDark}\n}\n`;
+
+  test('light is the :root block with --paper; dark comes from the media block over light', () => {
+    const t = parseDesktopTokens(css('  --paper: 1 2 3;\n  --ink: 4 5 6;', '    --paper: 7 8 9;'));
+    expect(t.light).toEqual({ paper: [1, 2, 3], ink: [4, 5, 6] });
+    expect(t.dark).toEqual({ paper: [7, 8, 9], ink: [4, 5, 6] });
+  });
+
+  test('a theme chosen in Settings must repeat the system theme of the same name', () => {
+    const same = parseDesktopTokens(css('  --paper: 1 2 3;', '    --paper: 7 8 9;', '  --paper: 1 2 3;', '  --paper: 7 8 9;'));
+    expect(chosenThemeDrift(same)).toEqual([]);
+    const drifted = parseDesktopTokens(css('  --paper: 1 2 3;', '    --paper: 7 8 9;', '  --paper: 1 2 3;', '  --paper: 7 8 8;'));
+    expect(chosenThemeDrift(drifted)).toEqual(['dark: --paper is 7 8 8 when chosen in Settings but 7 8 9 from the system']);
+    const missing = parseDesktopTokens(css('  --paper: 1 2 3;', '    --paper: 7 8 9;', '  --paper: 1 2 3;', ''));
+    expect(chosenThemeDrift(missing)).toEqual(['dark: --paper differs between light and dark but is missing when chosen in Settings']);
+  });
+
+  test('the real tokens pass every pair, and the chosen themes match', () => {
+    const t = parseDesktopTokens(readFileSync(path.join(APP, 'globals.css'), 'utf8'));
+    const spec = JSON.parse(readFileSync(path.join(APP, 'contrast.json'), 'utf8'));
+    expect(evaluateContrast(t, spec).failures).toEqual([]);
+    expect(chosenThemeDrift(t)).toEqual([]);
+    expect(spec.pairs.length).toBeGreaterThan(20);
   });
 });

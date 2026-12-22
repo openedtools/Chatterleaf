@@ -14,6 +14,7 @@ import { MeetingMore } from './MeetingMore';
 import { CopyPanel, meetingItems } from './Handoff';
 import { isSlot, Transcript } from './Transcript';
 import { SpeakerTools } from './SpeakerTools';
+import { useSpeakersDetected } from '@/lib/whoSpoke';
 import { getMeeting, listPeople, nameSpeaker, problemText } from '@/lib/api';
 import { Blocks, type OnTime } from './Markdown';
 import { CalendarIcon, ClockIcon, ColumnsIcon, FolderIcon, ReadIcon } from './Icons';
@@ -22,6 +23,15 @@ import { clock, dayDate, length, lineAt, speakerColour, speakerLabel, stretches 
 import { parseBlocks, sectionKind, sections, type Section } from '@/lib/markdown';
 import type { DecisionTime, Meeting, Person, Segment } from '@/lib/types';
 import { RecordedOn } from './RecordedOn';
+// AE6: the split, the audio in words, a notes-first meeting, a summary changed by hand, pages
+import { AudioStatus, NoRecording, SplitBar, SummaryEdit, useSplit } from './MeetingParts';
+import { meetingLines, showMeetingFolder } from '@/lib/api';
+import { keepFlag, readFlag, TRANSCRIPT_HIDDEN_KEY } from '@/lib/meetings';
+import type { AudioView, LineCursor, Part } from '@/lib/types';
+import { say } from './Handoff';
+
+/** How many lines each later page of a long transcript brings */
+const PAGE = 1000;
 
 const speakerFill = (n: number, share = 0.5) => `color-mix(in srgb, rgb(var(--speaker-${n})) ${Math.round(share * 100)}%, rgb(var(--paper)))`;
 
@@ -63,7 +73,7 @@ function SummaryControls({ writer, has, elsewhere }: { writer: Writer; has: bool
   );
 }
 
-function Summary({ text, writer, elsewhere, onTime }: { text: string | null; writer: Writer; elsewhere: boolean; onTime?: OnTime }) {
+function Summary({ text, writer, elsewhere, onTime, onEdit }: { text: string | null; writer: Writer; elsewhere: boolean; onTime?: OnTime; onEdit?: () => void }) {
   const parts = useMemo(() => (text ? sections(parseBlocks(text)) : []), [text]);
   const intro = parts.filter((p) => p.title === null);
   const titled = parts.filter((p) => p.title !== null);
@@ -83,6 +93,11 @@ function Summary({ text, writer, elsewhere, onTime }: { text: string | null; wri
       <div className="summary-head">
         <h2 className="section-title">Summary</h2>
         <SummaryControls writer={writer} has={!!writer.text} elsewhere={elsewhere} />
+        {onEdit && text && !elsewhere && writer.phase !== 'writing' && writer.phase !== 'starting' && writer.phase !== 'reading' && (
+          <button type="button" className="quiet-button" onClick={onEdit}>
+            Edit
+          </button>
+        )}
       </div>
       {writer.phase === 'failed' && writer.problem && (
         <p className="summary-problem" role="alert">
@@ -100,11 +115,11 @@ function Summary({ text, writer, elsewhere, onTime }: { text: string | null; wri
 }
 
 // AE5b: notes are edited here (MyNotes)
-function Notes({ meeting }: { meeting: Meeting }) {
+function Notes({ meeting, focus = false }: { meeting: Meeting; focus?: boolean }) {
   return (
     <Torn tone="slip" seed={5} label="My notes">
       <h2 className="section-title">My notes</h2>
-      <MyNotes meetingId={meeting.id} locked={meeting.elsewhere} shown={meeting.notes_markdown} />
+      <MyNotes meetingId={meeting.id} locked={meeting.elsewhere} shown={meeting.notes_markdown} focus={focus} />
     </Torn>
   );
 }
@@ -303,7 +318,18 @@ function Timeline({
   );
 }
 
-export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: number | null }) {
+type PageInfo = {
+  /** Every line the meeting has; the rest after the first page come in pages */
+  totalLines?: number;
+  parts?: Part[];
+  audio?: AudioView | null;
+  /** Just made by New meeting: My notes is ready to type */
+  fresh?: boolean;
+  /** Where the next page of lines starts (null: every line is here) */
+  next?: LineCursor | null;
+};
+
+export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio: firstAudio = null, fresh = false, next: firstNext = null }: { meeting: Meeting; at?: number | null } & PageInfo) {
   const { reading, setReading, renameMeeting, listing, fileMeeting } = useLibrary();
   // The folder as the list knows it, so a drag in the sidebar shows here at once
   const row = listing?.meetings.find((m) => m.id === loaded.id);
@@ -311,6 +337,44 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
   const [moveProblem, setMoveProblem] = useState<string | null>(null);
   // The lines change as they are edited and their speakers named
   const [segments, setSegments] = useState(loaded.segments);
+  // AE6: the rest of a long transcript, a page at a time, each after the last line read (so
+  // lines merged or restored meanwhile never shift what comes next); this view is made again
+  // (by its key) for another meeting, so a page never lands in the wrong one
+  const [next, setNext] = useState<LineCursor | null>(firstNext);
+  const [read, setRead] = useState(loaded.segments.length);
+  const total = Math.max(totalLines ?? loaded.segments.length, read);
+  useEffect(() => {
+    if (!next) return;
+    let live = true;
+    meetingLines(loaded.id, next, PAGE)
+      .then((page) => {
+        if (!live) return;
+        setSegments((all) => {
+          const seen = new Set(all.map((l) => l.id));
+          return [...all, ...page.lines.filter((l) => !seen.has(l.id))];
+        });
+        setRead((n) => n + page.lines.length);
+        setNext(page.next);
+      })
+      .catch((e) => {
+        if (!live) return;
+        setNext(null);
+        setPageProblem(`Only part of the transcript could be read: ${problemText(e)}. Open the meeting again to read the rest.`);
+      });
+    return () => {
+      live = false;
+    };
+  }, [loaded.id, next]);
+  const loading = next ? Math.max(0, total - read) : 0;
+  const [pageProblem, setPageProblem] = useState<string | null>(null);
+  const [audio, setAudio] = useState<AudioView | null>(firstAudio);
+  const [editingSummary, setEditingSummary] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => setHidden(readFlag(TRANSCRIPT_HIDDEN_KEY)), []);
+  const split = useSplit();
+  const columns = useRef<HTMLDivElement>(null);
+  // A meeting with notes only: no folder, no lines
+  const notesOnly = audio ? !audio.has_folder && total === 0 : false;
   const meeting = useMemo(() => ({ ...loaded, segments }), [loaded, segments]);
   const [lit, setLit] = useState<string | null>(null);
   const [title, setTitle] = useState(meeting.title);
@@ -333,16 +397,24 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
     if (line) pick(line);
   };
   const goTo = meeting.segments.length ? { go: (seconds: number | null) => seconds != null && goToTime(seconds) } : undefined;
-  // Opened at a moment (from an answer across meetings)
+  // Opened at a moment (a search hit, a person's line, an answer's source): once the pages reach
+  // that moment. The last moment gone to is kept, so a later link into this same meeting goes too.
+  const went = useRef<number | null>(null);
   useEffect(() => {
-    if (at != null) window.setTimeout(() => goToTime(at), 50);
+    if (at == null || went.current === at) return;
+    const last = segments[segments.length - 1]?.start ?? 0;
+    if (next && last < at) return;
+    went.current = at;
+    window.setTimeout(() => goToTime(at), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [at]);
+  }, [at, segments, next]);
+  // AE6 package 5: speakers detected (from More, or after a recording) are read again
+  useSpeakersDetected(meeting.id, () => void getMeeting(meeting.id).then((fresh) => fresh && setSegments(fresh.segments)));
 
   return (
     <article className="meeting" data-reading={reading}>
       <header className="meeting-head">
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         <div className="meta">
           {facts[0] && (
             <span>
@@ -397,10 +469,38 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
           </span>
           {meeting.kind === 'thoughts' && <span>My thoughts</span>}
           <RecordedOn meetingId={meeting.id} elsewhere={meeting.elsewhere} />
+          <AudioStatus meetingId={meeting.id} audio={audio} onAudio={setAudio} />
           <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 16 }}>
             <CopyPanel meeting={meeting} />
-            <MeetingMore meeting={meeting} extra={meetingItems(meeting)} />
+            <MeetingMore
+              meeting={meeting}
+              extra={[
+                ...meetingItems(meeting),
+                ...(audio?.has_folder
+                  ? [
+                      {
+                        key: 'folder',
+                        label: 'Open recording folder',
+                        onChoose: () => void showMeetingFolder(meeting.id).catch((e) => say(problemText(e))),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
           </span>
+          {!notesOnly && !reading && (
+            <button
+              type="button"
+              className="quiet-button"
+              aria-pressed={hidden}
+              onClick={() => {
+                setHidden(!hidden);
+                keepFlag(TRANSCRIPT_HIDDEN_KEY, !hidden);
+              }}
+            >
+              {hidden ? 'Show transcript' : 'Hide transcript'}
+            </button>
+          )}
           <button type="button" className="quiet-button" onClick={() => setReading(!reading)} aria-pressed={reading}>
             {reading ? <ColumnsIcon /> : <ReadIcon />}
             {reading ? 'Three columns' : 'Reading view'}
@@ -414,14 +514,51 @@ export function MeetingView({ meeting: loaded, at }: { meeting: Meeting; at?: nu
         onNamed={(key, name) => setSegments((all) => all.map((s) => (s.speaker_key === key ? { ...s, speaker_name: name } : s)))}
         onChanged={() => void getMeeting(meeting.id).then((fresh) => fresh && setSegments(fresh.segments))}
       />
-      <div className="columns">
-        <div className="middle">
-          <Summary text={writer.text} writer={writer} elsewhere={meeting.elsewhere} onTime={goTo} />
-          <AskBox meetingId={meeting.id} segments={meeting.segments} onLine={goToTime} />
-          <Notes meeting={meeting} />
+      {pageProblem && (
+        <p className="summary-problem" role="alert">
+          {pageProblem}
+        </p>
+      )}
+      {notesOnly ? (
+        <div className="columns notes-first">
+          <div className="middle">
+            <NoRecording meetingId={meeting.id} elsewhere={meeting.elsewhere} />
+            <Notes meeting={meeting} focus={fresh} />
+          </div>
         </div>
-        <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} />
-      </div>
+      ) : (
+        <div
+          ref={columns}
+          className={`columns split${hidden && !reading ? ' transcript-hidden' : ''}`}
+          style={{ '--notes-fr': `${100 - split.share}fr`, '--transcript-fr': `${split.share}fr` } as React.CSSProperties}
+        >
+          <div className="middle">
+            {editingSummary && writer.text ? (
+              <Torn tone="sheet" seed={2} label="Summary">
+                <h2 className="section-title">Summary</h2>
+                <SummaryEdit
+                  meetingId={meeting.id}
+                  text={writer.text}
+                  onCancel={() => setEditingSummary(false)}
+                  onSaved={(md) => {
+                    writer.replace(md);
+                    setEditingSummary(false);
+                    say('Summary saved.');
+                  }}
+                />
+              </Torn>
+            ) : (
+              <Summary text={writer.text} writer={writer} elsewhere={meeting.elsewhere} onTime={goTo} onEdit={() => setEditingSummary(true)} />
+            )}
+            <AskBox meetingId={meeting.id} segments={meeting.segments} onLine={goToTime} />
+            <Notes meeting={meeting} focus={fresh} />
+          </div>
+          {!hidden && !reading && <SplitBar share={split.share} onMove={split.set} columns={columns} />}
+          {(!hidden || reading) && (
+            <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} parts={parts} createdAt={meeting.created_at} more={loading} />
+          )}
+        </div>
+      )}
     </article>
   );
 }

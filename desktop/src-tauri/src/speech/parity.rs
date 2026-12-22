@@ -85,6 +85,7 @@ fn check_engine(engine: EngineKind) {
             let audio = super::audio::read_file(&fixtures().join(name)).unwrap();
             let started = std::time::Instant::now();
             let got = model.transcribe(&audio, None).unwrap();
+            // log-ok: a test-only module; the text is the fictional fixture recordings
             println!("parity: {} on {name} ({} ms): {}", spec.id, started.elapsed().as_millis(), got.text);
             match expected.get(&spec.id).and_then(|e| e.get(name)) {
                 Some(want) => assert_eq!(words(&got.text), words(want), "{} on {name} differs from the earlier app", spec.id),

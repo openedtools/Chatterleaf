@@ -9,7 +9,10 @@ import { memo, useId } from 'react';
 import { fibres, tornLeafPath } from '@/lib/tornLeaf';
 
 /** The pale core, which shows where coloured paper tears; the same in light and dark */
-const CORE = 'rgb(247 237 222 / 0.92)';
+const CORE = 'rgb(var(--leaf-core) / 0.92)';
+/** Light on the paper's raised side and its fibres, and shade at its foot and in its flecks */
+const GLINT = 'rgb(var(--glint))';
+const SHADE = 'rgb(var(--shadow))';
 
 const tiles = new Map<number, ReturnType<typeof fibres>>();
 function tileOf(size: number) {
@@ -36,19 +39,19 @@ export const PaperLeaf = memo(function PaperLeaf({ size, seed = 0, colour = 'rgb
   const { light, dark } = tileOf(tile);
   const unit = 456 / Math.max(size, 1);
   return (
-    <g transform={transform} style={{ filter: `drop-shadow(1.5px ${small ? 1.5 : 3}px ${small ? 1.5 : 3}px rgb(0 0 0 / 0.3))` }}>
+    <g transform={transform} style={{ filter: `drop-shadow(1.5px ${small ? 1.5 : 3}px ${small ? 1.5 : 3}px rgb(var(--shadow) / 0.3))` }}>
       <defs>
         <clipPath id={`${id}-clip`}>
           <path d={leaf} />
         </clipPath>
         <linearGradient id={`${id}-tone`} x1="1" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#fff" stopOpacity="0.16" />
-          <stop offset="0.5" stopColor="#fff" stopOpacity="0" />
-          <stop offset="1" stopColor="#000" stopOpacity="0.12" />
+          <stop offset="0" style={{ stopColor: GLINT }} stopOpacity="0.16" />
+          <stop offset="0.5" style={{ stopColor: GLINT }} stopOpacity="0" />
+          <stop offset="1" style={{ stopColor: SHADE }} stopOpacity="0.12" />
         </linearGradient>
         <pattern id={`${id}-fibres`} patternUnits="userSpaceOnUse" width={tile} height={tile}>
-          <path d={light.join('')} fill="none" stroke="#fff" strokeOpacity="0.09" strokeWidth={0.8 * unit} strokeLinecap="round" />
-          <path d={dark.join('')} fill="#000" fillOpacity="0.12" />
+          <path d={light.join('')} fill="none" style={{ stroke: GLINT }} strokeOpacity="0.09" strokeWidth={0.8 * unit} strokeLinecap="round" />
+          <path d={dark.join('')} style={{ fill: SHADE }} fillOpacity="0.12" />
         </pattern>
         <filter id={`${id}-grain`} x="0" y="0" width="100%" height="100%">
           <feTurbulence type="fractalNoise" baseFrequency={(0.9 / unit).toFixed(4)} numOctaves="2" seed="7" />

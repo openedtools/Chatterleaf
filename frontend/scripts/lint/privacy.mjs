@@ -17,7 +17,8 @@ const PLACEHOLDER_USERS = new Set(['me', 'you', 'user', 'username', 'yourname', 
 const BINARY = /\.(png|jpe?g|webp|ico|icns|bmp|gif|m4a|wav|mp3|mp4|onnx|ttf|woff2?|pdf|exe|dmg|zip|gz|xz)$/i;
 // Lockfiles hold upstream package metadata; applied migrations must never change (sqlx checksums).
 const EXEMPT = /(^|\/)(pnpm-lock\.yaml|Cargo\.lock|package-lock\.json)$/;
-const MIGRATION = /^frontend\/src-tauri\/migrations\//;
+// The new desktop app keeps byte-for-byte copies of the same applied migrations (plan AE6)
+export const MIGRATION = /^(frontend|desktop)\/src-tauri\/migrations\//;
 // The GNU AGPL version 3, word for word. Its wording can look like a private term, so this exact text
 // passes; change one character and the file is checked like any other.
 const STANDARD_LICENCE = '8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef';

@@ -33,6 +33,8 @@ describe('findSensitiveLogs', () => {
 
   test('only Rust app source is in scope', () => {
     expect(inScope('frontend/src-tauri/src/api/api.rs')).toBe(true);
+    expect(inScope('desktop/src-tauri/src/recording/commands.rs')).toBe(true);
+    expect(inScope('desktop/src-tauri/build.rs')).toBe(false);
     expect(inScope('frontend/src-tauri/build.rs')).toBe(false);
     expect(inScope('frontend/src/app/page.tsx')).toBe(false);
   });

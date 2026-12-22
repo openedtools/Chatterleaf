@@ -29,6 +29,17 @@ pub mod connector;
 pub mod fence;
 pub mod tray;
 
+// AE6: the release build, updates, the log file and bringing an older library up to date
+pub mod release;
+pub mod upgrade;
+pub mod log_file;
+pub mod updates;
+// AE6: meetings made, renamed and deleted; the meeting page's audio, parts and pages
+pub mod meetings;
+pub mod summary_formats;
+// AE6 package 5: speakers found from a meeting's saved audio
+pub mod who_spoke;
+
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
 
@@ -40,6 +51,8 @@ use tauri::Manager;
 
 /// A summary this app started that is still "being written" this long after is abandoned
 const STALE_SUMMARY_MINUTES: i64 = 30;
+/// How long the upgrade waits for the earlier app to let go of its lock (it may be restarting)
+const UPGRADE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// The open library, or why it could not be opened
 pub struct State(pub Result<Arc<Library>, String>);
@@ -95,6 +108,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // AE6: what the update check found, until it is installed
+        .manage(updates::Updates::default())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 retention::commands::on_focus(window.app_handle());
@@ -117,6 +132,8 @@ pub fn run() {
                     return Ok(());
                 }
             };
+            // AE6: from here on the error stream also goes to the log file
+            log_file::start(development, &dir, &app.package_info().version.to_string());
             if development {
                 if let Err(message) = tray::hold_instance(&dir) {
                     tray::startup_problem(app, message);
@@ -141,6 +158,8 @@ pub fn run() {
                 settings,
                 speech::download::Downloader::default(),
             )));
+            // AE6 package 5: speaker models live beside the speech models
+            app.manage(Arc::new(who_spoke::commands::Detector::new(models.clone())));
             let helper_env = std::env::var(providers::builtin::HELPER_VAR).ok();
             let exe_dir = std::env::current_exe()
                 .ok()
@@ -161,18 +180,45 @@ pub fn run() {
                 // copied library's settings point at
                 fence::set(&dir);
             }
+            // AE6: the earlier app's daily Windows audio check starts this program
+            #[cfg(all(windows, feature = "shipped"))]
+            retention::task::repoint_at_start();
             // A Claude Desktop entry that starts a copy of the app that is gone starts this one
             connector::repair_at_start(&dir);
             if let Err(e) = tray::start(app.handle()) {
                 eprintln!("tray: not shown: {e}");
             }
+            let path = dir.join(data_dir::DATABASE_FILE);
+            // AE6: an older library is brought up to date (a copy first), and a shipped build
+            // with none makes an empty one, before the earlier app's lock is taken below
+            // The earlier app's lock is taken (waiting a few seconds, as it may be restarting after
+            // the update) and held through the change, then kept while this app runs
+            let taken = std::cell::RefCell::new(None);
+            let prepared = tauri::async_runtime::block_on(upgrade::bring_up_to_date(&path, !development, chrono::Utc::now(), || {
+                match earlier_app::take_within(&dir, UPGRADE_LOCK_WAIT) {
+                    earlier_app::LockState::Held => anyhow::bail!("This library is from an older version of Chatterleaf and needs bringing up to date, but the earlier Chatterleaf has it open. Quit it, then open this one again."),
+                    earlier_app::LockState::Free(file) => {
+                        *taken.borrow_mut() = Some(file);
+                        Ok(())
+                    }
+                    earlier_app::LockState::Unopenable(_) => Ok(()),
+                }
+            }));
+            match &prepared {
+                Ok(upgrade::Outcome::Upgraded { applied, .. }) => eprintln!("library: brought up to date ({} schema change(s)), after a copy in backups/", applied.len()),
+                Ok(upgrade::Outcome::Created) => eprintln!("library: none was found, so an empty one was made"),
+                _ => {}
+            }
             // The earlier app's lock, held while this app runs, so its daily check never sweeps
             // under a recording this app is making
-            earlier_app::hold(dir.clone());
-            let path = dir.join(data_dir::DATABASE_FILE);
-            let opened = tauri::async_runtime::block_on(Library::open(&path))
-                .map(Arc::new)
-                .map_err(|e| format!("{e:#}"));
+            match taken.into_inner() {
+                Some(file) => earlier_app::keep(file),
+                None => earlier_app::hold(dir.clone()),
+            }
+            let opened = match prepared {
+                Ok(_) => tauri::async_runtime::block_on(Library::open(&path)).map(Arc::new).map_err(|e| format!("{e:#}")),
+                Err(e) => Err(format!("{e:#}")),
+            };
             if let Err(problem) = &opened {
                 eprintln!("library: not opened: {problem}");
             }
@@ -183,6 +229,8 @@ pub fn run() {
                 retention::commands::start(app.handle().clone(), library.clone());
                 // Sync with the other devices: at launch, on focus, every few minutes, after changes
                 vault::start(app.handle().clone(), library.clone());
+                // AE6: deletes left waiting on a file in use are tried again
+                meetings::start(app.handle().clone(), library.clone());
                 // Summaries this app was writing when it last closed: marked failed, the
                 // earlier one back. Only its own rows, and only when clearly abandoned.
                 let library = library.clone();
@@ -309,6 +357,31 @@ pub fn run() {
             connector::commands::connector_add,
             connector::commands::connector_remove,
             connector::commands::connector_test,
+            // ===== AE6 =====
+            updates::update_install,
+            updates::update_blocked,
+            release::about_texts,
+            // ===== AE6 meetings =====
+            meetings::commands::meeting_create,
+            meetings::commands::meeting_rename,
+            meetings::commands::meeting_discard_empty,
+            meetings::commands::meeting_delete,
+            meetings::commands::meeting_open,
+            meetings::commands::meeting_lines,
+            meetings::commands::meeting_audio,
+            meetings::commands::meeting_keep_audio,
+            meetings::commands::meeting_delete_audio,
+            meetings::commands::meeting_show_folder,
+            meetings::commands::summary_save,
+            // ===== AE6 package 5: speakers from saved audio =====
+            who_spoke::commands::speaker_detection,
+            who_spoke::commands::speaker_models,
+            who_spoke::commands::speaker_model_download,
+            who_spoke::commands::speaker_model_cancel,
+            who_spoke::commands::speakers_detect,
+            who_spoke::commands::speakers_detect_stop,
+            who_spoke::commands::speaker_two_people,
+            who_spoke::commands::speakers_set_detect_on_save,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

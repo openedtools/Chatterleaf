@@ -14,9 +14,12 @@ use super::policy::{clock_jumped, steady_now};
 use super::sweep::{ApplyPreview, Guards, SweepReport};
 use crate::library::Library;
 use crate::recording::commands::Recorder;
+use crate::who_spoke::commands::AudioDelete;
 
 const EVERY: Duration = Duration::from_secs(60 * 60);
 const FOCUS_GAP: Duration = Duration::from_secs(5 * 60);
+/// How long a yes waits for a sweep already going
+const AGREED_WAIT: Duration = Duration::from_secs(60);
 /// Told to the window when a sweep did something it shows
 pub const EVENT: &str = "retention";
 
@@ -33,6 +36,23 @@ pub struct Sweeper {
     /// The wall clock leapt ahead and the person has not said the time is right
     clock_jumped: AtomicBool,
     last_focus: Mutex<Option<Instant>>,
+    /// Recordings whose detection on save was run again since the app started
+    tried_again: Mutex<HashSet<String>>,
+}
+
+/// Which recording's detection runs again now: the first not tried yet, and once all were, round
+/// again from the first. One that can never finish (its drive is away) must not keep the rest
+/// from their turn.
+fn next_to_detect(tried: &mut HashSet<String>, waiting: &[String]) -> Option<String> {
+    let next = match waiting.iter().find(|id| !tried.contains(*id)) {
+        Some(id) => id.clone(),
+        None => {
+            tried.clear();
+            waiting.first()?.clone()
+        }
+    };
+    tried.insert(next.clone());
+    Some(next)
 }
 
 impl Sweeper {
@@ -82,22 +102,50 @@ async fn earlier_app_not_closed() -> bool {
     tauri::async_runtime::spawn_blocking(|| crate::earlier_app::presence() != crate::earlier_app::Presence::Closed).await.unwrap_or(true)
 }
 
+/// What deleting must wait for now: the earlier app open, or not known to be closed; the clock
+/// leapt ahead. Also whether detection on save cut short can run again (AE6 package 5).
+pub async fn guards(app: &tauri::AppHandle, now: chrono::DateTime<chrono::Utc>) -> Guards {
+    let sweeper = app.state::<Arc<Sweeper>>().inner().clone();
+    let earlier = earlier_app_not_closed().await;
+    sweeper.earlier_app_open.store(earlier, Ordering::SeqCst);
+    Guards {
+        clock_jumped: sweeper.check_clock(now, steady_now()),
+        earlier_app_open: earlier,
+        detect_again: crate::who_spoke::commands::can_detect(app),
+        deadline: None,
+    }
+}
+
 /// One sweep, unless one is going. `agreed` covers meetings the person said yes to.
 pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashSet<String>) -> Option<SweepReport> {
+    // AE6 package 5: a speaker detection is reading a meeting's audio; the next sweep goes ahead.
+    // Held to the end, so a detection starting meanwhile waits for the sweep.
+    let busy = AudioDelete::begin()?;
+    sweep_holding(app, library, agreed, busy, Duration::ZERO).await
+}
+
+/// As `sweep_once`, by a caller that already holds off speaker detection. A sweep already going
+/// is waited for up to `wait`, so what the person just said yes to is not dropped.
+async fn sweep_holding(
+    app: &tauri::AppHandle,
+    library: &Library,
+    agreed: HashSet<String>,
+    busy: AudioDelete,
+    wait: Duration,
+) -> Option<SweepReport> {
     let sweeper = app.state::<Arc<Sweeper>>().inner().clone();
-    if sweeper.running.swap(true, Ordering::SeqCst) {
-        return None;
+    let until = Instant::now() + wait;
+    while sweeper.running.swap(true, Ordering::SeqCst) {
+        if Instant::now() >= until {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let roots = app.state::<Arc<Recorder>>().roots();
     let now = chrono::Utc::now();
-    // Open, or not known to be closed: no audio is deleted
-    let earlier = earlier_app_not_closed().await;
-    sweeper.earlier_app_open.store(earlier, Ordering::SeqCst);
-    let guards = Guards {
-        clock_jumped: sweeper.check_clock(now, steady_now()),
-        earlier_app_open: earlier,
-    };
+    let guards = guards(app, now).await;
     let result = library.retention_sweep(&roots, now, &agreed, guards).await;
+    drop(busy);
     sweeper.running.store(false, Ordering::SeqCst);
     match result {
         Ok(report) => {
@@ -107,6 +155,17 @@ pub async fn sweep_once(app: &tauri::AppHandle, library: &Library, agreed: HashS
             }
             if report.deleted > 0 || !report.held.is_empty() || report.clock_went_back || report.clock_jumped {
                 let _ = app.emit(EVENT, &report);
+            }
+            // AE6 package 5: detection on save cut short by a quit runs again, one at a time,
+            // or, without the model, the person is told why the audio was kept
+            if report.detection_kept > 0 {
+                let _ = app.emit(crate::who_spoke::commands::NOTE_EVENT, super::sweep::DETECTION_KEPT);
+            }
+            if !report.detect_again.is_empty() && !crate::who_spoke::commands::detecting() && !crate::who_spoke::commands::any_pending() {
+                let next = next_to_detect(&mut sweeper.tried_again.lock().unwrap_or_else(|p| p.into_inner()), &report.detect_again);
+                if let Some(id) = next {
+                    crate::who_spoke::commands::after_save(app, &id);
+                }
             }
             Some(report)
         }
@@ -161,6 +220,15 @@ async fn view(library: &Library, sweeper: &Sweeper) -> Result<RetentionView, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_that_never_finishes_does_not_keep_the_rest_from_detection() {
+        let waiting = vec!["stuck".to_string(), "b".to_string(), "c".to_string()];
+        let mut tried = HashSet::new();
+        let turns: Vec<_> = (0..5).map(|_| next_to_detect(&mut tried, &waiting).unwrap()).collect();
+        assert_eq!(turns, ["stuck", "b", "c", "stuck", "b"]);
+        assert_eq!(next_to_detect(&mut tried, &[]), None);
+    }
 
     #[test]
     fn a_wall_clock_that_leaps_ahead_pauses_deleting_until_trusted() {
@@ -232,6 +300,10 @@ pub async fn retention_apply(
     if earlier_app_not_closed().await {
         return Err("Not while the earlier Chatterleaf app is open: it may be using these recordings. Close it, then apply.".into());
     }
+    // Not while speakers are being detected: the sweep below would be put off, and what was agreed
+    // to here would later go for good instead of to the Bin. Held through that sweep, so a
+    // detection starting meanwhile waits for it.
+    let busy = AudioDelete::begin().ok_or_else(|| crate::who_spoke::commands::DETECTING_NOW.to_string())?;
     let done = library
         .retention_apply(setting, chrono::Utc::now(), true, include_kept.unwrap_or(false))
         .await
@@ -239,8 +311,9 @@ pub async fn retention_apply(
     // Only the setting: the recordings were just stamped, so leaving Keep re-stamps nothing
     library.save_retention_setting(setting).await.map_err(plain)?;
     let agreed: HashSet<String> = done.due.into_iter().map(|(id, _)| id).collect();
-    if !agreed.is_empty() {
-        sweep_once(&app, &library, agreed).await;
+    if !agreed.is_empty() && sweep_holding(&app, &library, agreed, busy, AGREED_WAIT).await.is_none() {
+        // Never seen in practice: another sweep ran for a whole minute. They are due all the same
+        eprintln!("retention: the recordings applied to wait for the next sweep");
     }
     view(&library, &sweeper).await
 }
