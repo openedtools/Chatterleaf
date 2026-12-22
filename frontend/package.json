@@ -58,15 +58,6 @@
         "@radix-ui/react-switch": "^1.2.5",
         "@radix-ui/react-tabs": "^1.1.12",
         "@radix-ui/react-tooltip": "^1.2.8",
-        "@remirror/core": "^3.0.1",
-        "@remirror/extension-bold": "^3.0.1",
-        "@remirror/extension-italic": "^3.0.1",
-        "@remirror/extension-list": "^3.0.1",
-        "@remirror/extension-markdown": "^3.0.1",
-        "@remirror/extension-mention": "^3.0.1",
-        "@remirror/extension-underline": "^3.0.1",
-        "@remirror/pm": "^3.0.0",
-        "@remirror/react": "^3.0.1",
         "@tanstack/react-virtual": "^3.13.13",
         "@tauri-apps/api": "^2.12.5",
         "@tauri-apps/plugin-fs": "^2.4.0",
@@ -97,15 +88,17 @@
         "sonner": "^2.0.7",
         "tailwind-merge": "^3.3.1",
         "tailwindcss-animate": "^1.0.7",
-        "zod": "^3.25.71"
+        "zod": "^4.6.6"
     },
     "pnpm": {
         "overrides": {
-            "prosemirror-model": "1.25.3",
+            "prosemirror-model": "1.25.12",
             "prosemirror-state": "1.4.3",
-            "prosemirror-view": "1.41.3",
-            "prosemirror-transform": "1.10.4",
-            "prosemirror-tables": "1.8.1"
+            "prosemirror-view": "1.44.4",
+            "prosemirror-transform": "1.13.0",
+            "prosemirror-tables": "1.8.1",
+            "next>postcss": "^8.5.23",
+            "@tailwindcss/typography>postcss-selector-parser": "^6.1.5"
         }
     },
     "devDependencies": {
@@ -121,11 +114,9 @@
         "@types/react-dom": "^18.3.5",
         "@types/react-test-renderer": "18.3.1",
         "autoprefixer": "^10.0.1",
-        "concurrently": "^8.2.2",
         "postcss": "^8",
         "react-test-renderer": "18.3.1",
         "tailwindcss": "^3.4.1",
-        "typescript": "^5.7.2",
-        "wait-on": "^7.2.0"
+        "typescript": "^5.7.2"
     }
 }
