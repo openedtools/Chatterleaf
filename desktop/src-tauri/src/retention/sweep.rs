@@ -299,13 +299,13 @@ impl Library {
 
     /// AE6 package 5: how detection on save went for a recording the sweep stamps. None when the
     /// setting is off; true when it is not for detection (thoughts, transcript only, another
-    /// device), as if the setting were off, or when its lines carry detected speakers; false when
+    /// device), as if the setting were off, or when every line with words carries a detected speaker; false when
     /// it never finished.
     async fn detection_of(&self, id: &str, setting: RetentionSetting) -> Result<Option<bool>> {
         if !setting.detect_on_save {
             return Ok(None);
         }
-        Ok(Some(!self.wants_detection_on_save(id).await? || self.has_speakers(id).await?))
+        Ok(Some(!self.wants_detection_on_save(id).await? || self.speakers_on_every_line(id).await?))
     }
 
     /// Stamps one recording. `detection` says how speaker detection on save went: `None` when it

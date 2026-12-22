@@ -484,6 +484,20 @@ impl Library {
         Ok(n > 0)
     }
 
+    /// True when detection has been over every line: some carry a detected speaker and none with
+    /// words is without one. A part recorded onto a meeting that already had speakers adds lines
+    /// without one, so the old labels alone do not say detection on save finished.
+    pub async fn speakers_on_every_line(&self, meeting_id: &str) -> Result<bool> {
+        let (labeled, bare): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE(SUM(speaker LIKE 'S%'), 0), COALESCE(SUM(COALESCE(speaker, '') = '' AND TRIM(transcript) <> ''), 0)
+             FROM transcripts WHERE meeting_id = ?",
+        )
+        .bind(meeting_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(labeled > 0 && bare == 0)
+    }
+
     /// The "Detect speakers when a recording ends" setting (the earlier app's `detect_on_save`)
     pub async fn set_detect_on_save(&self, on: bool) -> Result<()> {
         let pool = self.writer().await?;

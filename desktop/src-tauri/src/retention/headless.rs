@@ -262,6 +262,29 @@ mod tests {
         assert!(folder.join("transcripts.json").exists());
     }
 
+    /// More recorded onto a meeting that already had speakers, and the app quit before detection
+    /// ran on it: the old labels do not count as detection finished, so the audio stays
+    #[tokio::test]
+    async fn a_part_added_to_a_meeting_with_speakers_is_left_for_the_open_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = library_with_a_recording(dir.path(), at(1, 9)).await;
+        let library = Library::open(&dir.path().join(data_dir::DATABASE_FILE)).await.unwrap();
+        library.set_retention(crate::retention::policy::Retention::AfterSave).await.unwrap();
+        library.set_detect_on_save(true).await.unwrap();
+        library.close().await;
+        let mut conn = sqlx::SqliteConnection::connect(&db(dir.path())).await.unwrap();
+        sqlx::query("UPDATE transcripts SET speaker = 'S1' WHERE meeting_id = 'meeting-a'").execute(&mut conn).await.unwrap();
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp) VALUES ('a-2', 'meeting-a', 'Made-up words, recorded later', '10:30:00')")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+        let ran = sweep_closed(dir.path(), true, at(1, 11), &nobody(), None).await;
+        assert!(matches!(ran, Ran::Swept(ref r) if r.stamped == 0 && r.detect_again == ["meeting-a"]), "{ran:?}");
+        assert_eq!(audio_state_of(dir.path(), "meeting-a").await, (None, "present".into()));
+        assert!(folder.join("audio.mp4").exists());
+    }
+
     #[tokio::test]
     async fn no_library_is_made_or_changed() {
         let dir = tempfile::tempdir().unwrap();
