@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -12,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::catalog::{self, EngineKind, ModelSpec};
 use super::download::{DownloadError, Downloader};
+use super::ready::Ready;
 use super::settings::SpeechSettings;
 use super::store::{ModelState, ModelStore};
 
@@ -25,6 +27,9 @@ pub struct Speech {
     settings: Mutex<SpeechSettings>,
     downloads: Mutex<HashMap<String, CancellationToken>>,
     downloader: Downloader,
+    /// The model kept loaded (PL3), and whether to keep one
+    ready: Ready,
+    keep: AtomicBool,
 }
 
 /// One model as the Models page shows it
@@ -73,7 +78,47 @@ impl Speech {
             settings: Mutex::new(settings),
             downloads: Mutex::new(HashMap::new()),
             downloader,
+            ready: Ready::default(),
+            keep: AtomicBool::new(false),
         }
+    }
+
+    /// Turns "Keep the speech model ready" on or off, at start and in Settings
+    pub fn set_keep_ready(self: &Arc<Self>, on: bool) {
+        self.keep.store(on, Ordering::SeqCst);
+        self.keep_ready();
+    }
+
+    /// Loads the chosen model in the background if it is to be kept, and lets go of any other.
+    /// Parakeet only, as in the earlier app. Called whenever the choice or its files change.
+    pub fn keep_ready(self: &Arc<Self>) {
+        let spec = Some(self.settings().chosen()).filter(|s| {
+            self.keep.load(Ordering::SeqCst) && s.engine == EngineKind::Parakeet && self.store.state(s) == ModelState::Installed
+        });
+        self.ready.want(spec.map(|s| s.id.as_str()));
+        let Some(spec) = spec else { return };
+        let this = Arc::clone(self);
+        let started = std::thread::Builder::new().name("speech-ready".into()).spawn(move || {
+            let from = std::time::Instant::now();
+            match this.ready.prepare(&spec.id, || super::load(&this.store, spec)) {
+                Ok(true) => eprintln!("speech: {} ready after {:.1} s", spec.id, from.elapsed().as_secs_f32()),
+                Ok(false) => {}
+                Err(e) => eprintln!("speech: {} not made ready: {e:#}", spec.id),
+            }
+        });
+        if let Err(e) = started {
+            eprintln!("speech: the model is not made ready ahead: {e}");
+        }
+    }
+
+    /// A model to transcribe with: the one kept ready, or loaded now. It goes back when dropped.
+    pub fn engine(&self, spec: &ModelSpec) -> anyhow::Result<Box<dyn super::Engine>> {
+        self.ready.take(&spec.id, || super::load(&self.store, spec))
+    }
+
+    /// The kept model, to wait for a load going before the app exits
+    pub fn ready(&self) -> &Ready {
+        &self.ready
     }
 
     pub fn store(&self) -> &ModelStore {
@@ -124,6 +169,7 @@ impl Speech {
         let this = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             this.run_download(spec, cancel, emit).await;
+            this.keep_ready();
         });
         Ok(())
     }
@@ -226,13 +272,16 @@ pub fn speech_cancel_download(speech: SpeechState<'_>, model: String) {
 
 #[tauri::command]
 pub fn speech_delete_model(speech: SpeechState<'_>, model: String) -> Result<ModelsView, String> {
-    speech.delete(&model)?;
+    let deleted = speech.delete(&model);
+    speech.keep_ready();
+    deleted?;
     Ok(speech.view())
 }
 
 #[tauri::command]
 pub fn speech_select_model(speech: SpeechState<'_>, model: String) -> Result<ModelsView, String> {
     speech.select(&model)?;
+    speech.keep_ready();
     Ok(speech.view())
 }
 

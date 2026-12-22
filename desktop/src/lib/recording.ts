@@ -40,6 +40,8 @@ export type Overview = {
   transcript_only: boolean;
   /** Words shown as they are spoken (AE5b) */
   live_preview?: boolean;
+  /** The speech model stays loaded between recordings (PL3) */
+  keep_model_ready?: boolean;
   permissions: {
     microphone: Access;
     system_audio: Access;
@@ -81,6 +83,7 @@ export type StartOptions = {
 export const startRecording = (title?: string, options?: StartOptions) => invoke<Snapshot>('recording_start', { title: title ?? null, options: options ?? null });
 export const setTranscriptOnly = (on: boolean) => invoke<void>('recording_set_transcript_only', { on });
 export const setLivePreview = (on: boolean) => invoke<void>('recording_set_live_preview', { on });
+export const setKeepModelReady = (on: boolean) => invoke<void>('recording_set_keep_model_ready', { on });
 export const pauseRecording = () => invoke<void>('recording_pause');
 export const resumeRecording = () => invoke<void>('recording_resume');
 export const bookmark = () => invoke<number>('recording_bookmark');

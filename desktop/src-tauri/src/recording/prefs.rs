@@ -23,6 +23,8 @@ pub struct RecordingPrefs {
     /// Words shown as they are spoken, before the line is final: the earlier app's
     /// `live_preview`; None when never chosen (see `live_preview_on`)
     pub live_preview: Option<bool>,
+    /// "Keep the speech model ready", the earlier app's `keep_speech_model_ready`
+    pub keep_model_ready: bool,
 }
 
 fn read_all(data_dir: &Path) -> Map<String, Value> {
@@ -56,6 +58,10 @@ pub fn read(data_dir: &Path) -> RecordingPrefs {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         live_preview: prefs.and_then(|p| p.get("live_preview")).and_then(Value::as_bool),
+        keep_model_ready: prefs
+            .and_then(|p| p.get("keep_speech_model_ready"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
     }
 }
 
@@ -67,6 +73,10 @@ pub fn live_preview_on(p: &RecordingPrefs, whisper_on_processor: bool) -> bool {
 
 pub fn remember_live_preview(data_dir: &Path, on: bool) -> Result<()> {
     set(data_dir, "live_preview", Value::Bool(on))
+}
+
+pub fn remember_keep_model_ready(data_dir: &Path, on: bool) -> Result<()> {
+    set(data_dir, "keep_speech_model_ready", Value::Bool(on))
 }
 
 pub fn remember_transcript_only(data_dir: &Path, on: bool) -> Result<()> {
@@ -142,6 +152,7 @@ mod tests {
                 system_audio: true,
                 transcript_only: false,
                 live_preview: None,
+                keep_model_ready: true,
             }
         );
         std::fs::write(
@@ -154,6 +165,8 @@ mod tests {
         assert_eq!(p.live_preview, Some(false), "turned off in the earlier app");
         assert!(!live_preview_on(&p, false));
         remember_live_preview(dir.path(), true).unwrap();
+        remember_keep_model_ready(dir.path(), false).unwrap();
+        assert!(!read(dir.path()).keep_model_ready);
         assert!(live_preview_on(&read(dir.path()), true), "chosen: on even for Whisper on the processor");
         assert!(live_preview_on(&read(tempfile::tempdir().unwrap().path()), false));
         assert!(!live_preview_on(&read(tempfile::tempdir().unwrap().path()), true));

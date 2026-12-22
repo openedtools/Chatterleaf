@@ -76,6 +76,7 @@ export async function mockMore(page: Page, options: MoreOptions = {}) {
           calls.push({ cmd, args });
           return [null];
         case 'recording_set_live_preview':
+        case 'recording_set_keep_model_ready':
           calls.push({ cmd, args });
           return [null];
         case 'import_pick':
