@@ -228,6 +228,8 @@ function SettingsPage() {
                   act={actAi}
                   autoName={prefs?.auto_name ?? true}
                   setAutoName={(on) => void savePref({ auto_name: on }, () => setAutoName(on))}
+                  nameFormat={prefs?.name_format ?? '{topic}'}
+                  setNameFormat={(name_format) => setPrefs((p) => (p ? { ...p, name_format } : p))}
                   goTo={goTo}
                 />
               ) : null)}
@@ -243,7 +245,7 @@ function SettingsPage() {
               />
             )}
             {section === 'connections' && <ConnectionsSection />}
-            {section === 'general' && <GeneralSection />}
+            {section === 'general' && <GeneralSection prefs={prefs} savePref={(change, work) => void savePref(change, work)} />}
             {section === 'about' && <AboutSection prefs={prefs} />}
           </Sheet>
         )}

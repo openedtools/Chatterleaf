@@ -148,6 +148,9 @@ export type PersonMeeting = { id: string; title: string; created_at: string | nu
 export type Preferences = {
   reminder: boolean;
   auto_name: boolean;
+  /** Parity: how automatic names are put together, and notifications for recordings */
+  name_format?: string;
+  notifications?: boolean;
   version: string;
   recordings_folder: string;
   models_folder: string;

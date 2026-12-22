@@ -39,6 +39,10 @@ pub mod meetings;
 pub mod summary_formats;
 // AE6 package 5: speakers found from a meeting's saved audio
 pub mod who_spoke;
+// Parity: speech engines and settings
+pub mod cloud_notice;
+pub mod links;
+pub mod notify;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -108,6 +112,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // Parity: a notification when a recording starts and is saved (asked from here only)
+        .plugin(tauri_plugin_notification::init())
         // AE6: what the update check found, until it is installed
         .manage(updates::Updates::default())
         .on_window_event(|window, event| {
@@ -382,6 +388,14 @@ pub fn run() {
             who_spoke::commands::speakers_detect_stop,
             who_spoke::commands::speaker_two_people,
             who_spoke::commands::speakers_set_detect_on_save,
+            // ===== Parity: speech engines and settings =====
+            summary::commands::transcript_replace_everywhere,
+            links::open_link,
+            notify::set_notifications_on,
+            cloud_notice::cloud_notice,
+            cloud_notice::cloud_notice_answer,
+            settings::set_name_format,
+            settings::name_format_preview,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

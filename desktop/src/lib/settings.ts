@@ -11,7 +11,7 @@ export const SECTIONS: { id: SectionId; title: string; lede: string }[] = [
   { id: 'library', title: 'Library', lede: 'Where your meetings and models are kept.' },
   { id: 'privacy', title: 'Privacy', lede: 'What leaves this computer, and how long recordings are kept.' },
   { id: 'connections', title: 'Connections', lede: 'Your other devices, and other apps that can read your meetings.' },
-  { id: 'general', title: 'General', lede: 'How the window looks, and the keys that reach everything.' },
+  { id: 'general', title: 'General', lede: 'How the window looks, its notifications, and the keys that reach everything.' },
   { id: 'about', title: 'About', lede: 'The version, updates, the licence and the notices.' },
 ];
 
@@ -25,18 +25,21 @@ export const SETTINGS: SettingInfo[] = [
   { id: 'confidence-dots', section: 'transcription', label: 'Show unsure words', hint: 'A small dot beside a line the model was unsure of, while recording.', words: 'confidence dots indicator accuracy' },
   { id: 'summary-model', section: 'summaries', label: 'Who writes summaries', hint: 'Used for summaries, names, Ask and the transcript check.', words: 'ai model provider claude openai gemini ollama built-in llm key api' },
   { id: 'auto-name', section: 'summaries', label: 'Name meetings automatically', hint: 'After a summary, a meeting with its first, dated name gets one from its topic.', words: 'title rename naming' },
+  { id: 'name-format', section: 'summaries', label: 'Name format', hint: 'What an automatic name is made of.', words: 'title rename naming pattern date time topic' },
   { id: 'recordings-folder', section: 'library', label: 'Recordings', hint: 'Audio and transcripts, one folder per meeting.', words: 'folder location disk storage files finder' },
   { id: 'models-folder', section: 'library', label: 'Speech models', hint: 'Downloaded models, used by both apps.', words: 'folder location disk storage' },
   { id: 'library-file', section: 'library', label: 'Meeting library', hint: 'Titles, summaries, notes and people, in one file.', words: 'database sqlite folder location backup' },
   { id: 'cloud', section: 'privacy', label: 'Send to cloud services', hint: 'Off: summaries and Ask can only use models on this computer.', words: 'internet online upload openai claude privacy' },
   { id: 'retention', section: 'privacy', label: 'Keep recordings', hint: 'Only the audio is deleted. Transcripts, summaries and notes stay.', words: 'delete audio retention storage space days' },
   { id: 'reminder', section: 'privacy', label: 'Remind me to tell people', hint: 'A short note when a recording starts: let everyone know they are recorded.', words: 'consent notice law permission' },
+  { id: 'first-run', section: 'privacy', label: 'What Chatterleaf is for', hint: 'The notice from the first start.', words: 'personal use welcome first run notice work' },
   { id: 'sync', section: 'connections', label: 'Sync with my other devices', hint: 'Meetings, folders and people shared with the iPhone, the iPad and other computers.', words: 'icloud vault iphone ipad phone library share devices folder' },
   { id: 'markdown-export', section: 'connections', label: 'Copy meetings as Markdown', hint: 'One file per meeting for Obsidian or any notes app.', words: 'obsidian export notes md files folder' },
   { id: 'claude-connector', section: 'connections', label: 'Let Claude read my meetings', hint: 'Claude Desktop can search and read your meetings, never change them.', words: 'mcp connector anthropic assistant claude desktop config' },
   { id: 'appearance', section: 'general', label: 'Appearance', hint: 'Light, dark, or as the system is.', words: 'theme dark mode light colour color night' },
   { id: 'text-size', section: 'general', label: 'Text size', hint: 'Everything in the window larger or smaller.', words: 'font zoom bigger smaller accessibility read' },
   { id: 'less-motion', section: 'general', label: 'Less motion', hint: 'Pages appear without the paper unfolding.', words: 'animation reduce motion accessibility' },
+  { id: 'notifications', section: 'general', label: 'Notify me when a recording starts and ends', hint: 'A system notification, without the name of the meeting.', words: 'notification alert banner sound' },
   { id: 'close-window', section: 'general', label: 'Closing the window', hint: 'Chatterleaf keeps running in the menu bar.', words: 'tray menu bar background quit' },
   { id: 'keys', section: 'general', label: 'Keys', hint: 'The keys that reach everything.', words: 'keyboard shortcuts accessibility tab' },
   // ===== AE5b =====
@@ -51,6 +54,9 @@ export const SETTINGS: SettingInfo[] = [
   // ===== AE6 package 5 =====
   { id: 'speaker-model', section: 'transcription', label: 'Speaker model', hint: 'Tells voices apart, so Detect speakers can say who spoke each line.', words: 'speakers voices who spoke diarization people download' },
   { id: 'detect-on-save', section: 'transcription', label: 'Detect speakers when a recording ends', hint: 'Works out who spoke each line right after a recording is saved.', words: 'speakers voices who spoke diarization automatic' },
+  // ===== Parity: speech engines and settings =====
+  { id: 'live-preview', section: 'recording', label: 'Show words as they are spoken', hint: 'Lighter words appear about once a second.', words: 'live preview partial instant transcript' },
+  { id: 'keep-model-ready', section: 'recording', label: 'Keep the speech model ready', hint: 'The next recording starts showing words sooner.', words: 'memory load fast quick start' },
 ];
 
 const fold = (s: string) => s.toLocaleLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
@@ -170,6 +176,16 @@ export const RETENTION_CHOICES: { value: string; label: string; hint: string; sh
   { value: 'd7', label: 'For 7 days', hint: 'Then the audio goes; the transcript stays.', short: 'for 7 days' },
   { value: 'h24', label: 'For 24 hours', hint: 'Then the audio goes; the transcript stays.', short: 'for 24 hours' },
   { value: 'off', label: 'Only until the transcript is saved', hint: 'No audio is kept, a few minutes after each recording.', short: 'only until the transcript is saved' },
+];
+
+// The fields a name format can hold (Settings, Summaries)
+
+export const NAME_FIELDS: { field: string; label: string }[] = [
+  { field: '{topic}', label: 'topic' },
+  { field: '{date}', label: 'date' },
+  { field: '{short date}', label: 'short date' },
+  { field: '{time}', label: 'time' },
+  { field: '{folder}', label: 'folder' },
 ];
 
 // Small choices kept in this window's storage, under the earlier app's names

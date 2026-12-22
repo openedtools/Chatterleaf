@@ -137,6 +137,13 @@
     "allow-speakers-detect",
     "allow-speakers-detect-stop",
     "allow-speaker-two-people",
-    "allow-speakers-set-detect-on-save"
+    "allow-speakers-set-detect-on-save",
+    "allow-open-link",
+    "allow-set-notifications-on",
+    "allow-cloud-notice",
+    "allow-cloud-notice-answer",
+    "allow-set-name-format",
+    "allow-name-format-preview",
+    "allow-transcript-replace-everywhere"
   ]
 }

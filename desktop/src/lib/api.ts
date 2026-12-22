@@ -271,3 +271,22 @@ export const keepAudio = (meetingId: string) => invoke<AudioView | null>('meetin
 export const deleteAudioNow = (meetingId: string) => invoke<AudioDone>('meeting_delete_audio', { meetingId });
 export const showMeetingFolder = (meetingId: string) => invoke<void>('meeting_show_folder', { meetingId });
 export const saveSummary = (meetingId: string, markdown: string) => invoke<string>('summary_save', { meetingId, markdown });
+
+// ===== Parity: speech engines and settings =====
+
+/** The same fix in every line of the meeting; returns what changed, for undoing it at once */
+export const replaceEverywhere = (meetingId: string, find: string, replace: string) => invoke<LineChange[]>('transcript_replace_everywhere', { meetingId, find, replace });
+
+/** Opens a page from the core's own list ("recording-guide", "model:<id>", "price:<id>") in the browser */
+export const openLink = (which: string) => invoke<void>('open_link', { which });
+
+/** The cloud service someone already used before the switch, until they answer; null otherwise */
+export const cloudNotice = () => invoke<string | null>('cloud_notice');
+export const answerCloudNotice = (keepOn: boolean) => invoke<void>('cloud_notice_answer', { keepOn });
+
+export const setNotifications = (on: boolean) => invoke<void>('set_notifications_on', { on });
+
+/** Saves how automatic names are put together; returns it as kept */
+export const setNameFormat = (format: string) => invoke<string>('set_name_format', { format });
+/** What a made-up meeting would be called now */
+export const nameFormatPreview = (format: string) => invoke<string>('name_format_preview', { format });

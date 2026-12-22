@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { cancelDownload, deleteModel, downloadModel, inApp, onDownload, selectModel, speechModels } from '@/lib/api';
 import { languageReach, size } from '@/lib/format';
+import { SourceLink } from './SourceLink';
 import type { DownloadEvent, EngineKind, ModelRow, ModelsView } from '@/lib/types';
 
 type Live = Record<string, DownloadEvent>;
@@ -129,7 +130,7 @@ function Model({ model: m, live, act }: { model: ModelRow; live?: DownloadEvent;
       <div className="model-text">
         <span className="model-name">{m.label}</span>
         <span className="model-note">
-          {m.note} {size(m.size)}, {languageReach(m.languages)}.
+          {m.note} {size(m.size)}, {languageReach(m.languages)}. <SourceLink id={m.id} label={m.label} />
         </span>
         <span className="model-status" role="status">
           {status}

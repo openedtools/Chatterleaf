@@ -13,7 +13,8 @@ describe('settings search', () => {
 
   test('every typed word has to match the start of a word', () => {
     expect(searchSettings('phone').map((s) => s.id)).not.toContain('microphone');
-    expect(searchSettings('keep rec').map((s) => s.id)).toEqual(['retention']);
+    // The second is in the Recording section
+    expect(searchSettings('keep rec').map((s) => s.id)).toEqual(['retention', 'keep-model-ready']);
   });
 
   test('a section name finds its settings, and the sections with matches are known', () => {

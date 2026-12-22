@@ -5,14 +5,15 @@
 // undone. A line can be given to another speaker. "Check transcript" has the chosen model point
 // out words it probably misheard: each finding can be accepted as it is, changed first, or
 // skipped, and the same finding in several lines can be accepted at once and undone at once.
+// "Replace everywhere" makes the same change in every line of the meeting, also undone at once.
 // Nothing changes without a yes.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { splitSpeaker } from '@/lib/speakers';
-import { cancelCheck, checkTranscript, editLine, fixLine, getMeeting, inApp, lineSpeaker, onCheck, replaceInLines, restoreLines, undoLine } from '@/lib/api';
+import { cancelCheck, checkTranscript, editLine, fixLine, getMeeting, inApp, lineSpeaker, onCheck, replaceEverywhere, replaceInLines, restoreLines, undoLine } from '@/lib/api';
 import { clock, speakerLabel } from '@/lib/format';
 import type { LineChange, Part, Segment, Suggestion } from '@/lib/types';
-import { continuedLabel, readingParagraphs } from '@/lib/meetings';
+import { continuedLabel, holdsWords, readingParagraphs } from '@/lib/meetings';
 
 type Props = {
   meetingId: string;
@@ -57,12 +58,15 @@ function Finding({
   same,
   onAccept,
   onAcceptAll,
+  onEverywhere,
   onSkip,
 }: {
   f: Suggestion;
   same: number;
   onAccept: (replace: string) => void;
   onAcceptAll: () => void;
+  /** Set when other lines have the same words */
+  onEverywhere: (() => void) | null;
   onSkip: () => void;
 }) {
   const [changing, setChanging] = useState(false);
@@ -107,6 +111,11 @@ function Finding({
         {same > 1 && !changing && (
           <button type="button" className="quiet-button" onClick={onAcceptAll}>
             Accept all {same}
+          </button>
+        )}
+        {onEverywhere && !changing && (
+          <button type="button" className="quiet-button" title="In every line of this meeting, whole words only. Undo all takes it back." onClick={onEverywhere}>
+            Replace everywhere
           </button>
         )}
         <button type="button" className="quiet-button" onClick={onSkip}>
@@ -274,6 +283,31 @@ export function Transcript({ meetingId, segments, lit, locked, onChange, parts =
     }
   };
 
+  /** The same change in every line, flagged or not */
+  const everywhere = async (f: Suggestion) => {
+    try {
+      const changes = await replaceEverywhere(meetingId, f.find, f.replace);
+      const byId = new Map(changes.map((c) => [c.line_id, c]));
+      onChange((all) => all.map((s) => (byId.has(s.id) ? { ...s, text: byId.get(s.id)!.now, edited_from: byId.get(s.id)!.was_first ?? byId.get(s.id)!.was } : s)));
+      drop((o) => !(kindOf(o) === kindOf(f) && byId.has(o.line_id)));
+      setCheck((c) => ({ ...c, problem: null, note: changes.length ? null : 'No line has those words any more, so nothing was changed.' }));
+      if (changes.length) setBatch({ changes, find: f.find, replace: f.replace });
+    } catch (e) {
+      setCheck((c) => ({ ...c, problem: String(e) }));
+    }
+  };
+
+  /** Finds whose words also stand in lines the check did not flag (or lines not read in yet) */
+  const wider = useMemo(() => {
+    const out = new Set<string>();
+    for (const f of check.found) {
+      if (out.has(kindOf(f))) continue;
+      const flagged = new Set(check.found.filter((o) => kindOf(o) === kindOf(f)).map((o) => o.line_id));
+      if (more > 0 || segments.some((s) => !flagged.has(s.id) && holdsWords(s.text, f.find))) out.add(kindOf(f));
+    }
+    return out;
+  }, [check.found, segments, more]);
+
   const undoBatch = async () => {
     if (!batch) return;
     try {
@@ -351,6 +385,7 @@ export function Transcript({ meetingId, segments, lit, locked, onChange, parts =
                     same={kinds.get(kindOf(f)) ?? 1}
                     onAccept={(replace) => void accept(f, replace)}
                     onAcceptAll={() => void acceptAll(f)}
+                    onEverywhere={wider.has(kindOf(f)) ? () => void everywhere(f) : null}
                     onSkip={() => drop((o) => o !== f)}
                   />
                 ))}

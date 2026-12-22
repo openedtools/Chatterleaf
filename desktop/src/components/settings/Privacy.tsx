@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { aiSetCloud, retentionApply, retentionConfirm, retentionKeepHeld, retentionPreview, retentionTrustClock, setRetention } from '@/lib/api';
 import { size } from '@/lib/format';
+import { FIRST_RUN_NOTICE } from '@/lib/onboarding';
 import { privacySentence, RETENTION_CHOICES } from '@/lib/settings';
 import type { AiView, ApplyPreview, RetentionChoice, RetentionView } from '@/lib/types';
 import { Choices, Problem, Setting, Switch } from './parts';
@@ -231,6 +232,9 @@ export function PrivacySection({
 
       <Setting id="reminder" label="Remind me to tell people" hint="A short note when a recording starts: let everyone know they are being recorded.">
         <Switch on={reminder} onChange={setReminder} labelledBy="reminder-label" />
+      </Setting>
+      <Setting id="first-run" label="What Chatterleaf is for" wide hint="The notice from the first start.">
+        <p className="first-run-notice">{FIRST_RUN_NOTICE}</p>
       </Setting>
     </>
   );

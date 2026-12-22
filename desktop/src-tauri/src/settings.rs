@@ -3,7 +3,8 @@
 //! * `preferences.json` in the data folder (the earlier app's settings store): the recording
 //!   reminder under `show_recording_notification` (on unless set to false). Other keys stay as
 //!   they are.
-//! * `naming_settings.auto_name` in the library: name meetings from their summary.
+//! * `naming_settings` in the library: name meetings from their summary (`auto_name`), and how
+//!   those names are put together (`title_format`).
 //!
 //! Also the app's version, the update check (in `updates`), and showing the app's folders.
 
@@ -38,6 +39,16 @@ pub fn reminder_on(data_dir: &Path) -> bool {
 /// Turns the reminder on or off, keeping every other key in the file. A file that cannot be read
 /// as settings is left alone rather than replaced.
 pub fn set_reminder(data_dir: &Path, on: bool) -> Result<()> {
+    set_flag(data_dir, REMINDER_KEY, on)
+}
+
+/// The earlier app's own first-run notice was read here too (the welcome shows its words), so
+/// that app does not show it again
+pub fn set_first_run_read(data_dir: &Path) -> Result<()> {
+    set_flag(data_dir, "first_run_notice_acknowledged", true)
+}
+
+fn set_flag(data_dir: &Path, key: &str, on: bool) -> Result<()> {
     let path = data_dir.join(PREFERENCES_FILE);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if !serde_json::from_str::<Value>(&text).is_ok_and(|v| v.is_object()) {
@@ -45,7 +56,7 @@ pub fn set_reminder(data_dir: &Path, on: bool) -> Result<()> {
         }
     }
     let mut all = read_preferences(data_dir);
-    all.insert(REMINDER_KEY.into(), Value::Bool(on));
+    all.insert(key.into(), Value::Bool(on));
     crate::recording::files::write_atomic(&path, &serde_json::to_vec_pretty(&Value::Object(all))?)
 }
 
@@ -64,6 +75,45 @@ impl Library {
     }
 }
 
+/// The longest name format kept
+const FORMAT_CHARS: usize = 120;
+
+/// A format as it is kept: one line, spaces single; an empty one is the topic alone
+fn clean_format(format: &str) -> Result<String, String> {
+    let format = format.split_whitespace().collect::<Vec<_>>().join(" ");
+    if format.chars().count() > FORMAT_CHARS {
+        return Err(format!("A name format can be up to {FORMAT_CHARS} characters."));
+    }
+    Ok(if format.is_empty() { "{topic}".into() } else { format })
+}
+
+/// The name a made-up meeting would get now, for the preview under the format
+fn example_name(format: &str, now: chrono::DateTime<chrono::Local>) -> Result<String, String> {
+    use chrono::{Datelike, Timelike};
+    let start = crate::summary::naming::Start {
+        year: now.year(),
+        month: now.month(),
+        day: now.day(),
+        hour: now.hour(),
+        minute: now.minute(),
+    };
+    Ok(crate::summary::naming::format_title(&clean_format(format)?, start, "Budget review", "Garden club"))
+}
+
+impl Library {
+    /// Keeps the format automatic names are made in
+    pub async fn set_name_format(&self, format: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO naming_settings (id, auto_name, title_format) VALUES (1, 1, ?1)
+             ON CONFLICT(id) DO UPDATE SET title_format = excluded.title_format",
+        )
+        .bind(format)
+        .execute(self.writer().await?)
+        .await?;
+        Ok(())
+    }
+}
+
 /// The data folder, for the commands here
 pub struct DataDir(pub PathBuf);
 
@@ -72,6 +122,10 @@ pub struct DataDir(pub PathBuf);
 pub struct Preferences {
     pub reminder: bool,
     pub auto_name: bool,
+    /// How automatic names are put together ("{date} {topic}")
+    pub name_format: String,
+    /// A system notification when a recording starts and is saved
+    pub notifications: bool,
     pub version: String,
     /// Where recordings are kept, the speech models, and the library file
     pub recordings_folder: String,
@@ -91,13 +145,15 @@ pub async fn preferences(
     recorder: tauri::State<'_, Arc<crate::recording::commands::Recorder>>,
     speech: tauri::State<'_, Arc<crate::speech::commands::Speech>>,
 ) -> Result<Preferences, String> {
-    let auto_name = match library(&state) {
-        Ok(l) => l.naming().await.map(|n| n.auto_name).unwrap_or(true),
-        Err(_) => true,
+    let naming = match library(&state) {
+        Ok(l) => l.naming().await.ok(),
+        Err(_) => None,
     };
     Ok(Preferences {
         reminder: reminder_on(&dir.0),
-        auto_name,
+        auto_name: naming.as_ref().is_none_or(|n| n.auto_name),
+        name_format: naming.map_or_else(|| "{topic}".into(), |n| n.format),
+        notifications: crate::notify::on(&dir.0),
         version: app.package_info().version.to_string(),
         recordings_folder: recorder.roots().first().map(|p| p.display().to_string()).unwrap_or_default(),
         models_folder: speech.store().root().display().to_string(),
@@ -119,6 +175,23 @@ pub async fn set_auto_name(state: tauri::State<'_, crate::State>, on: bool) -> R
         eprintln!("settings: automatic names not saved: {e:#}");
         "The choice could not be saved.".to_string()
     })
+}
+
+/// Saves the name format; returns it as kept
+#[tauri::command]
+pub async fn set_name_format(state: tauri::State<'_, crate::State>, format: String) -> Result<String, String> {
+    let format = clean_format(&format)?;
+    library(&state)?.set_name_format(&format).await.map_err(|e| {
+        eprintln!("settings: the name format was not saved: {e:#}");
+        "The choice could not be saved.".to_string()
+    })?;
+    Ok(format)
+}
+
+/// What a made-up meeting would be called now in this format
+#[tauri::command]
+pub fn name_format_preview(format: String) -> Result<String, String> {
+    example_name(&format, chrono::Local::now())
 }
 
 /// Shows one of the app's folders in Finder or Explorer
@@ -199,5 +272,30 @@ mod tests {
         assert_eq!(n.format, "{topic}");
         library.set_auto_name(true).await.unwrap();
         assert!(library.naming().await.unwrap().auto_name);
+    }
+    #[tokio::test]
+    async fn a_name_format_is_kept_in_the_earlier_apps_row_beside_the_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meeting_minutes.sqlite");
+        crate::sample::create(&path).await.unwrap();
+        let library = Library::open(&path).await.unwrap();
+        library.set_auto_name(false).await.unwrap();
+        library.set_name_format("{date} {topic}").await.unwrap();
+        let n = library.naming().await.unwrap();
+        assert_eq!((n.auto_name, n.format.as_str()), (false, "{date} {topic}"));
+        library.set_auto_name(true).await.unwrap();
+        assert_eq!(library.naming().await.unwrap().format, "{date} {topic}");
+        library.close().await;
+    }
+
+    #[test]
+    fn the_preview_uses_the_rules_real_names_use() {
+        use chrono::TimeZone;
+        let now = chrono::Local.with_ymd_and_hms(2026, 11, 3, 14, 5, 0).unwrap();
+        let of = |f: &str| example_name(f, now).unwrap();
+        assert_eq!(of("{date} {topic}"), "2026-11-03 Budget review");
+        assert_eq!(of("{short date}  {time} {folder}: {topic}"), "11.03.26 14.05 Garden club Budget review");
+        assert_eq!(of("  "), "Budget review", "an empty format is the topic alone");
+        assert!(example_name(&"x".repeat(121), now).is_err());
     }
 }

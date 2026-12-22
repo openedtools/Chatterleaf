@@ -47,6 +47,8 @@ pulldown-cmark = { version = "0.12", default-features = false }
 dirs = "6"
 # AE5c: opening the app again brings the open window forward
 tauri-plugin-single-instance = "2"
+# A notification when a recording starts and is saved (Settings, General)
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }

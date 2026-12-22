@@ -12,7 +12,7 @@ import { FirstRun } from './FirstRun';
 import { ImportProgress } from './ImportProgress';
 import { Corner } from './Paper';
 import { Sidebar } from './Sidebar';
-import { UpdateNotice } from './UpdateNotice';
+import { CornerNotices } from './CornerNotices';
 
 function Frame({ children }: { children: ReactNode }) {
   const { reading } = useLibrary();
@@ -41,7 +41,11 @@ function Frame({ children }: { children: ReactNode }) {
         {!welcome && <ImportProgress />}
         <Said />
         <FirstRun />
-        {!welcome && <UpdateNotice />}
+        {!welcome && (
+          <Suspense fallback={null}>
+            <CornerNotices />
+          </Suspense>
+        )}
       </main>
     </div>
   );

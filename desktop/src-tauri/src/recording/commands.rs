@@ -349,6 +349,7 @@ pub async fn recording_start(
             eprintln!("recording: floating recorder not shown: {e}");
         }
     }
+    crate::notify::recording(&app, &float_wanted.data_dir, crate::notify::Moment::Started);
     Ok(snapshot)
 }
 
@@ -397,6 +398,11 @@ pub async fn recording_stop(app: tauri::AppHandle, recorder: RecorderState<'_>) 
     })
     .await
     .map_err(|e| e.to_string());
+    // Parity: the notification at the end (also when the app quits after saving)
+    if let Ok(saved) = &stopped {
+        let moment = if saved.problem.is_some() { crate::notify::Moment::SavedWithNote } else { crate::notify::Moment::Saved };
+        crate::notify::recording(&app, &recorder.data_dir, moment);
+    }
     let quit_if_asked = || {
         let asked = recorder.quit_after_save.load(Ordering::SeqCst);
         if asked {

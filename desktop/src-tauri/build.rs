@@ -136,6 +136,14 @@ const COMMANDS: &[&str] = &[
     "speakers_detect_stop",
     "speaker_two_people",
     "speakers_set_detect_on_save",
+    // Parity: speech engines and settings
+    "transcript_replace_everywhere",
+    "open_link",
+    "set_notifications_on",
+    "cloud_notice",
+    "cloud_notice_answer",
+    "set_name_format",
+    "name_format_preview",
 ];
 
 fn main() {

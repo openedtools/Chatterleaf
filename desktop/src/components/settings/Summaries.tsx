@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react';
 import { aiChoose, aiModels, aiSetKey } from '@/lib/api';
 import type { AiView, ProviderRow } from '@/lib/types';
+import { NameFormat } from './NameFormat';
 import { Choices, Setting, Switch } from './parts';
 
 /** The order people look for them in: this computer first, then the best-known services */
@@ -27,12 +28,16 @@ export function SummariesSection({
   act,
   autoName,
   setAutoName,
+  nameFormat,
+  setNameFormat,
   goTo,
 }: {
   view: AiView;
   act: Act;
   autoName: boolean;
   setAutoName: (on: boolean) => void;
+  nameFormat: string;
+  setNameFormat: (format: string) => void;
   goTo: (setting: string) => void;
 }) {
   const rank = (id: string) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
@@ -74,6 +79,7 @@ export function SummariesSection({
       <Setting id="auto-name" label="Name meetings automatically" hint="After a summary, a meeting with its first, dated name gets one from its topic. A name you typed is never changed.">
         <Switch on={autoName} onChange={setAutoName} labelledBy="auto-name-label" />
       </Setting>
+      {autoName && <NameFormat format={nameFormat} onSaved={setNameFormat} />}
     </>
   );
 }
