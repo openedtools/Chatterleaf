@@ -16,6 +16,8 @@ export type RecorderMock = {
   live?: boolean;
   /** Why no speech model can transcribe */
   modelProblem?: string;
+  /** No speech model downloaded yet */
+  noModel?: boolean;
 };
 
 export async function mockCore(page: Page, { problem, recorder = {} }: { problem?: string; recorder?: RecorderMock } = {}) {
@@ -23,6 +25,7 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
     ({ library, models, problem, recorder }) => {
       type Row = (typeof models.models)[number] & { bytes?: number };
       const view = structuredClone(models) as typeof models & { models: Row[] };
+      if (recorder.noModel) for (const m of view.models) { m.state = 'missing'; delete m.bytes; }
       const callbacks = new Map<number, (e: unknown) => void>();
       const listeners: { event: string; handler: number; id: number }[] = [];
       let next = 1;

@@ -15,8 +15,15 @@ const ENGINES: { engine: EngineKind; title: string; about: string }[] = [
   { engine: 'whisper', title: 'Whisper', about: 'For meetings in other languages: about 100 of them. Larger models are more accurate and slower.' },
 ];
 
-/** The speech models, by engine: download, cancel, delete, and choose the one that transcribes */
-export function SpeechModels() {
+export type SpeechModelsState = {
+  view: ModelsView | null;
+  live: Live;
+  problem: string | null;
+  act: (work: () => Promise<unknown>) => Promise<void>;
+};
+
+/** The speech models and their downloads, kept up to date (Settings and the welcome) */
+export function useSpeechModels(): SpeechModelsState {
   const [view, setView] = useState<ModelsView | null>(null);
   const [live, setLive] = useState<Live>({});
   const [problem, setProblem] = useState<string | null>(null);
@@ -61,6 +68,26 @@ export function SpeechModels() {
     }
   };
 
+  return { view, live, problem, act };
+}
+
+/** How a model stands now: downloading or not, how much is here (0 to 1), and why a download failed */
+export function modelProgress(m: ModelRow, live?: DownloadEvent) {
+  const downloading = m.downloading || live?.state === 'downloading';
+  const done = live?.state === 'downloading' ? live.done : m.state === 'partial' ? m.bytes : 0;
+  return {
+    downloading,
+    share: m.size ? Math.min(1, done / m.size) : 0,
+    failed: live?.state === 'failed' && !downloading ? live.message : null,
+  };
+}
+
+/** The speech models, by engine: download, cancel, delete, and choose the one that transcribes */
+export function SpeechModels() {
+  return <SpeechModelList {...useSpeechModels()} />;
+}
+
+export function SpeechModelList({ view, live, problem, act }: SpeechModelsState) {
   return (
     <div className="models" data-testid="models">
       {problem && (
@@ -88,10 +115,7 @@ export function SpeechModels() {
 
 function Model({ model: m, live, act }: { model: ModelRow; live?: DownloadEvent; act: (work: () => Promise<unknown>) => Promise<void> }) {
   const [confirming, setConfirming] = useState(false);
-  const downloading = m.downloading || live?.state === 'downloading';
-  const done = live?.state === 'downloading' ? live.done : m.state === 'partial' ? m.bytes : 0;
-  const share = m.size ? Math.min(1, done / m.size) : 0;
-  const failed = live?.state === 'failed' && !downloading ? live.message : null;
+  const { downloading, share, failed } = modelProgress(m, live);
 
   let status: string;
   if (downloading) status = `Downloading, ${Math.floor(share * 100)}%`;
