@@ -39,6 +39,10 @@ pub mod meetings;
 pub mod summary_formats;
 // AE6 package 5: speakers found from a meeting's saved audio
 pub mod who_spoke;
+// Parity, People: the people map, topics, and what a person's page links to
+pub mod people_links;
+pub mod people_names;
+pub mod topics;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -382,6 +386,20 @@ pub fn run() {
             who_spoke::commands::speakers_detect_stop,
             who_spoke::commands::speaker_two_people,
             who_spoke::commands::speakers_set_detect_on_save,
+            // Parity, People: a person renamed and removed, what they said, the map and topics
+            people_links::commands::people_map,
+            people_links::commands::person_links,
+            people_links::commands::person_said,
+            people_links::commands::person_rename,
+            people_links::commands::person_remove,
+            topics::commands::topics_list,
+            topics::commands::topic_use,
+            topics::commands::topic_rename,
+            topics::commands::topic_remove,
+            topics::commands::topics_find,
+            topics::commands::topics_now,
+            topics::commands::topics_stop,
+            markdown::commands::markdown_show_folder,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")

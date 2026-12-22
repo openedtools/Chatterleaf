@@ -496,6 +496,20 @@ pub async fn turn_on_and_export(sync: &crate::vault::Sync, pool: &SqlitePool, fo
     Ok(export(sync, pool, None, false, Zone::Local).await?.unwrap_or_default())
 }
 
+/// Where a folder's meetings are written, for showing it: only a real folder inside the export
+pub async fn folder_on_disk(pool: &SqlitePool, folder_id: &str) -> Result<PathBuf, String> {
+    let chosen = settings(pool).await.map_err(problem)?;
+    let root = chosen.folder.filter(|_| chosen.enabled).map(PathBuf::from).ok_or("The Markdown export is off.")?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM folders WHERE id = ?").bind(folder_id).fetch_optional(pool).await.map_err(problem)?;
+    let name = name.ok_or("That folder is no longer in the library.")?;
+    if !root.is_dir() {
+        return Err("The Markdown export's folder is not there now. Is its disk connected?".into());
+    }
+    place(&root, &render::clean_name(&name, "Folder"))
+        .filter(|p| !is_link(p) && p.is_dir())
+        .ok_or_else(|| "Nothing in this folder has been exported yet.".to_string())
+}
+
 pub mod commands {
     use super::*;
     use std::sync::Arc;
@@ -513,6 +527,23 @@ pub mod commands {
     #[tauri::command]
     pub async fn markdown_status(state: Lib<'_>) -> Result<Status, String> {
         status(pool(&state).await?).await
+    }
+
+    /// Shows a folder's files in Finder or Explorer (parity, Folders)
+    #[tauri::command]
+    pub async fn markdown_show_folder(state: Lib<'_>, folder_id: String) -> Result<(), String> {
+        let path = folder_on_disk(pool(&state).await?, &folder_id).await?;
+        #[cfg(target_os = "macos")]
+        let mut command = std::process::Command::new("/usr/bin/open");
+        // net: none; shows a local folder the person asked to see
+        #[cfg(target_os = "windows")]
+        let mut command = std::process::Command::new("explorer");
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(&path).spawn().map(|_| ()).map_err(|e| {
+            eprintln!("markdown: a folder was not shown: {e}");
+            "The folder could not be shown.".to_string()
+        })
     }
 
     #[tauri::command]
@@ -582,6 +613,25 @@ mod tests {
 
     fn sync_with(dir: &Path, presence: crate::earlier_app::Presence) -> crate::vault::Sync {
         crate::vault::Sync::with_gate(dir.to_path_buf(), false, Box::new(move || presence.clone()))
+    }
+
+    #[tokio::test]
+    async fn a_folder_is_shown_only_where_its_files_are() {
+        let (_dir, pool, root) = lab().await;
+        let garden = crate::sample::GARDEN;
+        assert!(folder_on_disk(&pool, garden).await.unwrap_err().contains("exported yet"));
+        run(&pool, None, false, Zone::Utc).await.unwrap();
+        assert_eq!(folder_on_disk(&pool, garden).await.unwrap(), root.join("Garden Club"));
+        assert!(folder_on_disk(&pool, "gone").await.is_err());
+        #[cfg(unix)]
+        {
+            // A link standing where the folder was could lead anywhere
+            fs::rename(root.join("Garden Club"), root.join("Moved")).unwrap();
+            std::os::unix::fs::symlink(root.join("Moved"), root.join("Garden Club")).unwrap();
+            assert!(folder_on_disk(&pool, garden).await.is_err());
+        }
+        turn_off(&pool).await.unwrap();
+        assert!(folder_on_disk(&pool, garden).await.unwrap_err().contains("off"));
     }
 
     #[tokio::test]

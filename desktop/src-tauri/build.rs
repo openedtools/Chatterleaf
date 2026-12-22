@@ -136,6 +136,20 @@ const COMMANDS: &[&str] = &[
     "speakers_detect_stop",
     "speaker_two_people",
     "speakers_set_detect_on_save",
+    // Parity, People
+    "people_map",
+    "person_links",
+    "person_said",
+    "person_rename",
+    "person_remove",
+    "topics_list",
+    "topic_use",
+    "topic_rename",
+    "topic_remove",
+    "topics_find",
+    "topics_now",
+    "topics_stop",
+    "markdown_show_folder",
 ];
 
 fn main() {

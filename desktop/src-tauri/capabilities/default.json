@@ -137,6 +137,19 @@
     "allow-speakers-detect",
     "allow-speakers-detect-stop",
     "allow-speaker-two-people",
-    "allow-speakers-set-detect-on-save"
+    "allow-speakers-set-detect-on-save",
+    "allow-people-map",
+    "allow-person-links",
+    "allow-person-said",
+    "allow-person-rename",
+    "allow-person-remove",
+    "allow-topics-list",
+    "allow-topic-use",
+    "allow-topic-rename",
+    "allow-topic-remove",
+    "allow-topics-find",
+    "allow-topics-now",
+    "allow-topics-stop",
+    "allow-markdown-show-folder"
   ]
 }
