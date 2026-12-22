@@ -288,6 +288,16 @@ pub async fn recording_start(
                 "The speech model could not be loaded, and a transcript-only recording keeps no audio to transcribe later. Check the model under Settings, Transcription.".to_string()
             })?)
         };
+        // Parity: Soniox when it was chosen, allowed and has a key; the local model takes over
+        // whenever it cannot go on. Asked before the microphone opens, as the credential store may
+        // stop to ask the person.
+        let allowed = {
+            let (rt, library) = (rt.clone(), library.clone());
+            move || rt.block_on(library.ai_choice()).is_ok_and(|c| c.allow_cloud)
+        };
+        let service = service::decide(speech.settings().live_service.as_deref(), allowed(), || {
+            keys.get(soniox::KEY_ACCOUNT)
+        });
         let (tx, rx) = std::sync::mpsc::sync_channel::<Feed>(super::session::FEED_SLOTS);
         let microphone = capture::open_microphone(p.microphone.as_deref(), tx.clone()).map_err(|e| {
             eprintln!("recording: microphone not opened: {e:#}");
@@ -322,15 +332,6 @@ pub async fn recording_start(
             live_preview: prefs::live_preview_on(&p, whisper_on_processor(spec)),
             into: into.map(|(id, _)| id),
         };
-        // Parity: Soniox when it was chosen, allowed and has a key; the local model takes over
-        // whenever it cannot go on
-        let allowed = {
-            let (rt, library) = (rt.clone(), library.clone());
-            move || rt.block_on(library.ai_choice()).is_ok_and(|c| c.allow_cloud)
-        };
-        let service = service::decide(speech.settings().live_service.as_deref(), allowed(), || {
-            keys.get(soniox::KEY_ACCOUNT)
-        });
         let loader: super::queue::Loader = match loaded {
             Some(engine) => Box::new(move || Ok(engine)),
             None => Box::new(move || speech.engine(spec)),
