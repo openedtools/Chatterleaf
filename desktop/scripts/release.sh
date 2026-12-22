@@ -125,8 +125,8 @@ fi
 
 say "== The Mac build of $short (shipped, from tauri.release.conf.json)"
 step mkdir -p "$DESKTOP/src-tauri/binaries"
-step env CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release -p llama-helper --features metal
-step cp "$TARGET_DIR/release/llama-helper" "$DESKTOP/src-tauri/binaries/llama-helper-$TRIPLE"
+step bash -c "cd '$DESKTOP/model-runner' && CARGO_TARGET_DIR='$TARGET_DIR' cargo build --release --features metal"
+step cp "$TARGET_DIR/release/chatterleaf-model" "$DESKTOP/src-tauri/binaries/chatterleaf-model-$TRIPLE"
 step cp "$FFMPEG_BIN" "$DESKTOP/src-tauri/binaries/ffmpeg-$TRIPLE"
 step bash -c "cd '$DESKTOP' && bun install --frozen-lockfile"
 step bash -c "cd '$DESKTOP' && CARGO_TARGET_DIR='$TARGET_DIR' bun tauri build --config src-tauri/tauri.release.conf.json"

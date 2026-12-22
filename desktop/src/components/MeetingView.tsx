@@ -29,19 +29,28 @@ import { meetingLines, showMeetingFolder } from '@/lib/api';
 import { keepFlag, readFlag, TRANSCRIPT_HIDDEN_KEY } from '@/lib/meetings';
 import type { AudioView, LineCursor, Part } from '@/lib/types';
 import { say } from './Handoff';
+// Parity: paste, language and model on the sheet, and the lines that come from the notes
+import { copySummary } from './Handoff';
+import { LanguagePanel, languageNow, ModelPanel, PasteSummary, ReplaceAsk, useSummaryLanguage } from './SummaryTools';
+import { languageName } from '@/lib/languages';
+import type { Inline } from '@/lib/markdown';
+import { noteMatcher, plainWords } from '@/lib/noteLines';
+import { defaultLanguage } from '@/lib/summaryLanguage';
 
 /** How many lines each later page of a long transcript brings */
 const PAGE = 1000;
 
 const speakerFill = (n: number, share = 0.5) => `color-mix(in srgb, rgb(var(--speaker-${n})) ${Math.round(share * 100)}%, rgb(var(--paper)))`;
 
+const working = (w: Writer) => w.phase === 'starting' || w.phase === 'reading' || w.phase === 'writing';
+
 /** Write summary or Write again, the template, Stop while it writes, and why it failed */
-function SummaryControls({ writer, has, elsewhere }: { writer: Writer; has: boolean; elsewhere: boolean }) {
-  const busy = writer.phase === 'starting' || writer.phase === 'reading' || writer.phase === 'writing';
+function SummaryControls({ writer, has, elsewhere, notes, onlyNotes, onWrite }: { writer: Writer; has: boolean; elsewhere: boolean; notes: boolean; onlyNotes: boolean; onWrite: () => void }) {
   if (elsewhere) return <p className="summary-note">Recorded on another device; its summary is written there.</p>;
+  const label = onlyNotes ? (has ? 'Tidy my notes again' : 'Tidy my notes') : `${has ? 'Write again' : 'Write summary'}${notes ? ' (uses your notes)' : ''}`;
   return (
     <div className="summary-controls">
-      {busy ? (
+      {working(writer) ? (
         <>
           <span className="summary-step" role="status">
             {writer.step ?? (writer.phase === 'writing' ? 'Writing' : 'Starting')}
@@ -64,8 +73,8 @@ function SummaryControls({ writer, has, elsewhere }: { writer: Writer; has: bool
               </select>
             </label>
           )}
-          <button type="button" className="paper-button" onClick={writer.write}>
-            {has ? 'Write again' : 'Write summary'}
+          <button type="button" className="paper-button" onClick={onWrite}>
+            {label}
           </button>
         </>
       )}
@@ -73,8 +82,49 @@ function SummaryControls({ writer, has, elsewhere }: { writer: Writer; has: bool
   );
 }
 
-function Summary({ text, writer, elsewhere, onTime, onEdit }: { text: string | null; writer: Writer; elsewhere: boolean; onTime?: OnTime; onEdit?: () => void }) {
+function Summary({
+  meetingId,
+  text,
+  writer,
+  elsewhere,
+  notes,
+  onlyNotes = false,
+  onTime,
+  onEdit,
+}: {
+  meetingId: string;
+  text: string | null;
+  writer: Writer;
+  elsewhere: boolean;
+  /** The person's own notes as they are saved now */
+  notes: string | null;
+  /** A meeting with notes and no recording: the summary tidies the notes */
+  onlyNotes?: boolean;
+  onTime?: OnTime;
+  onEdit?: () => void;
+}) {
+  // Parity: what is open on the sheet beside the summary itself
+  const [panel, setPanel] = useState<'paste' | 'language' | 'model' | 'replace' | null>(null);
+  const language = useSummaryLanguage(meetingId);
+  const busy = working(writer);
+  const write = () => {
+    if (writer.pasted && writer.text) return setPanel('replace');
+    setPanel(null);
+    writer.write();
+  };
+  const hasNotes = !!notes?.trim();
+  // Which lines come from the notes; a summary the person pasted is all theirs, so none is marked
+  const fromNotes = useMemo(() => {
+    const matches = writer.pasted ? null : noteMatcher(notes);
+    return matches ? (line: Inline[]) => matches(plainWords(line)) : undefined;
+  }, [notes, writer.pasted]);
   const parts = useMemo(() => (text ? sections(parseBlocks(text)) : []), [text]);
+  // The softer drawing needs at least one line that is the person's, or it only looks faded
+  const marks = useMemo(() => {
+    if (!fromNotes) return undefined;
+    const lines = parts.flatMap((p) => p.blocks).flatMap((b) => (b.kind === 'list' ? b.items.map((i) => i.children) : b.kind === 'paragraph' ? [b.children] : []));
+    return lines.some(fromNotes) && !lines.every(fromNotes) ? fromNotes : undefined;
+  }, [parts, fromNotes]);
   const intro = parts.filter((p) => p.title === null);
   const titled = parts.filter((p) => p.title !== null);
   const decisions = titled.find((p) => sectionKind(p.title) === 'decisions');
@@ -85,28 +135,94 @@ function Summary({ text, writer, elsewhere, onTime, onEdit }: { text: string | n
   const part = (p: Section) => (
     <div key={`${parts.indexOf(p)}-${p.title}`}>
       <h3 className="part-title">{p.title}</h3>
-      <Blocks blocks={p.blocks} onTime={onTime} style={sectionKind(p.title) === 'decisions' ? 'dots' : sectionKind(p.title) === 'actions' ? 'tasks' : 'plain'} />
+      <Blocks blocks={p.blocks} onTime={onTime} fromNotes={marks} style={sectionKind(p.title) === 'decisions' ? 'dots' : sectionKind(p.title) === 'actions' ? 'tasks' : 'plain'} />
     </div>
   );
+  const two = language.view?.found === 'two' && !language.chosen && !defaultLanguage() ? language.view : null;
   return (
     <Torn tone="sheet" seed={2} label="Summary">
       <div className="summary-head">
         <h2 className="section-title">Summary</h2>
-        <SummaryControls writer={writer} has={!!writer.text} elsewhere={elsewhere} />
-        {onEdit && text && !elsewhere && writer.phase !== 'writing' && writer.phase !== 'starting' && writer.phase !== 'reading' && (
+        <SummaryControls writer={writer} has={!!writer.text} elsewhere={elsewhere} notes={hasNotes} onlyNotes={onlyNotes} onWrite={write} />
+        {onEdit && text && !elsewhere && !busy && (
           <button type="button" className="quiet-button" onClick={onEdit}>
             Edit
           </button>
         )}
+        {(!elsewhere || text) && (
+          <Menu
+            label="Summary options"
+            button="Options"
+            align="right"
+            items={[
+              ...(text && !busy ? [{ key: 'copy', label: 'Copy summary', onChoose: () => void copySummary(text) }] : []),
+              ...(elsewhere
+                ? []
+                : [
+                    { key: 'paste', label: 'Paste my own summary', onChoose: () => setPanel('paste') },
+                    { key: 'language', label: `Language: ${languageNow(language)}`, onChoose: () => setPanel('language') },
+                    { key: 'model', label: 'Change the model', onChoose: () => setPanel('model') },
+                  ]),
+            ]}
+          />
+        )}
       </div>
+      {panel === 'replace' && (
+        <ReplaceAsk
+          onNo={() => setPanel(null)}
+          onYes={() => {
+            setPanel(null);
+            writer.write();
+          }}
+        />
+      )}
+      {panel === 'language' && <LanguagePanel language={language} onDone={() => setPanel(null)} />}
+      {panel === 'model' && <ModelPanel onDone={() => setPanel(null)} />}
+      {panel === 'paste' && (
+        <PasteSummary
+          meetingId={meetingId}
+          replaces={!!writer.text}
+          onCancel={() => setPanel(null)}
+          onSaved={(md) => {
+            writer.paste(md);
+            setPanel(null);
+            say('Your summary is saved.');
+          }}
+        />
+      )}
       {writer.phase === 'failed' && writer.problem && (
-        <p className="summary-problem" role="alert">
-          {writer.problem}
+        <>
+          <p className="summary-problem" role="alert">
+            {writer.problem}
+          </p>
+          {!elsewhere && panel !== 'model' && (
+            <button type="button" className="text-link" onClick={() => setPanel('model')}>
+              Change the model
+            </button>
+          )}
+        </>
+      )}
+      {two && !elsewhere && !busy && !onlyNotes && panel !== 'language' && (
+        <p className="summary-note">
+          {languageName(two.code)} and {languageName(two.other)} are both spoken here, so the model picks the language.{' '}
+          <button type="button" className="text-link" onClick={() => setPanel('language')}>
+            Choose one
+          </button>
         </p>
       )}
-      {!text && writer.phase !== 'writing' && <p className="empty">No summary yet.</p>}
+      {!text && writer.phase !== 'writing' && panel !== 'paste' && (
+        <p className="empty">
+          No summary yet.{' '}
+          {!elsewhere && !busy && (
+            <button type="button" className="text-link" onClick={() => setPanel('paste')}>
+              Paste my own summary
+            </button>
+          )}
+        </p>
+      )}
+      {marks && !busy && <p className="summary-note notes-key">The stronger lines come from your notes.</p>}
       {intro.map((p, i) => (
-        <Blocks key={i} blocks={p.blocks} onTime={onTime} />
+        <Blocks key={i} blocks={p.blocks} onTime={onTime} fromNotes={marks} />
       ))}
       {pair.length > 0 && <div className="summary-parts pair">{pair.map(part)}</div>}
       {rest.length > 0 && <div className="summary-parts">{rest.map(part)}</div>}
@@ -115,11 +231,11 @@ function Summary({ text, writer, elsewhere, onTime, onEdit }: { text: string | n
 }
 
 // AE5b: notes are edited here (MyNotes)
-function Notes({ meeting, focus = false }: { meeting: Meeting; focus?: boolean }) {
+function Notes({ meeting, focus = false, onSaved }: { meeting: Meeting; focus?: boolean; onSaved: (markdown: string) => void }) {
   return (
     <Torn tone="slip" seed={5} label="My notes">
       <h2 className="section-title">My notes</h2>
-      <MyNotes meetingId={meeting.id} locked={meeting.elsewhere} shown={meeting.notes_markdown} focus={focus} />
+      <MyNotes meetingId={meeting.id} locked={meeting.elsewhere} shown={meeting.notes_markdown} focus={focus} onSaved={onSaved} />
     </Torn>
   );
 }
@@ -369,6 +485,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   const [pageProblem, setPageProblem] = useState<string | null>(null);
   const [audio, setAudio] = useState<AudioView | null>(firstAudio);
   const [editingSummary, setEditingSummary] = useState(false);
+  const [notes, setNotes] = useState(loaded.notes_markdown);
   const [hidden, setHidden] = useState(false);
   useEffect(() => setHidden(readFlag(TRANSCRIPT_HIDDEN_KEY)), []);
   const split = useSplit();
@@ -410,6 +527,24 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   }, [at, segments, next]);
   // AE6 package 5: speakers detected (from More, or after a recording) are read again
   useSpeakersDetected(meeting.id, () => void getMeeting(meeting.id).then((fresh) => fresh && setSegments(fresh.segments)));
+
+  const summarySheet = editingSummary && writer.text ? (
+              <Torn tone="sheet" seed={2} label="Summary">
+                <h2 className="section-title">Summary</h2>
+                <SummaryEdit
+                  meetingId={meeting.id}
+                  text={writer.text}
+                  onCancel={() => setEditingSummary(false)}
+                  onSaved={(md) => {
+                    writer.replace(md);
+                    setEditingSummary(false);
+                    say('Summary saved.');
+                  }}
+                />
+              </Torn>
+            ) : (
+              <Summary meetingId={meeting.id} text={writer.text} writer={writer} elsewhere={meeting.elsewhere} notes={notes} onlyNotes={notesOnly} onTime={goTo} onEdit={() => setEditingSummary(true)} />
+            );
 
   return (
     <article className="meeting" data-reading={reading}>
@@ -523,7 +658,9 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
         <div className="columns notes-first">
           <div className="middle">
             <NoRecording meetingId={meeting.id} elsewhere={meeting.elsewhere} />
-            <Notes meeting={meeting} focus={fresh} />
+            <Notes meeting={meeting} focus={fresh} onSaved={setNotes} />
+            {/* Parity: once there is something to tidy, or a summary to show */}
+            {(notes?.trim() || writer.text || writer.phase !== 'idle') && summarySheet}
           </div>
         </div>
       ) : (
@@ -533,25 +670,9 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
           style={{ '--notes-fr': `${100 - split.share}fr`, '--transcript-fr': `${split.share}fr` } as React.CSSProperties}
         >
           <div className="middle">
-            {editingSummary && writer.text ? (
-              <Torn tone="sheet" seed={2} label="Summary">
-                <h2 className="section-title">Summary</h2>
-                <SummaryEdit
-                  meetingId={meeting.id}
-                  text={writer.text}
-                  onCancel={() => setEditingSummary(false)}
-                  onSaved={(md) => {
-                    writer.replace(md);
-                    setEditingSummary(false);
-                    say('Summary saved.');
-                  }}
-                />
-              </Torn>
-            ) : (
-              <Summary text={writer.text} writer={writer} elsewhere={meeting.elsewhere} onTime={goTo} onEdit={() => setEditingSummary(true)} />
-            )}
+            {summarySheet}
             <AskBox meetingId={meeting.id} segments={meeting.segments} onLine={goToTime} />
-            <Notes meeting={meeting} focus={fresh} />
+            <Notes meeting={meeting} focus={fresh} onSaved={setNotes} />
           </div>
           {!hidden && !reading && <SplitBar share={split.share} onMove={split.set} columns={columns} />}
           {(!hidden || reading) && (

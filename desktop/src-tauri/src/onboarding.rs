@@ -63,6 +63,11 @@ pub fn onboarding_get(dir: tauri::State<'_, crate::settings::DataDir>) -> Onboar
 
 #[tauri::command]
 pub fn onboarding_set(dir: tauri::State<'_, crate::settings::DataDir>, step: u8, completed: bool) -> Result<Onboarding, String> {
+    if completed {
+        if let Err(e) = crate::settings::set_first_run_read(&dir.0) {
+            eprintln!("onboarding: the first-run notice was not marked as read: {e:#}");
+        }
+    }
     write(&dir.0, step, completed).map_err(|e| {
         eprintln!("onboarding: not saved: {e:#}");
         "This could not be saved.".to_string()

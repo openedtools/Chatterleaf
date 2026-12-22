@@ -98,7 +98,7 @@ mod tests {
         assert_eq!(bundle["active"], true);
         assert_eq!(bundle["createUpdaterArtifacts"], true);
         let bins: Vec<&str> = bundle["externalBin"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert!(bins.contains(&"binaries/ffmpeg") && bins.contains(&"binaries/llama-helper"));
+        assert!(bins.contains(&"binaries/ffmpeg") && bins.contains(&"binaries/chatterleaf-model"));
         let targets: Vec<&str> = bundle["targets"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         for t in ["app", "dmg", "nsis"] {
             assert!(targets.contains(&t), "{t} is built");

@@ -13,6 +13,7 @@
 //! * `files`, `db`: the meeting's folder and its rows in the library, in the earlier app's shapes
 //! * `session`: one recording from start to saved
 //! * `recover`: finishing recordings that did not finish
+//! * `levels`: the sound check in Settings
 //! * `prefs`, `permissions`, `commands`: choices, permissions and what the window can ask for
 
 pub mod capture;
@@ -23,6 +24,7 @@ pub mod db;
 pub mod files;
 pub mod heartbeat;
 pub mod join;
+pub mod levels;
 pub mod mixer;
 pub mod options;
 pub mod permissions;

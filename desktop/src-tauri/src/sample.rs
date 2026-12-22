@@ -1,13 +1,12 @@
 //! A small fictional library for tests and for running the app in development: a garden club and
-//! its pond committee (Sam, Priya and Lou: benches, a tap, a seed swap). Its schema is made by applying the earlier desktop app's own schema files,
-//! read from that app's folder, so it matches a real library exactly.
+//! its pond committee (Sam, Priya and Lou: benches, a tap, a seed swap). Its schema is made
+//! as a new library's is (`upgrade`), so it matches a real library exactly.
 //!
-//! Built only for tests and with the `sample` feature: the app itself cannot run migrations.
+//! Built only for tests and with the `sample` feature: the app never makes one.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
-use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 pub const GARDEN: &str = "folder-garden-club";
@@ -20,11 +19,6 @@ pub const LILY_PADS: &str = "meeting-lily-pads";
 pub const HERON: &str = "meeting-heron";
 pub const BEING_DELETED: &str = "meeting-old-duckweed";
 
-/// Where the earlier app keeps its schema files
-pub fn schema_files() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/migrations")
-}
-
 /// Creates the sample library at `path`, which must not exist yet
 pub async fn create(path: &Path) -> Result<()> {
     if path.exists() {
@@ -33,14 +27,11 @@ pub async fn create(path: &Path) -> Result<()> {
             path.display()
         ));
     }
+    crate::upgrade::library_with(path, crate::upgrade::MIGRATIONS.len(), cfg!(windows)).await.context("making the library")?;
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
-        .connect_with(SqliteConnectOptions::new().filename(path).create_if_missing(true))
+        .connect_with(SqliteConnectOptions::new().filename(path))
         .await?;
-    let migrator = Migrator::new(schema_files())
-        .await
-        .context("reading the earlier app's schema files")?;
-    migrator.run(&pool).await.context("applying the schema")?;
 
     let mut tx = pool.begin().await?;
     for (id, name) in [(GARDEN, "Garden Club"), (NEIGHBOURHOOD, "Neighbourhood"), (POND, "Pond Watch")] {

@@ -39,7 +39,8 @@ test('New meeting opens My notes ready to type, and records into the meeting lat
   // No split, no transcript and no audio words on a meeting with notes only
   await expect(page.getByRole('separator', { name: 'Resize transcript and notes' })).toHaveCount(0);
   await expect(page.locator('.audio-status')).toHaveCount(0);
-  await expect(row(page, made.args.title as string)).toHaveCount(1);
+  // The list reads a default name as New meeting (parity, Rows)
+  await expect(row(page, 'New meeting')).toHaveCount(1);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae6-meetings-notes-first-light.png` });
 
   await page.getByRole('button', { name: 'Record', exact: true }).click();

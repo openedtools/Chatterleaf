@@ -13,7 +13,7 @@ const CALL = [
   /\.send\(\)/,
   /\breqwest::(?:blocking::)?get\(/,
   /\bCommand::new\("(?:open|explorer|xdg-open|cmd|rundll32|osascript)"\)/,
-  /\bureq::|\bTcpStream::connect\b|\bopen::that\b/,
+  /\bureq::|\bTcpStream::connect(?:_timeout)?\b|\bopen::that\b/,
   // WebSocket connections (Soniox live transcription, plan Q3)
   /\bconnect_async(?:_with_config|_tls_with_config)?\(/,
   /\b(?:check_latest_version|download_ffmpeg_package)\(/,
@@ -51,7 +51,7 @@ export function findCallSites(text) {
 
 export function inScope(file) {
   // The earlier app, the new desktop app (plan AE) and the summary helper
-  return /^((frontend|desktop)\/src-tauri\/(src|build)\/.*|(frontend|desktop)\/src-tauri\/build|llama-helper\/src\/.*)\.rs$/.test(file);
+  return /^((frontend|desktop)\/src-tauri\/(src|build)\/.*|(frontend|desktop)\/src-tauri\/build|llama-helper\/src\/.*|desktop\/model-runner\/src\/.*)\.rs$/.test(file);
 }
 
 if (isMain(import.meta.url)) {

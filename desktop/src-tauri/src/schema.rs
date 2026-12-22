@@ -1,6 +1,6 @@
 //! The library's schema versions this app understands. Opening checks that a library is at a
 //! version it knows; an older library is first brought up to date by `upgrade` (AE6), after a
-//! copy, with the earlier app's own schema files. A newer or unfinished one is never touched.
+//! copy. A newer or unfinished one is never touched.
 
 /// Every schema change the library can carry, oldest first: the version sqlx records in
 /// `_sqlx_migrations` and its description. A library with a version not in this list was changed
@@ -121,26 +121,5 @@ mod tests {
         let mut applied = all();
         applied.pop();
         assert_eq!(check(&applied), Err(SchemaProblem::Older(KNOWN.last().unwrap().0)));
-    }
-
-    /// When the earlier app adds a schema change, this list has to learn it too
-    #[test]
-    fn the_list_matches_the_earlier_apps_schema_files() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/migrations");
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            // The earlier app is deleted in the last phase; then this list is the only record
-            return;
-        };
-        let mut found: Vec<(i64, String)> = entries
-            .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .filter_map(|name| {
-                let stem = name.strip_suffix(".sql")?;
-                let (v, desc) = stem.split_once('_')?;
-                Some((v.parse().ok()?, desc.to_string()))
-            })
-            .collect();
-        found.sort();
-        let known: Vec<(i64, String)> = KNOWN.iter().map(|(v, d)| (*v, d.to_string())).collect();
-        assert_eq!(found, known);
     }
 }

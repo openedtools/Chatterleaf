@@ -7,6 +7,7 @@ import {
   forgetFresh,
   forKey,
   freshTitle,
+  holdsWords,
   keep,
   markFresh,
   readingParagraphs,
@@ -130,4 +131,14 @@ describe('audio in words', () => {
     expect(audioWords({ ...base, state: 'none', has_folder: false }, now)).toBeNull();
     expect(audioWords(null, now)).toBeNull();
   });
+});
+
+test('words that stand on their own are found, case sensitive, in any script', () => {
+  expect(holdsWords('Two benches then.', 'benches')).toBe(true);
+  expect(holdsWords('Two Benches then.', 'benches')).toBe(false);
+  expect(holdsWords('The workbenches are new.', 'benches')).toBe(false);
+  expect(holdsWords('workbenches and benches', 'benches')).toBe(true);
+  expect(holdsWords('Über uns', 'ber')).toBe(false);
+  expect(holdsWords('C++ is it', 'C++')).toBe(true);
+  expect(holdsWords('anything', ' ')).toBe(false);
 });

@@ -7,9 +7,10 @@
 //! (an empty line is an empty paragraph), headings, bulleted, numbered and checked lists (nested
 //! by two spaces), with bold, italic, code, struck-through text and links; characters Markdown
 //! would read as marks are escaped. Notes are editable only when their blocks come back exactly
-//! from that Markdown (`round_trips`): anything else (a picture, a table, underline, a colour, a
+//! from that Markdown (`round_trips`): anything else (a table, underline, a colour, a
 //! centred line, a mention) is shown but not edited here, so nothing in it is ever lost. Saved
-//! blocks keep the ids of the blocks they match.
+//! blocks keep the ids of the blocks they match. A picture is a line of its own in the editor and
+//! `[image]` in the stored Markdown (`note_pictures`).
 //!
 //! Two writers can meet: the person typing, and a recording adding a bookmark or Ask adding an
 //! answer. A save says what the editor's text grew from (the last text it saved); lines added in
@@ -23,6 +24,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::library::Library;
+use crate::note_pictures::Pictures;
 use crate::writes::now_text;
 
 /// Notes longer than this (the document and the Markdown together, in bytes, as the earlier app
@@ -132,7 +134,9 @@ fn blocks_to_markdown(blocks: &[Value], depth: usize, out: &mut Vec<String>) -> 
                 let checked = props.and_then(|p| p.get("checked")).and_then(Value::as_bool).unwrap_or(false);
                 format!("- [{}] {text}", if checked { "x" } else { " " })
             }
-            "image" => return Err("These notes hold a picture, which this app cannot edit yet. They are shown as they are.".into()),
+            // Parity: a picture is a line of its own
+            "image" => crate::note_pictures::line_for(b)
+                .ok_or("These notes hold a picture this app cannot find. They are shown as they are.")?,
             other => {
                 return Err(format!(
                     "These notes hold something this app cannot edit yet ({other}). They are shown as they are."
@@ -284,7 +288,7 @@ fn normal_blocks(blocks: &[Value]) -> Value {
 
 /// True when `markdown` makes the same blocks as `blocks` (ids aside)
 pub fn round_trips(blocks: &[Value], markdown: &str) -> bool {
-    let again = markdown_to_blocks(markdown);
+    let again = blocks_with(markdown, &Pictures::of(blocks));
     normal_blocks(blocks) == normal_blocks(again.as_array().map(Vec::as_slice).unwrap_or(&[]))
 }
 
@@ -300,10 +304,10 @@ pub fn keep_ids(new: &mut Value, old: &[Value]) {
         }
     }
     fn key(b: &Value) -> (String, Value) {
-        (
-            b.get("type").and_then(Value::as_str).unwrap_or("paragraph").to_string(),
-            normal_inline(b.get("content").unwrap_or(&Value::Null)),
-        )
+        let kind = b.get("type").and_then(Value::as_str).unwrap_or("paragraph");
+        // A picture has no words: it is known by its file
+        let what = if kind == "image" { b["props"]["url"].clone() } else { normal_inline(b.get("content").unwrap_or(&Value::Null)) };
+        (kind.to_string(), what)
     }
     let mut olds = Vec::new();
     flatten(old, &mut olds);
@@ -454,6 +458,11 @@ fn line_block(line: &str) -> Value {
 /// The editor's document for Markdown lines: one block a line, a line indented two spaces more
 /// than a block above it becoming its child; an empty line is an empty paragraph
 pub fn markdown_to_blocks(markdown: &str) -> Value {
+    blocks_with(markdown, &Pictures::default())
+}
+
+/// The same, with the pictures its lines may name
+fn blocks_with(markdown: &str, pictures: &Pictures) -> Value {
     // (depth, block) for the path from the top to the last block
     let mut top: Vec<Value> = Vec::new();
     let mut path: Vec<usize> = Vec::new();
@@ -469,7 +478,7 @@ pub fn markdown_to_blocks(markdown: &str) -> Value {
         let spaces = raw.chars().take_while(|c| *c == ' ').count();
         let want = spaces / 2;
         let depth = want.min(path.len());
-        let b = line_block(raw);
+        let b = pictures.block_for(raw).unwrap_or_else(|| line_block(raw));
         path.truncate(depth);
         // Walk down to the parent's children
         let mut list = &mut top;
@@ -596,14 +605,17 @@ impl Library {
                 .execute(&mut *tx)
                 .await?;
         } else {
-            let mut blocks = markdown_to_blocks(&text);
             let old: Vec<Value> = row
                 .as_ref()
                 .and_then(|r| serde_json::from_str::<Value>(&r.0).ok())
                 .and_then(|v| v.as_array().cloned())
                 .unwrap_or_default();
+            let pictures = Pictures::of(&old).and_files(self.data_dir(), meeting_id);
+            let mut blocks = blocks_with(&text, &pictures);
             keep_ids(&mut blocks, &old);
             let blocks = blocks.to_string();
+            // What summaries, Ask and copies read never names a picture's file
+            let plain = pictures.as_text(&text);
             // As the earlier app counts it: the document and the Markdown together
             if blocks.len() + text.len() > MOST_BYTES {
                 return Err(anyhow!("These notes are too long to save."));
@@ -614,7 +626,7 @@ impl Library {
             )
             .bind(meeting_id)
             .bind(&blocks)
-            .bind(&text)
+            .bind(&plain)
             .bind(now_text())
             .execute(&mut *tx)
             .await?;
@@ -676,9 +688,10 @@ pub(crate) async fn add_lines_after(tx: &mut crate::edits::Tx, meeting_id: &str,
         .unwrap_or_default();
     let (markdown, blocks) = if current.editable {
         let text = join(&current.markdown);
-        let mut blocks = markdown_to_blocks(&text);
+        let pictures = Pictures::of(&old);
+        let mut blocks = blocks_with(&text, &pictures);
         keep_ids(&mut blocks, &old);
-        (text, blocks)
+        (pictures.as_text(&text), blocks)
     } else {
         // Their document stays as it is, with the new lines after it
         let mut blocks = old;
@@ -882,10 +895,10 @@ mod tests {
     }
 
     #[test]
-    fn notes_with_a_picture_are_shown_and_never_edited() {
+    fn notes_with_a_picture_that_names_no_file_are_shown_and_never_edited() {
         let blocks = json!([
             { "type": "paragraph", "content": [{ "type": "text", "text": "Heron at the pond", "styles": {} }], "children": [] },
-            { "type": "image", "props": { "url": "asset://x.png" }, "children": [] }
+            { "type": "image", "props": { "url": "" }, "children": [] }
         ]);
         let n = read_notes(Some(&blocks.to_string()), Some("Heron at the pond\n\n[image]"));
         assert!(!n.editable);

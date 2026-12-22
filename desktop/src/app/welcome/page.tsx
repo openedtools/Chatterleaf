@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { cancelDownload, downloadModel, inApp } from '@/lib/api';
 import { size } from '@/lib/format';
 import { stillWanted } from '@/lib/look';
-import { getOnboarding, setOnboarding } from '@/lib/onboarding';
+import { FIRST_RUN_NOTICE, getOnboarding, setOnboarding } from '@/lib/onboarding';
 import { openPrivacySettings, type Access } from '@/lib/recording';
 import type { ModelRow } from '@/lib/types';
 import { PaperBand, settle, Torn } from '@/components/Paper';
@@ -209,7 +209,12 @@ export default function Welcome() {
           <PaperBand height={height} leaf={step === 1 ? 190 : 170} onLeaf={step === 1 ? () => go(2) : undefined} leafLabel="Begin" progress={progress} />
         </div>
         <div className="welcome-under">
-          {step === 1 && <p className="home-hint">Tap the leaf to begin</p>}
+          {step === 1 && (
+            <>
+              <p className="home-hint">Tap the leaf to begin</p>
+              <p className="welcome-notice">{FIRST_RUN_NOTICE}</p>
+            </>
+          )}
           {step === 2 && <ModelStep models={models} onNext={() => go(3)} />}
           {step === 3 && (
             <>

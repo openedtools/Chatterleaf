@@ -47,6 +47,13 @@ pulldown-cmark = { version = "0.12", default-features = false }
 dirs = "6"
 # AE5c: opening the app again brings the open window forward
 tauri-plugin-single-instance = "2"
+# Live transcription by Soniox, when chosen (speech/soniox.rs): a WebSocket over the TLS that
+# reqwest already brings, checked against the system's certificates
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+rustls-platform-verifier = "0.7"
+# A notification when a recording starts and is saved (Settings, General)
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
@@ -65,10 +72,14 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 tokio-util = "0.7"
 # Compares paths without Windows' verbatim prefix
 dunce = "1"
+# Parity: the language of a transcript, so a summary is written in it
+whatlang = "0.16"
 ndarray = "0.17"
 # AI providers (plan AE3): API keys in the system's credential store, under the earlier app's names
 keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
 url = "2"
+# Parity: pictures in notes cross to the window as text
+base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 symphonia = { version = "0.6", default-features = false, features = ["aac", "isomp4", "wav", "pcm", "mp3", "flac"] }
 

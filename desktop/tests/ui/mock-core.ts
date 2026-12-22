@@ -336,7 +336,7 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             const p = ai.providers.find((r) => r.id === c.provider);
             if (!p) throw new Error('That provider is not one this app knows.');
             ai.provider = c.provider;
-            ai.model = c.model || (c.provider === 'claude' ? 'claude-sonnet-5-5' : c.provider === 'builtin-ai' ? 'qwen3.5:2b' : '');
+            ai.model = c.model || (c.provider === 'claude' ? 'claude-sonnet-5-5' : c.provider === 'builtin-ai' ? 'qwen3.5:4b' : '');
             if (c.provider === 'ollama' && c.endpoint) ai.ollama_endpoint = c.endpoint;
             return aiView();
           }
@@ -557,6 +557,8 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             const more = (window as unknown as { __more?: (cmd: string, args: Record<string, unknown>, core: unknown) => [unknown] | undefined }).__more;
             const answered = more?.(cmd, args, { emit, meetings, listing, people, prefs, recOverview, recCalls });
             if (answered) return answered[0];
+            // Parity, speech engines: who transcribes live recordings (mock-engines.ts can change it)
+            if (cmd === 'speech_service') return { chosen: null, has_key: false, allow_cloud: ai.allow_cloud };
             throw new Error(`no such command: ${cmd}`);
           }
         }

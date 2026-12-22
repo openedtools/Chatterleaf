@@ -45,6 +45,8 @@ export type Meeting = {
   summary_status: string | null;
   summary_error: string | null;
   decision_times: DecisionTime[];
+  /** Parity: the person pasted this summary in themselves */
+  summary_pasted?: boolean;
 };
 
 export type LibraryStatus = { ready: boolean; problem: string | null };
@@ -101,7 +103,19 @@ export type ProviderKind = 'built_in' | 'open_ai' | 'claude';
 
 export type ProviderRow = { id: string; label: string; kind: ProviderKind; cloud: boolean; needs_key: boolean; has_key: boolean };
 
-export type BuiltInRow = { id: string; label: string; size_mb: number; downloaded: boolean };
+export type BuiltInRow = {
+  id: string;
+  label: string;
+  size_mb: number;
+  downloaded: boolean;
+  /** Parity: how its download stands, and whether it suits this computer best */
+  note?: string;
+  size?: number;
+  state?: ModelState['state'];
+  bytes?: number;
+  downloading?: boolean;
+  recommended?: boolean;
+};
 
 export type CustomServer = { endpoint: string; model: string; maxTokens?: number; temperature?: number; topP?: number; contextSize?: number };
 
@@ -117,7 +131,10 @@ export type AiView = {
   claude_models: string[];
 };
 
-export type ChoiceForm = { provider: string; model?: string; endpoint?: string | null; context_size?: number | null };
+export type ChoiceForm = { provider: string; model?: string; endpoint?: string | null; context_size?: number | null; tuning?: Tuning | null };
+
+/** Parity: a custom server's finer settings; one left out is the server's own */
+export type Tuning = { context_size?: number | null; max_tokens?: number | null; temperature?: number | null; top_p?: number | null };
 
 // Transcript check, Ask and people (AE3b)
 
@@ -148,6 +165,8 @@ export type PersonMeeting = { id: string; title: string; created_at: string | nu
 export type Preferences = {
   reminder: boolean;
   auto_name: boolean;
+  /** Parity: notifications for recordings */
+  notifications?: boolean;
   version: string;
   recordings_folder: string;
   models_folder: string;
@@ -210,3 +229,22 @@ export type LinePage = { lines: Segment[]; next: LineCursor | null };
 /** How a delete ended; `kept` lists the folders left as they are (outside the recordings folder) */
 export type MeetingDeleted = 'gone' | 'waiting' | { kept: string[] };
 export type AudioDone = { result: 'deleted' | 'waiting' | 'shared' | 'outside' | 'missing' | 'unfinished'; audio: AudioView | null };
+
+// ===== Parity: summaries and models (desktop/src-tauri/src/summary/more.rs) =====
+
+/** A meeting's summary language: its own choice, and what its transcript is in */
+export type LanguageView = { language: string | null; kept_here: boolean } & ({ found: 'one'; code: string } | { found: 'two'; code: string; other: string } | { found: 'unsure' });
+
+export type OllamaModel = { name: string; size: number };
+
+/** A model that answered, and how long it took */
+export type Tried = { model: string; seconds: number };
+
+export type Advice = { id: string; label: string; why: string };
+
+export type ModelGuide = { memory_gb: number | null; graphics: 'apple_silicon' | 'nvidia' | 'other'; computer: string; summary: Advice; speech: Advice; other_languages: Advice };
+
+export type NameFormat = { format: string; example: string };
+
+/** Parity: who transcribes live recordings */
+export type SpeechServiceView = { chosen: string | null; has_key: boolean; allow_cloud: boolean };

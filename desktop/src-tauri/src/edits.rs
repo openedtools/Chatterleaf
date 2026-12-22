@@ -270,13 +270,35 @@ impl Library {
     /// Accept all: `find` becomes `with` wherever it stands on its own, in the given lines only.
     /// Returns each line changed with what it read before, for `restore_lines`.
     pub async fn replace_in_lines(&self, meeting_id: &str, find: &str, with: &str, line_ids: &[String]) -> Result<Vec<LineChange>> {
+        self.replace_where(meeting_id, find, with, Some(line_ids)).await
+    }
+
+    /// Replace everywhere: the same in every line of the meeting, whole words, case sensitive.
+    /// Each line changed keeps its first text, and `restore_lines` takes the lot back.
+    pub async fn replace_everywhere(&self, meeting_id: &str, find: &str, with: &str) -> Result<Vec<LineChange>> {
+        self.replace_where(meeting_id, find, with, None).await
+    }
+
+    async fn replace_where(&self, meeting_id: &str, find: &str, with: &str, only: Option<&[String]>) -> Result<Vec<LineChange>> {
         let with = with.trim();
         if find.trim().is_empty() || with.is_empty() || find == with {
             return Ok(Vec::new());
         }
         let mut tx = self.change(meeting_id).await?;
+        // Read inside the change, so no line can be missed or read twice
+        let every: Vec<String>;
+        let ids = match only {
+            Some(ids) => ids,
+            None => {
+                every = sqlx::query_scalar("SELECT id FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time, rowid")
+                    .bind(meeting_id)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                &every
+            }
+        };
         let mut done = Vec::new();
-        for id in line_ids {
+        for id in ids {
             let Ok((was, first)) = read_line(&mut tx, meeting_id, id).await else {
                 continue;
             };
@@ -660,6 +682,34 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn replace_everywhere_changes_every_line_whole_words_only_and_comes_back_in_one_go() {
+        let (_dir, library) = sample_library().await;
+        let before = library.meeting(sample::POND_MEETING).await.unwrap().unwrap().segments;
+        let with: Vec<&str> = before.iter().filter(|s| !places(&s.text, "benches").is_empty()).map(|s| s.id.as_str()).collect();
+        assert!(with.len() >= 3);
+        // One of them was already changed by hand: its first text is the one kept
+        library.edit_line(sample::POND_MEETING, with[0], "The benches, Benches and workbenches.", None).await.unwrap();
+        let batch = library.replace_everywhere(sample::POND_MEETING, "benches", "seats").await.unwrap();
+        assert_eq!(batch.iter().map(|c| c.line_id.as_str()).collect::<Vec<_>>(), with, "every line, in order");
+        let after = library.meeting(sample::POND_MEETING).await.unwrap().unwrap().segments;
+        let get = |id: &str| after.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(get(with[0]).text, "The seats, Benches and workbenches.");
+        for id in &with {
+            let first = &before.iter().find(|s| s.id == *id).unwrap().text;
+            assert_eq!(get(id).edited_from.as_ref(), Some(first));
+        }
+        assert_eq!(library.restore_lines(sample::POND_MEETING, &batch).await.unwrap().len(), with.len());
+        let back = library.meeting(sample::POND_MEETING).await.unwrap().unwrap().segments;
+        for s in back.iter().filter(|s| s.id != with[0]) {
+            let first = before.iter().find(|b| b.id == s.id).unwrap();
+            assert_eq!((&s.text, &s.edited_from), (&first.text, &first.edited_from));
+        }
+        assert!(library.replace_everywhere(sample::POND_MEETING, " ", "x").await.unwrap().is_empty());
+        assert!(library.replace_everywhere("no-such-meeting", "benches", "seats").await.is_err());
         library.close().await;
     }
 

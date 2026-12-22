@@ -534,7 +534,7 @@ impl Engine for Longest {
         self.0 = self.0.max(audio.len());
         Ok(crate::speech::Transcript {
             text: "Benches".into(),
-            pieces: vec![],
+            ..Default::default()
         })
     }
 }

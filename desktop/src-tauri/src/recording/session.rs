@@ -31,6 +31,7 @@ use super::resample::Resampler;
 use super::segmenter::{AudioPiece, PauseSegmenter};
 use crate::library::Library;
 use crate::speech::audio::SAMPLE_RATE;
+use crate::who_spoke::apply::Said;
 
 /// Marks a recording that is still going: held locked while it records
 pub const LOCK_FILE: &str = ".recording.lock";
@@ -103,6 +104,8 @@ pub struct LiveLine {
     pub start: f64,
     pub end: f64,
     pub side: Option<String>,
+    /// How sure the speech model was, 0 to 1, when it says (the dot beside unsure lines)
+    pub confidence: Option<f32>,
 }
 
 /// What the window hears about a recording (one event, `recording`, with a `kind`)
@@ -136,6 +139,10 @@ pub enum RecEvent {
     Problem {
         message: String,
     },
+    /// The cloud service the sound goes to changed (none: it stays here now)
+    Service {
+        name: Option<String>,
+    },
     Saved {
         meeting_id: String,
         audio_file: Option<String>,
@@ -161,6 +168,10 @@ pub struct Snapshot {
     pub bookmarks: Vec<f64>,
     pub waiting_seconds: f64,
     pub problems: Vec<String>,
+    /// Parity: the language the words are heard in (None: the model finds it)
+    pub language: Option<String>,
+    /// The cloud service the sound goes to now ("Soniox"); none when it stays here
+    pub service: Option<String>,
 }
 
 /// What a recording needs to start
@@ -194,6 +205,9 @@ pub struct Stopped {
     pub lines: usize,
     pub audio_file: Option<String>,
     pub problem: Option<String>,
+    /// The engine told the voices apart, and its speakers are the meeting's
+    #[serde(skip)]
+    pub speakers_known: bool,
 }
 
 enum Control {
@@ -210,6 +224,8 @@ pub struct Session {
     thread: Option<JoinHandle<()>>,
     /// Keeps the meeting's time fresh until the save is done
     heartbeat: Option<super::heartbeat::Heartbeat>,
+    /// Parity: changed from the live transcript's Language
+    language: super::queue::Language,
     pub meeting_id: String,
     pub folder: PathBuf,
 }
@@ -218,9 +234,17 @@ pub struct Session {
 #[derive(Clone)]
 pub struct Controls {
     control: Sender<Control>,
+    language: super::queue::Language,
+    snapshot: Arc<Mutex<Snapshot>>,
 }
 
 impl Controls {
+    /// Parity: the language from the next words on (None: the model finds it)
+    pub fn set_language(&self, language: Option<String>) {
+        *self.language.lock().unwrap_or_else(|p| p.into_inner()) = language.clone();
+        self.snapshot.lock().unwrap_or_else(|p| p.into_inner()).language = language;
+    }
+
     pub fn pause(&self) {
         let _ = self.control.send(Control::Pause);
     }
@@ -391,7 +415,10 @@ impl Session {
                 bookmarks: Vec::new(),
                 waiting_seconds: 0.0,
                 problems: Vec::new(),
+                language: plan.language.clone(),
+                service: None,
             }));
+            let language: super::queue::Language = Arc::new(Mutex::new(plan.language.clone()));
             // Said first, before the model's news
             emit(RecEvent::State {
                 phase: Phase::Recording,
@@ -399,9 +426,10 @@ impl Session {
                 meeting_id: meeting_id.clone(),
             });
             let untranscribed = Arc::new(Mutex::new(Vec::new()));
-            let transcriber = Transcriber::start(
+            let voices = Voices::default();
+            let transcriber = Transcriber::start_in(
                 loader,
-                plan.language.clone(),
+                language.clone(),
                 plan.keep_audio.then(|| folder.clone()),
                 line_writer(
                     library.clone(),
@@ -411,6 +439,7 @@ impl Session {
                     snapshot.clone(),
                     emit.clone(),
                     untranscribed.clone(),
+                    voices.clone(),
                 ),
             );
             let (feed_tx, feed_rx) = feed;
@@ -427,6 +456,8 @@ impl Session {
                 resampled: Vec::new(),
                 losses: Vec::new(),
                 untranscribed,
+                voices,
+                thoughts: plan.kind.as_deref() == Some(super::options::THOUGHTS),
                 absent: [false, false],
                 busy_told: false,
                 heard_ms: now_ms(),
@@ -464,6 +495,7 @@ impl Session {
                 snapshot,
                 thread: Some(thread),
                 heartbeat: Some(heartbeat),
+                language,
                 meeting_id,
                 folder,
             })
@@ -479,10 +511,24 @@ impl Session {
         self.feed.clone()
     }
 
+    /// Parity: something to tell the person, also in a window that opens later
+    pub fn tell(&self, message: String) {
+        if let Ok(mut s) = self.snapshot.lock() {
+            s.problems.push(message);
+        }
+    }
+
     /// Notes a new microphone (after the person switched mid-recording)
     pub fn set_microphone(&self, name: Option<String>) {
         if let Ok(mut s) = self.snapshot.lock() {
             s.microphone = name;
+        }
+    }
+
+    /// Notes the cloud service the sound goes to, for the screen
+    pub fn set_service(&self, name: Option<String>) {
+        if let Ok(mut s) = self.snapshot.lock() {
+            s.service = name;
         }
     }
 
@@ -495,6 +541,8 @@ impl Session {
     pub fn controls(&self) -> Controls {
         Controls {
             control: self.control.clone(),
+            language: self.language.clone(),
+            snapshot: self.snapshot.clone(),
         }
     }
 
@@ -523,6 +571,7 @@ impl Session {
             lines: 0,
             audio_file: None,
             problem: Some("The recording stopped unexpectedly. It will be recovered the next time Chatterleaf opens.".into()),
+            speakers_known: false,
         });
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -533,6 +582,9 @@ impl Session {
         stopped
     }
 }
+
+/// Each line written and who spoke it, as an engine that tells voices apart numbers them
+type Voices = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
 /// What the transcription worker does with each line: into the library, into the folder's
 /// transcripts.json, onto the screen
@@ -546,6 +598,7 @@ fn line_writer(
     snapshot: Arc<Mutex<Snapshot>>,
     emit: Emit,
     untranscribed: Arc<Mutex<Vec<Loss>>>,
+    voices: Voices,
 ) -> impl FnMut(WorkerEvent) + Send + 'static {
     let mut file = TranscriptFile::new();
     let mut told_library = false;
@@ -566,13 +619,21 @@ fn line_writer(
             }
             emit(RecEvent::Problem { message });
         }
+        WorkerEvent::Note(message) => {
+            if let Ok(mut s) = snapshot.lock() {
+                s.problems.push(message.clone());
+                s.service = None;
+            }
+            emit(RecEvent::Service { name: None });
+            emit(RecEvent::Problem { message });
+        }
         WorkerEvent::Preview { start, text } => emit(RecEvent::Preview { start, text }),
         WorkerEvent::Loading | WorkerEvent::Ready | WorkerEvent::Failed(_) => {
             let (state, message) = match event {
                 WorkerEvent::Loading => ("loading", None),
                 WorkerEvent::Ready => ("ready", None),
                 WorkerEvent::Failed(m) => ("failed", Some(m)),
-                WorkerEvent::Line { .. } | WorkerEvent::Untranscribed { .. } | WorkerEvent::Preview { .. } => unreachable!(),
+                _ => unreachable!(),
             };
             if let Ok(mut s) = snapshot.lock() {
                 s.model = state.into();
@@ -589,6 +650,8 @@ fn line_writer(
             end,
             text,
             side,
+            confidence,
+            speaker,
         } => {
             let now = Utc::now();
             let line = NewLine {
@@ -598,6 +661,9 @@ fn line_writer(
                 start: start + offset,
                 end: end + offset,
             };
+            if let Ok(mut v) = voices.lock() {
+                v.push((line.id.clone(), speaker));
+            }
             if let Err(e) = rt.block_on(library.recording_add_line(&meeting_id, &line)) {
                 eprintln!("recording: a line was not saved to the library: {e:#}");
                 if !told_library {
@@ -614,7 +680,8 @@ fn line_writer(
                 audio_end_time: end,
                 duration: end - start,
                 display_time: line.clock.clone(),
-                confidence: 1.0,
+                // Written as the earlier app writes it: 1 when the engine does not say
+                confidence: confidence.unwrap_or(1.0),
                 sequence_id: sequence,
                 speaker: side.clone(),
             };
@@ -633,6 +700,7 @@ fn line_writer(
                 start,
                 end,
                 side,
+                confidence,
             };
             if let Ok(mut s) = snapshot.lock() {
                 s.lines.push(live.clone());
@@ -659,6 +727,9 @@ struct Mixing {
     losses: Vec<Loss>,
     /// Stretches the speech model failed on twice, filled in by the worker
     untranscribed: Arc<Mutex<Vec<Loss>>>,
+    voices: Voices,
+    /// Record my thoughts: one person, so nobody is numbered
+    thoughts: bool,
     /// The person was told this source went quiet (microphone, system)
     absent: [bool; 2],
     busy_told: bool,
@@ -1157,6 +1228,24 @@ impl Mixing {
         }
     }
 
+    /// The engine's speakers become the meeting's, written the way detection writes its own, when
+    /// it named nearly every line. Not for a part added to a meeting: its numbers are not the
+    /// earlier parts' people.
+    fn keep_speakers(&self) -> bool {
+        if self.continues.is_some() || self.thoughts {
+            return false;
+        }
+        let heard = self.voices.lock().map(|v| speakers_of(&v)).unwrap_or_default();
+        let Some(heard) = heard else { return false };
+        match self.rt.block_on(self.library.speakers_detected(&self.meeting_id, &heard, &[])) {
+            Ok(_) => true,
+            Err(e) => {
+                eprintln!("recording: the service's speakers were not saved: {e:#}");
+                false
+            }
+        }
+    }
+
     fn stop(&mut self) -> Stopped {
         if !self.paused {
             // Audio already sent before the stop is part of the recording
@@ -1247,6 +1336,7 @@ impl Mixing {
                 "The meeting could not be marked finished in the library. Its files are safe in the recording's folder.".into(),
             );
         }
+        let speakers_known = self.keep_speakers();
         if problem.is_none() {
             if let Some(lock) = self.lock.take() {
                 let _ = lock.unlock();
@@ -1290,8 +1380,32 @@ impl Mixing {
             lines,
             audio_file,
             problem,
+            speakers_known,
         }
     }
+}
+
+/// The lines with their speakers, numbered in the order they first spoke; None when the engine
+/// named fewer than four lines in five (it was let go part way), so they are left to detection
+fn speakers_of(lines: &[(String, Option<String>)]) -> Option<Vec<(String, Said)>> {
+    let named = lines.iter().filter(|(_, who)| who.is_some()).count();
+    if named == 0 || named * 5 < lines.len() * 4 {
+        return None;
+    }
+    let mut order: Vec<&str> = Vec::new();
+    let heard = lines
+        .iter()
+        .map(|(id, who)| {
+            let number = who.as_deref().map(|w| {
+                order.iter().position(|o| *o == w).unwrap_or_else(|| {
+                    order.push(w);
+                    order.len() - 1
+                })
+            });
+            (id.clone(), Said::Whole(number))
+        })
+        .collect();
+    Some(heard)
 }
 
 /// Seconds of recording between previews

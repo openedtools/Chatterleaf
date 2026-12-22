@@ -1,6 +1,6 @@
 //! One connection to AI (plan AE3). Three kinds of model sit behind the same call:
 //!
-//! * the built-in model, run by the `llama-helper` program that ships with the app (`builtin`);
+//! * the built-in model, run by the `chatterleaf-model` program that ships with the app (`builtin`);
 //! * any service that speaks the OpenAI chat format: OpenAI, Groq, OpenRouter, Gemini's
 //!   compatible address, Ollama, LM Studio or another address the person types (`openai`);
 //! * Claude, through Anthropic's Messages API (`claude`).
@@ -12,6 +12,7 @@
 pub mod builtin;
 pub mod claude;
 pub mod keys;
+pub mod ollama;
 pub mod openai;
 pub mod sse;
 

@@ -18,7 +18,7 @@ use super::mixer::MIX_RATE;
 use super::resample::Resampler;
 use super::segmenter::{AudioPiece, PauseSegmenter};
 use crate::speech::audio::SAMPLE_RATE;
-use crate::speech::Engine;
+use crate::speech::{Engine, Transcript};
 
 /// How far the transcription got, in the meeting folder
 pub const PROGRESS_FILE: &str = ".transcribed";
@@ -49,11 +49,20 @@ pub struct Heard {
 
 /// Transcribes a piece, trying once more if the engine fails
 pub fn transcribe_piece(engine: &mut dyn Engine, samples: &[f32], language: Option<&str>) -> Result<String> {
+    Ok(hear_piece(engine, samples, language)?.text)
+}
+
+/// The same, with all the engine said about it; the text is trimmed
+pub fn hear_piece(engine: &mut dyn Engine, samples: &[f32], language: Option<&str>) -> Result<Transcript> {
+    let trimmed = |t: Transcript| Transcript {
+        text: t.text.trim().to_string(),
+        ..t
+    };
     match engine.transcribe(samples, language) {
-        Ok(t) => Ok(t.text.trim().to_string()),
+        Ok(t) => Ok(trimmed(t)),
         Err(first) => {
             eprintln!("recording: a piece failed to transcribe, trying again: {first:#}");
-            Ok(engine.transcribe(samples, language)?.text.trim().to_string())
+            Ok(trimmed(engine.transcribe(samples, language)?))
         }
     }
 }

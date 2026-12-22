@@ -39,6 +39,17 @@ pub mod meetings;
 pub mod summary_formats;
 // AE6 package 5: speakers found from a meeting's saved audio
 pub mod who_spoke;
+// Parity: speech engines and settings
+pub mod cloud_notice;
+pub mod links;
+pub mod notify;
+
+// Parity: recording. Pictures in My notes
+pub mod note_pictures;
+// Parity, People: the people map, topics, and what a person's page links to
+pub mod people_links;
+pub mod people_names;
+pub mod topics;
 
 #[cfg(any(test, feature = "sample"))]
 pub mod sample;
@@ -108,6 +119,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // Parity: a notification when a recording starts and is saved (asked from here only)
+        .plugin(tauri_plugin_notification::init())
         // AE6: what the update check found, until it is installed
         .manage(updates::Updates::default())
         .on_window_event(|window, event| {
@@ -171,6 +184,7 @@ pub fn run() {
                 Arc::new(providers::builtin::Helper::new(helper)),
             )));
             app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
+            app.manage(Arc::new(recording::levels::Levels::default()));
             app.manage(Arc::new(retention::commands::Sweeper::default()));
             app.manage(settings::DataDir(dir.clone()));
             app.manage(Arc::new(vault::Sync::new(dir.clone(), development)));
@@ -382,6 +396,62 @@ pub fn run() {
             who_spoke::commands::speakers_detect_stop,
             who_spoke::commands::speaker_two_people,
             who_spoke::commands::speakers_set_detect_on_save,
+            // ===== Parity: recording =====
+            note_pictures::notes_add_picture,
+            note_pictures::notes_add_picture_file,
+            note_pictures::notes_picture,
+            recording::commands::recording_set_output,
+            recording::commands::recording_set_language,
+            recording::continuing::latest_recording,
+            recording::levels::levels_start,
+            recording::levels::levels_stop,
+            retention::lists::storage_lists,
+            retention::task::daily_check,
+            // ===== Parity: summaries and models =====
+            summary::more::summary_paste,
+            summary::more::summary_language,
+            summary::more::summary_set_language,
+            summary::more::summary_model_download,
+            summary::more::summary_model_cancel,
+            summary::more::summary_model_delete,
+            summary::more::ollama_models,
+            summary::more::ollama_pull,
+            summary::more::ollama_pull_cancel,
+            summary::more::ollama_delete,
+            summary::more::ai_test,
+            summary::more::model_guide,
+            summary::more::price_page_open,
+            summary::more::model_speed_test,
+            summary::more::model_speed_stop,
+            summary::more::name_format,
+            summary::more::name_format_try,
+            summary::more::name_format_set,
+            summary::more::meeting_suggest_name,
+            summary::more::after_recordings,
+            // ===== Parity: speech engines and settings =====
+            summary::commands::transcript_replace_everywhere,
+            links::open_link,
+            notify::set_notifications_on,
+            cloud_notice::cloud_notice,
+            cloud_notice::cloud_notice_answer,
+            speech::service::speech_service,
+            speech::service::speech_service_choose,
+            speech::service::speech_service_key,
+            // Parity, People: a person renamed and removed, what they said, the map and topics
+            people_links::commands::people_map,
+            people_links::commands::person_links,
+            people_links::commands::person_said,
+            people_links::commands::person_rename,
+            people_links::commands::person_remove,
+            topics::commands::topics_list,
+            topics::commands::topic_use,
+            topics::commands::topic_rename,
+            topics::commands::topic_remove,
+            topics::commands::topics_find,
+            topics::commands::topics_now,
+            topics::commands::topics_stop,
+            markdown::commands::markdown_on,
+            markdown::commands::markdown_show_folder,
         ])
         .build(tauri::generate_context!())
         .expect("Chatterleaf could not start")
