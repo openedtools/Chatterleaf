@@ -27,7 +27,7 @@ export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
 commit="$(git -C "$REPO" rev-parse --short HEAD)"
 [ -d "$WORK" ] && git -C "$REPO" worktree remove --force "$WORK"
 git -C "$REPO" worktree add --detach "$WORK" HEAD >/dev/null
-export CMAKE_PROJECT_INCLUDE="$WORK/.github/force-portable-ggml.cmake"
+export CMAKE_PROJECT_INCLUDE="$WORK/desktop/scripts/any-pc.cmake"
 # The engines keep their CMake set-up between builds; started fresh, the settings above reach them
 rm -rf "$CARGO_TARGET_DIR/$TARGET/release/build"/{llama-cpp-sys-2,whisper-rs-sys}-* 2>/dev/null || true
 
