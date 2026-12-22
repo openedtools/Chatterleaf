@@ -42,7 +42,7 @@ async fn give_folder(lib: &Lib, id: &str, folder: &Path) {
 
 async fn count(lib: &Lib, table: &str, id: &str) -> i64 {
     let column = if table == "meetings" { "id" } else { "meeting_id" };
-    let (n,): (i64,) = sqlx::query_as(&format!("SELECT COUNT(*) FROM {table} WHERE {column} = ?"))
+    let (n,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table} WHERE {column} = ?")))
         .bind(id)
         .fetch_one(lib.library.writer().await.unwrap())
         .await
@@ -51,7 +51,7 @@ async fn count(lib: &Lib, table: &str, id: &str) -> i64 {
 }
 
 async fn exec(lib: &Lib, sql: &str) {
-    sqlx::query(sql).execute(lib.library.writer().await.unwrap()).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).execute(lib.library.writer().await.unwrap()).await.unwrap();
 }
 
 #[test]

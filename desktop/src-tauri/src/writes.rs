@@ -149,7 +149,7 @@ impl Library {
              AND json_extract(metadata, '$.start_time') = start_time AND start_time < ?2";
         let cutoff = cutoff.to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
         // Read first, so a library with nothing to clean is never opened for writing
-        let (count,): (i64,) = sqlx::query_as(&format!("SELECT COUNT(*) FROM summary_processes WHERE {STALE}"))
+        let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM summary_processes WHERE {STALE}")))
             .bind(WRITER)
             .bind(&cutoff)
             .fetch_one(&self.pool)
@@ -158,12 +158,12 @@ impl Library {
             return Ok(0);
         }
         let now = now_text();
-        Ok(sqlx::query(&format!(
+        Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE summary_processes
              SET status = 'failed', error = ?3, updated_at = ?4, end_time = ?4,
                  result = COALESCE(result_backup, result), result_backup = NULL, result_backup_timestamp = NULL
              WHERE {STALE}"
-        ))
+        )))
         .bind(WRITER)
         .bind(&cutoff)
         .bind(STALE_MESSAGE)

@@ -136,7 +136,7 @@ fn unit_voice(axis: usize) -> Voice {
 }
 
 async fn run_sql(path: &Path, sql: &str) {
-    sqlx::query(sql).execute(&raw(path).await).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).execute(&raw(path).await).await.unwrap();
 }
 
 // ===== Writing what detection found =====

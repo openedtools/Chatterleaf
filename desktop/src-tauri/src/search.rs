@@ -166,7 +166,7 @@ impl Library {
         );
         // With one MIN() in a GROUP BY, SQLite takes the other plain columns (the line's text)
         // from the row that holds the minimum: the earliest matching line
-        let rows: Vec<Row> = sqlx::query_as(&format!(
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "WITH lines AS (
                 SELECT t.meeting_id, COUNT(*) AS n, MIN(COALESCE(t.audio_start_time, 1e300)) AS first,
                        t.transcript AS text, t.audio_start_time AS start
@@ -182,7 +182,7 @@ impl Library {
               LIMIT {MOST}",
             title = holds("m.title", 1),
             line = holds("t.transcript", 1),
-        ))
+        )))
         .bind(&pattern)
         .bind(&typed)
         .bind(&lower)

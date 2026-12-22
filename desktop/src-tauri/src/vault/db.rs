@@ -60,7 +60,7 @@ pub async fn turn_on(pool: &SqlitePool, folder: &str) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
     if !same {
         for table in ["sync_state", "sync_pending", "vault_imports", "vault_base"] {
-            sqlx::query(&format!("DELETE FROM {table}")).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}"))).execute(&mut *tx).await?;
         }
     }
     sqlx::query(
@@ -101,9 +101,9 @@ fn millis(stored: Option<&str>) -> u64 {
 pub async fn give_ids(pool: &SqlitePool) -> sqlx::Result<usize> {
     let mut given = 0;
     for table in ["meetings", "people", "folders"] {
-        let rows: Vec<(String, Option<String>)> = sqlx::query_as(&format!("SELECT id, CAST(created_at AS TEXT) FROM {table} WHERE sync_id IS NULL")).fetch_all(pool).await?;
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT id, CAST(created_at AS TEXT) FROM {table} WHERE sync_id IS NULL"))).fetch_all(pool).await?;
         for (id, created) in rows {
-            given += sqlx::query(&format!("UPDATE {table} SET sync_id = ? WHERE id = ? AND sync_id IS NULL"))
+            given += sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET sync_id = ? WHERE id = ? AND sync_id IS NULL")))
                 .bind(text::new_ulid(millis(created.as_deref())))
                 .bind(&id)
                 .execute(pool)
@@ -332,7 +332,7 @@ impl Written {
 type WrittenRow = (String, String, String, String, Option<String>, Option<i64>, Option<String>, String);
 
 async fn written_in<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(db: E, table: &str) -> sqlx::Result<Vec<Written>> {
-    let rows: Vec<WrittenRow> = sqlx::query_as(&format!("SELECT sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at FROM {table}")).fetch_all(db).await?;
+    let rows: Vec<WrittenRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at FROM {table}"))).fetch_all(db).await?;
     Ok(rows
         .into_iter()
         .map(|(sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at)| Written { sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at })

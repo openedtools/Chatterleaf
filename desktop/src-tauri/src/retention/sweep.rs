@@ -213,7 +213,7 @@ impl Library {
     }
 
     async fn audio_of(pool: &SqlitePool, id: &str) -> Result<Option<Audio>> {
-        let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM meetings WHERE id = ?"))
+        let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM meetings WHERE id = ?")))
             .bind(id)
             .fetch_optional(pool)
             .await?;
@@ -221,7 +221,7 @@ impl Library {
     }
 
     async fn all_audio(pool: &SqlitePool) -> Result<Vec<Audio>> {
-        let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM meetings WHERE delete_requested_at IS NULL"))
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM meetings WHERE delete_requested_at IS NULL")))
             .fetch_all(pool)
             .await?;
         Ok(rows.into_iter().map(to_audio).collect())

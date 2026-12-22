@@ -501,13 +501,13 @@ impl Library {
         let holds = crate::search::holds("t.transcript", 2);
         let [typed, lower, upper, title] = crate::search::spellings(&query);
         type Row = (String, String, String, Option<String>, String, Option<f64>);
-        let rows: Vec<Row> = sqlx::query_as(&format!(
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT t.id, m.id, m.title, CAST(m.created_at AS TEXT), t.transcript, t.audio_start_time
              FROM transcripts t
              JOIN meeting_speakers s ON s.meeting_id = t.meeting_id AND s.speaker_key = t.speaker
              JOIN meetings m ON m.id = t.meeting_id AND m.delete_requested_at IS NULL
              WHERE s.person_id = ?1 AND {holds}"
-        ))
+        )))
         .bind(id)
         .bind(crate::search::like_pattern(&query))
         .bind(typed)

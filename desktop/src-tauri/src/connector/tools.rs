@@ -174,12 +174,12 @@ impl Listed {
 }
 
 async fn folders(db: &SqlitePool) -> Result<String, Refusal> {
-    let per_folder: Vec<(String, i64)> = sqlx::query_as(&format!(
+    let per_folder: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT f.name, COUNT(m.id) FROM folders f LEFT JOIN meetings m ON m.folder_id = f.id AND {NOT_BEING_DELETED} GROUP BY f.id ORDER BY f.name COLLATE NOCASE"
-    ))
+    )))
     .fetch_all(db)
     .await?;
-    let loose: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM meetings m WHERE m.folder_id IS NULL AND {NOT_BEING_DELETED}")).fetch_one(db).await?;
+    let loose: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM meetings m WHERE m.folder_id IS NULL AND {NOT_BEING_DELETED}"))).fetch_one(db).await?;
     let mut text = format!("Folders in the {APP} library:");
     for (name, n) in per_folder.iter().map(|(name, n)| (name.as_str(), *n)).chain([(UNFILED, loose)]) {
         text.push_str(&format!("\n- {name} ({})", meetings_count(n)));
@@ -197,7 +197,7 @@ async fn newest(db: &SqlitePool, asked: &Asked<'_>) -> Result<String, Refusal> {
         (Some(_), Some(_)) => "f.name = ? COLLATE NOCASE",
     };
     let sql = format!("{LISTED} WHERE {NOT_BEING_DELETED} AND {which} ORDER BY m.created_at DESC LIMIT ?");
-    let mut query = sqlx::query_as::<_, ListedRow>(&sql);
+    let mut query = sqlx::query_as::<_, ListedRow>(sqlx::AssertSqlSafe(sql));
     if let Some(name) = named {
         query = query.bind(name);
     }
@@ -239,7 +239,7 @@ async fn find(db: &SqlitePool, asked: &Asked<'_>) -> Result<String, Refusal> {
     }
     let mut listed: Vec<Listed> = Vec::with_capacity(matching.len());
     for id in &matching {
-        if let Some(row) = sqlx::query_as::<_, ListedRow>(&format!("{LISTED} WHERE m.id = ?")).bind(id).fetch_optional(db).await? {
+        if let Some(row) = sqlx::query_as::<_, ListedRow>(sqlx::AssertSqlSafe(format!("{LISTED} WHERE m.id = ?"))).bind(id).fetch_optional(db).await? {
             listed.push(row.into());
         }
     }
@@ -263,7 +263,7 @@ async fn find(db: &SqlitePool, asked: &Asked<'_>) -> Result<String, Refusal> {
 async fn one_meeting(db: &SqlitePool, asked: &Asked<'_>) -> Result<String, Refusal> {
     let id = asked.trimmed("id").ok_or_else(|| Refusal::Say("Give the meeting's \"id\" from recent_meetings or search_meetings.".to_string()))?;
     let missing = || Refusal::Say(format!("There is no meeting with the id {id}."));
-    let visible: Option<i64> = sqlx::query_scalar(&format!("SELECT 1 FROM meetings m WHERE m.id = ? AND {NOT_BEING_DELETED}")).bind(id).fetch_optional(db).await?;
+    let visible: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT 1 FROM meetings m WHERE m.id = ? AND {NOT_BEING_DELETED}"))).bind(id).fetch_optional(db).await?;
     if visible.is_none() {
         return Err(missing());
     }

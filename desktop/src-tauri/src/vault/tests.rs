@@ -48,10 +48,10 @@ impl Lab {
         (r.unwrap_or_default(), w)
     }
     async fn one<T: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + Send + Unpin>(&self, sql: &str) -> T {
-        sqlx::query_scalar(sql).fetch_one(&self.pool).await.unwrap()
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string())).fetch_one(&self.pool).await.unwrap()
     }
     async fn exec(&self, sql: &str) {
-        sqlx::raw_sql(sql).execute(&self.pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())).execute(&self.pool).await.unwrap();
     }
 }
 
@@ -61,7 +61,7 @@ async fn lab() -> Lab {
     let library_file = dir.path().join("meeting_minutes.sqlite");
     sample::create(&library_file).await.unwrap();
     let pool = SqlitePoolOptions::new().max_connections(1).connect_with(SqliteConnectOptions::new().filename(&library_file)).await.unwrap();
-    sqlx::raw_sql(&std::fs::read_to_string(earlier().join("setup.sql")).unwrap()).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(std::fs::read_to_string(earlier().join("setup.sql")).unwrap())).execute(&pool).await.unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap().join("Vault");
     std::fs::create_dir(&root).unwrap();
     // The same library ID and creation as the earlier app's run, so every byte can match
@@ -314,7 +314,7 @@ async fn a_meeting_from_the_phone_comes_in_read_only_and_labelled() {
     assert!(lab.one::<String>(&format!("SELECT result FROM summary_processes WHERE meeting_id = '{id}'")).await.contains("paint the benches"));
     assert_eq!(super::recorded_on(&lab.pool, &id).await.unwrap().as_deref(), Some("iPhone"));
     // The library itself refuses to change another device's transcript
-    assert!(sqlx::query(&format!("UPDATE transcripts SET transcript = 'x' WHERE meeting_id = '{id}'")).execute(&lab.pool).await.is_err());
+    assert!(sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE transcripts SET transcript = 'x' WHERE meeting_id = '{id}'"))).execute(&lab.pool).await.is_err());
     // This computer never writes the phone's note
     assert_eq!(lab.get(&format!("Garden Club/{PHONE_NOTE}.md")).unwrap(), note.render());
 

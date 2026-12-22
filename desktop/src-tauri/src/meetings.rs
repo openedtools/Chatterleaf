@@ -440,7 +440,7 @@ impl Library {
             "meeting_speakers",
             "meeting_user_notes",
         ] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE meeting_id = ?"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE meeting_id = ?")))
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
