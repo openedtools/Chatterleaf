@@ -340,7 +340,8 @@ test('a link to a moment far into a long transcript reads the pages up to it and
   // Line 1501 starts at 9000 s (2:30:00)
   await open(page, '/meeting/?id=meeting-long&t=9000', { long: 2500, pageDelay: 2500 });
   await expect(page.locator('.line[data-lit="true"]')).toContainText('Line 1501 about the compost bays.');
-  await expect(page.locator('.line[data-lit="true"]')).toBeInViewport();
+  // The line itself, not its highlight: that fades after 1.8 s, sometimes before the long scroll is checked
+  await expect(page.locator('.line').filter({ hasText: 'Line 1501 about the compost bays.' })).toBeInViewport();
   // The last page is still on its way: the transcript says so, with a real ellipsis
   await expect(transcript(page).getByRole('status')).toHaveText('Loading 100 more lines\u2026');
 });

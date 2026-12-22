@@ -3421,8 +3421,10 @@ kbd {
   background: rgb(var(--accent) / 0.45);
 }
 
+/* The focus ring every control has (F-UI-8), drawn inside so the thin handle keeps its place */
 .side-resize:focus-visible {
-  outline: none;
+  outline: 2px solid rgb(var(--accent-strong));
+  outline-offset: -2px;
 }
 
 .new-meeting-row {
@@ -3509,8 +3511,10 @@ kbd {
   background: rgb(var(--accent) / 0.55);
 }
 
+/* The focus ring every control has (F-UI-8), drawn inside so the thin handle keeps its place */
 .split-bar:focus-visible {
-  outline: none;
+  outline: 2px solid rgb(var(--accent-strong));
+  outline-offset: -2px;
 }
 
 .transcript-toggle {
