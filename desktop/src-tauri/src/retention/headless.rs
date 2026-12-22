@@ -274,15 +274,31 @@ mod tests {
         library.close().await;
         let mut conn = sqlx::SqliteConnection::connect(&db(dir.path())).await.unwrap();
         sqlx::query("UPDATE transcripts SET speaker = 'S1' WHERE meeting_id = 'meeting-a'").execute(&mut conn).await.unwrap();
-        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp) VALUES ('a-2', 'meeting-a', 'Made-up words, recorded later', '10:30:00')")
+        sqlx::query("UPDATE transcripts SET audio_start_time = 0, audio_end_time = 4 WHERE id = 'a-1'").execute(&mut conn).await.unwrap();
+        // A line detection left without a speaker (it has no time in the audio) does not count
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp) VALUES ('a-0', 'meeting-a', 'Made-up words with no time', '10:00:01')")
             .execute(&mut conn)
             .await
             .unwrap();
+        sqlx::query(
+            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time)
+             VALUES ('a-2', 'meeting-a', 'Made-up words, recorded later', '10:30:00', 60, 64)",
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
         conn.close().await.unwrap();
         let ran = sweep_closed(dir.path(), true, at(1, 11), &nobody(), None).await;
         assert!(matches!(ran, Ran::Swept(ref r) if r.stamped == 0 && r.detect_again == ["meeting-a"]), "{ran:?}");
         assert_eq!(audio_state_of(dir.path(), "meeting-a").await, (None, "present".into()));
         assert!(folder.join("audio.mp4").exists());
+        // Detection ran on the new part too: now it is finished, the untimed line notwithstanding
+        let mut conn = sqlx::SqliteConnection::connect(&db(dir.path())).await.unwrap();
+        sqlx::query("UPDATE transcripts SET speaker = 'S2' WHERE id = 'a-2'").execute(&mut conn).await.unwrap();
+        conn.close().await.unwrap();
+        let ran = sweep_closed(dir.path(), true, at(1, 12), &nobody(), None).await;
+        assert!(matches!(ran, Ran::Swept(ref r) if r.stamped == 1 && r.detect_again.is_empty()), "{ran:?}");
+        assert!(!folder.join("audio.mp4").exists());
     }
 
     #[tokio::test]
