@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { createPortal } from 'react-dom';
 import { leafColour, useLibrary } from './Library';
 import { useRecorder } from './Recorder';
-import { clock } from '@/lib/recording';
+import { clock, phaseName } from '@/lib/recording';
 import { createFolder, deleteFolder, markdownOn, problemText, renameFolder, showFolderFiles } from '@/lib/api';
 import { GearIcon, HomeIcon, MoreIcon, PanelIcon, PeopleIcon, PlusIcon, StackIcon } from './Icons';
 import { LeafMark, SidebarEdge } from './Paper';
@@ -349,7 +349,7 @@ export function Sidebar({ folded, onFold }: { folded: boolean; onFold: (on: bool
           </button>
           {icon('/', 'Home', <HomeIcon />)}
           {listing && <NewMeetingRow folded />}
-          {live && icon('/record/', `${live.phase === 'paused' ? 'Paused' : 'Recording'}, ${clock(live.seconds)}`, <span className={`float-dot${live.phase === 'paused' ? ' paused' : ''}`} aria-hidden="true" />)}
+          {live && icon('/record/', `${phaseName(live.phase)}, ${clock(live.seconds)}`, <span className={`float-dot${live.phase === 'paused' ? ' paused' : ''}`} aria-hidden="true" />)}
           {icon('/people/', 'People', <PeopleIcon />)}
         </div>
         <div className="folded-foot">{icon('/settings/', 'Settings', <GearIcon />)}</div>
@@ -383,7 +383,7 @@ export function Sidebar({ folded, onFold }: { folded: boolean; onFold: (on: bool
         {live && (
           <Link href="/record/" className="row recording-row" aria-current={path.startsWith('/record') ? 'page' : undefined}>
             <span className={`float-dot${live.phase === 'paused' ? ' paused' : ''}`} aria-hidden="true" style={{ margin: '0 4px' }} />
-            {live.phase === 'paused' ? 'Paused' : 'Recording'}
+            {phaseName(live.phase)}
             <span className="count">{clock(live.seconds)}</span>
           </Link>
         )}

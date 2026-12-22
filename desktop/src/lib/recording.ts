@@ -7,6 +7,11 @@ import { listen } from '@tauri-apps/api/event';
 
 export type Phase = 'recording' | 'paused' | 'saving' | 'saved';
 
+/** What the sidebar calls a recording under way */
+export function phaseName(phase: Phase): string {
+  return phase === 'paused' ? 'Paused' : phase === 'saving' ? 'Saving' : 'Recording';
+}
+
 export type LiveLine = { id: string; text: string; start: number; end: number; side: string | null; /** How sure the model was, 0 to 1, when it says */ confidence?: number | null };
 
 export type Snapshot = {

@@ -76,3 +76,13 @@
   Pop $1
   Pop $0
 !macroend
+
+; Uninstalled for good (not to be replaced by an update), the daily audio check in Task Scheduler
+; goes too: it would start a program that is gone. The program knows the task's name
+; (src/retention/task.rs), so it is asked to, before its file is deleted.
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+  ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-daily-check'
+  ${EndIf}
+!macroend

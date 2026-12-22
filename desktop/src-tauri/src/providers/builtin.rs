@@ -16,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -132,7 +133,26 @@ pub fn find_helper(from_env: Option<&str>, exe_dir: Option<&Path>) -> Option<Pat
     if let Some(path) = from_env.map(str::trim).filter(|p| !p.is_empty()).map(PathBuf::from) {
         return path.is_file().then_some(path);
     }
-    let dir = exe_dir?;
+    beside(exe_dir?, "chatterleaf-model")
+}
+
+/// Finds the same program built for the graphics card (F-MOD-10). Only Windows ships one: a Mac's
+/// helper uses the graphics card itself. It cannot start without Windows' Vulkan loader, which
+/// comes with the card's driver, so `loader` has to be there.
+pub fn find_card_helper(exe_dir: Option<&Path>, loader: Option<&Path>) -> Option<PathBuf> {
+    loader.filter(|l| l.is_file())?;
+    beside(exe_dir?, "chatterleaf-model-gpu")
+}
+
+/// Where Windows keeps its Vulkan loader; None on any other computer
+pub fn vulkan_loader() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32").join("vulkan-1.dll"))
+}
+
+fn beside(dir: &Path, program: &str) -> Option<PathBuf> {
     let ext = if cfg!(windows) { ".exe" } else { "" };
     let triple = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         "aarch64-apple-darwin"
@@ -143,7 +163,7 @@ pub fn find_helper(from_env: Option<&str>, exe_dir: Option<&Path>) -> Option<Pat
     } else {
         "x86_64-unknown-linux-gnu"
     };
-    [format!("chatterleaf-model{ext}"), format!("chatterleaf-model-{triple}{ext}")]
+    [format!("{program}{ext}"), format!("{program}-{triple}{ext}")]
         .into_iter()
         .map(|name| dir.join(name))
         .find(|p| p.is_file())
@@ -155,27 +175,53 @@ struct Running {
     output: Lines<BufReader<ChildStdout>>,
 }
 
-/// The helper program, started when first needed and kept for the next request
+/// The helper program, started when first needed and kept for the next request. Where there is one
+/// for the graphics card it is used until it lets the person down once; then the processor's does
+/// the work until the app is started again.
 pub struct Helper {
     program: Option<PathBuf>,
+    card: Option<PathBuf>,
+    card_failed: AtomicBool,
     running: Mutex<Option<Running>>,
 }
 
 impl Helper {
     pub fn new(program: Option<PathBuf>) -> Helper {
-        Helper { program, running: Mutex::new(None) }
+        Helper::with_card(program, None)
+    }
+
+    pub fn with_card(program: Option<PathBuf>, card: Option<PathBuf>) -> Helper {
+        Helper { program, card, card_failed: AtomicBool::new(false), running: Mutex::new(None) }
     }
 
     pub fn found(&self) -> bool {
         self.program.is_some()
     }
 
+    /// The graphics card's program, while it is the one to use
+    fn card(&self) -> Option<&PathBuf> {
+        self.card.as_ref().filter(|_| self.program.is_some() && !self.card_failed.load(Ordering::Relaxed))
+    }
+
+    /// Gives up on the graphics card for this session; false when it was not in use
+    fn leave_card(&self, why: &str) -> bool {
+        let used = self.card().is_some();
+        if used {
+            eprintln!("built-in model: the graphics card's program {why}; the processor's is used from now on"); // log-ok: a fixed reason
+            self.card_failed.store(true, Ordering::Relaxed);
+        }
+        used
+    }
+
     fn start(&self) -> Result<Running, AiError> {
         let program = self
-            .program
-            .as_ref()
+            .card()
+            .or(self.program.as_ref())
             .ok_or_else(|| AiError::BuiltIn("its helper program is missing from this copy of the app.".into()))?;
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // no console window
+        let mut child = command
             .env("LLAMA_IDLE_TIMEOUT", IDLE_SECONDS.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -190,16 +236,22 @@ impl Helper {
     }
 
     /// Sends one request and waits for its answer; a program that left (idle) is started again
-    /// once
+    /// once, and a graphics card that fails hands the request to the processor
     async fn ask(&self, line: &str, cancel: &CancellationToken, timeout: Duration) -> Result<String, AiError> {
         let mut slot = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(AiError::Cancelled),
             slot = self.running.lock() => slot,
         };
-        for attempt in 0..2 {
-            if slot.is_none() {
-                *slot = Some(self.start()?);
+        let mut tries = 0;
+        loop {
+            let kept = slot.is_some();
+            if !kept {
+                match self.start() {
+                    Ok(running) => *slot = Some(running),
+                    Err(_) if self.leave_card("did not start") => continue,
+                    Err(e) => return Err(e),
+                }
             }
             let running = slot.as_mut().expect("started above");
             let sent = async {
@@ -207,37 +259,47 @@ impl Helper {
                 running.input.write_all(b"\n").await?;
                 running.input.flush().await
             };
-            if sent.await.is_err() {
-                *slot = None; // it had left; start it again
-                continue;
-            }
-            let waited = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => None,
-                answer = tokio::time::timeout(timeout, read_reply(&mut running.output)) => Some(answer),
+            let answer = if sent.await.is_err() {
+                Reply::Gone
+            } else {
+                let waited = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => None,
+                    answer = tokio::time::timeout(timeout, read_reply(&mut running.output)) => Some(answer),
+                };
+                match waited {
+                    Some(Ok(answer)) => answer,
+                    stopped => {
+                        // Stopping mid-answer: the program cannot be interrupted, so it goes
+                        let _ = running.child.start_kill();
+                        *slot = None;
+                        return Err(match stopped {
+                            None => AiError::Cancelled,
+                            _ => AiError::Timeout("The built-in model".into()),
+                        });
+                    }
+                }
             };
-            match waited {
-                None => {
-                    // Stopping mid-answer: the program cannot be interrupted, so it goes
-                    let _ = running.child.start_kill();
+            match answer {
+                Reply::Text(text) => return Ok(text),
+                Reply::Gone => {
                     *slot = None;
-                    return Err(AiError::Cancelled);
+                    // One kept from before had been idle and left; one just started has failed
+                    if !kept && self.leave_card("stopped") {
+                        continue;
+                    }
+                    tries += 1;
+                    if tries == 2 {
+                        return Err(AiError::BuiltIn("its helper program stopped.".into()));
+                    }
                 }
-                Some(Err(_)) => {
-                    let _ = running.child.start_kill();
-                    *slot = None;
-                    return Err(AiError::Timeout("The built-in model".into()));
+                // Too long is too long for the processor as well
+                Reply::Failed(detail) if !detail.contains("too long") && self.leave_card("reported an error") => {
+                    if let Some(mut running) = slot.take() {
+                        let _ = running.child.start_kill();
+                    }
                 }
-                Some(Ok(Reply::Gone)) if attempt == 0 => {
-                    *slot = None;
-                    continue;
-                }
-                Some(Ok(Reply::Gone)) => {
-                    *slot = None;
-                    return Err(AiError::BuiltIn("its helper program stopped.".into()));
-                }
-                Some(Ok(Reply::Text(text))) => return Ok(text),
-                Some(Ok(Reply::Failed(detail))) => {
+                Reply::Failed(detail) => {
                     // The helper's own words can name files in the person's home folder: the
                     // log gets them without paths, the library a plain sentence
                     eprintln!("built-in model: the helper reported: {}", without_paths(&detail)); // log-ok: paths removed
@@ -245,7 +307,6 @@ impl Helper {
                 }
             }
         }
-        Err(AiError::BuiltIn("its helper program stopped.".into()))
     }
 
     /// Ends the program, if running
@@ -482,6 +543,54 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(c.complete(&request(), &cancel, &mut |_| {}).await.unwrap_err(), AiError::Cancelled);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_graphics_card_that_fails_hands_over_to_the_processor_for_the_session() {
+        let ok = "while read line; do echo '{\"type\":\"response\",\"text\":\"from the processor\",\"error\":null}'; done";
+        let broken = [
+            "exit 3",                                                                                       // no driver
+            "read line; exit 3",                                                                            // stops during a request
+            "while read line; do echo '{\"type\":\"response\",\"text\":\"\",\"error\":\"Could not load the model.\"}'; done", // an error
+        ];
+        for script in broken {
+            let (dir, cards) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let starts = cards.path().join("starts.txt");
+            let card = fake_helper(cards.path(), &format!("echo x >> '{}'; {script}", starts.display()));
+            let helper = Helper::with_card(Some(fake_helper(dir.path(), ok)), Some(card));
+            let c = BuiltInConnection::new("qwen3.5:2b", &models_dir(dir.path()), Arc::new(helper)).unwrap();
+            for _ in 0..2 {
+                assert_eq!(c.complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap(), "from the processor", "{script}");
+            }
+            assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 1, "tried once: {script}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_graphics_card_that_works_is_used_and_leaving_when_idle_is_no_failure() {
+        let (dir, cards) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        // Each start answers once, then says goodbye as an idle program does
+        let card = fake_helper(cards.path(), "read line; echo '{\"type\":\"response\",\"text\":\"from the card\",\"error\":null}'; read line; echo '{\"type\":\"goodbye\"}'");
+        let helper = Helper::with_card(Some(fake_helper(dir.path(), "exit 1")), Some(card));
+        let c = BuiltInConnection::new("qwen3.5:2b", &models_dir(dir.path()), Arc::new(helper)).unwrap();
+        for _ in 0..3 {
+            assert_eq!(c.complete(&request(), &CancellationToken::new(), &mut |_| {}).await.unwrap(), "from the card");
+        }
+    }
+
+    #[test]
+    fn the_graphics_card_s_program_needs_its_driver() {
+        let dir = tempfile::tempdir().unwrap();
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        let program = dir.path().join(format!("chatterleaf-model-gpu{ext}"));
+        std::fs::write(&program, b"").unwrap();
+        let loader = dir.path().join("vulkan-1.dll");
+        assert_eq!(find_card_helper(Some(dir.path()), Some(&loader)), None);
+        std::fs::write(&loader, b"").unwrap();
+        assert_eq!(find_card_helper(Some(dir.path()), Some(&loader)), Some(program));
+        assert_eq!(find_card_helper(Some(dir.path()), None), None);
+        // The processor's is never taken for it, nor the other way round
+        assert_eq!(find_helper(None, Some(dir.path())), None);
     }
 
     #[test]

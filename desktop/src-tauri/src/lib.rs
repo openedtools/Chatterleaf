@@ -177,11 +177,12 @@ pub fn run() {
                 .ok()
                 .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
             let helper = providers::builtin::find_helper(helper_env.as_deref(), exe_dir.as_deref());
+            let card = providers::builtin::find_card_helper(exe_dir.as_deref(), providers::builtin::vulkan_loader().as_deref());
             app.manage(Arc::new(summary::commands::Ai::new(
                 dir.clone(),
                 models,
                 Arc::new(providers::keys::SystemKeys::for_this_build()),
-                Arc::new(providers::builtin::Helper::new(helper)),
+                Arc::new(providers::builtin::Helper::with_card(helper, card)),
             )));
             app.manage(Arc::new(recording::commands::Recorder::new(dir.clone(), development)));
             app.manage(Arc::new(recording::levels::Levels::default()));
