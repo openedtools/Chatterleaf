@@ -13,6 +13,7 @@
 //!   saved yet are saved first; on Windows the installer takes over (passive mode) and ends the app.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::Manager;
@@ -48,6 +49,16 @@ pub fn blocked(recording: bool, importing: bool) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// True while an update is being put in place
+pub fn installing() -> bool {
+    false
+}
+
+/// Asks the window to save its notes and waits until none are unsaved; false when `wait` ran out
+async fn notes_saved(_ask: impl Fn(), _unsaved: impl Fn() -> bool, _wait: Duration) -> bool {
+    true
 }
 
 fn blocked_now(app: &tauri::AppHandle) -> Option<&'static str> {
@@ -145,6 +156,22 @@ mod tests {
         assert_eq!(blocked(true, true), Some(BUSY));
         assert_eq!(blocked(false, true), Some(IMPORT_BUSY));
         assert_eq!(blocked(false, false), None);
+    }
+
+    #[tokio::test]
+    async fn an_install_waits_for_notes_not_saved_yet() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        // Saved a few looks after the window was asked
+        let (asked, looks) = (AtomicU32::new(0), AtomicU32::new(0));
+        let ask = || drop(asked.fetch_add(1, Ordering::SeqCst));
+        assert!(notes_saved(ask, || looks.fetch_add(1, Ordering::SeqCst) < 3, Duration::from_secs(5)).await);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(looks.load(Ordering::SeqCst) > 3, "waited until they were saved");
+        // Nothing unsaved: the window is not asked
+        assert!(notes_saved(ask, || false, Duration::from_secs(5)).await);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // Never saved: the install must not go on
+        assert!(!notes_saved(ask, || true, Duration::from_millis(100)).await);
     }
 
     #[test]
