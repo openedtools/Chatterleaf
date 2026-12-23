@@ -108,6 +108,8 @@ export type PrivacyFacts = {
   retention: string | null;
   /** The address of the model server, for a server-based provider (Ollama, a custom server) */
   endpoint: string | null;
+  /** The Ollama on this computer passes the chosen model's work on to Ollama's own servers */
+  modelInCloud?: boolean;
   /** Both the summary and the recordings settings were read */
   loaded: boolean;
   /** Live recordings are sent to this service ("Soniox"), or null */

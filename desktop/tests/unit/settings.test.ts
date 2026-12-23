@@ -77,6 +77,16 @@ describe('the privacy sentence', () => {
     expect(local).toContain('nothing is sent to cloud services');
   });
 
+  test('an Ollama model that runs in its cloud is never said to be on this computer', () => {
+    const ollama = { ...base, provider: 'ollama', providerLabel: 'Ollama', endpoint: 'http://localhost:11434', modelInCloud: true };
+    const on = sentenceText(privacySentence({ ...ollama, allowCloud: true }));
+    expect(on).toContain("a model in Ollama\u2019s cloud, so the transcript goes there");
+    expect(on).toContain('cloud services are allowed.');
+    const off = sentenceText(privacySentence(ollama));
+    expect(off).toContain('summaries wait until cloud services are allowed');
+    for (const text of [on, off]) expect(text).not.toContain('summaries are written on this computer');
+  });
+
   test('loopback addresses are the only ones counted as this computer', () => {
     for (const a of ['http://localhost:11434', 'http://127.0.0.1:8080/v1', 'http://[::1]:1234', 'http://models.localhost', 'http://127.4.5.6']) expect(isLoopback(a)).toBe(true);
     for (const a of ['http://192.168.0.2', 'http://localhost.example.com', 'not a url', '', 'http://10.0.0.1']) expect(isLoopback(a)).toBe(false);
