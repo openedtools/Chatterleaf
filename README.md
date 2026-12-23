@@ -82,7 +82,7 @@ If you turn cloud services on, you use your own key. Summaries and questions sen
 
 | Part | Made with |
 |---|---|
-| Computer app | Rust and [Tauri 2](https://tauri.app), with a Next.js interface (`frontend/`) |
+| Computer app | Rust and [Tauri 2](https://tauri.app), with a Next.js interface (`desktop/`) |
 | iPhone and iPad app | Swift and SwiftUI (`ios/`) |
 | Speech to text | NVIDIA Parakeet or Whisper on computers, Parakeet through Core ML on iPhone and iPad |
 | Summaries and answers | Qwen or Gemma through llama.cpp, Ollama or LM Studio; Apple's on-device model on iPhone and iPad |
@@ -91,7 +91,7 @@ If you turn cloud services on, you use your own key. Summaries and questions sen
 
 Each phase starts with a written plan and ends with tests and a review. Start with [why it exists](intent/private-meeting-recorder/intent.md), then [what it must do](intent/private-meeting-recorder/spec.md) and [the plans](intent/private-meeting-recorder/plan.md).
 
-To build it yourself, see [CLAUDE.md](CLAUDE.md) for the commands and the Mac, Windows and Linux setup.
+To build it yourself, see [CLAUDE.md](CLAUDE.md) for the commands and the setup.
 
 ## Use responsibly
 
@@ -99,10 +99,10 @@ Chatterleaf is for personal use. Tell people when you record them, and get a cle
 
 ## Licence
 
-Copyright (c) 2026 openedtools. Chatterleaf is open source under the [GNU Affero General Public License, version 3](LICENSE.md). You may use it, change it and share it, also at work. If you share a changed version, or let people use one over a network, you have to share its source code under the same licence. Everything published before this change, up to version 0.13.0, was under the MIT licence and stays available under it.
+Copyright (c) 2026 openedtools. Chatterleaf is open source under the [GNU Affero General Public License, version 3](LICENSE.md). You may use it, change it and share it, also at work. If you share a changed version, or let people use one over a network, you have to share its source code under the same licence. Copies published before 2026-12-17 were under the MIT licence, and those copies stay under it.
 
 The name Chatterleaf, the leaf mark and the app icon are not part of that licence. [If you make your own version](NAME_AND_LOGO.md), give it its own name and icon.
 
-Parts of the computer app come from an earlier open-source project under the MIT licence. Its notice is in the [third-party notices](THIRD_PARTY_NOTICES.md). The installers include FFmpeg as a separate program under the GNU GPL, and each release carries its licence, source code and notes.
+The other open-source parts Chatterleaf uses are listed in the [third-party notices](THIRD_PARTY_NOTICES.md). The installers include FFmpeg as a separate program under the GNU GPL, and each release carries its licence, source code and notes.
 
 The meetings and people in the pictures are made up.

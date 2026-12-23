@@ -1,5 +1,5 @@
 // The drawn look (plan PY1 to PY4): a leaf for every meeting, paper hills, a sprig. The shapes are
-// the desktop's (frontend/scripts/brand-mark.mjs). All of it is decoration: VoiceOver skips it, and
+// the desktop's (scripts/brand-mark.mjs). All of it is decoration: VoiceOver skips it, and
 // it stays still when the person asks for less motion.
 
 import SwiftUI

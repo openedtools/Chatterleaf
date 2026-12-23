@@ -6,7 +6,7 @@
 //!
 //! Everything the app writes to its error stream goes into the file (and still to the console when
 //! there is one). The app's log lines hold counts, timings and errors only, never meeting text,
-//! names or keys (`frontend/scripts/lint/logs.mjs` checks every call). Each start writes the
+//! names or keys (`scripts/lint/logs.mjs` checks every call). Each start writes the
 //! version on its own line first. Past 5 MB the file starts again, keeping the previous one as
 //! `quire.log.1`.
 

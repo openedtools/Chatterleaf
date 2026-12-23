@@ -65,11 +65,12 @@ describe('the release script (desktop/scripts/release.sh)', () => {
     expect(stdout.indexOf('check-bundle.mjs')).toBeLessThan(stdout.indexOf('The release files'));
   });
 
-  test('without the signing key, FFmpeg or a Windows installer it says a real release would stop', () => {
-    const { stdout } = dryRun([], { CHATTERLEAF_FFMPEG_SRC: '/nonexistent', CHATTERLEAF_FFMPEG_BIN: '/nonexistent/ffmpeg' });
+  test('without the signing key, the FFmpeg source or a Windows installer it says a real release would stop', () => {
+    const { stdout } = dryRun([], { CHATTERLEAF_FFMPEG_SRC: '/nonexistent' });
     expect(stdout).toContain('would stop here: missing the update signing key');
     expect(stdout).toContain("would stop here: missing FFmpeg's source");
-    expect(stdout).toContain('would stop here: missing the FFmpeg program to bundle');
+    // The FFmpeg program itself is fetched, and checked against its checksum, by its own script
+    expect(stdout).toContain('desktop/scripts/get-ffmpeg.sh mac');
     expect(stdout).toContain('would stop here: no Windows installer');
   });
 

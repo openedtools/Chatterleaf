@@ -1,5 +1,7 @@
 # Spec: Quire desktop and shared vault (from intent.md 2026-11-01)
 
+> The earlier app (0.14 and before) was removed from this repository when the new one replaced it, so paths under `frontend/` below name files that are no longer here.
+
 > The app was renamed from Quire to Chatterleaf on 2026-12-16. These documents keep the name they were written with.
 
 Status: accepted by the owner on 2026-11-01 (draft 2, revised after an independent review, section 10). Date: 2026-11-01. Mode: solo.

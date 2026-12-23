@@ -13,7 +13,7 @@
 //! * `commands`: what the window can ask for, and the background worker
 //!
 //! Rewritten from this project's own Phase P speaker code in the earlier app (its people, cluster,
-//! labeling and fbank modules), which is the project's own work, not inherited upstream code:
+//! labeling and fbank modules), which is the project's own work:
 //! `apply`, `group`, `label` and `fbank` follow it closely. The tests check the result against that
 //! code's output on two fictional fixtures (`tests/speakers/`).
 //!

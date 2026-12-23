@@ -7,10 +7,10 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LEAF, WAVE, SPRIG_STEM, SPRIG_LEAVES, CREAM } from '../../frontend/scripts/brand-mark.mjs';
+import { LEAF, WAVE, SPRIG_STEM, SPRIG_LEAVES, CREAM } from '../../scripts/brand-mark.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const require = createRequire(join(here, '../../frontend/package.json'));
+const require = createRequire(join(here, '../../desktop/package.json'));
 const { chromium } = require('@playwright/test');
 const args = process.argv.slice(2);
 const ipad = args.includes('--ipad');

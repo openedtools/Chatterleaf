@@ -189,12 +189,12 @@ mod tests {
 
     #[test]
     fn the_fixture_recordings_decode_at_their_real_length() {
-        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/tests/fixtures");
+        let fixtures = crate::speech::parity::fixtures();
         // The monologue: 16 kHz mono AAC, about 24.7 s
         let speech = read_file(&fixtures.join("garden-club-monologue.m4a")).unwrap();
         assert!((speech.len() as f32 / 16_000.0 - 24.7).abs() < 0.3, "{}", speech.len());
         // HE-AAC: the container claims 48 kHz, the decoded core is 24 kHz; 5.1 s either way
-        let he = read_file(&fixtures.join("he_aac_48k_5s.m4a")).unwrap();
+        let he = read_file(&fixtures.join("pond-chime-he-aac.m4a")).unwrap();
         assert!((he.len() as f32 / 16_000.0 - 5.1).abs() < 0.3, "{}", he.len());
     }
 }

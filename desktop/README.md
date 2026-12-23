@@ -1,6 +1,6 @@
-# Chatterleaf desktop (new app)
+# Chatterleaf desktop
 
-The new Chatterleaf desktop app, written from scratch (plan Phase AE in `intent/private-meeting-recorder/plan.md`). It will replace the app in `frontend/` once it does everything people use. It has the same name and app identifier (`com.openedtools.notes`) and opens the same library, so the switch can be an ordinary update.
+The Chatterleaf desktop app, written from scratch (plan Phase AE in `intent/private-meeting-recorder/plan.md`). It replaces the earlier app (0.14 and before), which is no longer in this repository. It has the same name and app identifier (`com.openedtools.notes`) and opens the same library, so the switch can be an ordinary update.
 
 Built so far (AE1): the window, the sidebar with folders and meetings, and a page that shows a saved meeting (summary, notes, transcript, who spoke when, a reading view). It reads and writes the existing library through its own code. Later phases added recording, speech, summaries, sync and the release build (AE6, below).
 
@@ -34,7 +34,7 @@ Try a model on an audio file (development only; it reads the folder you name):
 
 The parity test (`speech::parity`) transcribes the repository's fixture recordings with every model already on this computer, from `CHATTERLEAF_TEST_MODELS` or the earlier app's models folder, always through a copy in a temporary folder, and compares the words with the earlier app's (`src-tauri/tests/speech/expected.json`). Without a model it says so and passes. Tests never download: downloads are tested against a small server on localhost.
 
-Speaker models are catalogued the same way in `src-tauri/speaker-models.json` and kept in `models/speaker/`, where the earlier app keeps them. Speaker detection (`src-tauri/src/who_spoke/`) is tested on `src-tauri/tests/speakers/two-voices.m4a` and `three-voices.m4a`, macOS voices made by `make-fixture.py`. The real-model tests need `CHATTERLEAF_TEST_SPEAKER_MODEL_DIR`, a folder holding the speaker model under any name (it is checked against its pinned SHA-256 and copied; nothing is downloaded); without it they say so and pass. Each `<name>.expected.json` is what the earlier app's own code made of the fixture, written by its ignored test `speaker_fixture_expected_for_new_app`.
+Speaker models are catalogued the same way in `src-tauri/speaker-models.json` and kept in `models/speaker/`, where the earlier app keeps them. Speaker detection (`src-tauri/src/who_spoke/`) is tested on `src-tauri/tests/speakers/two-voices.m4a` and `three-voices.m4a`, macOS voices made by `make-fixture.py`. The real-model tests need `CHATTERLEAF_TEST_SPEAKER_MODEL_DIR`, a folder holding the speaker model under any name (it is checked against its pinned SHA-256 and copied; nothing is downloaded); without it they say so and pass. Each `<name>.expected.json` is what the earlier app's own code made of the fixture.
 
 ## Summaries and AI
 
@@ -54,7 +54,7 @@ From `desktop/`, with build output on the external drive:
 bun install
 export CARGO_TARGET_DIR=/Volumes/T7/DevBuilds/cargo-target/desktop-new
 
-# A fictional sample library (a garden club and its pond committee), made from the old app's schema files
+# A fictional sample library (a garden club and its pond committee)
 (cd src-tauri && cargo run --example sample_library --features sample -- /tmp/chatterleaf-sample)
 
 CHATTERLEAF_DATA_DIR=/tmp/chatterleaf-sample bun tauri dev
@@ -68,12 +68,11 @@ To try a copy of a real library, copy `meeting_minutes.sqlite` to a new folder a
 - `cd src-tauri && cargo test`. The fixture is what the core returns for the sample library; when that changes on purpose, write it again with `UPDATE_FIXTURE=1 cargo test`.
 - `bun run build` (the static export in `out/`) and `cargo build`.
 - `bun run mark` writes `src/lib/mark.generated.ts` from `brand/source/mark.svg`; a unit test fails when it is out of date.
-- The repository lint (`cd frontend && pnpm lint`) checks `desktop/` too: no em dashes, no personal data, no trace of the inherited project's name, and no code taken from `frontend/src` or `frontend/src-tauri/src`.
-- Where the code comes from: inherited code is never copied. Chatterleaf's own earlier code (in `frontend/`) is rewritten rather than copied, in this app's own structure and words, so the old folder can be deleted cleanly. The old app is read only to learn facts: what the library stores and how a feature behaves.
+- The repository's own checks run from its root: `node scripts/lint/run.mjs` and `bun test ./tests`.
 
 ## Release (AE6)
 
-- A release build merges `src-tauri/tauri.release.conf.json`: the `shipped` feature, installers with signed update files, FFmpeg and the summary helper bundled beside the app (put them in `src-tauri/binaries/` as `ffmpeg-<target>` and `llama-helper-<target>`; the folder is not tracked). The program is named `quire`, as the earlier app's.
+- A release build merges `src-tauri/tauri.release.conf.json`: the `shipped` feature, installers with signed update files, FFmpeg and the summary models' program bundled beside the app (in `src-tauri/binaries/` as `ffmpeg-<target>`, fetched by `scripts/get-ffmpeg.sh`, and `chatterleaf-model-<target>`; the folder is not tracked). The Windows build adds `chatterleaf-model-gpu-<target>`, the same program built with `--features vulkan`: the app uses it when the PC has a Vulkan driver, and goes back to the ordinary one if it fails (F-MOD-10). The program is named `quire`, as the earlier app's.
 - `quire --build-info` prints the version and whether it is shipped; `node scripts/check-bundle.mjs <Chatterleaf.app> <version>` checks a built app with it.
 - `scripts/release.sh` prints what a release would do and changes nothing; `--publish` makes the real release and needs the owner's yes, the update signing key in `~/.config/quire`, FFmpeg's sources and a Windows installer built on the PC. Tested in `tests/unit/release.test.ts`.
 - The log is `quire.log` in the earlier app's log folder (`<data folder>/logs` for a development build): the version first, never transcript text, names or keys.

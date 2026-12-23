@@ -123,13 +123,10 @@ impl Library {
             "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, start_time, result, error, metadata)
              VALUES (?1, 'PENDING', ?2, ?2, ?2, NULL, NULL, ?3)
              ON CONFLICT(meeting_id) DO UPDATE SET
-                status = 'PENDING',
-                updated_at = excluded.updated_at,
-                start_time = excluded.start_time,
-                result_backup = result,
-                result_backup_timestamp = excluded.updated_at,
+                metadata = excluded.metadata,
                 error = NULL,
-                metadata = excluded.metadata",
+                (result_backup, result_backup_timestamp) = (result, excluded.start_time),
+                (status, start_time, updated_at) = ('PENDING', excluded.start_time, excluded.start_time)",
         )
         .bind(meeting_id)
         .bind(&started)

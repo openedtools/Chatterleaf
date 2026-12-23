@@ -46,7 +46,7 @@ pub fn print_if_asked() -> bool {
     true
 }
 
-/// The licence and the third-party notices (with the upstream MIT notice), for About. The files
+/// The licence and the third-party notices, for About. The files
 /// are the repository's own, read when the app is built.
 #[derive(Serialize)]
 pub struct AboutTexts {
@@ -77,12 +77,6 @@ mod tests {
 
     fn release() -> Value {
         json(include_str!("../tauri.release.conf.json"))
-    }
-
-    /// The earlier app's configuration, while it is still in the repository
-    fn earlier() -> Option<Value> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/tauri.conf.json");
-        std::fs::read_to_string(path).ok().map(|t| json(&t))
     }
 
     #[test]
@@ -125,14 +119,6 @@ mod tests {
         assert!(sign.contains("exit 0"), "an unsigned build goes on where no key is set up");
         // No bundling settings that would need files a development build lacks
         assert!(windows["bundle"]["resources"].is_null() && windows["bundle"]["active"].is_null());
-        if let Some(earlier) = earlier_windows() {
-            assert!(!earlier["bundle"]["windows"]["nsis"]["installerHooks"].is_null());
-        }
-    }
-
-    fn earlier_windows() -> Option<Value> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src-tauri/tauri.windows.conf.json");
-        std::fs::read_to_string(path).ok().map(|t| json(&t))
     }
 
     /// The program keeps the earlier app's name, so its installed path, the Claude Desktop entry
@@ -146,11 +132,6 @@ mod tests {
         assert_eq!(conf["bundle"]["macOS"]["minimumSystemVersion"], "14.2");
         assert_eq!(crate::earlier_app::EARLIER_APP.trim_end_matches(".exe"), "quire");
         assert_eq!(crate::connector::claude_desktop::ENTRY, "quire");
-        if let Some(earlier) = earlier() {
-            for key in ["mainBinaryName", "identifier", "productName"] {
-                assert_eq!(conf[key], earlier[key], "{key} differs from the earlier app's");
-            }
-        }
     }
 
     /// Installed copies of the earlier app accept an update only from this address, signed with
@@ -160,18 +141,12 @@ mod tests {
         let updater = &base()["plugins"]["updater"];
         assert_eq!(updater["endpoints"][0], "https://github.com/openedtools/Quire/releases/latest/download/latest.json");
         assert_eq!(updater["windows"]["installMode"], "passive");
-        if let Some(earlier) = earlier() {
-            assert_eq!(updater["pubkey"], earlier["plugins"]["updater"]["pubkey"]);
-            assert_eq!(updater["endpoints"], earlier["plugins"]["updater"]["endpoints"]);
-        }
     }
 
-    /// The MIT licence's one condition: its notice stays in every copy (spec F-ID-6)
     #[test]
-    fn about_carries_the_licence_and_the_upstream_mit_notice() {
+    fn about_carries_the_licence_and_the_notices() {
         let texts = about_texts();
         assert!(texts.licence.contains("GNU AFFERO GENERAL PUBLIC LICENSE"));
-        assert!(texts.notices.contains("The above copyright notice and this permission notice shall be included in all"));
         assert!(texts.notices.contains("Parakeet"));
     }
 
