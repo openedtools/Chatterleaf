@@ -20,7 +20,7 @@ export function costText(dollars: number): string {
   return `about $${Number(dollars.toPrecision(1))}`;
 }
 
-/** The price for a model's name; a dated name ("gpt-4o-mini-2026-07-18") has its family's */
+/** The price for a model's name; a dated name ("gpt-5.4-mini-2026-07-18") has its family's */
 export function priceOf(provider: string, model: string): Price | null {
   const name = model.trim().toLowerCase().replace(/^models\//, '');
   const family = name.replace(/-(?:latest|\d{8}|\d{4}-\d{2}-\d{2})$/, '');

@@ -22,6 +22,7 @@ macOS set-up (Apple silicon, 2026-11-02):
 
 Windows installer built on the Mac (a build made on the PC stays the reference):
 - Once: `rustup target add x86_64-pc-windows-msvc`, `brew install llvm lld ninja nsis sevenzip shaderc vulkan-headers`, `cargo install cargo-xwin --locked` (it downloads Microsoft's CRT and Windows SDK, under Microsoft's licence).
+- Windows programs need Microsoft's C++ runtime, 14.40 or newer. The installer looks for it and brings it (`desktop/src-tauri/windows/hooks.nsh`). It cannot be linked into the main program, because the ready-made ONNX Runtime asks for the separate files.
 - `desktop/scripts/build-windows-on-mac.sh` builds the current commit in its own worktree. The result cannot be run or tested on the Mac.
 
 ## Conventions

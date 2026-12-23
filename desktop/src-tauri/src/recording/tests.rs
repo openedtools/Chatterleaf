@@ -7,7 +7,7 @@ use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use super::checkpoint::CHECKPOINT_DIR;
+use super::checkpoint::{self, CHECKPOINT_DIR};
 use super::db::tests::{as_the_earlier_app_reads, sample_library};
 use super::files::{Metadata, TranscriptFile, STATUS_COMPLETED, STATUS_RECORDING};
 use super::join::{self, tests::ffmpeg_for_tests, AUDIO_FILE};
@@ -340,7 +340,14 @@ async fn crash_child() {
         while !slow && lines_of(&events).len() < 2 {
             std::thread::sleep(Duration::from_millis(20));
         }
-        std::thread::sleep(Duration::from_millis(1200));
+        let written = || -> u64 {
+            let folders = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.path().join(CHECKPOINT_DIR));
+            folders.flat_map(|f| checkpoint::our_chunks(&f)).filter_map(|c| checkpoint::wav_file_samples(&c)).sum()
+        };
+        // Eight seconds were sent, at 48,000 samples a second
+        while written() < 7 * 48_000 + 24_000 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         std::fs::write(root.join("ready"), b"").unwrap();
         std::thread::sleep(Duration::from_secs(600));
         drop(session);
@@ -942,7 +949,8 @@ async fn words_still_being_spoken_are_previewed_when_asked_for_and_never_saved()
     let library = open(&path).await;
     let root = dir.path().join("recordings");
     let events: Events = Arc::new(Mutex::new(Vec::new()));
-    let seen = events.clone();
+    let (seen, heard) = (events.clone(), events.clone());
+    let previewed = |all: &Mutex<Vec<RecEvent>>| all.lock().unwrap().iter().filter(|e| matches!(e, RecEvent::Preview { .. })).count();
     let stopped = tokio::task::spawn_blocking(move || {
         let mut p = plan(&root, false);
         p.live_preview = true;
@@ -959,9 +967,19 @@ async fn words_still_being_spoken_are_previewed_when_asked_for_and_never_saved()
         // The model first, then a long stretch of speech fed at about the speed it is spoken
         std::thread::sleep(Duration::from_millis(400));
         talk(&tx, Source::Microphone, &[(1.0, false)]);
-        for _ in 0..10 {
+        // Until a preview comes (a busy computer takes longer), ten seconds of speech at most
+        for i in 0..20 {
             talk(&tx, Source::Microphone, &[(0.5, true)]);
             std::thread::sleep(Duration::from_millis(60));
+            if i >= 9 {
+                let began = std::time::Instant::now();
+                while previewed(&heard) == 0 && began.elapsed() < Duration::from_secs(1) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if previewed(&heard) > 0 {
+                    break;
+                }
+            }
         }
         talk(&tx, Source::Microphone, &[(1.0, false)]);
         session.stop()

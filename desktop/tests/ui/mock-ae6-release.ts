@@ -12,7 +12,7 @@ export type Ae6ReleaseState = {
   installError: string | null;
 };
 
-export async function mockAe6Release(page: Page, { version = '0.14.1' }: { version?: string } = {}) {
+export async function mockAe6Release(page: Page, { version = '0.15.0' }: { version?: string } = {}) {
   await page.addInitScript(
     ({ version }) => {
       type More = (cmd: string, args: Record<string, unknown>, core: unknown) => [unknown] | undefined;

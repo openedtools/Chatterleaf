@@ -465,8 +465,9 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub fn topics_now() -> Option<TopicsEvent> {
-        NOW.lock().ok().and_then(|n| n.clone())
+    pub fn topics_now(ai: tauri::State<'_, Arc<Ai>>) -> Option<TopicsEvent> {
+        // A run that ended in a crash is not going on any more
+        NOW.lock().ok().and_then(|n| n.clone()).filter(|_| ai.has_job(JOB))
     }
 
     /// Stops after the meeting being read; what was found stays
@@ -493,7 +494,7 @@ pub mod commands {
         }
         let event = move |state, looked, message| TopicsEvent { state, looked, of, message };
         remember(Some(event("looking", 0, None)));
-        let ai = ai.inner().clone();
+        let job = ai.job_ends(JOB);
         tauri::async_runtime::spawn(async move {
             let mut done = 0;
             let allowed = || async {
@@ -523,7 +524,7 @@ pub mod commands {
                 }
                 Err(e) => event("failed", done, Some(plainly(e))),
             };
-            ai.end_job(JOB);
+            drop(job);
             remember(None);
             let _ = app.emit(TOPICS_EVENT, last);
         });

@@ -448,6 +448,9 @@ test('a summary half changed is never thrown away by one key, and is there after
   await expect(box).toHaveCount(0);
   await side(page).getByRole('link', { name: /^Pond committee/ }).click();
   await expect(box).toHaveValue('Half a thought');
+  // Closed and opened again
+  await page.reload();
+  await expect(box).toHaveValue('Half a thought');
   await box.press('Escape');
   await page.getByRole('button', { name: 'Discard changes' }).click();
   await expect(page.getByRole('region', { name: 'Summary' })).toContainText('A short meeting to agree next steps');

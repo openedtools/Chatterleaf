@@ -205,7 +205,7 @@ pub async fn ollama_pull(
     if !ai.start_job(PULL_JOB.into(), &cancel) {
         return Err("Ollama is already downloading a model.".into());
     }
-    let ai = ai.inner().clone();
+    let job = ai.job_ends(PULL_JOB);
     tauri::async_runtime::spawn(async move {
         let emit = |state, done, total, message| {
             let event = DownloadEvent {
@@ -228,7 +228,7 @@ pub async fn ollama_pull(
                 }
             })
             .await;
-        ai.end_job(PULL_JOB);
+        drop(job);
         match result {
             Ok(()) => emit("ready", 0, 0, None),
             Err(AiError::Cancelled) => emit("cancelled", 0, 0, None),
@@ -330,8 +330,8 @@ pub async fn model_speed_test(state: tauri::State<'_, crate::State>, ai: AiState
     if !ai.start_job(SPEED_JOB.into(), &cancel) {
         return Err("The speed test is already running.".into());
     }
+    let _job = ai.job_ends(SPEED_JOB);
     let result = time_sample(&connection, &cancel).await;
-    ai.end_job(SPEED_JOB);
     result.map_err(|e| match e {
         AiError::Cut(p) => format!("{p} stopped before it finished the sample. Try again, or try another model."),
         other => other.to_string(),

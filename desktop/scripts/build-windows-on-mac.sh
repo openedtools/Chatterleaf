@@ -69,6 +69,17 @@ inside="$(7zz l "$installer")"
 for program in ffmpeg chatterleaf-model chatterleaf-model-gpu; do
   grep -q "[[:space:]]$program\.exe" <<< "$inside" || { echo "The installer has no $program.exe" >&2; exit 1; }
 done
+# The installer brings Microsoft's C++ runtime when one of these files is missing (windows/hooks.nsh);
+# a program that asks for another would not start on a new PC
+unpacked="$(mktemp -d)"
+7zz e -y "-o$unpacked" "$installer" '*.exe' -r >/dev/null
+for program in quire chatterleaf-model chatterleaf-model-gpu; do
+  asks="$(llvm-readobj --coff-imports "$unpacked/$program.exe" | awk '$1 == "Name:" { print tolower($2) }' | sort -u)"
+  [ -n "$asks" ] || { echo "What $program.exe asks for could not be read" >&2; exit 1; }
+  other="$(grep -E '^(msvcp|vcruntime|concrt|vcomp)' <<< "$asks" | grep -vxE '(msvcp140|msvcp140_1|vcruntime140)\.dll' || true)"
+  [ -z "$other" ] || { echo "$program.exe asks for a runtime file windows/hooks.nsh does not look for: $other" >&2; exit 1; }
+done
+rm -rf "$unpacked"
 mkdir -p "$OUT"
 cp "$installer" "$OUT/Chatterleaf_${version}_x64-setup-$commit.exe"
 [ -f "$installer.sig" ] && cp "$installer.sig" "$OUT/Chatterleaf_${version}_x64-setup-$commit.exe.sig"

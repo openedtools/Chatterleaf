@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { deleteAudioNow, keepAudio, problemText, saveSummary } from '@/lib/api';
 import { AUDIO_DELETED, audioWords, clamp, forKey, keep, markStartingInto, readKept, SPLIT } from '@/lib/meetings';
 import type { AudioView } from '@/lib/types';
+import { keepSummaryDraft, summaryDraft } from '@/lib/summaryDrafts';
 import { Menu } from './Menu';
 import { recordOptions } from './RecordChoices';
 import { useRecorder } from './Recorder';
@@ -233,15 +234,6 @@ export function NoRecording({ meetingId, elsewhere }: { meetingId: string; elsew
   );
 }
 
-// Summaries being changed by hand, by meeting: leaving the meeting and coming back finds the words
-// again, as long as the summary underneath is still the same
-const drafts = new Map<string, { text: string; draft: string }>();
-
-export function summaryDraft(meetingId: string, text: string | null): string | null {
-  const kept = drafts.get(meetingId);
-  return kept && kept.text === text ? kept.draft : null;
-}
-
 /** The summary as Markdown, changed by hand and saved */
 export function SummaryEdit({ meetingId, text, onSaved, onCancel }: { meetingId: string; text: string; onSaved: (markdown: string) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState(() => summaryDraft(meetingId, text) ?? text);
@@ -251,11 +243,10 @@ export function SummaryEdit({ meetingId, text, onSaved, onCancel }: { meetingId:
   const area = useRef<HTMLTextAreaElement>(null);
   const change = (words: string) => {
     setDraft(words);
-    if (words === text) drafts.delete(meetingId);
-    else drafts.set(meetingId, { text, draft: words });
+    keepSummaryDraft(meetingId, text, words);
   };
   const leave = () => {
-    drafts.delete(meetingId);
+    keepSummaryDraft(meetingId, text, null);
     onCancel();
   };
   // Changed words are never thrown away by one key or click
@@ -270,7 +261,7 @@ export function SummaryEdit({ meetingId, text, onSaved, onCancel }: { meetingId:
         setProblem(null);
         saveSummary(meetingId, draft)
           .then((saved) => {
-            drafts.delete(meetingId);
+            keepSummaryDraft(meetingId, text, null);
             onSaved(saved);
           })
           .catch((err) => setProblem(problemText(err)))

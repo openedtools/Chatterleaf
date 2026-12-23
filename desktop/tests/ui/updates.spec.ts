@@ -29,9 +29,9 @@ test('the sidebar shows the real version', async ({ page }) => {
 test('nothing is asked at start while the daily check is off, which it is unless turned on', async ({ page }) => {
   await mockCore(page);
   await mockAe6(page);
-  await offer(page, '0.15.0');
+  await offer(page, '0.16.0');
   await page.goto('/');
-  await expect(page.getByTestId('app-version')).toHaveText('Chatterleaf 0.14.1');
+  await expect(page.getByTestId('app-version')).toHaveText('Chatterleaf 0.15.0');
   await page.waitForTimeout(300);
   expect(await checks(page)).toBe(0);
   await expect(page.getByRole('status', { name: 'A newer version' })).toHaveCount(0);
@@ -54,10 +54,10 @@ test('the daily check asks once a day at start, and installs only with a click',
   });
   await mockCore(page);
   await mockAe6(page);
-  await offer(page, '0.15.0');
+  await offer(page, '0.16.0');
   await page.goto('/');
   const notice = page.getByRole('status', { name: 'A newer version' });
-  await expect(notice).toContainText('Chatterleaf 0.15.0 is out.');
+  await expect(notice).toContainText('Chatterleaf 0.16.0 is out.');
   await expect(notice.getByTestId('release-notes')).toContainText('tidier sidebar');
   expect(await checks(page)).toBe(1);
   expect((await state(page)).calls.some((c) => c.cmd === 'update_install')).toBe(false);
@@ -79,11 +79,11 @@ test('the daily check asks once a day at start, and installs only with a click',
 test('About installs with a click, and says why it cannot during a recording', async ({ page }) => {
   await mockCore(page);
   await mockAe6(page);
-  await offer(page, '0.15.0');
+  await offer(page, '0.16.0');
   await page.goto('/settings/?section=about');
   await page.getByRole('button', { name: 'Check for updates' }).click();
   const updates = page.getByRole('group', { name: 'Updates' });
-  await expect(updates.getByRole('status')).toHaveText('Chatterleaf 0.15.0 is out.');
+  await expect(updates.getByRole('status')).toHaveText('Chatterleaf 0.16.0 is out.');
   await expect(updates.getByTestId('release-notes')).toContainText('tidier sidebar');
 
   await page.evaluate(() => {

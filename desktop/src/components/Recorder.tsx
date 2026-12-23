@@ -7,6 +7,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { inApp, moveMeeting, onDownload } from '@/lib/api';
+import { useKeepFocus } from '@/lib/keepFocus';
 import * as rec from '@/lib/recording';
 
 type Recorder = {
@@ -223,11 +224,13 @@ export function useRecorder(): Recorder {
 /** Asked when the person quits while recording: stop and save first, or keep recording */
 export function QuitQuestion() {
   const { quitAsked, answerQuit, busy, live } = useRecorder();
+  const box = useRef<HTMLDivElement>(null);
+  useKeepFocus(box, quitAsked);
   if (!quitAsked) return null;
   const saving = live?.phase === 'saving';
   return (
     <div className="quit-backdrop">
-      <div className="quit-question" role="alertdialog" aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-text">
+      <div ref={box} tabIndex={-1} className="quit-question" role="alertdialog" aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-text">
         <h2 id="quit-title">A recording is going</h2>
         <p id="quit-text">
           {saving
