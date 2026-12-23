@@ -6,6 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { inApp, libraryStatus, listMeetings, moveMeeting, onSummary } from '@/lib/api';
+import { dropDraftsExcept } from '@/lib/summaryDrafts';
 import type { LibraryStatus, Listing, MeetingRow } from '@/lib/types';
 
 type Library = {
@@ -67,6 +68,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       // The list stays as it was; the next reload tries again
     }
   }, []);
+  // A summary being changed by hand goes with its meeting
+  useEffect(() => {
+    if (listing) dropDraftsExcept(listing.meetings.map((m) => m.id));
+  }, [listing]);
   // AE6: what sync brought in (a rename on another device, a new or deleted meeting) shows at once
   useEffect(() => {
     if (!inApp()) return;

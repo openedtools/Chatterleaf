@@ -520,10 +520,10 @@ pub(super) async fn start_summary(
         }
         jobs.insert(meeting_id.clone(), cancel.clone());
     }
+    let job = ai.job_ends(meeting_id.clone());
     let started = match library.summary_begin(&meeting_id).await {
         Ok(started) => started,
         Err(e) => {
-            ai.jobs.lock().map(|mut j| j.remove(&meeting_id)).ok();
             eprintln!("summary: could not start: {e:#}");
             return Err("The summary could not be started.".into());
         }
@@ -534,13 +534,12 @@ pub(super) async fn start_summary(
         model: model_name(&connection),
         language,
     };
-    let ai = ai.clone();
     tauri::async_runtime::spawn(async move {
+        let _job = job;
         let emit = |e: SummaryEvent| {
             let _ = app.emit(SUMMARY_EVENT, e);
         };
         super::run(&library, &connection, &meeting, &template, &origin, &started, &cancel, &emit).await;
-        ai.jobs.lock().map(|mut j| j.remove(&meeting.id)).ok();
     });
     Ok(())
 }
@@ -745,10 +744,10 @@ impl Ai {
         true
     }
 
-    pub(crate) fn end_job(&self, key: &str) {
-        if let Ok(mut jobs) = self.jobs.lock() {
-            jobs.remove(key);
-        }
+    /// Takes the job off the list when dropped, also when its work ends in a panic, so the same
+    /// thing can always be asked for again. Only for a job that is on the list.
+    pub(crate) fn job_ends(self: &Arc<Self>, key: impl Into<String>) -> JobEnds {
+        JobEnds { ai: self.clone(), key: key.into() }
     }
 
     /// True while any model is at work (Ollama fetching one is not)
@@ -756,9 +755,25 @@ impl Ai {
         self.jobs.lock().map(|j| j.keys().any(|k| k != super::more::PULL_JOB)).unwrap_or(true)
     }
 
+    pub(crate) fn has_job(&self, key: &str) -> bool {
+        self.jobs.lock().is_ok_and(|j| j.contains_key(key))
+    }
+
     pub(crate) fn cancel_job(&self, key: &str) -> bool {
         let Ok(jobs) = self.jobs.lock() else { return false };
         jobs.get(key).map(CancellationToken::cancel).is_some()
+    }
+}
+
+/// See `Ai::job_ends`
+pub(crate) struct JobEnds {
+    ai: Arc<Ai>,
+    key: String,
+}
+
+impl Drop for JobEnds {
+    fn drop(&mut self) {
+        self.ai.jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
     }
 }
 
@@ -791,8 +806,9 @@ pub async fn check_transcript(
     if !ai.start_job(key.clone(), &cancel) {
         return Err("This transcript is already being checked.".into());
     }
-    let ai = ai.inner().clone();
+    let job = ai.job_ends(key);
     tauri::async_runtime::spawn(async move {
+        let _job = job;
         let id = meeting.id.clone();
         let emit = |e: CheckEvent| {
             let _ = app.emit(CHECK_EVENT, e);
@@ -821,7 +837,6 @@ pub async fn check_transcript(
                 emit(e);
             }
         }
-        ai.end_job(&key);
     });
     Ok(())
 }
@@ -889,8 +904,9 @@ pub async fn ask(
     if !ai.start_job(key.clone(), &cancel) {
         return Err("That question is already being answered.".into());
     }
-    let ai = ai.inner().clone();
+    let job = ai.job_ends(key);
     tauri::async_runtime::spawn(async move {
+        let _job = job;
         let emit = |e: super::ask::AskEvent| {
             let _ = app.emit(ASK_EVENT, e);
         };
@@ -918,7 +934,6 @@ pub async fn ask(
                 emit(e);
             }
         }
-        ai.end_job(&key);
     });
     Ok(())
 }
@@ -938,6 +953,21 @@ mod tests {
     fn ai(keys: MemoryKeys) -> Ai {
         let dir = std::env::temp_dir();
         Ai::new(dir.clone(), dir, Arc::new(keys), Arc::new(Helper::new(None)))
+    }
+
+    #[test]
+    fn a_job_whose_work_panics_can_be_asked_for_again() {
+        let ai = Arc::new(ai(MemoryKeys::default()));
+        let cancel = CancellationToken::new();
+        assert!(ai.start_job("check:m".into(), &cancel));
+        assert!(!ai.start_job("check:m".into(), &cancel), "one at a time");
+        let job = ai.job_ends("check:m");
+        let broken = std::thread::spawn(move || {
+            let _job = job;
+            panic!("made up for this test");
+        });
+        assert!(broken.join().is_err());
+        assert!(!ai.working() && ai.start_job("check:m".into(), &cancel));
     }
 
     fn choice(provider: &str, model: &str, cloud: bool) -> AiChoice {

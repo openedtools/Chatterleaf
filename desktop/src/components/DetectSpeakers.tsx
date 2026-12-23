@@ -8,6 +8,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { problemText } from '@/lib/api';
 import { size } from '@/lib/format';
+import { useKeepFocus } from '@/lib/keepFocus';
 import type { DownloadEvent } from '@/lib/types';
 import {
   detectionView,
@@ -69,7 +70,6 @@ export function DetectSpeakers({ meetingId, onClose }: { meetingId: string; onCl
         if (e.state !== 'downloading') void read();
       }),
     );
-    box.current?.focus();
     return () => {
       live = false;
       stops.forEach((stop) => stop());
@@ -122,6 +122,8 @@ export function DetectSpeakers({ meetingId, onClose }: { meetingId: string; onCl
       setProblem(problemText(e));
     }
   };
+
+  useKeepFocus(box);
 
   const model = view?.models.find((m) => m.id === VOICES);
   const downloading = Boolean(model?.downloading) || download?.state === 'downloading';

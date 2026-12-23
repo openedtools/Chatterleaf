@@ -24,7 +24,8 @@ import { parseBlocks, sectionKind, sections, type Section } from '@/lib/markdown
 import type { DecisionTime, Meeting, Person, Segment } from '@/lib/types';
 import { RecordedOn } from './RecordedOn';
 // AE6: the split, the audio in words, a notes-first meeting, a summary changed by hand, pages
-import { AudioStatus, NoRecording, SplitBar, SummaryEdit, summaryDraft, useSplit } from './MeetingParts';
+import { AudioStatus, NoRecording, SplitBar, SummaryEdit, useSplit } from './MeetingParts';
+import { summaryDraft } from '@/lib/summaryDrafts';
 import { meetingLines, showMeetingFolder } from '@/lib/api';
 import { keepFlag, readFlag, TRANSCRIPT_HIDDEN_KEY } from '@/lib/meetings';
 import type { AudioView, LineCursor, Part } from '@/lib/types';

@@ -161,6 +161,11 @@ test('quitting while recording asks first: keep recording, or stop, save and qui
   await expect(ask).toHaveCount(0);
   expect((await calls(page)).some((c) => c.cmd === 'recording_stop_and_quit')).toBe(false);
   await rec(page, [{ kind: 'quit_asked' }]);
+  // Tab stays in the question
+  for (const name of ['Stop, save and quit', 'Keep recording', 'Stop, save and quit']) {
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name })).toBeFocused();
+  }
   await page.getByRole('button', { name: 'Stop, save and quit' }).click();
   await expect.poll(async () => (await calls(page)).some((c) => c.cmd === 'recording_stop_and_quit')).toBe(true);
 });
