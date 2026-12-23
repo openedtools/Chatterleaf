@@ -312,6 +312,23 @@ pub(crate) mod tests {
         w.finish().unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn what_ffmpeg_says_is_reported_without_the_recording_s_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (said, kept) in [
+            ("/made/up/Heron talk_2026/concat_list.txt: No such file or directory", "No such file or directory"),
+            ("Error opening output /made/up/Heron talk_2026/audio.mp4", "exit"),
+        ] {
+            let program = dir.path().join("ffmpeg");
+            std::fs::write(&program, format!("#!/bin/sh\necho '{said}' >&2\nexit 1\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let logged = format!("{:#}", run_ffmpeg(&program, &[]).unwrap_err());
+            assert!(!logged.contains("Heron") && !logged.contains('/') && logged.contains(kept), "{logged}");
+        }
+    }
+
     #[test]
     fn our_pieces_become_one_mp4_and_the_pieces_go() {
         let Some(ffmpeg) = ffmpeg_for_tests() else { return };

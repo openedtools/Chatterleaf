@@ -645,11 +645,16 @@ pub mod commands {
         state.0.as_ref().map_err(Clone::clone)
     }
 
+    /// What the log says about a change that did not happen
+    pub(super) fn for_log(e: &anyhow::Error) -> String {
+        let shown = e.to_string();
+        if shown.len() > 200 { "failed".into() } else { shown }
+    }
+
     /// These messages are this app's own sentences, so they are shown as they are
     fn said(e: anyhow::Error) -> String {
-        let shown = e.to_string();
-        eprintln!("speakers: {}", if shown.len() > 200 { "failed" } else { shown.as_str() }); // log-ok: own sentences only
-        shown
+        eprintln!("speakers: {}", for_log(&e));
+        e.to_string()
     }
 
     #[tauri::command]

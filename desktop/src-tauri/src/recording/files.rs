@@ -290,6 +290,34 @@ impl Default for TranscriptFile {
 mod tests {
     use super::*;
 
+    /// What goes wrong with a meeting's folder is logged, and the folder is named after the title
+    #[test]
+    fn a_folder_or_file_that_cannot_be_written_is_reported_without_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let when = Utc::now();
+        let not_a_folder = dir.path().join("Heron talk");
+        std::fs::write(&not_a_folder, "").unwrap();
+        let mut said = vec![make_meeting_folder(&not_a_folder, "Heron talk", when).unwrap_err()];
+        said.push(write_atomic(&not_a_folder.join("Heron talk.json"), b"{}").unwrap_err());
+        // The temporary file is written, but a folder stands where the file should go
+        let taken = dir.path().join("Heron talk.json");
+        std::fs::create_dir_all(taken.join("inside")).unwrap();
+        said.push(write_atomic(&taken, b"{}").unwrap_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = dir.path().join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+            said.push(make_meeting_folder(&locked, "Heron talk", when).unwrap_err());
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        for e in said {
+            let logged = format!("{e:#}");
+            assert!(!logged.contains("Heron") && !logged.contains('/'), "{logged}");
+        }
+    }
+
     #[test]
     fn titles_become_safe_folder_names() {
         assert_eq!(sanitize("Pond: plans / budget?"), "Pond_ plans _ budget_");

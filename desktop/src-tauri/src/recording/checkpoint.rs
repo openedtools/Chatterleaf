@@ -414,6 +414,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_piece_that_cannot_be_written_or_read_is_reported_without_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Heron talk_2026-12-20");
+        std::fs::write(&folder, "x".repeat(100)).unwrap();
+        let made = CheckpointWriter::create(&folder.join(".checkpoints"), 1000).err().unwrap();
+        for e in [made, repair_wav(&folder).unwrap_err()] {
+            let logged = format!("{e:#}");
+            assert!(!logged.contains("Heron") && !logged.contains('/'), "{logged}");
+        }
+    }
+
+    #[test]
     fn pieces_are_cut_every_30_seconds_and_hold_every_sample() {
         let dir = tempfile::tempdir().unwrap();
         let rate = 1000; // a low rate keeps the test small

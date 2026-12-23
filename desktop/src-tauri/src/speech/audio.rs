@@ -160,6 +160,13 @@ mod tests {
     }
 
     #[test]
+    fn audio_that_cannot_be_opened_is_reported_without_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let logged = format!("{:#}", read_file(&dir.path().join("Heron talk_2026-12-20/audio.mp4")).unwrap_err());
+        assert!(!logged.contains("Heron") && !logged.contains('/'), "{logged}");
+    }
+
+    #[test]
     fn stereo_becomes_mono_by_averaging() {
         assert_eq!(prepare(&[0.5, -0.5, 1.0, 0.0], 2, SAMPLE_RATE), vec![0.0, 0.5]);
     }
