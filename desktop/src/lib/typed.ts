@@ -91,6 +91,65 @@ export function markLine(text: string, at: number, who: string | null, people: s
   return { text: text.slice(0, from) + next + text.slice(to), at: from + next.length };
 }
 
+// ===== Tick boxes on the notes page =====
+
+/** What stands for a box at a line's start, as the core reads it (`BOXES` in notes.rs) */
+const BOX = /^(\s*)((?:[-*+] )?\[([ xX]?)\] )/;
+
+/** A line that has a box: where the line, its mark and its words begin, and where it ends */
+export type Box = { line: number; mark: number; words: number; end: number; done: boolean };
+
+const boxFrom = (text: string, line: number, end: number): Box | null => {
+  const m = BOX.exec(text.slice(line, end));
+  return m && { line, mark: line + m[1].length, words: line + m[0].length, end, done: /x/i.test(m[3]) };
+};
+
+/** The box of the line at `at`, if it has one */
+export function boxAt(text: string, at: number): Box | null {
+  const end = text.indexOf('\n', at);
+  return boxFrom(text, at > 0 ? text.lastIndexOf('\n', at - 1) + 1 : 0, end < 0 ? text.length : end);
+}
+
+/** Every box in the notes, in order */
+export function boxesIn(text: string): Box[] {
+  const out: Box[] = [];
+  let line = 0;
+  for (const words of text.split('\n')) {
+    const box = boxFrom(text, line, line + words.length);
+    if (box) out.push(box);
+    line += words.length + 1;
+  }
+  return out;
+}
+
+/** The notes with that box ticked, or not any more */
+export function tickBox(text: string, box: Box): string {
+  const open = text.indexOf('[', box.mark) + 1;
+  return `${text.slice(0, open)}${box.done ? ' ' : 'x'}${text.slice(text.indexOf(']', open))}`;
+}
+
+/** Where the cursor goes when it lands in a box's mark, which counts as one piece: to the words,
+ *  or, coming back from them, to the end of the line above. Null when it is fine where it is. */
+export function pastBox(text: string, at: number, was: number | null): number | null {
+  const box = boxAt(text, at);
+  if (!box || at >= box.words) return null;
+  return was === box.words && box.line > 0 ? box.line - 1 : box.words;
+}
+
+/** What a key does at a box's edge, or null when it does what it always does. Backspace before the
+ *  words takes the box off; Enter there makes a line above, or takes an empty box off; Delete at
+ *  the end of the line above joins the words without their box. */
+export function boxKey(text: string, at: number, key: string): { text: string; at: number } | null {
+  if (key === 'Delete') {
+    const next = text[at] === '\n' ? boxAt(text, at + 1) : null;
+    return next && { text: text.slice(0, at) + text.slice(next.words), at };
+  }
+  const box = key === 'Backspace' || key === 'Enter' ? boxAt(text, at) : null;
+  if (!box || at !== box.words) return null;
+  if (key === 'Enter' && box.words < box.end) return { text: `${text.slice(0, box.line)}\n${text.slice(box.line)}`, at: at + 1 };
+  return { text: text.slice(0, box.mark) + text.slice(box.words), at: box.mark };
+}
+
 // ===== When it is due =====
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];

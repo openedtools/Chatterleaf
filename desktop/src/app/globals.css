@@ -1064,6 +1064,11 @@ a {
   margin-top: -14px;
 }
 
+/* Beside a recording it stands clear of the notes' own line */
+.rec-notes .ask-closed {
+  margin-top: 6px;
+}
+
 .ask-label {
   display: block;
   margin-bottom: 6px;
@@ -2774,8 +2779,13 @@ a {
 }
 
 .my-notes {
+  --notes-paper: rgb(var(--peach)); /* what the notes lie on */
   display: flex;
   flex-direction: column;
+}
+
+.my-notes.live {
+  --notes-paper: color-mix(in srgb, rgb(var(--paper)) 97.5%, rgb(var(--shadow))); /* the page with its grain */
 }
 
 .notes-page {
@@ -2790,6 +2800,48 @@ a {
   font-size: 15px;
   line-height: 1.55;
   color: rgb(var(--ink));
+}
+
+/* The boxes lie over the page: the same words in the same places, unseen (NoteBoxes.tsx) */
+.notes-paper {
+  position: relative;
+  display: flex;
+}
+
+.note-boxes {
+  position: absolute;
+  inset: 0;
+  padding: 6px 2px;
+  pointer-events: none;
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: transparent;
+  user-select: none;
+}
+
+.note-box {
+  position: relative;
+  background: var(--notes-paper);
+}
+
+.note-box input {
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  transform: translateY(-50%);
+  accent-color: rgb(var(--sage));
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.note-boxes [data-done] {
+  text-decoration: line-through;
+  text-decoration-color: rgb(var(--ink) / 0.7);
 }
 
 .notes-page::placeholder {
@@ -4135,7 +4187,7 @@ kbd {
   bottom: 0;
   z-index: 1;
   padding: 6px 0;
-  background: rgb(var(--peach));
+  background: var(--notes-paper);
   display: flex;
   flex-wrap: wrap;
   gap: 4px 18px;
