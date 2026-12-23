@@ -232,6 +232,13 @@ impl Library {
         Ok(sqlx::query_as("SELECT id, name FROM people ORDER BY name COLLATE NOCASE, id").fetch_all(&self.pool).await?)
     }
 
+    /// Everyone's names, and those they had before
+    pub(crate) async fn names(&self, people: &People) -> Result<Names> {
+        let place: HashMap<&str, usize> = people.iter().enumerate().map(|(i, (id, _))| (id.as_str(), i)).collect();
+        let earlier: Vec<(String, String)> = sqlx::query_as("SELECT person_id, name FROM person_earlier_names").fetch_all(&self.pool).await?;
+        Ok(Names::new(people.iter().map(|p| p.1.as_str())).also(earlier.iter().filter_map(|(id, name)| Some((*place.get(id.as_str())?, name.as_str())))))
+    }
+
     /// Who spoke in each meeting, by their place in `people`
     pub(crate) async fn rooms(&self, people: &People) -> Result<HashMap<String, BTreeSet<usize>>> {
         let place: HashMap<&str, usize> = people.iter().enumerate().map(|(i, (id, _))| (id.as_str(), i)).collect();
@@ -386,7 +393,7 @@ impl Library {
 
     /// Owners in these meetings' summaries who are nobody in People
     async fn unknown_owners(&self, people: &People, wanted: &HashMap<&str, usize>) -> Result<Vec<UnknownOwner>> {
-        let names = Names::new(people.iter().map(|p| p.1.as_str()));
+        let names = self.names(people).await?;
         let mut found: BTreeMap<String, (String, usize)> = BTreeMap::new();
         for text in self.summaries(&wanted.keys().copied().collect()).await?.values() {
             let here: BTreeMap<String, String> =
@@ -408,7 +415,7 @@ impl Library {
     pub async fn person_links(&self, id: &str) -> Result<Option<PersonLinks>> {
         let people = self.everyone().await?;
         let Some(who) = people.iter().position(|p| p.0 == id) else { return Ok(None) };
-        let names = Names::new(people.iter().map(|p| p.1.as_str()));
+        let names = self.names(&people).await?;
         let meetings = self.chosen(&Which::default()).await?;
         let rooms = self.rooms(&people).await?;
         let by_id: HashMap<&str, usize> = meetings.iter().enumerate().map(|(i, m)| (m.met.id.as_str(), i)).collect();

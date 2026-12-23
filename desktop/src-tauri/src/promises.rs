@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::library::Library;
-use crate::people_links::{Chosen, MapMe, Met, TalksAbout, Which};
+use crate::people_links::{Chosen, MapMe, Met, People, TalksAbout, Which};
 use crate::people_names::{decisions, every_task, Names, Task};
 use crate::typed;
 
@@ -114,8 +114,8 @@ impl Library {
         Ok(me.map(|(id, name)| MapMe { id, name }))
     }
 
-    async fn promised(&self, meetings: &[Chosen], people: &[(String, String)]) -> Result<Vec<Promise>> {
-        let names = Names::new(people.iter().map(|p| p.1.as_str()));
+    async fn promised(&self, meetings: &[Chosen], people: &People) -> Result<Vec<Promise>> {
+        let names = self.names(people).await?;
         let summaries = self.summaries(&meetings.iter().map(|m| m.met.id.as_str()).collect()).await?;
         let notes = self.typed_notes().await?;
         let elsewhere: HashSet<String> =

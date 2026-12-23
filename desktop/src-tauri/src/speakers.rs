@@ -488,6 +488,20 @@ impl Library {
             .bind(from)
             .execute(&mut *tx)
             .await?;
+        // A line written under any name of the one going now means the one kept
+        sqlx::query(
+            "INSERT OR IGNORE INTO person_earlier_names (person_id, name)
+             SELECT ?1, name FROM person_earlier_names WHERE person_id = ?2 UNION SELECT ?1, ?3",
+        )
+        .bind(into)
+        .bind(from)
+        .bind(&from_name)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM person_earlier_names WHERE person_id = ?1 AND name = (SELECT name FROM people WHERE id = ?1)")
+            .bind(into)
+            .execute(&mut *tx)
+            .await?;
         let notes = match (into_notes, from_notes) {
             (Some(a), Some(b)) if a != b => Some(format!("{a}\n\nNotes kept for {from_name}: {b}")),
             (Some(a), _) => Some(a),

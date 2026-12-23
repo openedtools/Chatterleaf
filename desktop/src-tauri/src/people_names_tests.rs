@@ -105,3 +105,18 @@ fn odd_text_never_breaks_the_reading() {
         names().find(text);
     }
 }
+
+#[test]
+fn a_name_someone_had_before_is_theirs_unless_it_could_be_somebody_else() {
+    // 0 was Sam, then Sam Lind; 1 was Priya Rao; 2 was Lou Hart, as 3 was once
+    let names = Names::new(["Ada Finch", "Anya Rao", "Bo Marsh", "Will Reed", "Lou Stone"]).also([(0, "Sam"), (0, "Sam Lind"), (1, "Priya Rao"), (2, "Kit Hart"), (3, "Kit Hart")]);
+    assert_eq!(names.owner("sam"), Some(0));
+    assert_eq!(names.owner("Sam Lind"), Some(0));
+    assert_eq!(names.owner("Priya"), Some(1), "a first name as it was");
+    assert_eq!(names.owner("Priya R."), Some(1));
+    assert_eq!(names.owner("Priya Finch"), None);
+    assert_eq!(names.owner("Kit Hart"), None, "two people had it");
+    assert!(names.knows("Kit Hart") && names.knows("Kit") && names.knows("Priya") && !names.knows("Zed"));
+    assert_eq!(names.owner("Lou"), Some(4));
+    assert!(names.find("Then Priya spoke.").is_empty(), "what was said is searched for the names people have now");
+}
