@@ -7,7 +7,7 @@ use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use super::checkpoint::CHECKPOINT_DIR;
+use super::checkpoint::{self, CHECKPOINT_DIR};
 use super::db::tests::{as_the_earlier_app_reads, sample_library};
 use super::files::{Metadata, TranscriptFile, STATUS_COMPLETED, STATUS_RECORDING};
 use super::join::{self, tests::ffmpeg_for_tests, AUDIO_FILE};
@@ -340,7 +340,14 @@ async fn crash_child() {
         while !slow && lines_of(&events).len() < 2 {
             std::thread::sleep(Duration::from_millis(20));
         }
-        std::thread::sleep(Duration::from_millis(1200));
+        let written = || -> u64 {
+            let folders = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.path().join(CHECKPOINT_DIR));
+            folders.flat_map(|f| checkpoint::our_chunks(&f)).filter_map(|c| checkpoint::wav_file_samples(&c)).sum()
+        };
+        // Eight seconds were sent, at 48,000 samples a second
+        while written() < 7 * 48_000 + 24_000 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         std::fs::write(root.join("ready"), b"").unwrap();
         std::thread::sleep(Duration::from_secs(600));
         drop(session);
