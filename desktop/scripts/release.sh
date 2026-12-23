@@ -107,6 +107,7 @@ if [ -n "$WIN_INSTALLER" ] && [ -f "$WIN_INSTALLER" ] && [ -f "$WIN_INSTALLER.si
 else
   refuse "no Windows installer (build it on the PC with the release configuration, then set CHATTERLEAF_WIN_INSTALLER to the -setup.exe with its .sig beside it; it is checked with 7zz)"
 fi
+[ -s "$DESKTOP/release-notes/$version.md" ] || refuse "write what changed in desktop/release-notes/$version.md first"
 node scripts/lint/privacy.mjs >/dev/null || refuse "the privacy check failed"
 
 if [ "$PUBLISH" = yes ]; then
@@ -166,13 +167,14 @@ if [ "$WINDOWS_TESTED" = yes ]; then
 else
   windows_line="The Windows installer has not been tested on Windows yet."
 fi
+# What changed, written by hand for each version
+changes="$DESKTOP/release-notes/$version.md"
 say "== The notes, the FFmpeg notice, the checksums and latest.json"
 notes() {
   cat <<EOF
 **Chatterleaf $version**, built from commit $short on $(date -u +%Y-%m-%d).
 
-This is the new Chatterleaf desktop app. It opens the same library, recordings and settings, and
-replaces the earlier app through the usual update.
+$(cat "$changes" 2>/dev/null)
 
 **Downloads** (the version is in the file name and shows in Chatterleaf, in the sidebar's foot and under About)
 - Mac (Apple silicon): $mac_name
@@ -181,6 +183,9 @@ replaces the earlier app through the usual update.
 The same files without the version in the name (Chatterleaf-mac-arm64.dmg, Chatterleaf-windows-x64-setup.exe)
 are attached so the "latest" download links stay the same from release to release.
 
+Neither installer is signed by Apple or Microsoft yet, so the first time you install by hand your
+computer asks you to confirm. On a Mac, open Chatterleaf, choose Done, then in System Settings,
+Privacy & Security, choose Open Anyway. On Windows, choose More info, then Run anyway.
 $windows_line
 
 For personal use only. Recording and transcription rules differ by place: tell people when you
