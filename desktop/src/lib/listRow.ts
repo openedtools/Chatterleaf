@@ -2,7 +2,7 @@
 // the names saved in the library stay as they are.
 //
 // * A default name ("Meeting, 3 Nov 2026 14:05") says only when, which stands beside it anyway,
-//   so the list shows what it is: New meeting, New recording or Thoughts.
+//   so the list shows how its notes begin, or what it is: New meeting, New recording or Thoughts.
 // * The meeting's own day in front of its name ("2026-11-03 Budget review") is left out for the
 //   same reason. Another day there says something, and stays.
 // * The date is short: the time for today, "Dec 16" this year, "12.16.25" before that.
@@ -66,7 +66,7 @@ function withoutOwnDay(title: string, at: Date | null, timeZone?: string): strin
 }
 
 /** A meeting's name and date as the list shows them */
-export function listRow(row: Pick<MeetingRow, 'title' | 'created_at'>, now = new Date(), zone: Zone = {}): { name: string; when: string } {
+export function listRow(row: Pick<MeetingRow, 'title' | 'created_at' | 'opening'>, now = new Date(), zone: Zone = {}): { name: string; when: string } {
   const saved = row.created_at ? new Date(row.created_at) : null;
   const at = saved && !Number.isNaN(saved.getTime()) ? saved : null;
   const unnamed = defaultName(row.title);
@@ -79,5 +79,5 @@ export function listRow(row: Pick<MeetingRow, 'title' | 'created_at'>, now = new
   const began = unnamed.at ?? at;
   const when = listDate(began, now, zone);
   const time = began?.toLocaleTimeString(zone.locale, { hour: 'numeric', minute: '2-digit', timeZone: zone.timeZone });
-  return { name: unnamed.kind, when: !time || when === time ? when : `${when}, ${time}` };
+  return { name: row.opening || unnamed.kind, when: !time || when === time ? when : `${when}, ${time}` };
 }

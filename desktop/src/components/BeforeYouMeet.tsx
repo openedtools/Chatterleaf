@@ -9,10 +9,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { listPeople, problemText } from '@/lib/api';
 import { shortDate } from '@/lib/format';
 import { count, meetingHref } from '@/lib/peopleMap';
-import { beforeMeeting, promiseKey, type Before, type Promised } from '@/lib/promises';
+import { beforeMeeting, isDone, lateFirst, promiseKey, type Before, type Promised } from '@/lib/promises';
 import type { Person } from '@/lib/types';
 import { Torn } from './Paper';
 import { PaperScrap } from './PaperScrap';
+import { useNewMeeting } from './MeetingActions';
 import { PromiseList, useDone } from './PromiseList';
 
 /** How many people are offered before anything is typed */
@@ -28,6 +29,7 @@ export function BeforeYouMeet({ chosen, onChoose }: { chosen: string[]; onChoose
   const [before, setBefore] = useState<Before | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const { done, mark, problem: tickProblem } = useDone();
+  const { make, busy } = useNewMeeting();
   // Ticked here stays in sight until the page is left, so a slip can be taken back
   const [ticked, setTicked] = useState<Set<string>>(new Set());
 
@@ -64,7 +66,7 @@ export function BeforeYouMeet({ chosen, onChoose }: { chosen: string[]; onChoose
     return [...picked, ...rest.slice(0, OFFERED)];
   }, [people, query, chosen]);
 
-  const open = (list: Promised[]) => list.filter((p) => !done[promiseKey(p)] || ticked.has(promiseKey(p)));
+  const open = (list: Promised[]) => lateFirst(list).filter((p) => !isDone(p, done) || ticked.has(promiseKey(p)));
   const tick = (p: Promised, yes: boolean) => {
     if (yes) setTicked((t) => new Set(t).add(promiseKey(p)));
     mark(p, yes);
@@ -78,11 +80,11 @@ export function BeforeYouMeet({ chosen, onChoose }: { chosen: string[]; onChoose
 
   return (
     <section aria-label="Before you meet" className="before">
-      <p className="lede">Who are you about to meet? See where you left off. It is read from your summaries on this computer.</p>
+      <p className="lede">Who are you about to meet? See where you left off. It is read from your notes and summaries on this computer.</p>
       {people?.length === 0 ? (
         <div className="nothing-yet">
           <PaperScrap seed={4} />
-          <p>Nobody has been named yet. Name the speakers of a meeting first.</p>
+          <p>Nobody is here yet. Open a meeting and say who was there.</p>
         </div>
       ) : (
         people && (
@@ -115,22 +117,27 @@ export function BeforeYouMeet({ chosen, onChoose }: { chosen: string[]; onChoose
       )}
       {before && before.people.length > 0 && (
         <Torn tone="sheet" seed={6} label={`Before you meet ${who}`}>
-          <h2 className="section-title">Before you meet {who}</h2>
+          <div className="before-head">
+            <h2 className="section-title">Before you meet {who}</h2>
+            <button type="button" className="text-link" disabled={busy} onClick={() => void make(null, before.people.map((p) => p.name))}>
+              Start the meeting
+            </button>
+          </div>
           <p className="model-note">
             {last
               ? `${count(before.times, 'meeting')} together. The last was ${last.meeting.created_at ? shortDate(last.meeting.created_at) : 'on a day that is not known'}.`
               : several
-                ? 'No meeting yet where all of them spoke.'
+                ? 'No meeting yet with all of them.'
                 : 'No meeting together yet.'}
           </p>
           <div className="before-sides">
             <div>
               <h3 className="part-title">{several ? 'They promised' : `${who} promised`}</h3>
-              {theirs.length > 0 ? <PromiseList promises={theirs} done={done} onMark={tick} label="What they promised" /> : <p className="model-note">Nothing open.</p>}
+              {theirs.length > 0 ? <PromiseList promises={theirs} done={done} onMark={tick} label="What they promised" owners={several} /> : <p className="model-note">Nothing open.</p>}
             </div>
             <div>
               <h3 className="part-title">You promised</h3>
-              {!before.me ? (
+              {!before.me && yours.length === 0 ? (
                 <p className="model-note">
                   Mark yourself with “This is me” on <Link href="/people/">your page in People</Link> to see your side.
                 </p>
@@ -159,6 +166,16 @@ export function BeforeYouMeet({ chosen, onChoose }: { chosen: string[]; onChoose
                     </ul>
                   </div>
                 ))}
+            </div>
+          )}
+          {!!last?.notes?.length && (
+            <div className="before-decided">
+              <h3 className="part-title">From your notes last time</h3>
+              <ul>
+                {last.notes.map((n, i) => (
+                  <li key={i}>{n}</li>
+                ))}
+              </ul>
             </div>
           )}
           {before.topics.length > 0 && (

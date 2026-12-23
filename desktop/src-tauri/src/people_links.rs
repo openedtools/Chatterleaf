@@ -569,6 +569,14 @@ impl Library {
             .execute(&mut *tx)
             .await?
             .rows_affected();
+        // Where they were only said to be there, nothing of them is left
+        sqlx::query(
+            "DELETE FROM meeting_speakers WHERE person_id = ?1 AND voiceprint IS NULL
+             AND NOT EXISTS (SELECT 1 FROM transcripts t WHERE t.meeting_id = meeting_speakers.meeting_id AND t.speaker = meeting_speakers.speaker_key)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("UPDATE meeting_speakers SET person_id = NULL, voiceprint = NULL, voiceprint_lines = NULL WHERE person_id = ?")
             .bind(id)
             .execute(&mut *tx)

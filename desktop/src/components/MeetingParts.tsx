@@ -203,7 +203,7 @@ export function NoRecording({ meetingId, elsewhere }: { meetingId: string; elsew
   return (
     <section className="no-recording" aria-label="No recording yet">
       <h3>No recording yet</h3>
-      <p>Take notes now. Record when the meeting starts and the transcript joins this meeting.</p>
+      <p>Your notes are enough. Recording is optional and joins this meeting.</p>
       <button
         type="button"
         className="record-into"

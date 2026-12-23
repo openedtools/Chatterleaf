@@ -37,6 +37,8 @@ pub struct MeetingRow {
     pub kind: Option<String>,
     /// How long it is: where its last transcript line ends, in seconds
     pub length_s: Option<f64>,
+    /// How its notes begin, for the list to show while it has no name of its own
+    pub opening: Option<String>,
 }
 
 /// Everything the list needs: folders by name, meetings newest first
@@ -149,15 +151,16 @@ impl Library {
     /// Folders by name, and the meetings to show, newest first
     pub async fn listing(&self) -> Result<Listing> {
         let folders = self.folders().await?;
-        type Row = (String, String, String, Option<String>, Option<String>, Option<f64>);
+        type Row = (String, String, String, Option<String>, Option<String>, Option<f64>, Option<String>);
         let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.folder_id, m.kind, {LENGTH} FROM meetings m WHERE {SHOWN}"
+            "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.folder_id, m.kind, {LENGTH},
+             (SELECT SUBSTR(u.body_markdown, 1, 1000) FROM meeting_user_notes u WHERE u.meeting_id = m.id) FROM meetings m WHERE {SHOWN}"
         )))
         .fetch_all(&self.pool)
         .await?;
         let mut meetings: Vec<(Option<DateTime<Utc>>, MeetingRow)> = rows
             .into_iter()
-            .map(|(id, title, created, folder_id, kind, length_s)| {
+            .map(|(id, title, created, folder_id, kind, length_s, notes)| {
                 let when = parse_time(&created);
                 (
                     when,
@@ -168,6 +171,7 @@ impl Library {
                         folder_id,
                         kind,
                         length_s,
+                        opening: notes.as_deref().and_then(crate::typed::first_words),
                     },
                 )
             })

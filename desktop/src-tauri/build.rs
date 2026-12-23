@@ -186,6 +186,9 @@ const COMMANDS: &[&str] = &[
     // Promises (a prototype)
     "promises_all",
     "before_meeting",
+    "attendee_add",
+    "attendee_remove",
+    "note_tick",
     "topics_list",
     "topic_use",
     "topic_rename",

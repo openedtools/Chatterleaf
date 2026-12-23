@@ -31,7 +31,7 @@ test('New meeting opens My notes ready to type, and records into the meeting lat
   expect(made.args.title).toMatch(/^Meeting, \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}$/);
   expect(made.args.folderId).toBeNull();
   await expect(page.getByRole('heading', { level: 3, name: 'No recording yet' })).toBeVisible();
-  await expect(page.getByText('Take notes now. Record when the meeting starts and the transcript joins this meeting.')).toBeVisible();
+  await expect(page.getByText('Your notes are enough. Recording is optional and joins this meeting.')).toBeVisible();
   const notes = page.getByRole('textbox', { name: 'My notes' });
   await expect(notes).toBeFocused();
   await page.keyboard.type('Bring the seed list.');

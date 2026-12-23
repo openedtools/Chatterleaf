@@ -1,6 +1,6 @@
 'use client';
 
-// The sidebar's search: titles and transcripts, as the earlier app searches them. While words are
+// The sidebar's search: titles, transcripts and typed notes. While words are
 // typed the meeting list gives way to what was found, newest first, each with the line where the
 // words are; choosing one opens the meeting at that line. Escape clears it. Command and F (Control
 // and F off the Mac) comes here from anywhere but Settings, which has its own search. A search
@@ -119,7 +119,7 @@ export function SearchResults({ query, found, problem, listing, openId }: { quer
         {!longEnough(words) ? 'Keep typing' : found === null ? 'Searching\u2026' : found.length === 0 ? 'Nothing found' : found.length === 1 ? 'Found in 1 meeting' : `Found in ${found.length} meetings`}
       </h2>
       {problem && <p className="side-problem">{problem}</p>}
-      {found && found.length === 0 && <p className="side-note">No title or transcript holds &ldquo;{words}&rdquo;.</p>}
+      {found && found.length === 0 && <p className="side-note">No title, transcript or note holds &ldquo;{words}&rdquo;.</p>}
       <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {found?.map((f) => {
           const folder = listing?.folders.find((x) => x.id === f.folder_id);
@@ -134,7 +134,7 @@ export function SearchResults({ query, found, problem, listing, openId }: { quer
                 </span>
                 <span className="when">
                   {folder && <LeafMark size={11} colour={leafColour(folder.leaf)} vein={false} />}
-                  {[shown.when, folder?.name, f.lines > 1 ? `${f.lines} lines` : null].filter(Boolean).join(' \u00b7 ')}
+                  {[shown.when, folder?.name, f.lines > 1 ? `${f.lines} lines` : null, f.in_notes && !f.lines ? 'My notes' : null].filter(Boolean).join(' \u00b7 ')}
                 </span>
                 {f.snippet && (
                   <span className="found-line">

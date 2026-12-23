@@ -249,6 +249,7 @@ impl Library {
             folder_id: None,
             kind: None,
             length_s: None,
+            opening: None,
         };
         let mut problem = None;
         if let Some(folder) = folder_id {

@@ -11,7 +11,9 @@ import { inApp, problemText } from '@/lib/api';
 import { addAnswer, ADD_TO_NOTE, getNotes, notesFlushed, notesPending, onNotesFlush, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
 import { parseBlocks } from '@/lib/markdown';
 import { addNotePicture, addNotePictureFile, PICTURE_KINDS, refusal, takePictures, withLine, withoutLine } from '@/lib/parity-recording';
+import { markLine, soundsPromised } from '@/lib/typed';
 import { Blocks } from './Markdown';
+import { Menu } from './Menu';
 import { NotePictures } from './NotePictures';
 import { markNotesUnsaved } from '@/lib/meetings';
 
@@ -27,6 +29,8 @@ type Props = {
   focus?: boolean;
   /** Parity: the notes as they are now saved, so the summary knows there are some */
   onSaved?: (markdown: string) => void;
+  /** Who was there, offered when a line is marked as a promise */
+  people?: string[];
 };
 
 type Status = 'idle' | 'saving' | 'saved' | 'problem';
@@ -45,7 +49,7 @@ function base64(file: Blob): Promise<string> {
 const unsaved = new Map<string, { text: string; base: string }>();
 const TRY_AGAIN_MS = 5000;
 
-export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false, onSaved }: Props) {
+export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false, onSaved, people = [] }: Props) {
   const told = useRef(onSaved);
   told.current = onSaved;
   const [text, setText] = useState<string | null>(null);
@@ -215,6 +219,48 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
     [meetingId, flush, setPending],
   );
 
+  // Put in as if typed, so Undo takes it back; only the part that differs is replaced
+  const write = (next: string, from: number, to = from) => {
+    const el = area.current;
+    const was = latest.current;
+    if (el && next !== was) {
+      let a = 0;
+      while (a < was.length && was[a] === next[a]) a += 1;
+      let b = 0;
+      while (b < was.length - a && b < next.length - a && was[was.length - 1 - b] === next[next.length - 1 - b]) b += 1;
+      el.focus();
+      el.setSelectionRange(a, was.length - b);
+      const put = next.slice(a, next.length - b);
+      document.execCommand(put ? 'insertText' : 'delete', false, put);
+    }
+    if (latest.current !== next) change(next);
+    const place = () => {
+      el?.focus();
+      el?.setSelectionRange(from, to);
+    };
+    // At once, so the next key lands there; after the page has the text when it was not typed in
+    if (el?.value === next) place();
+    else window.requestAnimationFrame(place);
+  };
+
+  // The line the cursor is on becomes a promise or a decision, its words kept
+  const markAs = (who: string | null) => {
+    const el = area.current;
+    const put = markLine(latest.current, el ? el.selectionStart : latest.current.length, who, people);
+    write(put.text, put.at);
+  };
+  // Someone who was not there: their name is typed over the word that stands for it
+  const markOther = () => {
+    const el = area.current;
+    const put = markLine(latest.current, el ? el.selectionStart : latest.current.length, 'Name', people);
+    const at = put.text.indexOf('] Name:', put.text.lastIndexOf('\n', put.at - 1) + 1) + 2;
+    if (at > 1) write(put.text, at, at + 4);
+  };
+  // A line that reads like a promise, offered to be marked as one
+  const [typing, setTyping] = useState<number | null>(null);
+  const [no, setNo] = useState<Set<string>>(new Set());
+  const sounds = useMemo(() => (text === null || !editable ? null : soundsPromised(text, people, typing, no)), [text, editable, people, typing, no]);
+
   // Parity: pictures, one after another, each on a line of its own where the cursor is
   const picker = useRef<HTMLInputElement>(null);
   const addPictures = useCallback(
@@ -281,6 +327,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
           value={text}
           spellCheck
           onChange={(e) => change(e.target.value)}
+          onSelect={(e) => setTyping(e.currentTarget.selectionStart)}
           onPaste={(e) => {
             // Copied text wins over the picture of it some apps put beside it
             const files = [...e.clipboardData.files];
@@ -289,13 +336,49 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
             void addFiles(files);
           }}
           onBlur={() => {
+            setTyping(null);
             if (latest.current !== base.current) void flush();
           }}
         />
       )}
       <NotePictures meetingId={meetingId} text={text ?? shown ?? ''} onRemove={editing ? (line) => change(withoutLine(latest.current, line)) : undefined} />
+      {editing && sounds && (
+        <p className="notes-sounds">
+          <span>
+            {'\u201c'}
+            {sounds.line.trim()}
+            {'\u201d'} sounds like a promise.
+          </span>
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => {
+              const line = `- [ ] ${sounds.who}: ${sounds.words}`;
+              write(latest.current.slice(0, sounds.from) + line + latest.current.slice(sounds.to), sounds.from + line.length);
+            }}
+          >
+            Keep it as one
+          </button>
+          <button type="button" className="quiet-button" onClick={() => setNo((n) => new Set(n).add(sounds.line))}>
+            No
+          </button>
+        </p>
+      )}
       {editing && (
-        <p className="notes-add">
+        <div className="notes-add">
+          <Menu
+            label="Mark this line as a promise"
+            className="text-link"
+            button="Promise"
+            items={[
+              { key: 'me', label: 'I will', onChoose: () => markAs('me') },
+              ...people.map((name) => ({ key: `person-${name}`, label: `${name} will`, onChoose: () => markAs(name) })),
+              { key: 'other', label: 'Someone else will', onChoose: markOther },
+            ]}
+          />
+          <button type="button" className="text-link" title="Mark this line as a decision" onClick={() => markAs(null)}>
+            Decision
+          </button>
           <button type="button" className="text-link" onClick={() => picker.current?.click()}>
             Add a picture
           </button>
@@ -312,7 +395,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
               void addFiles(files);
             }}
           />
-        </p>
+        </div>
       )}
       <p className="notes-status" role="status" aria-live="polite">
         {status === 'saving' ? 'Saving\u2026' : status === 'saved' ? 'Saved' : '\u00a0'}

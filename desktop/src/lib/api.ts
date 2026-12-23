@@ -258,7 +258,7 @@ export function problemText(e: unknown): string {
   return typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
 }
 
-/** Meetings whose title or transcript holds the words, newest first */
+/** Meetings whose title, transcript or typed notes hold the words, newest first */
 export const searchMeetings = (query: string) => invoke<Found[]>('search_meetings', { query });
 
 // ===== AE6: meetings made, renamed and deleted; the meeting page's audio, parts and pages =====

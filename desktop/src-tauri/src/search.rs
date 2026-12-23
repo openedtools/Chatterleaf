@@ -1,8 +1,8 @@
-//! Searching the meeting list: titles and transcript lines. SQLite's LOWER and LIKE fold only
+//! Searching the meeting list: titles, transcript lines and typed notes. SQLite's LOWER and LIKE fold only
 //! ASCII, so the words are also looked for exactly in a few spellings (as typed, small, capital,
 //! Title Case) for other scripts. SQLite groups the matching lines per meeting (how many, and the
 //! earliest) and returns at most `MOST` meetings, newest first; each gets one short snippet
-//! around its earliest match. Meetings being deleted are never found. Too short a search (one
+//! around its earliest match, or from the notes when nobody said it. Meetings being deleted are never found. Too short a search (one
 //! letter, except in scripts written without spaces) finds nothing.
 
 use anyhow::Result;
@@ -28,6 +28,8 @@ pub struct Found {
     pub snippet: Option<Snippet>,
     /// How many lines of the transcript match
     pub lines: u32,
+    /// The words are in the notes typed by hand
+    pub in_notes: bool,
 }
 
 /// A piece of a line around a match; `at` and `len` count characters in `text`
@@ -145,7 +147,7 @@ pub(crate) fn holds(column: &str, first: usize) -> String {
 }
 
 impl Library {
-    /// Meetings whose title or transcript holds the words, newest first, at most `MOST`. SQLite
+    /// Meetings whose title, transcript or typed notes hold the words, newest first, at most `MOST`. SQLite
     /// does the counting: per meeting, how many lines match and the earliest of them.
     pub async fn search_meetings(&self, query: &str) -> Result<Vec<Found>> {
         let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -163,6 +165,7 @@ impl Library {
             i64,
             Option<String>,
             Option<f64>,
+            Option<String>,
         );
         // With one MIN() in a GROUP BY, SQLite takes the other plain columns (the line's text)
         // from the row that holds the minimum: the earliest matching line
@@ -175,13 +178,15 @@ impl Library {
                  GROUP BY t.meeting_id
              )
              SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.folder_id, {title} AS in_title,
-                    COALESCE(l.n, 0), l.text, l.start
+                    COALESCE(l.n, 0), l.text, l.start, u.body_markdown
                FROM meetings m LEFT JOIN lines l ON l.meeting_id = m.id
-              WHERE m.delete_requested_at IS NULL AND ({title} OR l.n IS NOT NULL)
+                    LEFT JOIN meeting_user_notes u ON u.meeting_id = m.id AND {notes}
+              WHERE m.delete_requested_at IS NULL AND ({title} OR l.n IS NOT NULL OR u.meeting_id IS NOT NULL)
               ORDER BY m.created_at DESC, m.id
               LIMIT {MOST}",
             title = holds("m.title", 1),
             line = holds("t.transcript", 1),
+            notes = format!("({} OR {})", holds("REPLACE(u.body_markdown, '\\', '')", 1), holds("u.body_markdown", 1)),
         )))
         .bind(&pattern)
         .bind(&typed)
@@ -193,16 +198,21 @@ impl Library {
 
         Ok(rows
             .into_iter()
-            .map(|(id, title, created, folder_id, in_title, n, text, start)| Found {
-                in_title: in_title && find(&title, &query).is_some(),
-                id,
-                title,
-                created_at: created.as_deref().and_then(parse_time).map(format_time),
-                folder_id,
-                snippet: text.and_then(|t| snippet(&t, &query, start)),
-                lines: u32::try_from(n).unwrap_or(u32::MAX),
+            .map(|(id, title, created, folder_id, in_title, n, text, start, notes)| {
+                // The first line of the notes that holds the words
+                let noted = notes.and_then(|t| [t.replace('\\', ""), t.clone()].iter().find_map(|t| t.lines().find_map(|l| snippet(l.trim(), &query, None))));
+                Found {
+                    in_title: in_title && find(&title, &query).is_some(),
+                    id,
+                    title,
+                    created_at: created.as_deref().and_then(parse_time).map(format_time),
+                    folder_id,
+                    in_notes: noted.is_some(),
+                    snippet: text.and_then(|t| snippet(&t, &query, start)).or(noted),
+                    lines: u32::try_from(n).unwrap_or(u32::MAX),
+                }
             })
-            .filter(|f| f.in_title || f.lines > 0)
+            .filter(|f| f.in_title || f.lines > 0 || f.in_notes)
             .collect())
     }
 }
@@ -317,7 +327,7 @@ mod tests {
             if let Some(s) = &f.snippet {
                 let marked: String = s.text.chars().skip(s.at).take(s.len).collect();
                 assert_eq!(marked.to_lowercase(), "pond");
-                assert!(f.lines > 0);
+                assert!(f.lines > 0 || f.in_notes);
             }
         }
 
@@ -357,5 +367,32 @@ mod tests {
         assert!(s.start.is_some());
         let marked: String = s.text.chars().skip(s.at).take(s.len).collect();
         assert_eq!(marked.to_uppercase(), word);
+    }
+
+    #[tokio::test]
+    async fn typed_notes_are_found_with_the_line_that_holds_the_words() {
+        let (_dir, library) = sample_library().await;
+        let writer = library.writer().await.unwrap();
+        sqlx::query("UPDATE meeting_user_notes SET body_markdown = ? WHERE meeting_id = ?")
+            .bind("Second visit\n- Ask Lou about the quillfeather\n- Quillfeather again")
+            .bind(sample::POND_MEETING)
+            .execute(writer)
+            .await
+            .unwrap();
+        let found = library.search_meetings("QUILLFEATHER").await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].id.as_str(), found[0].in_notes, found[0].in_title, found[0].lines), (sample::POND_MEETING, true, false, 0));
+        let s = found[0].snippet.as_ref().unwrap();
+        assert_eq!((s.text.as_str(), s.start), ("- Ask Lou about the quillfeather", None));
+
+        // Once said as well, the line that was said is shown: it opens the recording there
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time) VALUES ('zz-q', ?, 'The quillfeather is here', '00:00:00', 7.0, 9.0)")
+            .bind(sample::POND_MEETING)
+            .execute(writer)
+            .await
+            .unwrap();
+        let found = library.search_meetings("quillfeather").await.unwrap();
+        assert_eq!((found[0].in_notes, found[0].lines), (true, 1));
+        assert_eq!(found[0].snippet.as_ref().unwrap().start, Some(7.0));
     }
 }

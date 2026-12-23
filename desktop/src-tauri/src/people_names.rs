@@ -161,6 +161,12 @@ impl Names {
         out
     }
 
+    /// Whether a written name could be somebody here: one person, or one of several
+    pub fn knows(&self, written: &str) -> bool {
+        let words: Vec<String> = words(written).iter().map(|w| folded(w.text)).collect();
+        self.owner(written).is_some() || matches!(words.as_slice(), [one] if self.by_first.contains_key(one))
+    }
+
     /// Who an owner written in a summary is, or None when that is not certain. "Sam" is Sam Smith
     /// when he is the only Sam; "Sam S." must fit the last name; "Sam Smith" is never Sam Brown.
     pub fn owner(&self, written: &str) -> Option<usize> {
@@ -256,7 +262,7 @@ fn cited(text: &str) -> (String, Option<f64>) {
 }
 
 /// The names in an owner cell: "Sam, Priya", "Sam & Priya", "Sam and Priya"
-fn owners(cell: &str) -> Vec<String> {
+pub(crate) fn owners(cell: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for part in cell.split([',', ';', '/', '&', '+']) {
         let mut name: Vec<&str> = Vec::new();
@@ -277,7 +283,7 @@ fn owners(cell: &str) -> Vec<String> {
 }
 
 /// "Order benches (due Friday)" as the task and when it is due
-fn due_in(text: &str) -> (String, Option<String>) {
+pub(crate) fn due_in(text: &str) -> (String, Option<String>) {
     let lower = text.to_ascii_lowercase();
     let trimmed = text.trim_end_matches('.');
     if let Some(at) = lower.rfind("(due ") {
@@ -350,8 +356,34 @@ pub fn decisions(markdown: &str) -> Vec<String> {
     out
 }
 
+/// An action written some other way: the whole of it, with nobody read as its owner
+fn unlisted(line: &str) -> Option<Task> {
+    let item = line.trim().strip_prefix(['-', '*', '+']).filter(|i| i.starts_with(' '))?.trim_start();
+    let item = ["[ ]", "[x]", "[X]"].iter().find_map(|b| item.strip_prefix(b)).unwrap_or(item);
+    let (task, at) = cited(&plain(item));
+    let (task, due) = due_in(&task);
+    // "**Unassigned**: book the room"
+    let task = match task.split_once(':') {
+        Some((who, rest)) if NOBODY.contains(&who.trim().to_lowercase().as_str()) => rest.trim().to_string(),
+        _ => task,
+    };
+    let words = task.trim_end_matches('.').to_lowercase();
+    let nothing = NOBODY.contains(&words.as_str())
+        || words == "nothing"
+        // "None identified", "No action items were noted", but not "None of the benches fit, so..."
+        || (["none ", "no action", "no task", "no next step", "no follow"].iter().any(|n| words.starts_with(n))
+            && (words.split_whitespace().count() <= 3
+                || ["noted", "identified", "recorded", "mentioned", "assigned", "discussed", "found", "agreed"].iter().any(|n| words.ends_with(n))));
+    (!nothing && task.chars().any(char::is_alphanumeric)).then_some(Task { owners: Vec::new(), task, due, at })
+}
+
 /// Everything a summary says someone took on
 pub fn tasks(markdown: &str) -> Vec<Task> {
+    every_task(markdown).into_iter().filter(|t| !t.owners.is_empty()).collect()
+}
+
+/// The same with what has no owner this app can read, so nothing goes missing without a word
+pub fn every_task(markdown: &str) -> Vec<Task> {
     let mut out = Vec::new();
     let mut table: Option<Option<Columns>> = None;
     let mut actions = false;
@@ -368,7 +400,7 @@ pub fn tasks(markdown: &str) -> Vec<Task> {
                     }
                     let owners = owners(&cited(&cell(c.owner)).0);
                     let due = c.due.map(|d| cited(&cell(d)).0).filter(|d| d.chars().any(char::is_alphanumeric) && !NOBODY.contains(&d.to_lowercase().as_str()));
-                    if !task.is_empty() && !owners.is_empty() {
+                    if !task.is_empty() {
                         out.push(Task { owners, task, due, at });
                     }
                 }
@@ -380,7 +412,7 @@ pub fn tasks(markdown: &str) -> Vec<Task> {
         if let Some(h) = heading(line) {
             actions = ["action", "next step", "follow-up", "follow up", "to do", "commitment"].iter().any(|w| h.contains(w));
         } else if actions {
-            out.extend(listed(line));
+            out.extend(listed(line).or_else(|| unlisted(line)));
         }
     }
     out

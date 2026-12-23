@@ -16,6 +16,12 @@ export function isFindKey(e: KeyboardEvent, mac = onMac()): boolean {
   return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
 }
 
+/** The new meeting shortcut: Command and N on a Mac, Control and N elsewhere */
+export function isNewKey(e: KeyboardEvent, mac = onMac()): boolean {
+  if (e.altKey || e.shiftKey || e.key.toLowerCase() !== 'n') return false;
+  return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+}
+
 /** Scripts written without spaces, where one character is already a word (as the core counts them) */
 const NO_SPACES = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/u;
 

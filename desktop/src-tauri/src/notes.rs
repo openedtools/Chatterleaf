@@ -56,6 +56,12 @@ fn escape(text: &str) -> String {
 
 /// A paragraph's line, escaped where its start would read as a heading or a list
 fn escape_start(line: String) -> String {
+    // A box typed with no list mark stays as it was typed ("[ ] me: call"); `line_block` reads it back
+    for (escaped, typed) in [("\\[ \\] ", "[ ] "), ("\\[x\\] ", "[x] "), ("\\[X\\] ", "[X] "), ("\\[\\] ", "[] ")] {
+        if let Some(rest) = line.strip_prefix(escaped) {
+            return format!("{typed}{rest}");
+        }
+    }
     let digits = line.chars().take_while(char::is_ascii_digit).count();
     if line.starts_with('#') || line.starts_with("- ") || line.starts_with("+ ") || line.starts_with(' ') {
         format!("\\{line}")
@@ -432,6 +438,9 @@ fn block(kind: &str, extra: &[(&str, Value)], text: &str) -> Value {
     })
 }
 
+/// A box and what follows it, as it is typed, and whether it is ticked
+const BOXES: [(&str, bool); 4] = [("[ ] ", false), ("[x] ", true), ("[X] ", true), ("[] ", false)];
+
 fn line_block(line: &str) -> Value {
     let t = line.trim_start();
     for level in [3usize, 2, 1] {
@@ -439,9 +448,27 @@ fn line_block(line: &str) -> Value {
             return block("heading", &[("level", json!(level))], rest);
         }
     }
-    for (mark, checked) in [("- [ ] ", false), ("- [x] ", true), ("- [X] ", true)] {
+    for list in ["- ", "* ", "+ "] {
+        let Some(after) = t.strip_prefix(list) else { continue };
+        for (mark, checked) in BOXES {
+            if let Some(rest) = after.strip_prefix(mark) {
+                return block("checkListItem", &[("checked", json!(checked))], rest);
+            }
+        }
+    }
+    // A box with no list mark is words, never the start of a link further on
+    for (mark, _) in BOXES {
         if let Some(rest) = t.strip_prefix(mark) {
-            return block("checkListItem", &[("checked", json!(checked))], rest);
+            let mut b = block("paragraph", &[], rest);
+            if let Some(content) = b["content"].as_array_mut() {
+                let plain = content.first().is_some_and(|c| c["type"] == "text" && c["styles"].as_object().is_some_and(serde_json::Map::is_empty));
+                if plain {
+                    content[0]["text"] = json!(format!("{mark}{}", content[0]["text"].as_str().unwrap_or_default()));
+                } else {
+                    content.insert(0, json!({ "type": "text", "text": mark, "styles": {} }));
+                }
+            }
+            return b;
         }
     }
     if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
@@ -510,12 +537,42 @@ fn settled(text: &str, pictures: &Pictures) -> String {
     }
 }
 
-/// `merge`, with every text whose lines the editor has seen
+/// The boxed lines of a text: the words, how many before say the same, whether ticked, which line
+fn boxes<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(String, usize, bool, usize)> {
+    let mut out: Vec<(String, usize, bool, usize)> = Vec::new();
+    for (at, line) in lines.enumerate() {
+        if let Some((words, done)) = crate::typed::box_on(line) {
+            let nth = out.iter().filter(|b| b.0 == words).count();
+            out.push((words, nth, done, at));
+        }
+    }
+    out
+}
+
+/// `merge`, with every text whose lines the editor has seen; the first is the one it began from
 fn merge_unseen(seen: &[&str], now: &str, text: &str) -> String {
+    let was = boxes(seen[0].lines());
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    // Boxes ticked (or unticked) meanwhile on the Promises page: only the box is new. A line
+    // reworded or taken out here stays so.
+    let ticked: Vec<_> = boxes(now.lines()).into_iter().filter(|n| was.iter().any(|w| (&w.0, w.1) == (&n.0, n.1) && w.2 != n.2)).collect();
+    let here = boxes(text.split('\n'));
+    for (words, nth, done, _) in &ticked {
+        let alike: Vec<_> = here.iter().filter(|b| b.0 == *words).collect();
+        if let Some(b) = alike.get(*nth).or(alike.last()) {
+            lines[b.3] = crate::typed::with_tick(&lines[b.3], *done);
+        }
+    }
     let seen: std::collections::HashSet<&str> = seen.iter().flat_map(|t| t.lines()).map(str::trim).collect();
-    let added: Vec<&str> = now.lines().filter(|l| !l.trim().is_empty() && !seen.contains(l.trim())).collect();
+    let added: Vec<&str> = now
+        .lines()
+        .enumerate()
+        .filter(|(at, l)| !l.trim().is_empty() && !seen.contains(l.trim()) && !ticked.iter().any(|t| t.3 == *at))
+        .map(|(_, l)| l)
+        .collect();
+    let text = lines.join("\n");
     if added.is_empty() {
-        return text.to_string();
+        return text;
     }
     let mut out = text.trim_end_matches('\n').to_string();
     if !out.is_empty() {
@@ -667,6 +724,85 @@ impl Library {
         };
         self.save_notes(meeting_id, &text, Some(&current.markdown)).await
     }
+}
+
+/// Ticks the box of the `nth` line with these words in the document, any depth. None when it is
+/// not there.
+fn tick_block(blocks: &mut [Value], words: &str, nth: &mut usize, done: bool) -> bool {
+    for b in blocks {
+        let mut alone = b.clone();
+        alone["children"] = json!([]);
+        let mut line = Vec::new();
+        let boxed = blocks_to_markdown(&[alone], 0, &mut line).ok().and_then(|()| {
+            // An older paragraph typed as "+ [ ] call" reads "\\+ [ ] call"
+            let line = line.first()?;
+            crate::typed::box_on(line.strip_prefix('\\').filter(|l| l.starts_with(['+', '-'])).unwrap_or(line))
+        });
+        if boxed.is_some_and(|(w, _)| w == words) {
+            if *nth == 0 {
+                if b["type"] == "checkListItem" {
+                    b["props"]["checked"] = json!(done);
+                    return true;
+                }
+                let Some(text) = b["content"][0]["text"].as_str().map(|t| crate::typed::with_tick(t, done)) else { return false };
+                b["content"][0]["text"] = json!(text);
+                return true;
+            }
+            *nth -= 1;
+        }
+        if let Some(children) = b.get_mut("children").and_then(Value::as_array_mut) {
+            if tick_block(children, words, nth, done) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Changes one box in a meeting's notes, inside the caller's transaction, and nothing else. False
+/// when no such line is there.
+pub(crate) async fn tick(tx: &mut crate::edits::Tx, meeting_id: &str, words: &str, nth: usize, done: bool) -> Result<bool> {
+    let row: Option<(String, String)> = sqlx::query_as("SELECT body_blocks, body_markdown FROM meeting_user_notes WHERE meeting_id = ?")
+        .bind(meeting_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some((blocks, markdown)) = row else { return Ok(false) };
+    let mut left = nth;
+    let mut found = false;
+    let lines: Vec<String> = markdown
+        .split('\n')
+        .map(|l| {
+            if found || crate::typed::box_on(l).is_none_or(|(w, _)| w != words) {
+                return l.to_string();
+            }
+            if left > 0 {
+                left -= 1;
+                return l.to_string();
+            }
+            found = true;
+            crate::typed::with_tick(l, done)
+        })
+        .collect();
+    if !found {
+        return Ok(false);
+    }
+    let blocks = match serde_json::from_str::<Value>(&blocks) {
+        Ok(Value::Array(mut list)) if !list.is_empty() => {
+            if !tick_block(&mut list, words, &mut nth.clone(), done) {
+                return Ok(false);
+            }
+            Value::Array(list).to_string()
+        }
+        _ => blocks,
+    };
+    sqlx::query("UPDATE meeting_user_notes SET body_blocks = ?, body_markdown = ?, updated_at = ? WHERE meeting_id = ?")
+        .bind(&blocks)
+        .bind(lines.join("\n"))
+        .bind(now_text())
+        .bind(meeting_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(true)
 }
 
 /// Adds bullet lines a recording writes (bookmarks, lost stretches) after notes the person

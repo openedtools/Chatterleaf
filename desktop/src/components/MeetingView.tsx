@@ -10,6 +10,9 @@ import { Menu } from './Menu';
 import { useSummaryWriter, type Writer } from './SummaryWriter';
 import { AskBox } from './AskBox';
 import { MyNotes } from './MyNotes';
+import { WhoWasThere } from './WhoWasThere';
+import { RenameField } from './MeetingActions';
+import { firstWords, toNotes } from '@/lib/typed';
 import { MeetingMore } from './MeetingMore';
 import { CopyPanel, meetingItems } from './Handoff';
 import { isSlot, Transcript } from './Transcript';
@@ -232,11 +235,11 @@ function Summary({
 }
 
 // AE5b: notes are edited here (MyNotes)
-function Notes({ meeting, focus = false, onSaved }: { meeting: Meeting; focus?: boolean; onSaved: (markdown: string) => void }) {
+function Notes({ meeting, focus = false, onSaved, people }: { meeting: Meeting; focus?: boolean; onSaved: (markdown: string) => void; people: string[] }) {
   return (
     <Torn tone="slip" seed={5} label="My notes">
       <h2 className="section-title">My notes</h2>
-      <MyNotes meetingId={meeting.id} locked={meeting.elsewhere} shown={meeting.notes_markdown} focus={focus} onSaved={onSaved} />
+      <MyNotes meetingId={meeting.id} locked={meeting.elsewhere} shown={meeting.notes_markdown} focus={focus} onSaved={onSaved} people={people} />
     </Torn>
   );
 }
@@ -447,7 +450,7 @@ type PageInfo = {
 };
 
 export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio: firstAudio = null, fresh = false, next: firstNext = null }: { meeting: Meeting; at?: number | null } & PageInfo) {
-  const { reading, setReading, renameMeeting, listing, fileMeeting } = useLibrary();
+  const { reading, setReading, renameMeeting, openMeeting, listing, fileMeeting } = useLibrary();
   // The folder as the list knows it, so a drag in the sidebar shows here at once
   const row = listing?.meetings.find((m) => m.id === loaded.id);
   const folder = row ? (listing?.folders.find((f) => f.id === row.folder_id) ?? null) : loaded.folder;
@@ -486,6 +489,10 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   const [pageProblem, setPageProblem] = useState<string | null>(null);
   const [audio, setAudio] = useState<AudioView | null>(firstAudio);
   const [notes, setNotes] = useState(loaded.notes_markdown);
+  const notesSaved = (md: string) => {
+    setNotes(md);
+    openMeeting(loaded.id, firstWords(md));
+  };
   const [hidden, setHidden] = useState(false);
   useEffect(() => setHidden(readFlag(TRANSCRIPT_HIDDEN_KEY)), []);
   const split = useSplit();
@@ -501,6 +508,8 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
     setTitle(t);
     renameMeeting(meeting.id, t);
   });
+  const [naming, setNaming] = useState(false);
+  const [people, setPeople] = useState<string[]>([]);
   const [editingSummary, setEditingSummary] = useState(() => summaryDraft(loaded.id, writer.text) !== null);
   const timer = useRef<number | undefined>(undefined);
   const facts = [dayDate(meeting.created_at), length(meeting.length_s)];
@@ -552,7 +561,23 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   return (
     <article className="meeting" data-reading={reading}>
       <header className="meeting-head">
-        <h1 tabIndex={-1}>{title}</h1>
+        {naming && row ? (
+          <RenameField row={row} onDone={(said, left) => {
+              setNaming(false);
+              if (said) say(said);
+              if (!left) toNotes();
+            }} />
+        ) : (
+          <h1 tabIndex={-1}>
+            {meeting.elsewhere || !row ? (
+              title
+            ) : (
+              <button type="button" className="title-button" title="Change the name" onClick={() => setNaming(true)}>
+                {title}
+              </button>
+            )}
+          </h1>
+        )}
         <div className="meta">
           {facts[0] && (
             <span>
@@ -644,6 +669,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
             {reading ? 'Three columns' : 'Reading view'}
           </button>
         </div>
+        <WhoWasThere meetingId={meeting.id} elsewhere={meeting.elsewhere} changed={segments} onPeople={setPeople} />
       </header>
       <Timeline
         meeting={meeting}
@@ -661,7 +687,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
         <div className="columns notes-first">
           <div className="middle">
             <NoRecording meetingId={meeting.id} elsewhere={meeting.elsewhere} />
-            <Notes meeting={meeting} focus={fresh} onSaved={setNotes} />
+            <Notes meeting={meeting} focus={fresh} onSaved={notesSaved} people={people} />
             {/* Parity: once there is something to tidy, or a summary to show */}
             {(notes?.trim() || writer.text || writer.phase !== 'idle') && summarySheet}
           </div>
@@ -675,7 +701,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
           <div className="middle">
             {summarySheet}
             <AskBox meetingId={meeting.id} segments={meeting.segments} onLine={goToTime} />
-            <Notes meeting={meeting} focus={fresh} onSaved={setNotes} />
+            <Notes meeting={meeting} focus={fresh} onSaved={notesSaved} people={people} />
           </div>
           {!hidden && !reading && <SplitBar share={split.share} onMove={split.set} columns={columns} />}
           {(!hidden || reading) && (

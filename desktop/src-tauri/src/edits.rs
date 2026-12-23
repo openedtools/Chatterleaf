@@ -372,6 +372,25 @@ impl Library {
         Ok(row.and_then(|(n,)| n))
     }
 
+    /// The person with this name (case ignored), or a new one
+    pub(crate) async fn person_named(tx: &mut Tx, name: &str) -> Result<String> {
+        let name = clean_name(name)?;
+        let known: Option<(String,)> = sqlx::query_as("SELECT id FROM people WHERE name = ? COLLATE NOCASE").bind(&name).fetch_optional(&mut **tx).await?;
+        if let Some((id,)) = known {
+            return Ok(id);
+        }
+        let id = format!("person-{}", uuid::Uuid::new_v4());
+        let now = now_text();
+        sqlx::query("INSERT INTO people (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)")
+            .bind(&id)
+            .bind(&name)
+            .bind(&now)
+            .bind(&now)
+            .execute(&mut **tx)
+            .await?;
+        Ok(id)
+    }
+
     /// Names a speaker slot ("S1"): the person with that name (case ignored) or a new one; None
     /// takes the name off. Every line of that slot follows. Returns the name as kept.
     pub async fn name_speaker(&self, meeting_id: &str, speaker_key: &str, name: Option<&str>) -> Result<Option<String>> {
@@ -395,27 +414,7 @@ impl Library {
         }
         let person = match &name {
             None => None,
-            Some(name) => {
-                let known: Option<(String,)> = sqlx::query_as("SELECT id FROM people WHERE name = ? COLLATE NOCASE")
-                    .bind(name)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                Some(match known {
-                    Some((id,)) => id,
-                    None => {
-                        let id = format!("person-{}", uuid::Uuid::new_v4());
-                        let now = now_text();
-                        sqlx::query("INSERT INTO people (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)")
-                            .bind(&id)
-                            .bind(name)
-                            .bind(&now)
-                            .bind(&now)
-                            .execute(&mut *tx)
-                            .await?;
-                        id
-                    }
-                })
-            }
+            Some(name) => Some(Self::person_named(&mut tx, name).await?),
         };
         Self::slot(&mut tx, meeting_id, speaker_key).await?;
         sqlx::query("UPDATE meeting_speakers SET person_id = ? WHERE meeting_id = ? AND speaker_key = ?")
@@ -424,6 +423,16 @@ impl Library {
             .bind(speaker_key)
             .execute(&mut *tx)
             .await?;
+        // Said to be there by hand, and now heard: one place in the meeting is enough
+        sqlx::query(
+            "DELETE FROM meeting_speakers WHERE meeting_id = ?1 AND person_id = ?2 AND speaker_key <> ?3 AND voiceprint IS NULL
+             AND speaker_key NOT IN (SELECT speaker FROM transcripts WHERE meeting_id = ?1 AND speaker IS NOT NULL)",
+        )
+        .bind(meeting_id)
+        .bind(&person)
+        .bind(speaker_key)
+        .execute(&mut *tx)
+        .await?;
         let kept = Self::slot_name(&mut tx, meeting_id, speaker_key).await?;
         Self::finish(tx, meeting_id).await?;
         Ok(kept)
