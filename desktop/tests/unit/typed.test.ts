@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { groups, homePromises, isDone, lateFirst, markDone, promiseKey, type Promised } from '../../src/lib/promises';
-import { dueDay, firstWords, isOverdue, markLine, namesIn, soundsPromised, whoWasThere } from '../../src/lib/typed';
+import { boxAt, boxesIn, boxKey, dueDay, firstWords, isOverdue, markLine, namesIn, pastBox, soundsPromised, tickBox, whoWasThere } from '../../src/lib/typed';
 
 const day = (d: Date | null) => d && [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-');
 // A Thursday, in the middle of the day wherever the tests run
@@ -94,6 +94,28 @@ describe('typed meetings', () => {
     const all = { me: null, promises: [vow('x', { by: [] }), vow('y', { by: [{ id: 'l', name: 'Lou' }] }), vow('z')] };
     const found = groups(all, {}, { who: 'all', days: 0, done: false });
     expect(found.map((g) => [g.name, g.mine])).toEqual([['You', true], ['Lou', false], ['No one named', false]]);
+  });
+
+  test('boxes are found as the core reads them, and ticked in the text', () => {
+    const text = 'Frost\n- [ ] me: send it\n  * [x] Lou: chase\n[] ring\n- [image 1]\n1. [ ] no\n- [ ]';
+    const boxes = boxesIn(text);
+    expect(boxes.map((b) => [text.slice(b.words, b.end), b.done])).toEqual([['me: send it', false], ['Lou: chase', true], ['ring', false]]);
+    expect(tickBox(text, boxes[0])).toBe(text.replace('- [ ] me', '- [x] me'));
+    expect(tickBox(text, boxes[1])).toBe(text.replace('[x]', '[ ]'));
+    expect(tickBox(text, boxes[2])).toBe(text.replace('[] ', '[x] '));
+    expect(boxAt('', 0)).toBeNull();
+  });
+
+  test('a box is one piece to the cursor and the keys', () => {
+    const text = 'one\n- [ ] two\n- [ ] ';
+    // Into the mark: on to the words; back from the words: the line above
+    expect([pastBox(text, 4, 3), pastBox(text, 7, null), pastBox(text, 9, 10), pastBox(text, 11, 10), pastBox(text, 2, 1)]).toEqual([10, 10, 3, null, null]);
+    expect(pastBox('- [ ] a', 5, 6)).toBe(6);
+    expect(boxKey(text, 10, 'Backspace')).toEqual({ text: 'one\ntwo\n- [ ] ', at: 4 });
+    expect(boxKey(text, 10, 'Enter')).toEqual({ text: 'one\n\n- [ ] two\n- [ ] ', at: 11 });
+    expect(boxKey(text, 20, 'Enter')).toEqual({ text: 'one\n- [ ] two\n', at: 14 });
+    expect(boxKey(text, 3, 'Delete')).toEqual({ text: 'onetwo\n- [ ] ', at: 3 });
+    expect([boxKey(text, 12, 'Backspace'), boxKey(text, 13, 'Enter'), boxKey(text, 1, 'Delete'), boxKey(text, 10, 'a')]).toEqual([null, null, null, null]);
   });
 
   test('Home shows three of yours, the late first, then the newest', () => {
