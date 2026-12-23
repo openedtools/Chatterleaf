@@ -335,6 +335,12 @@ impl Connection {
         }
     }
 
+    /// False once cloud services were turned off, or another model was chosen, under work that
+    /// goes to a model elsewhere
+    pub fn may_send(&self) -> bool {
+        true
+    }
+
     /// How many transcript tokens fit in one request
     pub fn chunk_tokens(&self) -> usize {
         match self {
