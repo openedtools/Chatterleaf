@@ -100,6 +100,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect.poll(() => at(page)).toBeGreaterThanOrEqual(429);
     // Its own line is marked, not the one before it
     await expect(page.locator('[data-saying]')).toHaveAttribute('id', 'line-line-04');
+    await expect(page.locator('#line-line-04')).toHaveCSS('background-color', scheme === 'light' ? 'rgb(229, 232, 216)' : 'rgb(49, 53, 40)');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/listen-${scheme}.png` });
     // The first moment ends and the next begins by itself
     await put(page, 468.8);
