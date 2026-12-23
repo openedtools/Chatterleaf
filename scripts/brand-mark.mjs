@@ -34,13 +34,6 @@ const line = (color) => `<path d="${WAVE}" fill="none" stroke="${color}" stroke-
 export const markSvg = (color = TERRACOTTA) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="28 22 456 456"><mask id="w" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512"><rect width="512" height="512" fill="#fff"/>${line('#000')}</mask><path d="${LEAF}" fill="${color}" mask="url(#w)"/></svg>\n`;
 
-/** The app icon. `rounded` is the desktop tile; iOS wants a full square and rounds it itself. */
-export const iconSvg = (rounded) => {
-  const tile = rounded ? '<rect x="18" y="18" width="476" height="476" rx="108"' : '<rect width="512" height="512"';
-  const scale = rounded ? 0.92 : 0.96;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${tile} fill="${TERRACOTTA}"/><g transform="translate(256 256) scale(${scale}) translate(-259 -249)"><path d="${LEAF}" fill="${CREAM}"/>${line(TERRACOTTA)}</g></svg>\n`;
-};
-
 /** Decoration for both apps (plan PY3). One closed or open curve each, written as absolute M, C and Z. */
 export const SPRIG_STEM = 'M40 118C38 90 45 60 38 22';
 export const SPRIG_LEAVES = [
