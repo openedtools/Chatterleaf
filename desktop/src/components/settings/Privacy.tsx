@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { aiSetCloud, retentionApply, retentionConfirm, retentionKeepHeld, retentionPreview, retentionTrustClock, setRetention } from '@/lib/api';
 import { size } from '@/lib/format';
 import { FIRST_RUN_NOTICE } from '@/lib/onboarding';
-import { privacySentence, RETENTION_CHOICES } from '@/lib/settings';
+import { CLOUD_ASK, privacySentence, RETENTION_CHOICES } from '@/lib/settings';
 import { sendsSound } from '@/lib/speechPrices';
 import type { AiView, ApplyPreview, RetentionChoice, RetentionView, SpeechServiceView } from '@/lib/types';
 import { DeletingWords, StorageSettings } from './Storage';
@@ -132,10 +132,9 @@ export function PrivacySection({
       </Setting>
       {asking && (
         <div className="settings-ask" role="group" aria-label="Allow cloud services?">
-          <p>
-            When you ask for a summary, a name or an answer with a cloud model, the meeting&apos;s transcript and your notes go to that company. Nothing is sent until you
-            choose one and ask. If you choose Soniox under Transcription, the sound of your live recordings goes there too.
-          </p>
+          {CLOUD_ASK.map((said) => (
+            <p key={said}>{said}</p>
+          ))}
           <div className="buttons">
             <button
               type="button"

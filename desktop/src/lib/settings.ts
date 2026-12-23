@@ -176,6 +176,11 @@ export function privacySentence(f: PrivacyFacts): Part[] {
   return parts;
 }
 
+/** What turning cloud services on allows, asked before it is done */
+export const CLOUD_ASK = [
+  "When you ask for a summary, a name or an answer with a cloud model, the meeting\u2019s transcript and your notes go to that company. Nothing is sent until you choose one and ask. If you choose Soniox under Transcription, the sound of your live recordings goes there too.",
+];
+
 /** The sentence as plain text (for tests and screen readers) */
 export const sentenceText = (parts: Part[]) => parts.map((p) => p.text).join('');
 
