@@ -4,7 +4,7 @@
 // cream sheet, my notes on a peach slip, and the transcript beside them as a quiet document.
 // The reading view folds the sidebar away and puts everything in one centred column.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { leafColour, useLibrary } from './Library';
 import { Menu } from './Menu';
 import { useSummaryWriter, type Writer } from './SummaryWriter';
@@ -13,6 +13,8 @@ import { MyNotes } from './MyNotes';
 import { MeetingMore } from './MeetingMore';
 import { CopyPanel, meetingItems } from './Handoff';
 import { isSlot, Transcript } from './Transcript';
+import { Listen, type ListenHandle } from './Listen';
+import { canListen } from '@/lib/listen';
 import { SpeakerTools } from './SpeakerTools';
 import { useSpeakersDetected } from '@/lib/whoSpoke';
 import { getMeeting, listPeople, nameSpeaker, problemText } from '@/lib/api';
@@ -485,6 +487,8 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   const loading = next ? Math.max(0, total - read) : 0;
   const [pageProblem, setPageProblem] = useState<string | null>(null);
   const [audio, setAudio] = useState<AudioView | null>(firstAudio);
+  const listen = useRef<ListenHandle>(null);
+  const playAt = useCallback((seconds: number) => listen.current?.playAt(seconds), []);
   const [notes, setNotes] = useState(loaded.notes_markdown);
   const [hidden, setHidden] = useState(false);
   useEffect(() => setHidden(readFlag(TRANSCRIPT_HIDDEN_KEY)), []);
@@ -652,6 +656,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
         onNamed={(key, name) => setSegments((all) => all.map((s) => (s.speaker_key === key ? { ...s, speaker_name: name } : s)))}
         onChanged={() => void getMeeting(meeting.id).then((fresh) => fresh && setSegments(fresh.segments))}
       />
+      {canListen(audio) && <Listen handle={listen} meetingId={meeting.id} segments={segments} summary={writer.text} decisions={writer.decisionTimes} length={meeting.length_s} />}
       {pageProblem && (
         <p className="summary-problem" role="alert">
           {pageProblem}
@@ -679,7 +684,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
           </div>
           {!hidden && !reading && <SplitBar share={split.share} onMove={split.set} columns={columns} />}
           {(!hidden || reading) && (
-            <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} parts={parts} createdAt={meeting.created_at} more={loading} />
+            <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} parts={parts} createdAt={meeting.created_at} more={loading} onPlay={canListen(audio) ? playAt : undefined} />
           )}
         </div>
       )}
