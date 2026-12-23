@@ -1019,7 +1019,7 @@ struct MeetingView: View {
                         }
                         WhoWasThere(meeting: current, mine: mine)
                     }
-                    AudioSection(note: current.note)
+                    AudioSection(meeting: current)
                     SectionTabs(selection: $tab, titles: ["Transcript", isThoughts(current.note) ? "Prompt" : "Summary", "Notes"])
                     HStack {
                         Spacer()

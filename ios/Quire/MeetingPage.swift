@@ -209,7 +209,7 @@ private struct MeetingWorkspace: View {
             }
             .padding(.horizontal, 10).padding(.top, 8)
             if !typedOnly {
-                AudioSection(note: current.note, compact: true).padding(.horizontal, 18).padding(.vertical, 8)
+                AudioSection(meeting: current, compact: true).padding(.horizontal, 18).padding(.vertical, 8)
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 18)
             }
             if typedOnly { noRecording } else { lines }

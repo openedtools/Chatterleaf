@@ -1,0 +1,185 @@
+// The short version and Before you meet (prototypes), driven by hand over a made-up library.
+
+import AVFoundation
+import RecordingKit
+import VaultKit
+import XCTest
+
+final class IdeasUITests: XCTestCase {
+    private let device = "dev-7e570003"
+    private let names = ["Nora Rivera", "Sam Lee", "Priya Shah"]
+    private func person(_ n: Int) -> String { "01JC7P0" + String(repeating: "0", count: 18) + "\(n)" }
+
+    private let plan = """
+
+    ## Summary
+
+    ## Decisions
+
+    - Hold the spring fair on the first Saturday in May
+    - Put the plant stall by the gate
+
+    ## Action Items
+
+    | Owner | Task | Due |
+    | --- | --- | --- |
+    | Nora Rivera | Book the village hall in case it rains | Friday |
+    | Sam Lee | Ask the choir to sing at noon | Tuesday |
+
+    """
+
+    @MainActor private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// The meetings a phone made: `seconds` of audio goes to `audio` when given
+    private func fill(_ root: URL, audio: URL? = nil) throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("_people"), withIntermediateDirectories: true)
+        let marker = root.appendingPathComponent("quire-format.json")
+        if !FileManager.default.fileExists(atPath: marker.path) {
+            try Data(renderMarker(Marker(format: "quire-vault", version: 1, minReader: 1, vaultID: newULID(at: Date()), created: timestampString(Date()), createdBy: device)).utf8).write(to: marker)
+        }
+        for (i, name) in names.enumerated() {
+            let p = Person(id: person(i), name: name, aliases: [], created: "2026-01-05T09:30:00.000Z", updated: "2026-01-05T09:30:00.000Z", updatedBy: device, rev: 1, mergedInto: nil, extra: [], body: "")
+            try Data(renderPerson(p).utf8).write(to: root.appendingPathComponent("_people/\(p.id).md"))
+        }
+        let said: [Int: (Int64, String)] = [
+            0: (1, "Let's start with the spring fair. Last year it clashed with the school play."), 3: (2, "The first Saturday in May is free, so we hold the fair then."),
+            8: (3, "Let's put the plant stall by the gate, people see it on the way in."), 14: (1, "I'll book the village hall by Friday, in case it rains."),
+            19: (2, "I'll ask the choir on Tuesday if they can sing at noon."), 23: (3, "Lovely. Thank you both."),
+        ]
+        for (title, days, body) in [("Spring fair plan", 1.0, plan), ("Water tap repair", 8, "\n## Summary\n\n| Owner | Task |\n| --- | --- |\n| Sam Lee | Get a second quote for the tap |\n")] {
+            let start = Date().addingTimeInterval(-86_400 * days)
+            var session = RecordingSession(folder: root, title: title, started: start, deviceID: device, transcriptOnly: audio == nil, retention: .keep)
+            for i in 0..<24 {
+                let (who, text) = said[i] ?? (Int64(i % 3 + 1), ["That sounds fine to me.", "Shall we look at the budget next?", "I have the tea urn at home."][i % 3])
+                try session.add(text: text, start: Double(i * 20 + 2), end: Double(i * 20 + 9), speaker: who)
+            }
+            if let url = session.audioURL {
+                let file = try RecordingAudio.makeFile(at: url)
+                try RecordingAudio.writeSilence(485, to: file)
+            }
+            try session.finish(at: start.addingTimeInterval(485), duration: 485)
+            var note = try parseNote(Data(contentsOf: session.noteURL))
+            note.speakers = names.indices.map { Speaker(slot: Int64($0 + 1), name: names[$0], person: person($0)) }
+            note.body = body
+            note.summary = SummaryMeta(status: "done", generatedAt: timestampString(start), model: "apple-on-device")
+            try Data(renderNote(note).utf8).write(to: session.noteURL)
+        }
+    }
+
+    @MainActor private func app(_ more: [String: String] = [:], dark: Bool = false) -> XCUIApplication {
+        XCUIDevice.shared.appearance = dark ? .dark : .light
+        let app = XCUIApplication()
+        app.launchEnvironment = ["QUIRE_FRESH_DEFAULTS": "1", "QUIRE_DEVICE_ID": device, "QUIRE_MODEL_DIR": NSTemporaryDirectory(), "QUIRE_PRETEND_MIC": "1"].merging(more) { $1 }
+        app.launchArguments += ["-nameMeetingsAutomatically", "0", "-summarizeWhenRecordingEnds", "0"]
+        app.launch()
+        return app
+    }
+
+    @MainActor private func keep(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = (pad ? "ipad-" : "iphone-") + name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor private func tap(_ app: XCUIApplication, _ start: String, _ line: UInt = #line) {
+        let b = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+        XCTAssertTrue(b.waitForExistence(timeout: 10), start, line: line)
+        b.tap()
+    }
+
+    @MainActor private func go(_ app: XCUIApplication, _ place: String) {
+        if pad, !app.buttons[place].firstMatch.waitForExistence(timeout: 5), app.buttons["Open the sidebar"].exists { app.buttons["Open the sidebar"].tap() }
+        let tab = pad ? app.buttons[place].firstMatch : app.tabBars.buttons[place]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), place)
+        tab.tap()
+    }
+
+    /// The app's own folder on this simulator: only recordings kept there have audio
+    private func appFolder() -> URL? {
+        let all = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+        let apps = (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: nil)) ?? []
+        let mine = apps.first { app in
+            let about = (try? Data(contentsOf: app.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+            return about?["MCMMetadataIdentifier"] as? String == "com.openedtools.notes"
+        }
+        return mine?.appendingPathComponent("Library/Application Support/OnThisPhone")
+    }
+
+    @MainActor func testTheShortVersionPlays() throws {
+        defer { XCUIDevice.shared.appearance = .light }
+        let first = app()
+        XCTAssertTrue(first.wait(for: .runningForeground, timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
+        first.terminate()
+        guard let folder = appFolder() else { throw XCTSkip("the app's folder can only be reached on a simulator") }
+        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+        addTeardownBlock {
+            let now = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in now where !before.contains(name) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+        }
+        try fill(folder, audio: folder)
+        for dark in [false, true] {
+            let app = app(dark: dark)
+            tap(app, pad ? "Spring fair plan" : "Latest recording")
+            let short = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Short version'")).firstMatch
+            XCTAssertTrue(short.waitForExistence(timeout: 10))
+            if !dark { keep("short-offered") }
+            short.tap()
+            let moment = { (n: Int) in app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Moment \(n) of 4'")).firstMatch }
+            XCTAssertTrue(moment(1).waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Pause"].firstMatch.exists)
+            XCTAssertFalse(app.buttons["Previous moment"].isEnabled)
+            keep(dark ? "short-dark" : "short")
+            app.buttons["Next moment"].tap()
+            XCTAssertTrue(moment(2).waitForExistence(timeout: 5))
+            app.buttons["Play the whole meeting"].tap()
+            XCTAssertTrue(short.waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
+    @MainActor func testBeforeYouMeet() throws {
+        defer { XCUIDevice.shared.appearance = .light }
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("ideas-\(UUID().uuidString)")
+        try fill(vault)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        for dark in [false, true] {
+            let app = app(["QUIRE_VAULT_PATH": vault.path], dark: dark)
+            go(app, "People")
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Before you meet'")).firstMatch.waitForExistence(timeout: 10))
+            if !dark { keep("people") }
+            tap(app, "Before you meet")
+            XCTAssertTrue(app.staticTexts["Who are you meeting?"].firstMatch.waitForExistence(timeout: 5))
+            app.sheetButton("Sam Lee").tap()
+            if !dark { keep("who") }
+            app.buttons["Show"].tap()
+            XCTAssertTrue(app.staticTexts["Sam Lee agreed to"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["Get a second quote for the tap"].exists || app.buttons.matching(NSPredicate(format: "label CONTAINS 'second quote'")).firstMatch.exists)
+            app.buttons["Which one is you?"].tap()
+            let nora = app.buttons.matching(NSPredicate(format: "label == 'Nora Rivera'")).allElementsBoundByIndex.last { $0.isHittable }
+            try XCTUnwrap(nora).tap()
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Book the village hall'")).firstMatch.waitForExistence(timeout: 5))
+            keep(dark ? "before-dark" : "before")
+            if !dark {
+                app.swipeUp()
+                keep("before-lower")
+            }
+            app.swipeDown()
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'second quote'")).firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["Water tap repair"].firstMatch.waitForExistence(timeout: 10), "its meeting opens")
+            XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+}
+
+private extension XCUIApplication {
+    /// The list behind a sheet has the same names
+    @MainActor func sheetButton(_ name: String) -> XCUIElement {
+        let all = buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name))
+        _ = all.firstMatch.waitForExistence(timeout: 5)
+        return all.allElementsBoundByIndex.last { $0.isHittable } ?? all.firstMatch
+    }
+}
