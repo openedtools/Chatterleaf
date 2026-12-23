@@ -9,10 +9,12 @@ import { useEffect, useState } from 'react';
 import { mergeSpeakers, removeSpeaker, soundsLike, type SoundsLike } from '@/lib/speakers';
 import { problemText } from '@/lib/api';
 import { numbered, twoPeople } from '@/lib/whoSpoke';
+import { SamePerson } from './SamePerson';
 
 export function SpeakerTools({
   meetingId,
   speakerKey,
+  name,
   others,
   named,
   onName,
@@ -20,6 +22,8 @@ export function SpeakerTools({
 }: {
   meetingId: string;
   speakerKey: string;
+  /** How this speaker is called now */
+  name: string;
   /** The meeting's other speakers: key and how they are called */
   others: [string, string][];
   /** The speaker has a name already (no suggestions then) */
@@ -71,17 +75,7 @@ export function SpeakerTools({
         </p>
       )}
       {others.length > 0 && (
-        <label className="speaker-merge">
-          Same person as{' '}
-          <select value="" onChange={(e) => e.target.value && void act(() => mergeSpeakers(meetingId, speakerKey, e.target.value))}>
-            <option value="">Choose a speaker</option>
-            {others.map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SamePerson name={name} others={others} prompt="Choose a speaker" onJoin={(key) => void act(() => mergeSpeakers(meetingId, speakerKey, key))} />
       )}
       {numbered(speakerKey) && (
         <button

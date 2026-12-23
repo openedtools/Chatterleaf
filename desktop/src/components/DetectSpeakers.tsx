@@ -32,6 +32,8 @@ export function DetectSpeakers({ meetingId, onClose }: { meetingId: string; onCl
   const [remember, setRemember] = useState(true);
   const [progress, setProgress] = useState<DetectionProgress | null>(null);
   const [running, setRunning] = useState(false);
+  // Started from this dialog, which then hears how it ends; one that was already going does not say
+  const [mine, setMine] = useState(false);
   const [download, setDownload] = useState<DownloadEvent | null>(null);
   const [found, setFound] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -75,7 +77,26 @@ export function DetectSpeakers({ meetingId, onClose }: { meetingId: string; onCl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meetingId]);
 
+  // One already going when the dialog opened: looked at again until it is over
+  useEffect(() => {
+    if (!running || mine) return;
+    const again = window.setInterval(() => {
+      detectionView(meetingId).then(
+        (v) => {
+          if (v.running?.meeting_id === meetingId) return;
+          setView(v);
+          setRunning(false);
+          setProgress(null);
+        },
+        () => {},
+      );
+    }, 1000);
+    return () => window.clearInterval(again);
+  }, [running, mine, meetingId]);
+  const held = running && mine;
+
   const start = async () => {
+    setMine(true);
     setProblem(null);
     setFound(null);
     setRunning(true);
@@ -88,6 +109,7 @@ export function DetectSpeakers({ meetingId, onClose }: { meetingId: string; onCl
       setProblem(problemText(e));
     } finally {
       setRunning(false);
+      setMine(false);
       setProgress(null);
     }
   };
@@ -108,7 +130,7 @@ export function DetectSpeakers({ meetingId, onClose }: { meetingId: string; onCl
   const bar = stepShare(progress);
 
   return (
-    <div className="quit-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !running && onClose()}>
+    <div className="quit-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !held && onClose()}>
       <div
         className="quit-question detect-speakers"
         role="dialog"
@@ -116,7 +138,7 @@ export function DetectSpeakers({ meetingId, onClose }: { meetingId: string; onCl
         aria-labelledby={title}
         tabIndex={-1}
         ref={box}
-        onKeyDown={(e) => e.key === 'Escape' && !running && onClose()}
+        onKeyDown={(e) => e.key === 'Escape' && !held && onClose()}
       >
         <h2 id={title}>Detect speakers</h2>
         <p>Works out who spoke each line by comparing the voices in the recording. It runs on this computer and nothing is uploaded.</p>
@@ -202,9 +224,16 @@ export function DetectSpeakers({ meetingId, onClose }: { meetingId: string; onCl
 
         <div className="quit-buttons">
           {running ? (
-            <button type="button" className="quit-keep" onClick={() => void stopDetecting()}>
-              Stop
-            </button>
+            <>
+              {!mine && (
+                <button type="button" className="quit-keep" onClick={onClose}>
+                  Close
+                </button>
+              )}
+              <button type="button" className="quit-keep" onClick={() => void stopDetecting()}>
+                Stop
+              </button>
+            </>
           ) : (
             <>
               <button type="button" className="quit-keep" onClick={onClose}>

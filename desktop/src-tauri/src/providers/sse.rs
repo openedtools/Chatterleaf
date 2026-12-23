@@ -25,9 +25,12 @@ pub struct Reader {
 impl Reader {
     /// Adds a piece of the stream and returns the events it completed
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Event> {
+        // What was waiting holds no line break, so only the new bytes are looked through
+        let mut from = self.pending.len();
         self.pending.extend_from_slice(bytes);
         let mut done = Vec::new();
-        while let Some(end) = self.pending.iter().position(|&b| b == b'\n') {
+        while let Some(end) = self.pending[from..].iter().position(|&b| b == b'\n').map(|at| from + at) {
+            from = 0;
             let raw: Vec<u8> = self.pending.drain(..=end).collect();
             let line = String::from_utf8_lossy(&raw);
             let line = line.trim_end_matches(['\n', '\r']);
@@ -84,6 +87,9 @@ impl Reader {
     }
 }
 
+/// The most read of one answer: far more than any summary, and never all of the memory
+const MOST_ANSWER: usize = 64 * 1024 * 1024;
+
 /// Reads a streaming response to its end, calling `handle` with each event. `handle` returns
 /// false to stop early (the answer is complete). Stops on cancel, and when nothing arrives for
 /// the idle time.
@@ -96,6 +102,7 @@ pub async fn read_events(
 ) -> Result<(), AiError> {
     let mut stream = response.bytes_stream();
     let mut reader = Reader::default();
+    let mut read = 0;
     loop {
         let next = tokio::select! {
             biased;
@@ -112,6 +119,10 @@ pub async fn read_events(
             }
             Ok(Some(Err(e))) => return Err(super::http_error(provider, &e)),
             Ok(Some(Ok(bytes))) => {
+                read += bytes.len();
+                if read > MOST_ANSWER {
+                    return Err(AiError::Other(format!("{provider} sent far more than an answer, so it was stopped.")));
+                }
                 for event in reader.push(&bytes) {
                     if !handle(event)? {
                         return Ok(());
@@ -156,5 +167,15 @@ mod tests {
         assert!(r.push(b"data: [DONE]").is_empty());
         assert_eq!(r.finish().unwrap().data, "[DONE]");
         assert_eq!(r.finish(), None);
+    }
+
+    #[test]
+    fn a_long_line_in_many_pieces_is_read_once() {
+        let mut r = Reader::default();
+        assert!(r.push(b"data: ").is_empty());
+        for _ in 0..1000 {
+            assert!(r.push(b"abc").is_empty());
+        }
+        assert_eq!(r.push(b"\n\ndata: x\n\n").iter().map(|e| e.data.len()).collect::<Vec<_>>(), [3000, 1]);
     }
 }

@@ -213,7 +213,7 @@ impl Library {
     }
 
     async fn audio_of(pool: &SqlitePool, id: &str) -> Result<Option<Audio>> {
-        let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM meetings WHERE id = ?"))
+        let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM meetings WHERE id = ?")))
             .bind(id)
             .fetch_optional(pool)
             .await?;
@@ -221,7 +221,7 @@ impl Library {
     }
 
     async fn all_audio(pool: &SqlitePool) -> Result<Vec<Audio>> {
-        let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLUMNS} FROM meetings WHERE delete_requested_at IS NULL"))
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM meetings WHERE delete_requested_at IS NULL")))
             .fetch_all(pool)
             .await?;
         Ok(rows.into_iter().map(to_audio).collect())
@@ -557,7 +557,13 @@ impl Library {
                 report.stopped_early = true;
                 break;
             }
-            match Self::remove_audio(pool, audio, roots, now, way).await? {
+            // Looked at again just before: "Keep this one" may have been pressed, or more recording
+            // begun, since the list was read
+            let Some(audio) = Self::audio_of(pool, &audio.id).await? else { continue };
+            if policy::verdict(&audio.facts, now) != Verdict::Due || self.part_going(&audio.id).await? {
+                continue;
+            }
+            match Self::remove_audio(pool, &audio, roots, now, way).await? {
                 Removal::Done => report.deleted += 1,
                 Removal::Waiting => {
                     report.waiting += 1;

@@ -49,7 +49,7 @@ impl ClaudeConnection {
         if key.trim().is_empty() {
             return Err(AiError::NoKey(LABEL.into()));
         }
-        let client = super::client(&timeouts).map_err(|_| AiError::Unreachable(LABEL.into()))?;
+        let client = super::client(&timeouts, base).map_err(|_| AiError::Unreachable(LABEL.into()))?;
         let model = model.trim();
         Ok(ClaudeConnection {
             base: base.trim().trim_end_matches('/').to_string(),
@@ -85,7 +85,7 @@ impl ClaudeConnection {
         let response = or_cancel(cancel, async { sent.await.map_err(|e| http_error(LABEL, &e)) }).await?;
         let status = response.status();
         if !status.is_success() {
-            let body = or_cancel(cancel, async { Ok::<String, AiError>(response.text().await.unwrap_or_default()) }).await?;
+            let body = or_cancel(cancel, async { Ok::<String, AiError>(super::body_text(response).await.unwrap_or_default()) }).await?;
             return Err(AiError::Refused {
                 provider: LABEL.into(),
                 status: status.as_u16(),
@@ -154,7 +154,7 @@ impl ClaudeConnection {
         let sent = self.signed(self.client.get(&url)).send();
         let response = or_cancel(cancel, async { sent.await.map_err(|e| http_error(LABEL, &e)) }).await?;
         let status = response.status();
-        let body = or_cancel(cancel, async { response.text().await.map_err(|e| http_error(LABEL, &e)) }).await?;
+        let body = or_cancel(cancel, async { super::body_text(response).await.map_err(|e| http_error(LABEL, &e)) }).await?;
         if !status.is_success() {
             return Err(AiError::Refused { provider: LABEL.into(), status: status.as_u16(), message: error_message(&body) });
         }

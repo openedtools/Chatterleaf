@@ -9,6 +9,8 @@ export type SpeakersMock = {
   installed?: boolean;
   /** Why a meeting's audio cannot be used, by meeting id */
   reasons?: Record<string, string>;
+  /** Detection already going when the dialog opens: over after this many looks */
+  goingFor?: number;
   /** "Detect speakers when a recording ends" is on */
   detectOnSave?: boolean;
 };
@@ -23,6 +25,7 @@ export async function mockSpeakers(page: Page, options: SpeakersMock = {}) {
     const calls: { cmd: string; args: Record<string, unknown> }[] = [];
     const model = { id: 'speaker-voices', label: 'Speaker model', note: 'Tells one voice from another, to find who spoke each line.', size: 26_534_365, state: o.installed ? 'installed' : 'missing', downloading: false };
     let detectOnSave = !!o.detectOnSave;
+    let going = o.goingFor ?? 0;
     w.__speakers = { calls };
     const later = (ms: number, then: () => void) => new Promise<void>((done) => setTimeout(() => (then(), done()), ms));
     w.__more = (cmd, args, c) => {
@@ -30,7 +33,7 @@ export async function mockSpeakers(page: Page, options: SpeakersMock = {}) {
       switch (cmd) {
         case 'speaker_detection':
           calls.push({ cmd, args });
-          return [{ models: [structuredClone(model)], reason: o.reasons?.[args.meetingId as string] ?? null, has_speakers: lines().some((l) => l.speaker_key), running: null, detect_on_save: detectOnSave }];
+          return [{ models: [structuredClone(model)], reason: o.reasons?.[args.meetingId as string] ?? null, has_speakers: lines().some((l) => l.speaker_key), running: going-- > 0 ? { meeting_id: args.meetingId, step: 'measuring', done: 1, total: 11 } : null, detect_on_save: detectOnSave }];
         case 'speaker_models':
           return [{ models: [structuredClone(model)], detect_on_save: detectOnSave }];
         case 'speaker_model_download':

@@ -70,7 +70,8 @@ for (const scheme of ['light', 'dark'] as const) {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae4-recording-${scheme}.png` });
 
       await page.getByRole('button', { name: 'Bookmark' }).click();
-      await expect(page.getByRole('status').filter({ hasText: 'Bookmark at 02:05' })).toBeVisible();
+      // The time the core wrote down, not the page's own clock
+      await expect(page.getByRole('status').filter({ hasText: 'Bookmark at 01:05' })).toBeVisible();
 
       await page.getByRole('button', { name: 'Pause' }).click();
       await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();

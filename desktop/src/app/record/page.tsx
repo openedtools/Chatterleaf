@@ -8,12 +8,12 @@ import { Divider } from '@/components/Divider';
 import { DEFAULT_SHARE, readShare } from '@/lib/divider';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useLibrary } from '@/components/Library';
 import { useRecorder } from '@/components/Recorder';
 import { GrowingVine, LeafLine, PaperButton, PaperNote, RecordingHeading } from '@/components/RecordingPaper';
 import { MicrophoneChoice, RecordingNote } from '@/components/RecordingOptions';
-import { clock, readyNote } from '@/lib/recording';
+import { clock, readyNote, type Snapshot } from '@/lib/recording';
 import { AskBox } from '@/components/AskBox';
 import { ConsentReminder } from '@/components/ConsentReminder';
 import { copyForAI } from '@/components/Handoff';
@@ -21,6 +21,24 @@ import { LiveLanguage } from '@/components/LiveLanguage';
 import { MyNotes } from '@/components/MyNotes';
 import { UnsureDot } from '@/components/UnsureDot';
 import { CONFIDENCE_KEY, readFlag } from '@/lib/settings';
+
+/** The lines so far: drawn again when one is added, not as the clock moves on */
+const Lines = memo(function Lines({ lines, dots }: { lines: Snapshot['lines']; dots: boolean }) {
+  const newest = Math.max(0, lines.length - 3);
+  return lines.map((l, i) =>
+    i >= newest ? (
+      <PaperNote key={l.id} index={i}>
+        <span className="line-time">{clock(l.start)}</span>
+        <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
+      </PaperNote>
+    ) : (
+      <div key={l.id} className="older-line">
+        <span className="line-time">{clock(l.start)}</span>
+        <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
+      </div>
+    ),
+  );
+});
 
 export default function RecordPage() {
   const r = useRecorder();
@@ -90,7 +108,6 @@ export default function RecordPage() {
   const paused = live.phase === 'paused';
   const saving = live.phase === 'saving' || live.phase === 'saved';
   const note = readyNote(live);
-  const newest = Math.max(0, lines.length - 3);
   return (
     <div className="record-page" data-testid="record" data-phase={live.phase}>
       <LeafLine paused={paused || saving} height={118} />
@@ -108,8 +125,7 @@ export default function RecordPage() {
         <PaperButton
           seed={3}
           onClick={() => {
-            const at = live.seconds;
-            void r.bookmark().then(() => setMarked(`Bookmark at ${clock(at)}`));
+            void r.bookmark().then((at) => at !== null && setMarked(`Bookmark at ${clock(at)}`));
           }}
           disabled={saving}
         >
@@ -159,19 +175,7 @@ export default function RecordPage() {
           }}
         >
           {lines.length === 0 && !note && <p className="rec-hint">Lines appear here a moment after someone speaks.</p>}
-          {lines.map((l, i) =>
-            i >= newest ? (
-              <PaperNote key={l.id} index={i}>
-                <span className="line-time">{clock(l.start)}</span>
-                <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
-              </PaperNote>
-            ) : (
-              <div key={l.id} className="older-line">
-                <span className="line-time">{clock(l.start)}</span>
-                <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
-              </div>
-            ),
-          )}
+          <Lines lines={lines} dots={dots} />
           {live.preview && (
             <div className="live-preview" data-live-preview aria-hidden="true">
               <span className="line-time">{clock(live.preview.start)}</span>

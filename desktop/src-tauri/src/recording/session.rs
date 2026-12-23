@@ -427,6 +427,7 @@ impl Session {
             });
             let untranscribed = Arc::new(Mutex::new(Vec::new()));
             let voices = Voices::default();
+            let unsaved = Unsaved::default();
             let transcriber = Transcriber::start_in(
                 loader,
                 language.clone(),
@@ -440,6 +441,7 @@ impl Session {
                     emit.clone(),
                     untranscribed.clone(),
                     voices.clone(),
+                    unsaved.clone(),
                 ),
             );
             let (feed_tx, feed_rx) = feed;
@@ -457,6 +459,7 @@ impl Session {
                 losses: Vec::new(),
                 untranscribed,
                 voices,
+                unsaved,
                 thoughts: plan.kind.as_deref() == Some(super::options::THOUGHTS),
                 absent: [false, false],
                 busy_told: false,
@@ -586,6 +589,9 @@ impl Session {
 /// Each line written and who spoke it, as an engine that tells voices apart numbers them
 type Voices = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
+/// Lines the library would not take when they were heard: tried again at the stop
+type Unsaved = Arc<Mutex<Vec<NewLine>>>;
+
 /// What the transcription worker does with each line: into the library, into the folder's
 /// transcripts.json, onto the screen
 fn line_writer(
@@ -599,6 +605,7 @@ fn line_writer(
     emit: Emit,
     untranscribed: Arc<Mutex<Vec<Loss>>>,
     voices: Voices,
+    unsaved: Unsaved,
 ) -> impl FnMut(WorkerEvent) + Send + 'static {
     let mut file = TranscriptFile::new();
     let mut told_library = false;
@@ -666,10 +673,13 @@ fn line_writer(
             }
             if let Err(e) = rt.block_on(library.recording_add_line(&meeting_id, &line)) {
                 eprintln!("recording: a line was not saved to the library: {e:#}");
+                if let Ok(mut u) = unsaved.lock() {
+                    u.push(line.clone());
+                }
                 if !told_library {
                     told_library = true;
                     emit(RecEvent::Problem {
-                        message: "Lines could not be saved to the library just now. They are kept in the recording's folder and added when it is recovered.".into(),
+                        message: "Lines could not be saved to the library just now. They are kept in the recording's folder and added when the recording ends.".into(),
                     });
                 }
             }
@@ -728,6 +738,7 @@ struct Mixing {
     /// Stretches the speech model failed on twice, filled in by the worker
     untranscribed: Arc<Mutex<Vec<Loss>>>,
     voices: Voices,
+    unsaved: Unsaved,
     /// Record my thoughts: one person, so nobody is numbered
     thoughts: bool,
     /// The person was told this source went quiet (microphone, system)
@@ -885,7 +896,7 @@ impl Mixing {
                 });
             }
             Feed::Lost { source } => self.problem(match source {
-                Source::Microphone => "The microphone stopped sending sound (perhaps it was unplugged). Choose another microphone to go on; what was recorded is kept.",
+                Source::Microphone => "The microphone stopped sending sound (perhaps it was unplugged). Chatterleaf goes on with the computer's usual microphone if there is one, or choose another. What was recorded is kept.",
                 Source::System => "The computer's sound stopped reaching Chatterleaf. The microphone is still recorded.",
             }),
         }
@@ -1045,6 +1056,13 @@ impl Mixing {
         // Once every device is quiet, the time goes on with them, as silence
         if all_quiet && now > self.heard_ms {
             let ms = now - self.heard_ms;
+            if ms > ASLEEP_MS {
+                // Windows' clock goes on while the computer sleeps. Nothing was recorded then, so
+                // the recording goes on from here, as it does on the Mac
+                eprintln!("recording: the computer slept for {} s", ms / 1000);
+                self.heard_ms = now;
+                return;
+            }
             let n = (ms * MIX_RATE as u64 / 1000) as usize;
             self.mixer.push_mic(&vec![0.0; n]);
             self.heard_ms = now;
@@ -1246,6 +1264,19 @@ impl Mixing {
         }
     }
 
+    /// Adds the lines the library would not take earlier. False when some still are not in it:
+    /// the folder is then left for the next start, which adds them from its transcripts.json.
+    fn add_unsaved(&self) -> bool {
+        let waiting = self.unsaved.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default();
+        for line in &waiting {
+            if let Err(e) = self.rt.block_on(self.library.recording_add_line(&self.meeting_id, line)) {
+                eprintln!("recording: a line is still not in the library: {e:#}");
+                return false;
+            }
+        }
+        true
+    }
+
     fn stop(&mut self) -> Stopped {
         if !self.paused {
             // Audio already sent before the stop is part of the recording
@@ -1270,6 +1301,9 @@ impl Mixing {
         // Something the next start must finish (the join); a notice alone leaves the meeting done
         let mut problem = None;
         let mut notice = None;
+        if !self.add_unsaved() {
+            problem = Some(LINES_WAIT.to_string());
+        }
         let joined = match if self.checkpoints.is_some() {
             join::join(&self.folder, self.ffmpeg.as_deref())
         } else {
@@ -1419,5 +1453,8 @@ const DISK_FULL: &str = "The disk is full, so the audio is not being saved just 
 const DISK_BACK: &str = "The disk takes the audio again. The stretch that was missed is kept as silence and noted in the meeting.";
 const TOO_BUSY: &str =
     "The computer was too busy to keep up for a moment, so a little sound was lost. It is kept as silence and noted in the meeting.";
+const LINES_WAIT: &str = "Some lines could not be saved to the library. They are kept in the recording's folder and added the next time Chatterleaf opens.";
+/// Longer than this between two looks at the devices, and the computer was asleep
+const ASLEEP_MS: u64 = 30_000;
 const MIC_QUIET: &str = "No sound is reaching Chatterleaf from the microphone (it may have been unplugged or switched off). The time goes on and the gap is kept as silence; choose another microphone to carry on.";
 const SYSTEM_QUIET: &str = "The computer's sound stopped reaching Chatterleaf. The microphone is still recorded.";

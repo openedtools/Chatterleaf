@@ -121,3 +121,17 @@ test('the settings search finds speaker detection', async ({ page }) => {
   await page.getByRole('searchbox', { name: 'Search settings' }).fill('speakers');
   await expect(page.getByText('Detect speakers when a recording ends').first()).toBeVisible();
 });
+
+test('a detection already going when the dialog opens can be closed, and is seen to end', async ({ page }) => {
+  await open(page, { installed: true, goingFor: 3 });
+  const dialog = await openDialog(page, POND);
+  await expect(dialog.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'More for this meeting' }).click();
+  await page.getByRole('menuitem', { name: 'Detect speakers' }).click();
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeVisible();
+  // It ended (or failed) without a word: the choices come back
+  await expect(dialog.getByLabel('How many people spoke?')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+});

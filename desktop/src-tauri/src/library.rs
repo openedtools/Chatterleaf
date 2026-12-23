@@ -150,9 +150,9 @@ impl Library {
     pub async fn listing(&self) -> Result<Listing> {
         let folders = self.folders().await?;
         type Row = (String, String, String, Option<String>, Option<String>, Option<f64>);
-        let rows: Vec<Row> = sqlx::query_as(&format!(
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.folder_id, m.kind, {LENGTH} FROM meetings m WHERE {SHOWN}"
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         let mut meetings: Vec<(Option<DateTime<Utc>>, MeetingRow)> = rows
@@ -198,11 +198,11 @@ impl Library {
             Option<String>,
             bool,
         );
-        let row: Option<Row> = sqlx::query_as(&format!(
+        let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT m.id, m.title, CAST(m.created_at AS TEXT), m.kind, {LENGTH}, f.id, f.name, m.origin_device IS NOT NULL
              FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id
              WHERE m.id = ? AND {SHOWN}"
-        ))
+        )))
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
@@ -323,12 +323,12 @@ fn line_page(rows: Vec<LineRow>, limit: i64) -> LinePage {
 impl Library {
     /// AE6: the lines after `after`, in time order, `limit` of them
     pub async fn lines_after(&self, id: &str, after: &LineCursor, limit: i64) -> Result<LinePage> {
-        let rows: Vec<LineRow> = sqlx::query_as(&format!(
+        let rows: Vec<LineRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{LINE_COLUMNS}
              WHERE t.meeting_id = ? AND (COALESCE(t.audio_start_time, 0), CAST(t.timestamp AS TEXT), t.id) > (?, ?, ?)
              ORDER BY COALESCE(t.audio_start_time, 0), CAST(t.timestamp AS TEXT), t.id
              LIMIT ?"
-        ))
+        )))
         .bind(id)
         .bind(after.start)
         .bind(&after.at)
@@ -341,12 +341,12 @@ impl Library {
 
     /// The first `limit` lines (all of them with -1), and where the next page starts
     pub async fn first_lines(&self, id: &str, limit: i64) -> Result<LinePage> {
-        let rows: Vec<LineRow> = sqlx::query_as(&format!(
+        let rows: Vec<LineRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{LINE_COLUMNS}
              WHERE t.meeting_id = ?
              ORDER BY COALESCE(t.audio_start_time, 0), CAST(t.timestamp AS TEXT), t.id
              LIMIT ?"
-        ))
+        )))
         .bind(id)
         .bind(limit)
         .fetch_all(&self.pool)

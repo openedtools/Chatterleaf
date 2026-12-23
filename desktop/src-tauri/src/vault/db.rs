@@ -60,7 +60,7 @@ pub async fn turn_on(pool: &SqlitePool, folder: &str) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
     if !same {
         for table in ["sync_state", "sync_pending", "vault_imports", "vault_base"] {
-            sqlx::query(&format!("DELETE FROM {table}")).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}"))).execute(&mut *tx).await?;
         }
     }
     sqlx::query(
@@ -101,9 +101,9 @@ fn millis(stored: Option<&str>) -> u64 {
 pub async fn give_ids(pool: &SqlitePool) -> sqlx::Result<usize> {
     let mut given = 0;
     for table in ["meetings", "people", "folders"] {
-        let rows: Vec<(String, Option<String>)> = sqlx::query_as(&format!("SELECT id, CAST(created_at AS TEXT) FROM {table} WHERE sync_id IS NULL")).fetch_all(pool).await?;
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT id, CAST(created_at AS TEXT) FROM {table} WHERE sync_id IS NULL"))).fetch_all(pool).await?;
         for (id, created) in rows {
-            given += sqlx::query(&format!("UPDATE {table} SET sync_id = ? WHERE id = ? AND sync_id IS NULL"))
+            given += sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET sync_id = ? WHERE id = ? AND sync_id IS NULL")))
                 .bind(text::new_ulid(millis(created.as_deref())))
                 .bind(&id)
                 .execute(pool)
@@ -217,7 +217,7 @@ pub struct NoteSource {
 
 type PersonRow = (String, String, Option<String>, Option<String>, Option<String>);
 type LineRow = (String, String, Option<f64>, Option<f64>, Option<String>);
-type SummaryRow = (String, Option<String>, Option<String>, Option<String>);
+type SummaryRow = (String, Option<String>, Option<String>, Option<String>, Option<String>);
 type MeetingFields = (String, String, Option<String>, Option<String>, Option<String>, String, Option<String>, Option<String>, String, Option<String>, Option<String>);
 
 /// The vault's word for a summary state
@@ -275,13 +275,21 @@ pub async fn note_source(pool: &SqlitePool, meeting_id: &str) -> sqlx::Result<Op
         .collect();
 
     let summary_row: Option<SummaryRow> =
-        sqlx::query_as("SELECT status, result, CAST(updated_at AS TEXT), metadata FROM summary_processes WHERE meeting_id = ?").bind(meeting_id).fetch_optional(pool).await?;
+        sqlx::query_as("SELECT status, result, CAST(updated_at AS TEXT), metadata, result_backup FROM summary_processes WHERE meeting_id = ?").bind(meeting_id).fetch_optional(pool).await?;
     let (summary_status, summary_at, summary_model, summary) = match summary_row {
         None => (None, None, None, None),
-        Some((status, result, at, metadata)) => {
+        Some((status, result, at, metadata, earlier)) => {
             let word = summary_word(&status);
             let done = word == "done";
-            let markdown = if done { json_text(result.as_deref(), &["markdown"]) } else { None };
+            // When a new one fails or is stopped, the summary shown here is the earlier one, and the
+            // other devices keep it too. While it is written the note has none, as the earlier app
+            // writes it (both apps' files must match)
+            let shown = match word {
+                "done" => result,
+                "failed" => earlier.or(result),
+                _ => None,
+            };
+            let markdown = json_text(shown.as_deref(), &["markdown"]);
             let model = json_text(metadata.as_deref(), &["model", "model_name"]);
             (Some(word.to_string()), if done { text::as_stamp(at.as_deref()) } else { None }, model, markdown)
         }
@@ -332,7 +340,7 @@ impl Written {
 type WrittenRow = (String, String, String, String, Option<String>, Option<i64>, Option<String>, String);
 
 async fn written_in<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(db: E, table: &str) -> sqlx::Result<Vec<Written>> {
-    let rows: Vec<WrittenRow> = sqlx::query_as(&format!("SELECT sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at FROM {table}")).fetch_all(db).await?;
+    let rows: Vec<WrittenRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at FROM {table}"))).fetch_all(db).await?;
     Ok(rows
         .into_iter()
         .map(|(sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at)| Written { sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at })

@@ -396,3 +396,38 @@ async fn home_offers_the_latest_recording_made_here_and_never_an_older_one_inste
     std::fs::remove_dir_all(newer).unwrap();
     assert_eq!(latest().await, None);
 }
+
+#[tokio::test]
+async fn more_is_not_recorded_while_an_earlier_part_waits_and_a_part_overtaken_keeps_its_audio() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let id = "meeting-pond-committee";
+    let meeting = dir.path().join("pond");
+    std::fs::create_dir_all(&meeting).unwrap();
+    sqlx::query("UPDATE meetings SET folder_path = ?, audio_state = 'present' WHERE id = ?")
+        .bind(meeting.to_string_lossy().as_ref())
+        .bind(id)
+        .execute(&raw(&path).await)
+        .await
+        .unwrap();
+    let two = library.continue_prepare(id).await.unwrap().unwrap();
+    let part = dir.path().join("part-2");
+    std::fs::create_dir_all(&part).unwrap();
+    library.continue_begin(&two, &part, "2026-11-12T10:00:00Z").await.unwrap();
+    // Not joined yet (no metadata says it is done): nothing more is recorded onto it
+    let why = library.continue_prepare(id).await.unwrap().unwrap_err();
+    assert!(why.contains("not finished"), "{why}");
+
+    // A library where a later part was joined first all the same: this one's sound is kept
+    let Some(ffmpeg) = ffmpeg_for_tests() else { return };
+    tone(&ffmpeg, &meeting.join(join::AUDIO_FILE), 60);
+    tone(&ffmpeg, &part.join(join::AUDIO_FILE), 3);
+    sqlx::query("INSERT INTO meeting_parts (meeting_id, part, offset_s, started_at, joined, silence_before) VALUES (?, 3, 50, '2026-11-12T11:00:00Z', 1, 0)")
+        .bind(id)
+        .execute(&raw(&path).await)
+        .await
+        .unwrap();
+    let done = finish(&library, &two, &part, Some(&ffmpeg)).await.unwrap();
+    assert!(!done.joined);
+    assert!(part.join(join::AUDIO_FILE).is_file(), "the only copy of the part's sound stays");
+}

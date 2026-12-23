@@ -707,6 +707,12 @@ pub async fn recording_stop_and_quit(app: tauri::AppHandle, recorder: RecorderSt
     let r = recorder.inner().clone();
     if r.live().session.is_some() {
         recording_stop(app.clone(), recorder).await?;
+    } else if r.saving() {
+        // Stopped somewhere else a moment ago: the save quits once it is done
+        r.quit_after_save();
+        if r.saving() {
+            return Ok(());
+        }
     }
     r.quitting.store(true, Ordering::SeqCst);
     app.exit(0);

@@ -41,6 +41,10 @@ function base64(file: Blob): Promise<string> {
   });
 }
 
+// Notes whose save failed as their page was left, by meeting: put back when it is opened again
+const unsaved = new Map<string, { text: string; base: string }>();
+const TRY_AGAIN_MS = 5000;
+
 export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false, onSaved }: Props) {
   const told = useRef(onSaved);
   told.current = onSaved;
@@ -62,6 +66,15 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
   const latest = useRef<string>('');
   const timer = useRef<number | undefined>(undefined);
   const saving = useRef<Promise<void> | null>(null);
+  const flushing = useRef<() => Promise<void>>(async () => {});
+  // The page is still open
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const area = useRef<HTMLTextAreaElement>(null);
   // AE6: once the notes are read, the page takes the typing
   const focused = useRef(false);
@@ -82,6 +95,14 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
         setText(n.markdown);
         setEditable(n.editable && !locked);
         setReason(n.reason);
+        const kept = unsaved.get(meetingId);
+        if (kept && n.editable && !locked) {
+          unsaved.delete(meetingId);
+          base.current = kept.base;
+          latest.current = kept.text;
+          setText(kept.text);
+          void flushing.current();
+        }
       })
       .catch((e) => {
         if (gone) return;
@@ -118,8 +139,14 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
       setStatus('saved');
       setProblem(null);
     } catch (e) {
+      if (!here.current) {
+        unsaved.set(meetingId, { text: sent, base: base.current });
+        return;
+      }
       setStatus('problem');
       setProblem(problemText(e));
+      // Tried again by itself, unless typing has already set the next save going
+      timer.current ??= window.setTimeout(() => void flushing.current(), TRY_AGAIN_MS);
     }
   }, [meetingId]);
 
@@ -130,6 +157,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
     await p;
     saving.current = null;
   }, [save]);
+  flushing.current = flush;
 
   // Asked by the core before the app quits or the window closes
   useEffect(() => {
@@ -148,7 +176,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
   // Saved when leaving the page too
   useEffect(
     () => () => {
-      if (timer.current !== undefined) void save();
+      if (latest.current !== base.current) void save();
     },
     [save],
   );
@@ -189,13 +217,6 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
 
   // Parity: pictures, one after another, each on a line of its own where the cursor is
   const picker = useRef<HTMLInputElement>(null);
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
   const addPictures = useCallback(
     async (adds: (() => Promise<string>)[]) => {
       setProblem(null);
@@ -268,7 +289,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
             void addFiles(files);
           }}
           onBlur={() => {
-            if (timer.current !== undefined) void flush();
+            if (latest.current !== base.current) void flush();
           }}
         />
       )}

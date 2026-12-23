@@ -325,7 +325,7 @@ impl Arrival<'_> {
             // that for this transaction, and `close_row` sets it again
             sqlx::query("UPDATE meetings SET origin_device = NULL, updated_at = ? WHERE id = ?").bind(&note.updated).bind(&meeting).execute(&mut *tx).await?;
             for part in MEETING_PARTS {
-                sqlx::query(&format!("DELETE FROM {part} WHERE meeting_id = ?")).bind(&meeting).execute(&mut *tx).await?;
+                sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {part} WHERE meeting_id = ?"))).bind(&meeting).execute(&mut *tx).await?;
             }
             return Ok((meeting, false));
         }
@@ -701,7 +701,7 @@ impl Reader<'_> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("UPDATE meetings SET origin_device = NULL WHERE id = ?").bind(row).execute(&mut *tx).await?;
         for part in MEETING_PARTS {
-            sqlx::query(&format!("DELETE FROM {part} WHERE meeting_id = ?")).bind(row).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {part} WHERE meeting_id = ?"))).bind(row).execute(&mut *tx).await?;
         }
         sqlx::query("DELETE FROM meetings WHERE id = ?").bind(row).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM vault_imports WHERE kind = 'note' AND sync_id = ?").bind(vault_id).execute(&mut *tx).await?;

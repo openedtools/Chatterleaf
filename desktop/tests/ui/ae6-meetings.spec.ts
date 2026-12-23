@@ -431,3 +431,59 @@ for (const scheme of ['light', 'dark'] as const) {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae6-meetings-notes-first-${scheme}.png` });
   });
 }
+
+test('a summary half changed is never thrown away by one key, and is there after a look elsewhere', async ({ page }) => {
+  await open(page, '/meeting/?id=meeting-pond-committee');
+  const edit = page.getByRole('region', { name: 'Summary' }).getByRole('button', { name: 'Edit' });
+  const box = page.getByRole('textbox', { name: 'Summary text' });
+  await edit.click();
+  await page.keyboard.press('Escape');
+  await expect(box).toHaveCount(0);
+  await edit.click();
+  await box.fill('Half a thought');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(box).toHaveValue('Half a thought');
+  await side(page).getByRole('link', { name: /^Heron/ }).first().click();
+  await expect(box).toHaveCount(0);
+  await side(page).getByRole('link', { name: /^Pond committee/ }).click();
+  await expect(box).toHaveValue('Half a thought');
+  await box.press('Escape');
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page.getByRole('region', { name: 'Summary' })).toContainText('A short meeting to agree next steps');
+});
+
+test('a rename in the sidebar shows on the open meeting', async ({ page }) => {
+  await open(page, '/meeting/?id=meeting-pond-committee');
+  await row(page, 'Pond committee').hover();
+  await side(page).getByRole('button', { name: 'More for Pond committee' }).click();
+  await side(page).getByRole('menuitem', { name: 'Rename' }).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Pond plans');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Pond plans' })).toBeVisible();
+});
+
+test('notes whose save failed are tried again, and come back after a look elsewhere', async ({ page }) => {
+  await open(page, '/meeting/?id=meeting-heron');
+  const notes = page.getByRole('textbox', { name: 'My notes' });
+  await expect(notes).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as unknown as { __busy: boolean; __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } };
+    const inner = w.__TAURI_INTERNALS__.invoke;
+    w.__busy = true;
+    w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'notes_save' && w.__busy) throw new Error('The library is busy.');
+      return inner(cmd, args);
+    };
+  });
+  const free = (on: boolean) => page.evaluate((b) => void ((window as unknown as { __busy: boolean }).__busy = b), !on);
+  await notes.fill('Typed while busy');
+  await expect(page.getByText('The library is busy.')).toBeVisible();
+  await side(page).getByRole('link', { name: /^Pond committee/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Pond committee' })).toBeVisible();
+  await side(page).getByRole('link', { name: /^Heron/ }).first().click();
+  await expect(notes).toHaveValue('Typed while busy');
+  await free(true);
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 8000 });
+});

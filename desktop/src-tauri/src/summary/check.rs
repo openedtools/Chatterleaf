@@ -86,9 +86,9 @@ fn message(names: &[String], stretch: &[(usize, &Segment)]) -> String {
 }
 
 /// Where `heard` stands as whole words in `text`: as written, or else ignoring case
-fn locate(text: &str, heard: &str) -> Option<usize> {
+fn locate(text: &str, heard: &str) -> Option<std::ops::Range<usize>> {
     if let Some(&at) = places(text, heard).first() {
-        return Some(at);
+        return Some(at..at + heard.len());
     }
     let want = heard.to_lowercase();
     let width = heard.chars().count();
@@ -96,7 +96,7 @@ fn locate(text: &str, heard: &str) -> Option<usize> {
     starts
         .windows(width + 1)
         .map(|w| (w[0], w[width]))
-        .find_map(|(a, b)| (text[a..b].to_lowercase() == want && places(text, &text[a..b]).contains(&a)).then_some(a))
+        .find_map(|(a, b)| (text[a..b].to_lowercase() == want && places(text, &text[a..b]).contains(&a)).then_some(a..b))
 }
 
 /// The objects in a reply: the JSON array if it parses, otherwise each object found on its own
@@ -133,8 +133,10 @@ fn findings(reply: &str, stretch: &[(usize, &Segment)]) -> Vec<Suggestion> {
         if !usable {
             continue;
         }
-        let Some(at) = locate(&line.text, &heard) else { continue };
-        let find = line.text[at..at + heard.len()].to_string();
+        // The words as the line has them: in other capitals they can be longer or shorter
+        let Some(range) = locate(&line.text, &heard) else { continue };
+        let at = range.start;
+        let find = line.text[range].to_string();
         if find == meant || out.iter().any(|s| s.line_id == line.id && s.at == at) {
             continue;
         }
@@ -210,6 +212,14 @@ mod tests {
             speaker_name: who.map(Into::into),
             edited_from: None,
         }
+    }
+
+    #[test]
+    fn words_that_are_longer_in_other_capitals_are_cut_whole() {
+        let line = seg("a", "Es war GRO\u{1e9e} und schön.", None);
+        let stretch = [(1, &line)];
+        let found = findings(r#"[{"line": 1, "heard": "groß", "meant": "grob", "why": "x"}]"#, &stretch);
+        assert!(found.iter().all(|s| s.find == "GRO\u{1e9e}"), "{found:?}");
     }
 
     #[test]

@@ -124,6 +124,14 @@ impl Library {
                 "This meeting's folder is not there (its drive may not be attached), so more cannot be recorded into it.".into(),
             ));
         }
+        // The meeting's sound is put together in order: an earlier recording still waiting for that
+        // goes first, or its place would already be taken by silence
+        let waiting = super::session::is_live(&folder) || Metadata::read(&folder).is_some_and(|m| m.status == super::files::STATUS_RECORDING);
+        if waiting || self.part_going(meeting_id).await? {
+            return Ok(Err(
+                "This meeting's last recording is not finished yet. Quit Chatterleaf and open it again to finish it, then record more.".into(),
+            ));
+        }
         let transcript_only = mode.as_deref() == Some(super::options::TRANSCRIPT_ONLY);
         let audio = (audio_state.as_deref() == Some("present") && !transcript_only)
             .then(|| crate::import::find_audio(&folder))
@@ -316,7 +324,14 @@ pub async fn finish(library: &Library, c: &Continues, part_folder: &Path, ffmpeg
         .fetch_one(library.writer().await?)
         .await?;
     let earlier = earlier.filter(|_| state.as_deref() == Some("present"));
+    // A later part is in the meeting's sound already, with silence where this one belongs
+    let (overtaken,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM meeting_parts WHERE meeting_id = ? AND part > ? AND joined = 1")
+        .bind(&c.meeting_id)
+        .bind(c.part)
+        .fetch_one(library.writer().await?)
+        .await?;
     let outcome = match (&part_audio, c.transcript_only) {
+        (Some(_), false) if overtaken > 0 => Err(anyhow!("a later part was joined first")),
         // Joined already (a stop cut off after the joined file was put in place)
         (Some(part), false) if earlier.as_deref().is_some_and(|e| already_in(e, c.offset, part)) => Ok(Some(false)),
         (Some(part), false) => {

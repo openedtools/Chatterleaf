@@ -48,10 +48,10 @@ impl Lab {
         (r.unwrap_or_default(), w)
     }
     async fn one<T: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + Send + Unpin>(&self, sql: &str) -> T {
-        sqlx::query_scalar(sql).fetch_one(&self.pool).await.unwrap()
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string())).fetch_one(&self.pool).await.unwrap()
     }
     async fn exec(&self, sql: &str) {
-        sqlx::raw_sql(sql).execute(&self.pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())).execute(&self.pool).await.unwrap();
     }
 }
 
@@ -61,7 +61,7 @@ async fn lab() -> Lab {
     let library_file = dir.path().join("meeting_minutes.sqlite");
     sample::create(&library_file).await.unwrap();
     let pool = SqlitePoolOptions::new().max_connections(1).connect_with(SqliteConnectOptions::new().filename(&library_file)).await.unwrap();
-    sqlx::raw_sql(&std::fs::read_to_string(earlier().join("setup.sql")).unwrap()).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(std::fs::read_to_string(earlier().join("setup.sql")).unwrap())).execute(&pool).await.unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap().join("Vault");
     std::fs::create_dir(&root).unwrap();
     // The same library ID and creation as the earlier app's run, so every byte can match
@@ -314,7 +314,7 @@ async fn a_meeting_from_the_phone_comes_in_read_only_and_labelled() {
     assert!(lab.one::<String>(&format!("SELECT result FROM summary_processes WHERE meeting_id = '{id}'")).await.contains("paint the benches"));
     assert_eq!(super::recorded_on(&lab.pool, &id).await.unwrap().as_deref(), Some("iPhone"));
     // The library itself refuses to change another device's transcript
-    assert!(sqlx::query(&format!("UPDATE transcripts SET transcript = 'x' WHERE meeting_id = '{id}'")).execute(&lab.pool).await.is_err());
+    assert!(sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE transcripts SET transcript = 'x' WHERE meeting_id = '{id}'"))).execute(&lab.pool).await.is_err());
     // This computer never writes the phone's note
     assert_eq!(lab.get(&format!("Garden Club/{PHONE_NOTE}.md")).unwrap(), note.render());
 
@@ -765,4 +765,35 @@ async fn when_the_earlier_app_cannot_be_told_the_person_may_sync_anyway() {
     assert!(!sync.may_sync_anyway());
     sync.run(&lab.pool, &|| false).await.unwrap();
     assert!(lab.get(HERON_NOTE).is_some());
+}
+
+#[test]
+fn a_bad_hash_or_far_too_many_keys_is_refused_and_never_stops_sync() {
+    let (note, _) = phone_note(PHONE_NOTE, "Bench painting", 1, &["We start Saturday."]);
+    let sha = note.transcript.as_ref().unwrap().sha256.clone();
+    assert!(Note::parse(&note.render()).is_ok());
+    assert!(Note::parse(&note.render().replace(&sha, "aaaaaaa\u{20ac}")).is_err());
+    assert_eq!(files::sidecar_name("n", "aaaaaaa\u{20ac}"), "n.aaaaaaa\u{20ac}.transcript.json");
+    let many: String = (0..2000).map(|n| format!("k{n}: 1\n")).collect();
+    assert!(Note::parse(&format!("---\n{many}---\n")).is_err());
+}
+
+#[test]
+fn a_heading_inside_a_part_stays_in_that_part() {
+    let body = files::compose_body(Some("Agreed.\n\n## Notes\n\nFrom the summary"), Some("Mine\n## Summary\nstill mine"));
+    let (summary, notes) = files::body_parts(&body);
+    assert_eq!(summary.unwrap(), "Agreed.\n\n### Notes\n\nFrom the summary");
+    assert_eq!(notes.unwrap(), "Mine\n### Summary\nstill mine");
+}
+
+#[tokio::test]
+async fn a_new_summary_that_was_stopped_leaves_the_earlier_one_on_the_other_devices() {
+    let lab = lab().await;
+    let id = lab.one::<String>("SELECT meeting_id FROM summary_processes WHERE LOWER(status) = 'completed' LIMIT 1").await;
+    let before = super::db::note_source(&lab.pool, &id).await.unwrap().unwrap().summary;
+    assert!(before.is_some());
+    for ended in ["cancelled", "failed"] {
+        lab.exec(&format!("UPDATE summary_processes SET status = '{ended}' WHERE meeting_id = '{id}'")).await;
+        assert_eq!(super::db::note_source(&lab.pool, &id).await.unwrap().unwrap().summary, before, "{ended}");
+    }
 }

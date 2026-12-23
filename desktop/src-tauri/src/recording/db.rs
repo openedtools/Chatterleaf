@@ -188,7 +188,8 @@ impl Library {
 
     /// Adds a line to a meeting being recorded
     pub async fn recording_add_line(&self, meeting_id: &str, line: &NewLine) -> Result<()> {
-        let pool = self.writer().await?;
+        // Both or neither, so a line that failed can be added again
+        let mut tx = self.writer().await?.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
              VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -200,13 +201,14 @@ impl Library {
         .bind(line.start)
         .bind(line.end)
         .bind(line.end - line.start)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
         sqlx::query("UPDATE meetings SET updated_at = ? WHERE id = ?")
             .bind(now_text())
             .bind(meeting_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 

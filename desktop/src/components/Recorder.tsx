@@ -25,7 +25,8 @@ type Recorder = {
   pause: () => Promise<void>;
   resume: () => Promise<void>;
   stop: () => Promise<rec.Stopped | null>;
-  bookmark: () => Promise<void>;
+  /** Marks this moment; returns its time, or null when it could not */
+  bookmark: () => Promise<number | null>;
   chooseMicrophone: (name: string | null) => Promise<void>;
   setSystemAudio: (on: boolean) => Promise<void>;
   setFloat: (show: boolean) => Promise<void>;
@@ -132,6 +133,10 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /** The same for work with nothing to give back: whether it was done, so the page never shows a
+   * choice that was not kept */
+  const done = async (fn: () => Promise<unknown>) => (await act(async () => (await fn(), true))) === true;
+
   // Stable, so the voice line keeps one gate (and its learnt room noise) for the whole recording
   const onLevel = useCallback((fn: (peak: number) => void) => {
     levels.current.add(fn);
@@ -149,8 +154,7 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
     refresh,
     started,
     setTranscriptOnly: async (on) => {
-      await act(() => rec.setTranscriptOnly(on));
-      setInfo((i) => (i ? { ...i, transcript_only: on } : i));
+      if (await done(() => rec.setTranscriptOnly(on))) setInfo((i) => (i ? { ...i, transcript_only: on } : i));
     },
     start: async (folder?: string | null, options?: rec.StartOptions) => {
       setSaved(null);
@@ -178,19 +182,21 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
     bookmark: async () => {
       const at = await act(rec.bookmark);
       if (at !== null) setLive((l) => (l ? { ...l, bookmarks: [...l.bookmarks, at] } : l));
+      return at;
     },
     chooseMicrophone: async (name) => {
-      const opened = await act(() => rec.setMicrophone(name));
-      setInfo((i) => (i ? { ...i, microphone: name } : i));
+      let opened: string | null = null;
+      const chosen = await done(async () => {
+        opened = await rec.setMicrophone(name);
+      });
+      if (chosen) setInfo((i) => (i ? { ...i, microphone: name } : i));
       if (opened !== null) setLive((l) => (l ? { ...l, microphone: opened } : l));
     },
     setSystemAudio: async (on) => {
-      await act(() => rec.setSystemAudio(on));
-      setInfo((i) => (i ? { ...i, system_audio: on } : i));
+      if (await done(() => rec.setSystemAudio(on))) setInfo((i) => (i ? { ...i, system_audio: on } : i));
     },
     setFloat: async (show) => {
-      await act(() => rec.showFloat(show));
-      setInfo((i) => (i ? { ...i, float_wanted: show } : i));
+      if (await done(() => rec.showFloat(show))) setInfo((i) => (i ? { ...i, float_wanted: show } : i));
     },
     onLevel,
     quitAsked,

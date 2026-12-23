@@ -37,7 +37,7 @@ impl Ollama {
         Ok(Ollama {
             base: native_base(address),
             key: key.filter(|k| !k.trim().is_empty()),
-            client: client(&timeouts).map_err(|_| AiError::Unreachable(LABEL.into()))?,
+            client: client(&timeouts, address).map_err(|_| AiError::Unreachable(LABEL.into()))?,
             timeouts,
         })
     }
@@ -54,7 +54,7 @@ impl Ollama {
         AiError::Refused {
             provider: LABEL.into(),
             status,
-            message: error_message(&response.text().await.unwrap_or_default()),
+            message: error_message(&super::body_text(response).await.unwrap_or_default()),
         }
     }
 
@@ -69,7 +69,7 @@ impl Ollama {
         if !response.status().is_success() {
             return Err(Self::refused(response).await);
         }
-        let body = response.text().await.map_err(|e| http_error(LABEL, &e))?;
+        let body = super::body_text(response).await.map_err(|e| http_error(LABEL, &e))?;
         let value: Value = serde_json::from_str(&body).map_err(|_| AiError::Unreachable(LABEL.into()))?;
         let mut models: Vec<Local> = value["models"]
             .as_array()
@@ -111,6 +111,8 @@ impl Ollama {
             .await?;
             let ended = next.is_none();
             match next {
+                // One step is one short line
+                Some(Ok(_)) if waiting.len() > 1024 * 1024 => return Err(AiError::Unreachable(LABEL.into())),
                 Some(Ok(bytes)) => waiting.extend_from_slice(&bytes),
                 Some(Err(e)) => return Err(http_error(LABEL, &e)),
                 // The last line may come without its line break

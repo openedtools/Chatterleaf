@@ -482,6 +482,12 @@ impl Library {
             .bind(from)
             .execute(&mut *tx)
             .await?;
+        // Someone another device calls by that name is the one kept, in meetings that arrive later
+        sqlx::query("UPDATE vault_imports SET local_id = ? WHERE kind = 'person' AND local_id = ?")
+            .bind(into)
+            .bind(from)
+            .execute(&mut *tx)
+            .await?;
         let notes = match (into_notes, from_notes) {
             (Some(a), Some(b)) if a != b => Some(format!("{a}\n\nNotes kept for {from_name}: {b}")),
             (Some(a), _) => Some(a),

@@ -46,6 +46,7 @@ test('people grouped by folder, merged, and a voice forgotten', async ({ page })
   await expect(panel.getByRole('button', { name: 'Forget their voice' })).toHaveCount(0);
 
   await panel.getByLabel('Same person as').selectOption({ label: 'Priya' });
+  await panel.getByRole('button', { name: 'Join them' }).click();
   expect(await moreCalls(page)).toContainEqual({ cmd: 'people_merge', args: { from: 'person-lou', into: 'person-priya' } });
   await expect(list.getByRole('button', { name: /Person|Lou/ })).toHaveCount(0);
   await expect(list.getByRole('button', { name: /Priya/ })).toContainText('3 meetings');

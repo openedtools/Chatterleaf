@@ -18,7 +18,7 @@ impl Lab {
     }
 
     async fn sql(&self, sql: &str) {
-        sqlx::raw_sql(sql).execute(&raw(&self.path).await).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())).execute(&raw(&self.path).await).await.unwrap();
     }
 
     async fn person(&self, id: &str, name: &str) {

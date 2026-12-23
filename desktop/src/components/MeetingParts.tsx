@@ -233,11 +233,33 @@ export function NoRecording({ meetingId, elsewhere }: { meetingId: string; elsew
   );
 }
 
+// Summaries being changed by hand, by meeting: leaving the meeting and coming back finds the words
+// again, as long as the summary underneath is still the same
+const drafts = new Map<string, { text: string; draft: string }>();
+
+export function summaryDraft(meetingId: string, text: string | null): string | null {
+  const kept = drafts.get(meetingId);
+  return kept && kept.text === text ? kept.draft : null;
+}
+
 /** The summary as Markdown, changed by hand and saved */
 export function SummaryEdit({ meetingId, text, onSaved, onCancel }: { meetingId: string; text: string; onSaved: (markdown: string) => void; onCancel: () => void }) {
-  const [draft, setDraft] = useState(text);
+  const [draft, setDraft] = useState(() => summaryDraft(meetingId, text) ?? text);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const change = (words: string) => {
+    setDraft(words);
+    if (words === text) drafts.delete(meetingId);
+    else drafts.set(meetingId, { text, draft: words });
+  };
+  const leave = () => {
+    drafts.delete(meetingId);
+    onCancel();
+  };
+  // Changed words are never thrown away by one key or click
+  const cancel = () => (draft === text ? leave() : setAsking(true));
   return (
     <form
       className="summary-edit"
@@ -247,17 +269,39 @@ export function SummaryEdit({ meetingId, text, onSaved, onCancel }: { meetingId:
         setBusy(true);
         setProblem(null);
         saveSummary(meetingId, draft)
-          .then((saved) => onSaved(saved))
+          .then((saved) => {
+            drafts.delete(meetingId);
+            onSaved(saved);
+          })
           .catch((err) => setProblem(problemText(err)))
           .finally(() => setBusy(false));
       }}
     >
-      <textarea aria-label="Summary text" value={draft} autoFocus spellCheck onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && onCancel()} />
+      <textarea ref={area} aria-label="Summary text" value={draft} autoFocus spellCheck onChange={(e) => change(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && cancel()} />
+      {asking && draft !== text ? (
+        <p className="speaker-remove" role="group" aria-label="Leave without your changes">
+          Your changes to this summary are not saved.{' '}
+          <button type="button" className="quiet-button" onClick={leave}>
+            Discard changes
+          </button>
+          <button
+            type="button"
+            className="quiet-button"
+            autoFocus
+            onClick={() => {
+              setAsking(false);
+              area.current?.focus();
+            }}
+          >
+            Keep editing
+          </button>
+        </p>
+      ) : null}
       <div className="buttons">
         <button type="submit" className="paper-button" disabled={busy || !draft.trim()}>
           Save summary
         </button>
-        <button type="button" className="quiet-button" onClick={onCancel}>
+        <button type="button" className="quiet-button" onClick={cancel}>
           Cancel
         </button>
       </div>

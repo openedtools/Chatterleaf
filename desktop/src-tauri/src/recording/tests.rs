@@ -1096,3 +1096,45 @@ async fn a_service_let_go_part_way_leaves_the_speakers_to_detection_and_the_scre
         .count();
     assert_eq!(told, 1);
 }
+
+/// Records two lines while the library refuses them, and gives what the stop said
+async fn refused_lines(path: &Path, root: &Path, works_again: bool) -> session::Stopped {
+    let library = open(path).await;
+    let db = crate::recording::db::tests::raw(path).await;
+    sqlx::raw_sql("CREATE TRIGGER refuse BEFORE INSERT ON transcripts BEGIN SELECT RAISE(ABORT, 'full'); END").execute(&db).await.unwrap();
+    let (root, rt) = (root.to_path_buf(), tokio::runtime::Handle::current());
+    tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start(library, &root, false, counting());
+        talk(&feed, Source::Microphone, &[(0.5, false), (3.0, true), (1.0, false), (5.0, true), (1.0, false)]);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while lines_of(&events).len() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(problems(&events).iter().any(|p| p.contains("could not be saved to the library")));
+        if works_again {
+            rt.block_on(sqlx::raw_sql("DROP TRIGGER refuse").execute(&db)).unwrap();
+        }
+        session.stop()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lines_the_library_refused_are_added_at_the_stop_or_at_the_next_start() {
+    let (dir, path) = sample_library().await;
+    let root = dir.path().join("recordings");
+    let stopped = refused_lines(&path, &root, true).await;
+    assert!(stopped.problem.is_none(), "{:?}", stopped.problem);
+    assert_eq!(as_the_earlier_app_reads(&path, &stopped.meeting_id).await.1.len(), 2);
+
+    // Still refused at the stop: said, and the next start adds them, once
+    let stopped = refused_lines(&path, &root, false).await;
+    assert!(stopped.problem.unwrap().contains("next time"));
+    assert_eq!(as_the_earlier_app_reads(&path, &stopped.meeting_id).await.1.len(), 0);
+    sqlx::raw_sql("DROP TRIGGER refuse").execute(&crate::recording::db::tests::raw(&path).await).await.unwrap();
+    let (library, ffmpeg) = (open(&path).await, ffmpeg_for_tests());
+    recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
+    let (_, lines, state) = as_the_earlier_app_reads(&path, &stopped.meeting_id).await;
+    assert_eq!((lines.len(), state.as_str()), (2, "present"));
+}

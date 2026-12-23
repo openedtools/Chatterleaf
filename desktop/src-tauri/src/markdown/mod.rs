@@ -596,7 +596,7 @@ mod tests {
         let file = dir.path().join("meeting_minutes.sqlite");
         crate::sample::create(&file).await.unwrap();
         let pool = SqlitePoolOptions::new().max_connections(1).connect_with(SqliteConnectOptions::new().filename(&file)).await.unwrap();
-        sqlx::raw_sql(&fs::read_to_string(earlier().join("setup.sql")).unwrap()).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(fs::read_to_string(earlier().join("setup.sql")).unwrap())).execute(&pool).await.unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap().join("Notes");
         fs::create_dir(&root).unwrap();
         turn_on(&pool, &root.to_string_lossy(), None).await.unwrap();
