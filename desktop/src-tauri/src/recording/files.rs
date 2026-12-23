@@ -71,9 +71,10 @@ pub fn make_private(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Makes a new, empty folder for a recording inside `root`
+/// Makes a new, empty folder for a recording inside `root`. Its errors, like the others here, are
+/// logged, so they never hold a path: the folder is named after the meeting.
 pub fn make_meeting_folder(root: &Path, title: &str, now: DateTime<Utc>) -> Result<PathBuf> {
-    std::fs::create_dir_all(root).with_context(|| format!("make the recordings folder {}", root.display()))?;
+    std::fs::create_dir_all(root).context("make the recordings folder")?;
     let stem = format!("{}_{}", sanitize(title), now.format("%Y-%m-%d_%H-%M-%S"));
     let mut last = None;
     for _ in 0..5 {
@@ -85,7 +86,7 @@ pub fn make_meeting_folder(root: &Path, title: &str, now: DateTime<Utc>) -> Resu
                 return Ok(path);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
-            Err(e) => return Err(e).with_context(|| format!("make {}", path.display())),
+            Err(e) => return Err(e).context("make the meeting's folder"),
         }
     }
     Err(last
@@ -99,11 +100,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let temp = path.with_file_name(format!(".{name}.tmp"));
     {
         use std::io::Write;
-        let mut f = create_private(&temp).with_context(|| format!("write {}", temp.display()))?;
+        let mut f = create_private(&temp).context("write a file in the meeting's folder")?;
         f.write_all(bytes)?;
         f.sync_data()?;
     }
-    std::fs::rename(&temp, path).with_context(|| format!("replace {}", path.display()))?;
+    std::fs::rename(&temp, path).context("replace a file in the meeting's folder")?;
     Ok(())
 }
 

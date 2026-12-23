@@ -41,7 +41,8 @@ pub fn prepare(interleaved: &[f32], channels: usize, rate: u32) -> Vec<f32> {
 /// Decodes a file to interleaved samples, with the rate and channel count the decoder produced
 /// (not the container's claim: HE-AAC files claim twice the rate of the audio inside).
 fn decode(path: &Path) -> Result<(Vec<f32>, u32, usize)> {
-    let file = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    // The folder is named after the meeting, and this is logged, so the path stays out
+    let file = std::fs::File::open(path).context("open the audio")?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {

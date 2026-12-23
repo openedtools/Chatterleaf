@@ -150,7 +150,7 @@ impl CheckpointWriter {
     /// Starts writing into `dir` (made if missing), after any pieces already there (a recording
     /// that goes on after a pause, or continues one recovered)
     pub fn create(dir: &Path, rate: u32) -> Result<Self> {
-        std::fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+        std::fs::create_dir_all(dir).context("make the folder for the recording's pieces")?;
         let existing = our_chunks(dir);
         let index = existing
             .last()
@@ -220,7 +220,7 @@ impl CheckpointWriter {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-            let mut file = options.open(&path).with_context(|| format!("open checkpoint {}", path.display()))?;
+            let mut file = options.open(&path).context("make a piece of the recording")?;
             if let Err(e) = file.write_all(&header(self.rate, 0)) {
                 // A piece with no header is no piece: removed, and made again next time
                 drop(file);
@@ -357,7 +357,7 @@ pub fn repair_wav(path: &Path) -> Result<u64> {
     let mut head = [0u8; 12];
     std::io::Read::read_exact(&mut file, &mut head)?;
     if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
-        anyhow::bail!("{} is not a WAV piece", path.display());
+        anyhow::bail!("a piece of the recording is not a WAV file");
     }
     let mut rate = [0u8; 4];
     file.seek(SeekFrom::Start(24))?;
