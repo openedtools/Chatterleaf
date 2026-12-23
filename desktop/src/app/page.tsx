@@ -1,23 +1,24 @@
 'use client';
 
-// Home: the title, today's date, the paper scene with the leaf as the record button, the
-// microphone, and Ask across meetings. While a recording goes on, the leaf opens it. Opened from a
+// Home: today's date, the paper scene with the leaf as the record button, New meeting, what you
+// promised, the people you met last, and Ask across meetings. How a recording is made is folded away. While a recording goes on, the leaf opens it. Opened from a
 // folder's "+" (/?folder=<id>), the new meeting goes into that folder, shown above the leaf.
 
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import { leafColour, useLibrary } from '@/components/Library';
-import { LeafMark, PaperBand } from '@/components/Paper';
+import { HomeToday } from '@/components/HomeToday';
+import { HOME_LEAF, homeBand, LeafMark, PaperBand } from '@/components/Paper';
 import { AskBox } from '@/components/AskBox';
 import { useRecorder } from '@/components/Recorder';
-import { MicrophoneChoice, RecordingNote, SystemAudioChoice } from '@/components/RecordingOptions';
+import { RecordingNote } from '@/components/RecordingOptions';
 import { clock } from '@/lib/recording';
 import { startImport, useImportRunning } from '@/components/ImportProgress';
 import { cancelImport, pickAudioFile } from '@/lib/importing';
 import { ContinueLatest, LibraryOffer } from '@/components/HomeMore';
 import { useNewMeeting } from '@/components/MeetingActions';
-import { LanguageChoice, PermissionWarning, RecordLinks, recordOptions, TranscriptOnlyChoice } from '@/components/RecordChoices';
+import { PermissionWarning, RecordingChoices, RecordLinks, recordOptions } from '@/components/RecordChoices';
 
 export default function Home() {
   return (
@@ -36,10 +37,10 @@ function HomePage() {
   const asked = useSearchParams().get('folder');
   const into = listing?.folders.find((f) => f.id === asked) ?? null;
   const newMeeting = useNewMeeting();
-  const [band, setBand] = useState(320);
+  const [band, setBand] = useState(213);
   const [today, setToday] = useState('');
   useEffect(() => {
-    const fit = () => setBand(Math.round(Math.min(360, Math.max(240, window.innerHeight * 0.4))));
+    const fit = () => setBand(homeBand(window.innerHeight));
     fit();
     window.addEventListener('resize', fit);
     setToday(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }));
@@ -68,10 +69,10 @@ function HomePage() {
   };
   return (
     <div className="home" data-testid="home">
-      <h1>Record &amp; Transcribe</h1>
+      <h1>Today</h1>
       <p className="today">{today}</p>
       <div style={{ width: '100%', marginTop: 16 }}>
-        <PaperBand height={band} onLeaf={status?.ready ? () => void record() : undefined} leafLabel={recording ? 'Open the recording' : 'Record'} busy={r.busy} />
+        <PaperBand height={band} leaf={HOME_LEAF} onLeaf={status?.ready ? () => void record() : undefined} leafLabel={recording ? 'Open the recording' : 'Record'} busy={r.busy} />
       </div>
       {status?.ready && (
         <>
@@ -98,24 +99,27 @@ function HomePage() {
               </button>
             </p>
           ) : (
-            <p className="home-hint">{r.busy ? 'Starting\u2026' : 'Tap the leaf to record'}</p>
+            <div className="home-start">
+              {/* AE6: a meeting with notes only, recorded into later */}
+              <button type="button" className="record-into" disabled={newMeeting.busy} onClick={() => void newMeeting.make(into?.id ?? null)}>
+                New meeting
+              </button>
+              <p className="home-hint">{r.busy ? 'Starting\u2026' : 'Tap the leaf to record'}</p>
+            </div>
           )}
           {!recording && !importRunning && <ContinueLatest onContinue={(id) => void more(id)} busy={r.busy} />}
           {r.problem && <RecordingNote text={r.problem} />}
           {!recording && <LibraryOffer onJoined={() => void reload()} />}
+          <HomeToday />
           {!recording && (
             <div className="home-options">
               <RecordLinks
                 onThoughts={() => void record('thoughts')}
-                onNotes={() => void newMeeting.make(into?.id ?? null)}
                 onImport={() => void pickAudioFile().then((path) => (path ? startImport(path, into?.id ?? null) : undefined))}
                 busy={r.busy}
               />
               <PermissionWarning />
-              <MicrophoneChoice />
-              <SystemAudioChoice />
-              <TranscriptOnlyChoice />
-              <LanguageChoice />
+              <RecordingChoices />
               {r.info?.model_problem && <p className="rec-hint">{r.info.model_problem}</p>}
             </div>
           )}

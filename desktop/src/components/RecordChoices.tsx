@@ -10,6 +10,8 @@ import { inApp, speechModels } from '@/lib/api';
 import { AUTO, LANGUAGES, languageAdvice, languageForEngine, readLanguage, writeLanguage } from '@/lib/languages';
 import { openPrivacySettings, type StartOptions } from '@/lib/recording';
 import type { ModelsView } from '@/lib/types';
+import { keepFlag, readFlag } from '@/lib/meetings';
+import { MicrophoneChoice, SystemAudioChoice } from './RecordingOptions';
 import { useRecorder } from './Recorder';
 
 export const TRANSCRIPT_ONLY_NOTE =
@@ -101,16 +103,10 @@ export function PermissionWarning() {
   );
 }
 
-/** Text links under the leaf: Record my thoughts, and the recording options in Settings */
-export function RecordLinks({ onThoughts, onImport, onNotes, busy }: { onThoughts: () => void; onImport?: () => void; onNotes?: () => void; busy: boolean }) {
+/** Text links under the leaf: Record my thoughts, and a recording from a file */
+export function RecordLinks({ onThoughts, onImport, busy }: { onThoughts: () => void; onImport?: () => void; busy: boolean }) {
   return (
     <p className="home-links">
-      {/* AE6: a meeting with notes only, recorded into later */}
-      {onNotes && (
-        <button type="button" className="text-link" onClick={onNotes}>
-          New meeting
-        </button>
-      )}
       <button type="button" className="text-link" onClick={onThoughts} disabled={busy}>
         Record my thoughts
       </button>
@@ -119,9 +115,40 @@ export function RecordLinks({ onThoughts, onImport, onNotes, busy }: { onThought
           Import a recording
         </button>
       )}
-      <Link className="text-link" href="/settings/?section=recording">
-        Recording options
-      </Link>
     </p>
+  );
+}
+
+const CHOICES_KEY = 'chatterleaf:home-recording-choices';
+
+/** How a recording is made, folded away until it is wanted; stays as it was left */
+export function RecordingChoices() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(readFlag(CHOICES_KEY)), []);
+  return (
+    <div className="home-choices">
+      <button
+        type="button"
+        className="quiet-button"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(!open);
+          keepFlag(CHOICES_KEY, !open);
+        }}
+      >
+        Recording choices
+      </button>
+      {open && (
+        <div className="home-options">
+          <MicrophoneChoice />
+          <SystemAudioChoice />
+          <TranscriptOnlyChoice />
+          <LanguageChoice />
+          <Link className="text-link" href="/settings/?section=recording">
+            More recording options
+          </Link>
+        </div>
+      )}
+    </div>
   );
 }

@@ -35,6 +35,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await mockCore(page);
       await page.goto('/');
       await expect(page.getByText('Tap the leaf to record')).toBeVisible();
+      await page.getByRole('button', { name: 'Recording choices' }).click();
       await expect(page.getByLabel('Microphone')).toHaveValue('Desk microphone');
       await expect(page.getByLabel(/Also record the computer's sound/)).toBeChecked();
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae4-home-${scheme}.png` });

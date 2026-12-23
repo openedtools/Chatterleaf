@@ -13,7 +13,7 @@ import { stillWanted } from '@/lib/look';
 import { FIRST_RUN_NOTICE, getOnboarding, setOnboarding } from '@/lib/onboarding';
 import { openPrivacySettings, type Access } from '@/lib/recording';
 import type { ModelRow } from '@/lib/types';
-import { PaperBand, settle, Torn } from '@/components/Paper';
+import { HOME_LEAF, homeBand, PaperBand, settle, Torn } from '@/components/Paper';
 import { useRecorder } from '@/components/Recorder';
 import { modelProgress, SpeechModelList, useSpeechModels, type SpeechModelsState } from '@/components/settings/SpeechModels';
 
@@ -22,8 +22,7 @@ const HEADINGS = ['Welcome to Chatterleaf', 'One download, then it works offline
 
 /** The scene's height at each step; the last step is Home's own */
 function heightAt(step: number, windowHeight: number) {
-  const share = Math.round(windowHeight * (step === 1 ? 0.54 : 0.4));
-  return step === 1 ? Math.min(520, Math.max(240, share)) : Math.min(360, Math.max(200, share));
+  return step === 1 ? Math.min(520, Math.max(240, Math.round(windowHeight * 0.54))) : homeBand(windowHeight);
 }
 
 /** The scene's height, moved to a new step in a few still frames, like Home's opening */
@@ -206,7 +205,7 @@ export default function Welcome() {
           {step === 3 && 'Only while you record, and never otherwise.'}
         </p>
         <div className="welcome-scene">
-          <PaperBand height={height} leaf={step === 1 ? 190 : 170} onLeaf={step === 1 ? () => go(2) : undefined} leafLabel="Begin" progress={progress} />
+          <PaperBand height={height} leaf={step === 1 ? 190 : HOME_LEAF} onLeaf={step === 1 ? () => go(2) : undefined} leafLabel="Begin" progress={progress} />
         </div>
         <div className="welcome-under">
           {step === 1 && (

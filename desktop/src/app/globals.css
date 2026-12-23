@@ -684,9 +684,8 @@ a {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   min-height: 100%;
-  padding: 40px 0;
+  padding: 32px 0 40px;
   text-align: center;
 }
 
@@ -1390,6 +1389,79 @@ a {
 
 .home-hint a {
   color: rgb(var(--accent-strong));
+}
+
+.home-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 20px;
+  margin-top: 16px;
+}
+
+.home-start .home-hint {
+  margin: 0;
+}
+
+.home-start .record-into {
+  padding: 9px 24px;
+  font-size: 16px;
+}
+
+/* What you promised beside the people met last; one above the other when narrow */
+.home-today {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 40px;
+  width: min(760px, 100% - 48px);
+  margin: 22px auto 0;
+  text-align: left;
+}
+
+.home-today > section:first-child {
+  flex: 1 1 380px;
+  min-width: 0;
+}
+
+.home-today > section + section {
+  flex: 0 1 220px;
+}
+
+.home-today .promise-list {
+  margin-bottom: 8px;
+}
+
+.home-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14.5px;
+}
+
+.home-people li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid rgb(var(--line));
+}
+
+.home-people a {
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--line-strong) / 0.5);
+  text-underline-offset: 4px;
+}
+
+.home-people a:hover {
+  color: rgb(var(--accent-strong));
+}
+
+.home-choices {
+  margin-top: 4px;
+  font-size: 14px;
 }
 
 .home-options {

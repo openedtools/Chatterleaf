@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { groups, isDone, lateFirst, markDone, promiseKey, type Promised } from '../../src/lib/promises';
+import { groups, homePromises, isDone, lateFirst, markDone, promiseKey, type Promised } from '../../src/lib/promises';
 import { dueDay, firstWords, isOverdue, markLine, namesIn, soundsPromised, whoWasThere } from '../../src/lib/typed';
 
 const day = (d: Date | null) => d && [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-');
@@ -94,6 +94,20 @@ describe('typed meetings', () => {
     const all = { me: null, promises: [vow('x', { by: [] }), vow('y', { by: [{ id: 'l', name: 'Lou' }] }), vow('z')] };
     const found = groups(all, {}, { who: 'all', days: 0, done: false });
     expect(found.map((g) => [g.name, g.mine])).toEqual([['You', true], ['Lou', false], ['No one named', false]]);
+  });
+
+  test('Home shows three of yours, the late first, then the newest', () => {
+    const met = (created_at: string) => ({ id: created_at, title: 'x', created_at });
+    const all = { me: null, promises: [vow('old', { meeting: met('2026-11-01T10:00:00Z') }), vow('new', { meeting: met('2026-12-01T10:00:00Z') }), vow('late', { due: 'Friday' }), vow('mid', { meeting: met('2026-11-20T10:00:00Z') }), vow('theirs', { by: [{ id: 'l', name: 'Lou' }] }), vow('done', { line: 'done', done: true })] };
+    const now = new Date(2026, 11, 12);
+    const { shown, open } = homePromises(all, {}, new Set(), 3, now);
+    expect(shown.map((p) => p.task)).toEqual(['late', 'new', 'mid']);
+    expect(open).toBe(4);
+    // Just ticked: still in sight, no longer counted
+    const late = all.promises[2];
+    const after = homePromises(all, { [promiseKey(late)]: 'x' }, new Set([promiseKey(late)]), 3, now);
+    expect([after.shown[0].task, after.open]).toEqual(['late', 3]);
+    expect(homePromises(null, {}, new Set())).toEqual({ shown: [], open: 0 });
   });
 
   test('someone heard twice is there once', () => {
