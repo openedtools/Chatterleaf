@@ -193,6 +193,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_list_says_which_models_run_in_ollama_s_cloud() {
+        let (_server, ollama) = ollama(Reply::json(
+            200,
+            r#"{"models":[{"name":"a:cloud","size":300},{"name":"b:20b-cloud","size":300},
+                {"name":"c:latest","size":300,"remote_host":"https://ollama.com:443","remote_model":"b:20b"},
+                {"name":"d:latest","size":2000}]}"#,
+        ))
+        .await;
+        let list = serde_json::to_value(ollama.list().await.unwrap()).unwrap();
+        let elsewhere: Vec<_> = list.as_array().unwrap().iter().map(|m| m["elsewhere"].as_bool()).collect();
+        assert_eq!(elsewhere, [Some(true), Some(true), Some(true), Some(false)]);
+    }
+
+    #[tokio::test]
     async fn pulls_with_progress_even_when_lines_arrive_in_pieces() {
         let (server, ollama) = ollama(Reply::events(
             200,

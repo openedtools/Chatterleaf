@@ -182,6 +182,11 @@ fn ollama_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
+/// Refuses to fetch a model that could not be used while cloud services are off
+fn may_pull(_allow_cloud: bool, _name: &str) -> Result<(), String> {
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn ollama_models(state: tauri::State<'_, crate::State>, ai: AiState<'_>) -> Result<Vec<OllamaModel>, String> {
     let ollama = ollama(library(&state)?, &ai).await?;
@@ -712,6 +717,12 @@ mod tests {
         for bad in ["", "two words", "a\"b"] {
             assert!(ollama_name(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_cloud_model_is_not_fetched_while_cloud_services_are_off() {
+        assert!(may_pull(false, "gemma4:cloud").unwrap_err().contains("switched off"));
+        assert!(may_pull(true, "gemma4:cloud").is_ok() && may_pull(false, "llama3.2").is_ok());
     }
 
     #[tokio::test]

@@ -209,6 +209,8 @@ pub struct AiView {
     pub ollama_endpoint: String,
     pub custom: Option<CustomServer>,
     pub allow_cloud: bool,
+    /// The chosen Ollama model is one Ollama runs on its own servers, not on this computer
+    pub model_in_cloud: bool,
     pub providers: Vec<ProviderRow>,
     pub built_in: Vec<BuiltInRow>,
     /// The built-in model's helper program is present
@@ -306,6 +308,7 @@ pub(super) async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
         ollama_endpoint: choice.ollama_endpoint.unwrap_or_else(|| providers::OLLAMA_DEFAULT.into()),
         custom: choice.custom,
         allow_cloud: choice.allow_cloud,
+        model_in_cloud: false,
         providers: rows,
         built_in: builtin::MODELS
             .iter()
@@ -1046,6 +1049,66 @@ mod tests {
             panic!()
         };
         assert_eq!(c.model, "claude-sonnet-5-6");
+    }
+
+    /// A choice of a model in the Ollama at `address`
+    fn in_ollama(address: &str, model: &str, cloud: bool) -> AiChoice {
+        AiChoice {
+            ollama_endpoint: Some(address.into()),
+            ..choice("ollama", model, cloud)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ollama_model_named_for_its_cloud_needs_cloud_services() {
+        let server = MockServer::start(vec![Reply::json(404, r#"{"error":"not found"}"#)]).await;
+        let a = ai(MemoryKeys::default());
+        for name in ["gemma4:cloud", "gpt-oss:120b-cloud", " Garden/Tiny:Cloud "] {
+            let e = a.connect(&in_ollama(server.address(), name, false)).await.err().expect(name);
+            assert!(matches!(&e, AiError::CloudOff(who) if who.contains(name.trim())), "{e}");
+            assert!(e.to_string().contains("runs on a company's servers"), "{e}");
+            assert!(a.connect(&in_ollama(server.address(), name, true)).await.is_ok(), "{name} with cloud services on");
+
+            // The same model through Ollama's OpenAI address, set up as a server of one's own
+            let mut c = choice("custom-openai", "", false);
+            c.custom = Some(CustomServer { endpoint: format!("{}/v1", server.address()), model: name.into(), ..Default::default() });
+            assert!(matches!(a.connect(&c).await.err().expect(name), AiError::CloudOff(_)));
+        }
+        // Ordinary names, also when Ollama cannot say more about them
+        for name in ["llama3.2", "cloud", "cloudy:7b", "garden/cloud-notes:latest", "garden:7b-cloudy", "localhost:5000/x-cloud"] {
+            assert!(a.connect(&in_ollama(server.address(), name, false)).await.is_ok(), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ollama_model_that_only_passes_on_to_its_cloud_is_found_out() {
+        let shown = r#"{"remote_host":"https://ollama.com:443","remote_model":"gpt-oss:120b","details":{}}"#;
+        let server = MockServer::start(vec![Reply::json(200, shown)]).await;
+        let a = ai(MemoryKeys::default());
+        let e = a.connect(&in_ollama(server.address(), "my-notes-helper", false)).await.err().unwrap();
+        assert!(matches!(e, AiError::CloudOff(_)), "{e}");
+        let sent = server.requests().await;
+        assert_eq!((sent.len(), sent[0].path.as_str(), sent[0].body.as_str()), (1, "/api/show", r#"{"model":"my-notes-helper"}"#));
+
+        // A model that is here says so, and an Ollama that is closed proves nothing
+        let here = MockServer::start(vec![Reply::json(200, r#"{"details":{"family":"llama"},"remote_host":""}"#)]).await;
+        assert!(a.connect(&in_ollama(here.address(), "llama3.2", false)).await.is_ok());
+        assert!(a.connect(&in_ollama("http://127.0.0.1:9", "llama3.2", false)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn settings_never_say_a_cloud_model_runs_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::data_dir::DATABASE_FILE);
+        crate::sample::create(&path).await.unwrap();
+        let library = Library::open(&path).await.unwrap();
+        let a = ai(MemoryKeys::default());
+        let server = MockServer::start(vec![Reply::json(404, "{}")]).await;
+        library.save_ai_choice("ollama", "gemma4:cloud", Some(server.address()), None).await.unwrap();
+        assert!(view(&library, &a).await.unwrap().model_in_cloud);
+        library.save_ai_choice("ollama", "llama3.2", Some(server.address()), None).await.unwrap();
+        assert!(!view(&library, &a).await.unwrap().model_in_cloud);
+        library.close().await;
     }
 
     #[test]
