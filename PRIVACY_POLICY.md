@@ -1,6 +1,6 @@
 # Chatterleaf Privacy Policy
 
-Last updated: 16 December 2026. This policy covers Chatterleaf for iPhone, iPad, Mac and Windows.
+Last updated: 23 December 2026. This policy covers Chatterleaf for iPhone, iPad, Mac and Windows.
 
 **In short:** Chatterleaf has no account, no ads, no tracking and no usage statistics. The people who make Chatterleaf never receive your recordings, transcripts, notes or anything else you put in it. What you record stays on your device unless you choose a synced folder or turn on a cloud service.
 
@@ -21,11 +21,17 @@ Recordings are turned into text on your device. If you choose live transcription
 
 Chatterleaf contacts another computer only in these cases, and only after you choose it:
 
-* **Summaries, answers and names from a cloud provider.** This is off until you turn on cloud services and choose a provider. On iPhone and iPad the choices are Google (Gemini), OpenAI, Anthropic (Claude), Groq and OpenRouter, and Chatterleaf asks you by name before it first sends anything to each one. OpenRouter passes what it receives on to the company that runs the model you choose; on iPhone and iPad Chatterleaf asks it to use only companies that do not keep it or train on it. Computers also offer an address you enter. Chatterleaf sends the meeting's transcript, your notes and your questions, with your own API key, straight from your device to that provider. Audio is not sent. Summaries made automatically when a recording ends are included while this is on.
+* **Summaries, answers and names from a cloud provider.** This is off until you turn on cloud services and choose a provider. On iPhone and iPad the choices are Google (Gemini), OpenAI, Anthropic (Claude), Groq and OpenRouter, and Chatterleaf asks you by name before it first sends anything to each one. OpenRouter passes what it receives on to the company that runs the model you choose; on iPhone and iPad Chatterleaf asks it to use only companies that do not keep it or train on it. Computers also offer an address you enter. Chatterleaf sends the meeting's transcript, your notes and your questions, with your own API key, straight from your device to that provider. Audio is not sent. Automatic names and summaries, made when a recording ends, are included while this is on; each has its own switch in Settings.
+* **More that the chosen provider receives on a computer.**
+  * Checking a transcript sends the transcript and the names of people in that meeting. Find topics sends the transcript of each meeting it looks at.
+  * A question asked across all your meetings sends the titles, dates, saved summaries and matching transcript lines of up to 5 meetings.
+  * Listing a provider's models, or testing the connection, sends your key to that provider, without anything from your meetings.
+  * If you used a cloud provider with a saved key before Chatterleaf had the cloud services switch, the switch starts on after the update. A notice says so and lets you turn it off.
+* **Ollama** (computers only), if you choose it. A model Ollama runs on your computer keeps everything there. Some of Ollama's models run on its own servers instead (their names end in "cloud"); Chatterleaf treats those as a cloud service. When you ask Ollama for a model, it downloads it from Ollama's library, which sees your internet address and the model's name.
 * **Live transcription with Soniox.** This is off until you turn on cloud services, choose Soniox and add your own key. On iPhone and iPad Chatterleaf also asks you before any sound is sent. The sound of your recordings then goes straight from your device to Soniox while you record. Soniox says it does not store live audio or the text made from it, and does not train its models on them. If the connection stops, your device transcribes the rest.
 * **Downloading a speech or summary model**, when you ask for one. Files come from Hugging Face (huggingface.co), and the optional better speaker detection from GitHub (github.com). Like any website, they see your internet address. Nothing about your meetings is sent.
 * **Claude or another assistant** (computers only), if you connect it to Chatterleaf in Settings. It can then search and read your meetings, and what it reads goes to the company behind it.
-* **Checking for updates** (computers only), when you ask, or once a day if you turn that on. This contacts GitHub.
+* **Updates** (computers only). Chatterleaf looks for a new version when you ask, or once a day if you turn that on, and downloads it when you choose to install it. Both contact GitHub, which sees your internet address.
 * **Links you tap**, which open in your browser.
 
 Each provider handles what it receives under its own privacy policy and your agreement with it. Read the provider's policy before you allow it: [Google](https://policies.google.com/privacy), [OpenAI](https://openai.com/policies/privacy-policy), [Anthropic](https://www.anthropic.com/legal/privacy), [Groq](https://groq.com/privacy-policy), [OpenRouter](https://openrouter.ai/privacy), [Soniox](https://soniox.com/policies/privacy-policy).

@@ -178,7 +178,9 @@ export function privacySentence(f: PrivacyFacts): Part[] {
 
 /** What turning cloud services on allows, asked before it is done */
 export const CLOUD_ASK = [
-  "When you ask for a summary, a name or an answer with a cloud model, the meeting\u2019s transcript and your notes go to that company. Nothing is sent until you choose one and ask. If you choose Soniox under Transcription, the sound of your live recordings goes there too.",
+  'When you ask a cloud model for a summary, a name, an answer, topics or a transcript check, the meeting\u2019s transcript and your notes go to that company.',
+  'Some of it happens by itself when a recording ends: a meeting with its first, dated name gets one from its topic, and a summary is written if you turned that on. Both have a switch under Summaries: Name meetings automatically, and Summarise when a recording ends.',
+  'Nothing is sent unless a cloud service is chosen. If you choose Soniox under Transcription, the sound of your live recordings goes there too.',
 ];
 
 /** The sentence as plain text (for tests and screen readers) */

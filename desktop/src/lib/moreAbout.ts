@@ -27,7 +27,7 @@ export const MORE: Record<string, string[]> = {
     'Each voice is turned into a list of numbers and compared with the others in the meeting. The numbers stay in your library on this computer. Detecting speakers needs the meeting\u2019s audio, so do it before the audio is deleted.',
   ],
   'summary-model': [
-    'A model on this computer keeps everything here, and is slower. A cloud model is quicker and usually writes better, and receives the transcript and your notes each time you ask.',
+    'A model on this computer keeps everything here, and is slower. A cloud model is quicker and usually writes better, and receives the transcript and your notes each time you ask, and when a name or a summary is made by itself after a recording.',
     'Keys are kept in the system\u2019s credential store, never in a file, and are not shown again.',
   ],
   'auto-name': ['Only a meeting that still has its first, dated name is given one. The start of its transcript is read by the model chosen above.'],
