@@ -12,7 +12,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.goto('/');
       const sidebar = page.getByRole('navigation', { name: 'Library' });
       await expect(sidebar.getByText('Private meeting recorder')).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Record & Transcribe' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Today' })).toBeVisible();
       // Newest first, the meeting waiting to be deleted left out
       const rows = sidebar.locator('.meeting-row .title');
       await expect(rows).toHaveText(['Pond committee', 'Planting plan', 'Show prep', 'Heron sighting follow-up', 'Lily pad survey']);

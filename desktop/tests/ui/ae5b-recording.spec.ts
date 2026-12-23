@@ -18,7 +18,8 @@ for (const scheme of ['light', 'dark'] as const) {
     await mockMore(page);
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Record my thoughts' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Recording options' })).toHaveAttribute('href', '/settings/?section=recording');
+    await page.getByRole('button', { name: 'Recording choices' }).click();
+    await expect(page.getByRole('link', { name: 'More recording options' })).toHaveAttribute('href', '/settings/?section=recording');
     const only = page.getByLabel('Transcript only: do not save audio');
     await expect(only).not.toBeChecked();
     await only.check();

@@ -196,6 +196,10 @@ function RecordLeaf({ size, progress }: { size: number; progress?: number }) {
   );
 }
 
+/** Home's scene: its height in a window this high, and its leaf. The welcome ends at the same. */
+export const homeBand = (windowHeight: number) => Math.round(Math.min(250, Math.max(170, windowHeight * 0.28)));
+export const HOME_LEAF = 130;
+
 /** Home's paper scene, the full width of its box, with the leaf in the middle */
 export function PaperBand({ height, leaf = 170, onLeaf, leafLabel = 'Record', busy = false, progress }: { height: number; leaf?: number; onLeaf?: () => void; leafLabel?: string; busy?: boolean; progress?: number }) {
   const t = useStopMotion();

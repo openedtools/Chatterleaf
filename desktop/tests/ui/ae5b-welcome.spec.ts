@@ -50,7 +50,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect.poll(() => drawn(page)).toBe(1);
 
     await page.getByRole('button', { name: 'Start using Chatterleaf' }).click();
-    await expect(page.getByRole('heading', { name: 'Record & Transcribe' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Today' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Record', exact: true })).toBeVisible();
     await expect.poll(async () => (await page.locator('.sidebar').boundingBox())?.width).toBe(236);
     await shot(page, `welcome-4-home-${scheme}`);
@@ -124,7 +124,7 @@ test('someone who set up the earlier app goes straight to Home', async ({ page }
   await mockCore(page);
   await mockMore(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Record & Transcribe' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Today' })).toBeVisible();
   await page.waitForTimeout(300);
   await expect(page).not.toHaveURL(/welcome/);
 });
@@ -134,6 +134,6 @@ test('the welcome can be skipped', async ({ page }) => {
   await mockMore(page, { firstRun: true });
   await page.goto('/');
   await page.getByRole('button', { name: 'Skip the welcome' }).click();
-  await expect(page.getByRole('heading', { name: 'Record & Transcribe' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Today' })).toBeVisible();
   expect((await moreCalls(page)).filter((c) => c.cmd === 'onboarding_set').pop()?.args).toEqual({ step: 4, completed: true });
 });

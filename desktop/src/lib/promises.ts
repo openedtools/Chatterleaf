@@ -101,3 +101,15 @@ export function groups(all: Promises, done: Done, choice: Choice, now = new Date
   for (const g of out.values()) g.promises = lateFirst(g.promises, now);
   return [...out.values()].sort((a, b) => Number(b.mine) - Number(a.mine) || b.promises.length - a.promises.length || a.name.localeCompare(b.name));
 }
+
+/** Yours for Home: the late first, then the newest; `most` at once, those just ticked among them.
+ *  `open` is how many are not done in all. */
+export function homePromises(all: Promises | null, done: Done, ticked: Set<string>, most = 3, now = new Date()): { shown: Promised[]; open: number } {
+  if (!all) return { shown: [], open: 0 };
+  const mine = lateFirst(groups(all, done, { who: 'me', days: 90, done: true }, now).flatMap((g) => g.promises), now);
+  const newest = (p: Promised) => (isOverdue(p.due, p.meeting.created_at, now) ? Infinity : Date.parse(p.meeting.created_at ?? '') || 0);
+  const kept = mine
+    .filter((p) => !isDone(p, done) || ticked.has(promiseKey(p)))
+    .sort((a, b) => (newest(a) === newest(b) ? 0 : newest(b) - newest(a)));
+  return { shown: kept.slice(0, most), open: kept.filter((p) => !isDone(p, done)).length };
+}
