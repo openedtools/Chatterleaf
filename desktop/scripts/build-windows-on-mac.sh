@@ -16,6 +16,12 @@ export CARGO_TARGET_DIR="${CHATTERLEAF_WIN_TARGET_DIR:-$HOME/Developer/cargo-tar
 # Runs on any 64-bit PC of the last fifteen years, with Microsoft's C++ runtime inside (a new PC does
 # not have it), and carries no home folder (it names the owner)
 export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-cpu=x86-64-v2 -C target-feature=+crt-static --remap-path-prefix=$HOME=~"
+# Parts made elsewhere ask for the runtime's separate files; the ones inside answer them. Tauri's own
+# half-way setting (only vcruntime inside) is turned off, since it leaves out the maths functions
+for lib in msvcrt msvcprt vcruntime ucrt; do
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS+=" -C link-arg=/NODEFAULTLIB:$lib.lib"
+done
+export STATIC_VCRUNTIME=false
 export CL_FLAGS="/clang:-ffile-prefix-map=$HOME=~"
 # Homebrew's Clang refuses pointer casts in llama.cpp that Microsoft's compiler accepts, and its
 # libclang leaves whisper's settings empty, so the bindings are read with Xcode's
@@ -70,6 +76,15 @@ inside="$(7zz l "$installer")"
 for program in ffmpeg chatterleaf-model chatterleaf-model-gpu; do
   grep -q "[[:space:]]$program\.exe" <<< "$inside" || { echo "The installer has no $program.exe" >&2; exit 1; }
 done
+# None of them may need Microsoft's runtime installed: a new PC would only show "MSVCP140.dll was not found"
+unpacked="$(mktemp -d)"
+7zz e -y "-o$unpacked" "$installer" '*.exe' -r >/dev/null
+for program in quire chatterleaf-model chatterleaf-model-gpu; do
+  if llvm-readobj --coff-imports "$unpacked/$program.exe" | grep -qiE 'Name: (msvcp|vcruntime|concrt|vcomp)'; then
+    echo "$program.exe needs Microsoft's C++ runtime installed" >&2; exit 1
+  fi
+done
+rm -rf "$unpacked"
 mkdir -p "$OUT"
 cp "$installer" "$OUT/Chatterleaf_${version}_x64-setup-$commit.exe"
 [ -f "$installer.sig" ] && cp "$installer.sig" "$OUT/Chatterleaf_${version}_x64-setup-$commit.exe.sig"
