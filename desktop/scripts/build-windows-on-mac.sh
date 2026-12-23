@@ -13,8 +13,9 @@ XWIN="$HOME/Library/Caches/cargo-xwin/xwin"
 
 export PATH="$BREW/opt/llvm/bin:$BREW/opt/lld/bin:$BREW/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="${CHATTERLEAF_WIN_TARGET_DIR:-$HOME/Developer/cargo-target/chatterleaf-win}"
-# Runs on any 64-bit PC of the last fifteen years, and carries no home folder (it names the owner)
-export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-cpu=x86-64-v2 --remap-path-prefix=$HOME=~"
+# Runs on any 64-bit PC of the last fifteen years, with Microsoft's C++ runtime inside (a new PC does
+# not have it), and carries no home folder (it names the owner)
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-cpu=x86-64-v2 -C target-feature=+crt-static --remap-path-prefix=$HOME=~"
 export CL_FLAGS="/clang:-ffile-prefix-map=$HOME=~"
 # Homebrew's Clang refuses pointer casts in llama.cpp that Microsoft's compiler accepts, and its
 # libclang leaves whisper's settings empty, so the bindings are read with Xcode's
