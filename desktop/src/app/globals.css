@@ -4896,3 +4896,127 @@ kbd {
 .topic-people {
   margin: 0 0 6px;
 }
+
+/* ===== Promises (a prototype) ===== */
+.promise-said {
+  min-height: 20px;
+  margin: 10px 0 0;
+}
+
+.promise-group {
+  margin-top: 18px;
+}
+
+.promise-group .section-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.promise-group .section-title a:hover {
+  text-decoration: underline;
+}
+
+.promise-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14.5px;
+}
+
+.promise-list li {
+  padding: 8px 0;
+  border-top: 1px solid rgb(var(--line));
+}
+
+.promise-list label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.promise-list input {
+  flex-shrink: 0;
+  accent-color: rgb(var(--sage));
+  transform: translateY(1px);
+}
+
+.promise-list [data-done='true'],
+.promise-list li[data-done='true'] .promise-task {
+  color: rgb(var(--ink-muted));
+}
+
+.promise-list li[data-done='true'] .promise-task {
+  text-decoration: line-through;
+}
+
+.promise-from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 2px 0 0 30px;
+}
+
+.promise-from a {
+  color: inherit;
+}
+
+.promise-due {
+  color: rgb(var(--accent-strong));
+}
+
+.before-who {
+  margin: 16px 0 22px;
+}
+
+.before-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.before-person {
+  padding: 5px 13px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 4px;
+  background: rgb(var(--paper));
+  font: inherit;
+  font-size: 14px;
+  color: rgb(var(--ink));
+  cursor: pointer;
+}
+
+.before-person[aria-pressed='true'] {
+  border-color: rgb(var(--sage));
+  background: rgb(var(--sage-tint));
+}
+
+.before-person:disabled {
+  opacity: 0.55;
+}
+
+.before-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 20px 32px;
+  margin-top: 18px;
+}
+
+.before-decided {
+  margin-top: 22px;
+  font-size: 14.5px;
+}
+
+.before-decided p {
+  margin: 8px 0 2px;
+}
+
+.before-decided ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+
+.before-topics {
+  margin: 18px 0 0;
+  font-size: 14.5px;
+}

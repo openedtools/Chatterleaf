@@ -13,6 +13,7 @@ import { forgetVoice, mergePeople, personPage, setMe, setPersonNotes, type Perso
 import type { Person, PersonMeeting } from '@/lib/types';
 import { longEnough } from '@/lib/keys';
 import { count, meetingHref, personHref, personLinks, personSaid, removePerson, renamePerson, type PersonLinks } from '@/lib/peopleMap';
+import { beforeHref } from '@/lib/promises';
 import { SamePerson } from './SamePerson';
 import { findFolded, Marked } from './SidebarSearch';
 
@@ -116,6 +117,11 @@ function Links({ person }: { person: Person }) {
   ].filter(Boolean);
   return (
     <div className="person-links">
+      {!person.is_me && (
+        <p>
+          <Link href={beforeHref([person.id])}>Before you meet {person.name}</Link>
+        </p>
+      )}
       {meets.length > 0 && (
         <section aria-label="Meets most with">
           <h2 className="part-title">Meets most with</h2>

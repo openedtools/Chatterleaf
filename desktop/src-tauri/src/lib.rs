@@ -49,6 +49,7 @@ pub mod note_pictures;
 // Parity, People: the people map, topics, and what a person's page links to
 pub mod people_links;
 pub mod people_names;
+pub mod promises;
 pub mod topics;
 
 #[cfg(any(test, feature = "sample"))]
@@ -444,6 +445,8 @@ pub fn run() {
             people_links::commands::person_said,
             people_links::commands::person_rename,
             people_links::commands::person_remove,
+            promises::commands::promises_all,
+            promises::commands::before_meeting,
             topics::commands::topics_list,
             topics::commands::topic_use,
             topics::commands::topic_rename,

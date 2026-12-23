@@ -183,6 +183,9 @@ const COMMANDS: &[&str] = &[
     "person_said",
     "person_rename",
     "person_remove",
+    // Promises (a prototype)
+    "promises_all",
+    "before_meeting",
     "topics_list",
     "topic_use",
     "topic_rename",

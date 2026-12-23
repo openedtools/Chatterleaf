@@ -332,6 +332,24 @@ fn columns(header: &[String]) -> Option<Columns> {
     Some(Columns { owner, task, due })
 }
 
+/// The items under a summary's heading about decisions, without the times they cite
+pub fn decisions(markdown: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut here = false;
+    for line in markdown.lines() {
+        if let Some(h) = heading(line) {
+            here = h.contains("decision") || h.contains("decided");
+        } else if here {
+            let Some(item) = line.trim().strip_prefix(['-', '*', '+']).filter(|i| i.starts_with(' ')) else { continue };
+            let text = cited(&plain(item)).0;
+            if text.chars().any(char::is_alphanumeric) && !NOBODY.contains(&text.trim_end_matches('.').to_lowercase().as_str()) {
+                out.push(text);
+            }
+        }
+    }
+    out
+}
+
 /// Everything a summary says someone took on
 pub fn tasks(markdown: &str) -> Vec<Task> {
     let mut out = Vec::new();
