@@ -391,6 +391,30 @@ mod tests {
     }
 
     #[test]
+    fn every_error_that_ends_a_stream_opens_it_again() {
+        use cpal::ErrorKind;
+        for kind in [
+            ErrorKind::DeviceNotAvailable,
+            ErrorKind::StreamInvalidated,
+            // Windows: the audio service stopped, and any code cpal has no name for
+            ErrorKind::HostUnavailable,
+            ErrorKind::BackendError,
+            ErrorKind::DeviceBusy,
+            ErrorKind::UnsupportedConfig,
+            ErrorKind::UnsupportedOperation,
+            ErrorKind::PermissionDenied,
+            ErrorKind::ResourceExhausted,
+            ErrorKind::Other,
+        ] {
+            assert!(ends_stream(kind), "{kind:?}");
+        }
+        // The stream goes on after these: opening it again each time would only cut the sound
+        for kind in [ErrorKind::Xrun, ErrorKind::RealtimeDenied, ErrorKind::DeviceChanged] {
+            assert!(!ends_stream(kind), "{kind:?}");
+        }
+    }
+
+    #[test]
     fn a_full_ring_counts_what_it_could_not_hold() {
         let (producer, mut tap) = ring(Source::Microphone, 1000, "Test", 1);
         let mut write = ring_writer::<f32>(2, producer, tap.stats.clone());
