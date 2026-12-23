@@ -31,6 +31,12 @@ function leaf({ fill, rim = 9, width = 32, veinColor = C.paper, cut = false, sca
 const scenes = {
   // Home's own scene
   scene: (small) => `<rect width="512" height="512" fill="${C.paper}"/><circle cx="112" cy="112" r="${small ? 0 : 44}" fill="${C.sun}"/>${torn([0.36, 22, 0.8, 0.5], C.dusk)}${torn([0.5, 24, 0.85, 2.4], C.rose)}${torn([0.66, 22, 0.95, 4.2], C.sheet)}${torn([0.8, 20, 0.9, 1.0], C.brick)}${leaf({ fill: C.accent, scale: small ? 0.96 : 0.84, y: 250, width: small ? 44 : 34, rim: small ? 14 : 11 })}`,
+  // Calmer: two sheets and the sun
+  calm: (small) => `<rect width="512" height="512" fill="${C.paper}"/><circle cx="112" cy="116" r="${small ? 0 : 46}" fill="${C.sun}"/>${torn([0.56, 20, 0.7, 0.5], C.dusk)}${torn([0.76, 20, 0.75, 2.6], C.brick)}${leaf({ fill: C.accent, scale: small ? 0.98 : 0.88, y: 252, width: small ? 44 : 34, rim: small ? 12 : 9 })}`,
+  // Calmer, with the blush sheet in place of the sun
+  blush: (small) => `<rect width="512" height="512" fill="${C.paper}"/>${torn([0.42, 20, 0.7, 0.5], C.dusk)}${torn([0.6, 20, 0.75, 2.6], C.rose)}${torn([0.79, 16, 0.7, 4.4], C.brick)}${leaf({ fill: C.accent, scale: small ? 0.98 : 0.88, y: 252, width: small ? 44 : 34, rim: small ? 12 : 9 })}`,
+  // One low hill of each colour, the leaf mostly on open paper
+  open: (small) => `<rect width="512" height="512" fill="${C.paper}"/>${torn([0.68, 18, 0.65, 0.4], C.dusk)}${torn([0.82, 16, 0.7, 2.8], C.rose)}${leaf({ fill: C.accent, scale: small ? 0.98 : 0.9, y: 244, width: small ? 44 : 34, rim: small ? 12 : 9 })}`,
   // The icon of today, in paper: a cream leaf on a terracotta sheet, its vein cut through
   classic: (small) => `<rect width="512" height="512" fill="${C.accent}"/>${small ? '' : `${torn([0.74, 24, 0.8, 0.6], C.brick).replace(C.core, C.clay)}${torn([0.88, 18, 0.9, 3.4], C.deep).replace(C.core, C.clay)}`}${leaf({ fill: C.paper, veinColor: C.accent, cut: !small, scale: small ? 0.96 : 0.86, width: small ? 42 : 34, rim: 9 })}`,
 };
