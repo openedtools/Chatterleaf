@@ -14,6 +14,8 @@ export type MeetingRow = {
   kind: string | null;
   /** Seconds, where the last transcript line ends */
   length_s: number | null;
+  /** How its notes begin, shown while it has no name of its own */
+  opening?: string | null;
 };
 
 export type Listing = { folders: Folder[]; meetings: MeetingRow[] };

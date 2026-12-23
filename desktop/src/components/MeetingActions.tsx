@@ -11,17 +11,20 @@ import { useLibrary } from './Library';
 import { Menu } from './Menu';
 import { MoreIcon } from './Icons';
 import { meetingItems, say } from './Handoff';
+import { addAttendee } from '@/lib/typed';
 import { createMeeting, deleteMeeting, problemText, renameMeeting, suggestName } from '@/lib/api';
 import { clamp, defaultMeetingTitle, forgetFresh, forKey, keep, markFresh, readKept, SIDEBAR } from '@/lib/meetings';
+import { isNewKey, onMac } from '@/lib/keys';
 import type { MeetingRow } from '@/lib/types';
 
-/** Makes a meeting with no recording (in `folder` when given) and opens it, My notes ready */
+/** Makes a meeting with no recording (in `folder` when given, with `people` there) and opens it,
+ *  My notes ready */
 export function useNewMeeting() {
   const { addMeeting } = useLibrary();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const make = useCallback(
-    async (folder: string | null = null) => {
+    async (folder: string | null = null, people: string[] = []) => {
       if (busy) return;
       setBusy(true);
       const title = defaultMeetingTitle();
@@ -30,6 +33,11 @@ export function useNewMeeting() {
         markFresh(made.meeting.id, title);
         addMeeting(made.meeting);
         if (made.problem) say(made.problem);
+        try {
+          for (const name of people) await addAttendee(made.meeting.id, name);
+        } catch (e) {
+          say(`Who is there could not be kept: ${problemText(e)}`);
+        }
         router.push(`/meeting/?id=${encodeURIComponent(made.meeting.id)}&new=1`);
       } catch (e) {
         say(`A new meeting could not be started: ${problemText(e)}`);
@@ -42,8 +50,9 @@ export function useNewMeeting() {
   return { make, busy };
 }
 
-/** A meeting's name typed in place: Enter keeps it, Escape leaves it as it was */
-export function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: string | null) => void }) {
+/** A meeting's name typed in place: Enter keeps it, and so does going elsewhere (`left`); Escape
+ *  leaves it as it was */
+export function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: string | null, left?: boolean) => void }) {
   const { renameMeeting: showName } = useLibrary();
   const [name, setName] = useState(row.title);
   const [problem, setProblem] = useState<string | null>(null);
@@ -70,17 +79,20 @@ export function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: s
       setThinking(false);
     }
   };
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    if (name.trim() === row.title) return onDone(null);
+  const over = useRef(false);
+  const submit = async (e: FormEvent | null) => {
+    e?.preventDefault();
+    const left = !e;
+    if (busy || over.current) return;
+    if (name.trim() === row.title || (left && !name.trim())) return onDone(null, left);
     setBusy(true);
     try {
       const kept = await renameMeeting(row.id, name);
       showName(row.id, kept);
       // A renamed meeting is no longer an empty new one
       forgetFresh(row.id);
-      onDone(`Renamed to \u201c${kept}\u201d.`);
+      over.current = true;
+      onDone(`Renamed to \u201c${kept}\u201d.`, left);
     } catch (err) {
       setProblem(problemText(err));
       setBusy(false);
@@ -102,12 +114,17 @@ export function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: s
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.preventDefault();
+            over.current = true;
             onDone(null);
           }
         }}
+        onBlur={(e) => {
+          // Another app in front is not going elsewhere
+          if (document.activeElement !== e.target) void submit(null);
+        }}
         onFocus={(e) => e.target.select()}
       />
-      <button type="button" className="text-link suggest-name" disabled={thinking} onClick={() => void suggest()}>
+      <button type="button" className="text-link suggest-name" onMouseDown={(e) => e.preventDefault()} disabled={thinking} onClick={() => void suggest()}>
         {thinking ? 'Reading the meeting\u2026' : 'Suggest a name'}
       </button>
       {problem && (
@@ -179,9 +196,9 @@ export function MeetingListItem({ row, open, link, onSaid }: { row: MeetingRow; 
     return (
       <RenameField
         row={row}
-        onDone={(said) => {
+        onDone={(said, left) => {
           setMode('show');
-          setBackToRow(true);
+          if (!left) setBackToRow(true);
           if (said) onSaid(said);
         }}
       />
@@ -309,8 +326,18 @@ export function SidebarResizer() {
 /** "New meeting" at the top of the sidebar; `folded`, only its icon shows */
 export function NewMeetingRow({ folded = false }: { folded?: boolean }) {
   const { make, busy } = useNewMeeting();
+  // Command and N on a Mac, Control and N elsewhere
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!isNewKey(e) || e.repeat) return;
+      e.preventDefault();
+      void make(null);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [make]);
   return (
-    <button type="button" className="row new-meeting-row" aria-label={folded ? 'New meeting' : undefined} title={folded ? 'New meeting' : undefined} disabled={busy} onClick={() => void make(null)}>
+    <button type="button" className="row new-meeting-row" aria-label={folded ? 'New meeting' : undefined} title={onMac() ? 'New meeting (\u2318N)' : 'New meeting (Ctrl N)'} disabled={busy} onClick={() => void make(null)}>
       <NotesPlus />
       {!folded && 'New meeting'}
     </button>

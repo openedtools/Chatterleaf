@@ -19,6 +19,8 @@ type Library = {
   setReading: (on: boolean) => void;
   /** Shows a meeting's new name in the list (after an automatic name) */
   renameMeeting: (id: string, title: string) => void;
+  /** Shows how a meeting's notes now begin, while it has no name */
+  openMeeting: (id: string, opening: string | null) => void;
   /** Reads the meeting list again (after a recording starts or is saved) */
   reload: () => Promise<void>;
   /** Files a meeting in a folder (null: in no folder); the list follows at once. Throws why not. */
@@ -95,6 +97,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const renameMeeting = useCallback((id: string, title: string) => {
     setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === id ? { ...m, title } : m)) } : l));
   }, []);
+  const openMeeting = useCallback((id: string, opening: string | null) => {
+    setListing((l) => (l && l.meetings.some((m) => m.id === id && (m.opening ?? null) !== opening) ? { ...l, meetings: l.meetings.map((m) => (m.id === id ? { ...m, opening } : m)) } : l));
+  }, []);
   // Parity: a recording named by itself, whichever page is open
   useEffect(() => {
     if (!inApp()) return;
@@ -108,7 +113,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     setListing((l) => (l ? { ...l, meetings: l.meetings.map((m) => (m.id === meetingId ? { ...m, folder_id: folderId } : m)) } : l));
   }, []);
   return (
-    <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting, reload, fileMeeting, addMeeting, dropMeeting }}>{children}</Context.Provider>
+    <Context.Provider value={{ status, listing, folder, setFolder, reading, setReading, renameMeeting, openMeeting, reload, fileMeeting, addMeeting, dropMeeting }}>{children}</Context.Provider>
   );
 }
 

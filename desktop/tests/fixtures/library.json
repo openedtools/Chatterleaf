@@ -24,6 +24,7 @@
         "id": "meeting-pond-committee",
         "kind": null,
         "length_s": 1920.0,
+        "opening": "Benches: look for sturdy, weather-resistant options.",
         "title": "Pond committee"
       },
       {
@@ -32,6 +33,7 @@
         "id": "meeting-planting-plan",
         "kind": null,
         "length_s": 1680.0,
+        "opening": null,
         "title": "Planting plan"
       },
       {
@@ -40,6 +42,7 @@
         "id": "meeting-show-prep",
         "kind": null,
         "length_s": 2640.0,
+        "opening": null,
         "title": "Show prep"
       },
       {
@@ -48,6 +51,7 @@
         "id": "meeting-heron",
         "kind": null,
         "length_s": 300.0,
+        "opening": null,
         "title": "Heron sighting follow-up"
       },
       {
@@ -56,6 +60,7 @@
         "id": "meeting-lily-pads",
         "kind": null,
         "length_s": 540.0,
+        "opening": null,
         "title": "Lily pad survey"
       }
     ]

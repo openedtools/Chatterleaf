@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { listPeople, problemText } from '@/lib/api';
 import { speakers, type Speaker } from '@/lib/speakers';
-import { addAttendee, removeAttendee, whoWasThere } from '@/lib/typed';
+import { addAttendee, namesIn, removeAttendee, toNotes, whoWasThere } from '@/lib/typed';
 
 export function WhoWasThere({ meetingId, elsewhere, changed, onPeople }: { meetingId: string; elsewhere: boolean; /** Read again when this changes (a speaker was named) */ changed: unknown; onPeople: (names: string[]) => void }) {
   const [all, setAll] = useState<Speaker[]>([]);
@@ -51,6 +51,22 @@ export function WhoWasThere({ meetingId, elsewhere, changed, onPeople }: { meeti
       setBusy(false);
     }
   };
+  // Every name typed is kept, by Enter or by going elsewhere
+  const add = async (left: boolean) => {
+    if (busy) return;
+    if (name.trim()) {
+      const kept = await change(async () => {
+        let now = all;
+        for (const one of namesIn(name, known)) now = await addAttendee(meetingId, one);
+        return now;
+      });
+      if (!kept) return;
+      setName('');
+    }
+    if (left) setAdding(false);
+    // Ready for the next name
+    else field.current?.focus();
+  };
   if (elsewhere && there.length === 0) return null;
   return (
     <div className="who-there" role="group" aria-label="Who was there">
@@ -70,13 +86,7 @@ export function WhoWasThere({ meetingId, elsewhere, changed, onPeople }: { meeti
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!name.trim() || busy) return;
-              void change(() => addAttendee(meetingId, name)).then((ok) => {
-                if (!ok) return;
-                // Ready for the next name
-                setName('');
-                field.current?.focus();
-              });
+              void add(false);
             }}
           >
             <input
@@ -96,9 +106,13 @@ export function WhoWasThere({ meetingId, elsewhere, changed, onPeople }: { meeti
                   e.preventDefault();
                   setName('');
                   setAdding(false);
+                  toNotes();
                 }
               }}
-              onBlur={() => !name.trim() && setAdding(false)}
+              onBlur={(e) => {
+                // Another app in front is not going elsewhere
+                if (document.activeElement !== e.target) void add(true);
+              }}
             />
             <datalist id="who-there-names">
               {known

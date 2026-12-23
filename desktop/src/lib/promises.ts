@@ -9,7 +9,7 @@ import type { Met } from './peopleMap';
 import { dueDay, isOverdue } from './typed';
 
 export type PromiseBy = { id: string | null; name: string };
-export type Promised = { task: string; by: PromiseBy[]; due: string | null; at: number | null; meeting: Met; /** The line of the typed notes it stands on */ line?: string | null; /** Ticked there */ done?: boolean };
+export type Promised = { task: string; by: PromiseBy[]; due: string | null; at: number | null; meeting: Met; /** The words of the line of the typed notes it stands on */ line?: string | null; /** How many before it there say the same */ nth?: number; /** Another device's notes: the tick stays here */ fixed?: boolean; /** Ticked there */ done?: boolean };
 type Someone = { id: string; name: string };
 export type Promises = { promises: Promised[]; me: Someone | null };
 export type Before = {
@@ -34,7 +34,8 @@ export const DONE_KEY = 'chatterleaf:promises-done';
 const local = (): Store | null => (typeof window === 'undefined' ? null : window.localStorage);
 
 export const promiseKey = (p: Promised) =>
-  [p.meeting.id, p.task.trim().toLowerCase(), ...p.by.map((b) => b.id ?? b.name.toLowerCase()).sort()].join('\u001f');
+  // A line of the notes is itself, whatever a summary's tick says
+  (p.line ? [p.meeting.id, 'note', p.line, String(p.nth ?? 0)] : [p.meeting.id, p.task.trim().toLowerCase(), ...p.by.map((b) => b.id ?? b.name.toLowerCase()).sort()]).join('\u001f');
 
 /** Done as ticked here, else as its note says ('' here takes a note's tick back) */
 export const isDone = (p: Promised, done: Done) => {

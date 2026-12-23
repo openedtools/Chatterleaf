@@ -65,7 +65,7 @@ for (const scheme of ['light', 'dark'] as const) {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/typed-promises-${scheme}.png` });
     await page.getByRole('checkbox', { name: 'Send the budget' }).click();
     await expect(page.getByRole('checkbox', { name: 'Send the budget' })).toHaveCount(0);
-    expect(await peopleCalls(page, 'note_tick')).toEqual([{ meetingId: 'meeting-pond-committee', line: '[ ] me: Send the budget by Friday', done: true }]);
+    expect(await peopleCalls(page, 'note_tick')).toEqual([{ meetingId: 'meeting-pond-committee', line: 'me: Send the budget by Friday', nth: 0, done: true }]);
     await page.getByLabel('Show done').check();
     await expect(page.getByRole('checkbox', { name: 'Water the ferns' })).toBeChecked();
   });
@@ -84,4 +84,82 @@ test('before you meet shows how the last notes began', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'From your notes last time' })).toBeVisible();
   await expect(page.getByText('Frost is late this year')).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/typed-before.png` });
+});
+
+test('names and a title are kept by going elsewhere, and several names are several people', async ({ page }) => {
+  await ready(page, '/');
+  await expect(page.getByTestId('home').getByRole('button', { name: 'New meeting', exact: true })).toBeVisible();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+n' : 'Control+n');
+  const notes = page.getByRole('textbox', { name: 'My notes' });
+  await expect(notes).toBeFocused();
+  await page.getByRole('button', { name: 'Who was there?' }).click();
+  await page.getByRole('combobox', { name: 'Who was there' }).fill('Priya, Tom');
+  await notes.click();
+  const there = page.getByRole('group', { name: 'Who was there' });
+  await expect(there.locator('.who-there-name')).toHaveText([/^Priya/, /^Tom/]);
+
+  await page.getByRole('heading', { level: 1 }).getByRole('button').click();
+  await page.getByRole('main').getByRole('textbox', { name: /^New name for/ }).fill('Sports day');
+  await notes.click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sports day' })).toBeVisible();
+  await expect(notes).toBeFocused();
+});
+
+test('a mark is undone, taken off again, and offered for a plain sentence', async ({ page }) => {
+  await ready(page, '/');
+  await page.getByTestId('home').getByRole('button', { name: 'New meeting', exact: true }).click();
+  const notes = page.getByRole('textbox', { name: 'My notes' });
+  await page.getByRole('button', { name: 'Who was there?' }).click();
+  await page.getByRole('combobox', { name: 'Who was there' }).fill('Tom');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.who-there-name')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(notes).toBeFocused();
+  await page.keyboard.type('two benches');
+  const decision = page.getByRole('button', { name: 'Decision' });
+  await decision.click();
+  await expect(notes).toHaveValue('- Decision: two benches');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(notes).toHaveValue('two benches');
+  await decision.click();
+  await decision.click();
+  await expect(notes).toHaveValue('two benches');
+
+  await page.keyboard.type('\nTom to ring the Hales by thurs\n');
+  await expect(page.getByText('sounds like a promise')).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/typed-sounds.png` });
+  await page.getByRole('button', { name: 'Keep it as one' }).click();
+  await expect(notes).toHaveValue('two benches\n- [ ] Tom: ring the Hales by thurs\n');
+  await expect(page.getByText('sounds like a promise')).toHaveCount(0);
+
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press('ControlOrMeta+ArrowDown');
+  await page.keyboard.type('bring tea');
+  await page.getByRole('button', { name: 'Mark this line as a promise' }).click();
+  await page.getByRole('menuitem', { name: 'Someone else will' }).click();
+  await expect.poll(() => notes.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('Name');
+  await page.keyboard.type('Sam');
+  await expect(notes).toHaveValue(/- \[ \] Sam: bring tea$/);
+  // The list tells it apart by how its notes begin
+  await expect(page.getByRole('link', { name: /^two benches/ })).toBeVisible();
+});
+
+test('the marks stay in sight under long notes', async ({ page }) => {
+  await ready(page, '/');
+  await page.getByTestId('home').getByRole('button', { name: 'New meeting', exact: true }).click();
+  const notes = page.getByRole('textbox', { name: 'My notes' });
+  await notes.fill(Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n'));
+  await page.getByRole('heading', { name: 'My notes' }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole('button', { name: 'Decision' })).toBeInViewport();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/typed-long.png` });
+});
+
+test('before you meet two people says whose each promise is, and starts the meeting with them', async ({ page }) => {
+  await ready(page, '/promises/?view=before&with=person-lou,person-priya', { typed: true });
+  const sheet = page.getByRole('region', { name: /^Before you meet/ }).last();
+  await expect(page.getByRole('list', { name: 'What they promised' })).toContainText('Lou');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/typed-before-two.png` });
+  await sheet.getByRole('button', { name: 'Start the meeting' }).click();
+  await expect(page.getByRole('textbox', { name: 'My notes' })).toBeFocused();
+  await expect(page.locator('.who-there-name')).toHaveCount(2);
 });

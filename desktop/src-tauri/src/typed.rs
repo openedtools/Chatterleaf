@@ -15,16 +15,27 @@ use crate::library::Library;
 use crate::people_names::{due_in, owners};
 use crate::speakers::{next_key, Speaker};
 
+/// Whose a note's promise is
+#[derive(Debug, Clone, PartialEq)]
+pub enum Whose {
+    /// The person's own: no name, or "me"
+    Mine,
+    /// These, as written: people the library knows, or "me" among them
+    Theirs(Vec<String>),
+    /// It begins like a name the library does not know, so nobody is guessed
+    Unsure,
+}
+
 /// Something a note says someone took on
 #[derive(Debug, Clone, PartialEq)]
 pub struct Noted {
-    /// Names as written; empty when it is the person's own
-    pub owners: Vec<String>,
+    pub whose: Whose,
     pub task: String,
     pub due: Option<String>,
     pub done: bool,
-    /// The line as it stands in the note, to find it again
+    /// The line's words, to find it again (`words_of`), and how many before it say the same
     pub line: String,
+    pub nth: usize,
 }
 
 /// The words after a list mark
@@ -33,25 +44,113 @@ fn item(line: &str) -> &str {
     ["- ", "* ", "+ "].iter().find_map(|m| line.strip_prefix(m)).unwrap_or(line).trim_start()
 }
 
-/// Whether a line's box is ticked, and the words after it; None when it has no box
-fn boxed(line: &str) -> Option<(bool, &str)> {
-    let rest = item(line).strip_prefix('[')?;
-    let mut chars = rest.chars();
-    let done = match chars.next()? {
-        ']' => return Some((false, rest[1..].trim())),
-        ' ' => false,
-        'x' | 'X' => true,
-        _ => return None,
-    };
-    chars.as_str().strip_prefix(']').map(|words| (done, words.trim()))
+/// A line's box: where it stands, whether it is ticked, and the words after it
+struct Boxed<'a> {
+    at: std::ops::Range<usize>,
+    done: bool,
+    words: &'a str,
+}
+
+/// The box a line begins with, also as the editor's text escapes it. `[x](address)` is a link.
+fn boxed(line: &str) -> Option<Boxed<'_>> {
+    let from = line.len() - item(line.trim_end()).len() - (line.len() - line.trim_end().len());
+    let rest = &line[from..];
+    ["[ ]", "[]", "[x]", "[X]", "\\[ \\]", "\\[\\]", "\\[x\\]", "\\[X\\]"].iter().find_map(|b| {
+        let words = rest.strip_prefix(b)?;
+        (words.is_empty() || words.starts_with(char::is_whitespace)).then(|| Boxed { at: from..from + b.len(), done: b.contains(['x', 'X']), words: words.trim() })
+    })
+}
+
+/// A boxed line's words without Markdown's marks, the same however the line is stored
+fn words_of(text: &str) -> String {
+    text.chars().filter(|c| !matches!(c, '\\' | '*' | '_' | '~' | '`')).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The words of a line's box, and whether it is ticked
+pub(crate) fn box_on(line: &str) -> Option<(String, bool)> {
+    boxed(line).map(|b| (words_of(b.words), b.done))
+}
+
+/// The line with its box ticked or not; everything else in it stays
+pub(crate) fn with_tick(line: &str, done: bool) -> String {
+    match boxed(line) {
+        Some(b) => {
+            let mark = match (line[b.at.clone()].starts_with('\\'), done) {
+                (true, true) => "\\[x\\]",
+                (true, false) => "\\[ \\]",
+                (false, true) => "[x]",
+                (false, false) => "[ ]",
+            };
+            format!("{}{mark}{}", &line[..b.at.start], &line[b.at.end..])
+        }
+        None => line.to_string(),
+    }
+}
+
+/// A line as it reads: escapes, bold and code marks gone, a link as its words
+fn readable(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c == '\\' {
+            if let Some(next) = rest[1..].chars().next().filter(|n| n.is_ascii_punctuation()) {
+                out.push(next);
+                rest = &rest[1 + next.len_utf8()..];
+                continue;
+            }
+        }
+        if let Some(after) = ["**", "~~", "`"].iter().find_map(|m| rest.strip_prefix(m)) {
+            rest = after;
+            continue;
+        }
+        if let Some((label, after)) = rest.strip_prefix('[').and_then(|r| r.split_once("](")) {
+            if let Some((_, after)) = after.split_once(')').filter(|(href, _)| !label.contains('[') && !href.contains(char::is_whitespace)) {
+                out.push_str(label);
+                rest = after;
+                continue;
+            }
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out.trim().to_string()
 }
 
 const ME: [&str; 3] = ["me", "i", "myself"];
-const DAYS: [&str; 26] = [
-    "mon", "monday", "tue", "tues", "tuesday", "wed", "wednesday", "thu", "thur", "thurs", "thursday", "fri", "friday", "sat", "saturday", "sun", "sunday",
-    "today", "tonight", "tomorrow", "next", "end", "noon", "eod", "eow", "this",
+const DAYS: [&str; 17] =
+    ["mon", "monday", "tue", "tues", "tuesday", "wed", "wednesday", "thu", "thur", "thurs", "thursday", "fri", "friday", "sat", "saturday", "sun", "sunday"];
+const SOON: [&str; 7] = ["today", "tonight", "tomorrow", "noon", "midnight", "eod", "eow"];
+const MONTHS: [&str; 24] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "january", "february", "march", "april", "june", "july", "august",
+    "september", "october", "november", "december",
 ];
-const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/// Months that are people's names too: a day must stand with them
+const ALSO_NAMES: [&str; 4] = ["may", "april", "june", "august"];
+
+/// Whether these words name a day or an hour: "Fri", "14 January", "end of March", "5pm"
+fn is_when(words: &[String]) -> bool {
+    let w: Vec<&str> = words.iter().map(String::as_str).collect();
+    let month = |w: &str| MONTHS.contains(&w);
+    let number = |w: &str| {
+        let digits = w.trim_end_matches(char::is_alphabetic);
+        (1..=2).contains(&digits.len()) && digits.chars().all(|c| c.is_ascii_digit()) && ["", "st", "nd", "rd", "th"].contains(&&w[digits.len()..])
+    };
+    let hour = |w: &str| {
+        let bare = w.trim_end_matches("am").trim_end_matches("pm");
+        (bare.len() < w.len() || bare.contains(':')) && bare.chars().all(|c| c.is_ascii_digit() || c == ':') && bare.starts_with(|c: char| c.is_ascii_digit())
+    };
+    let iso = |w: &str| w.len() == 10 && w.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+    let year = |w: &str| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit());
+    match w.as_slice() {
+        [one] => DAYS.contains(one) || SOON.contains(one) || iso(one) || hour(one) || (month(one) && !ALSO_NAMES.contains(one)),
+        [day, rest @ ..] if DAYS.contains(day) => matches!(rest, ["morning" | "afternoon" | "evening" | "night" | "noon"]) || is_when(&words[1..]),
+        ["next" | "this", what] => DAYS.contains(what) || month(what) || ["week", "month", "year", "quarter"].contains(what),
+        ["end", "of", rest @ ..] => matches!(rest, ["day" | "week" | "month" | "year" | "quarter"]) || matches!(rest, [m] if month(m)) || matches!(rest, ["the" | "this" | "next", "day" | "week" | "month" | "year" | "quarter"]),
+        [a, b] => (number(a) && month(b)) || (month(a) && number(b)),
+        [a, b, y] => year(y) && ((number(a) && month(b)) || (month(a) && number(b))),
+        _ => false,
+    }
+}
 
 /// "send the budget by Fri" as the task and its day; other uses of "by" stay in the task
 pub(crate) fn by_when(text: &str) -> (String, Option<String>) {
@@ -61,49 +160,79 @@ pub(crate) fn by_when(text: &str) -> (String, Option<String>) {
     let Some(at) = text.to_ascii_lowercase().rfind(" by ") else { return (text.to_string(), None) };
     let when = text[at + 4..].trim().trim_end_matches('.');
     let words: Vec<String> = when.split_whitespace().map(|w| w.trim_end_matches(',').to_lowercase()).collect();
-    let is_day = |w: &str| DAYS.contains(&w) || w.starts_with(|c: char| c.is_ascii_digit()) || MONTHS.iter().any(|m| w.starts_with(m) && w.len() <= 9);
-    match words.first() {
-        Some(first) if words.len() <= 4 && is_day(first) && !text[..at].trim().is_empty() => (text[..at].trim().to_string(), Some(when.to_string())),
-        _ => (text.to_string(), None),
+    if !text[..at].trim().is_empty() && is_when(&words) {
+        (text[..at].trim().to_string(), Some(when.to_string()))
+    } else {
+        (text.to_string(), None)
     }
 }
 
-/// Whether words before a colon read as names: `known` says who the library has; someone it does
-/// not have yet counts when written like a name ("Lou", "Dana Reed")
-fn named(before: &str, known: &impl Fn(&str) -> bool) -> Option<Vec<String>> {
-    let who = owners(before.trim().trim_matches('*'));
-    let like_a_name = |n: &str| n.split_whitespace().count() <= 3 && n.split_whitespace().all(|w| w.chars().next().is_some_and(|c| c.is_alphabetic() && !c.is_lowercase()));
-    (!who.is_empty() && who.iter().all(|n| ME.contains(&n.to_lowercase().as_str()) || known(n) || like_a_name(n))).then_some(who)
+/// Whose the words before a colon make it, and whether they are a name at all. `known` says who
+/// the library has.
+fn named(before: &str, known: &impl Fn(&str) -> bool) -> Option<Whose> {
+    let before = before.trim();
+    // "Finch, Ada" is one person when the library has them so
+    let who = if known(before) { vec![before.to_string()] } else { owners(before) };
+    if !who.is_empty() && who.iter().all(|n| is_me(n) || known(n)) {
+        return Some(if who.iter().all(|n| is_me(n)) { Whose::Mine } else { Whose::Theirs(who) });
+    }
+    // "Dana", "Dana Reed": like a name, but not "URGENT" or "Friday"
+    let like_a_name = |n: &String| {
+        let small = n.to_lowercase();
+        n.split_whitespace().count() <= 3
+            && !DAYS.contains(&small.as_str())
+            && n.split_whitespace().all(|w| w.starts_with(char::is_uppercase) && w.chars().skip(1).any(char::is_lowercase))
+    };
+    (!who.is_empty() && who.iter().all(|n| is_me(n) || known(n) || like_a_name(n))).then_some(Whose::Unsure)
 }
 
 /// Everything the notes say someone took on, in order
 pub fn noted(markdown: &str, known: impl Fn(&str) -> bool) -> Vec<Noted> {
-    let mut out = Vec::new();
+    let mut out: Vec<Noted> = Vec::new();
     for line in markdown.lines() {
-        let Some((done, words)) = boxed(line) else { continue };
-        let (who, task) = match words.split_once(':') {
-            Some((before, rest)) => match named(before, &known) {
-                Some(who) => (who, rest.trim_start_matches('*').trim()),
-                None => (Vec::new(), words),
-            },
-            None => (Vec::new(), words),
+        let Some(b) = boxed(line) else { continue };
+        let key = words_of(b.words);
+        let nth = out.iter().filter(|n| n.line == key).count();
+        let words = readable(b.words);
+        let (whose, task) = match words.split_once(':').and_then(|(before, rest)| Some((named(before, &known)?, rest.trim()))) {
+            // The name stays in the words, for the person to see
+            Some((Whose::Unsure, _)) => (Whose::Unsure, words.as_str()),
+            Some(found) => found,
+            None => (Whose::Mine, words.as_str()),
         };
         let (task, due) = by_when(task);
         if task.chars().any(char::is_alphanumeric) {
-            out.push(Noted { owners: who, task, due, done, line: line.trim().to_string() });
+            out.push(Noted { whose, task, due, done: b.done, line: key, nth });
         }
     }
     out
 }
 
-/// Whether a name in the notes is the person writing them
+/// How notes begin, to tell unnamed meetings apart (as `firstWords` in the window)
+pub fn first_words(markdown: &str) -> Option<String> {
+    const MOST: usize = 60;
+    markdown.lines().find_map(|l| {
+        let l = item(l);
+        let digits = l.chars().take_while(char::is_ascii_digit).count();
+        let l = if digits > 0 { l[digits..].strip_prefix(". ").unwrap_or(l) } else { l };
+        let words = boxed(l).map_or(l, |b| b.words);
+        let words = readable(words.trim_start_matches('#'));
+        if words.starts_with("[image") || !words.chars().any(char::is_alphanumeric) {
+            return None;
+        }
+        let short: String = words.chars().take(MOST).collect();
+        Some(if words.chars().count() > MOST { format!("{}\u{2026}", short.trim_end()) } else { short })
+    })
+}
+
+/// Whether a name is the person writing the notes
 pub fn is_me(name: &str) -> bool {
     ME.contains(&name.to_lowercase().as_str())
 }
 
 /// What a line decides, when it says so
 fn decision(line: &str) -> Option<String> {
-    let line = item(line).replace("**", "");
+    let line = readable(item(line));
     let (word, rest) = line.split_once(':')?;
     let said = ["decision", "decisions", "decided", "agreed"].contains(&word.trim().to_lowercase().as_str());
     (said && rest.chars().any(char::is_alphanumeric)).then(|| rest.trim().to_string())
@@ -118,7 +247,7 @@ pub fn opening(markdown: &str, most: usize) -> Vec<String> {
     markdown
         .lines()
         .filter(|l| boxed(l).is_none() && decision(l).is_none() && !item(l).starts_with("[image"))
-        .map(|l| item(l).trim_start_matches('#').trim().to_string())
+        .map(|l| readable(item(l).trim_start_matches('#')))
         .filter(|l| l.chars().any(char::is_alphanumeric))
         .take(most)
         .collect()
@@ -158,29 +287,14 @@ impl Library {
         self.speakers(meeting_id).await
     }
 
-    /// Ticks (or unticks) a line of a meeting's notes, found by its words
-    pub async fn note_tick(&self, meeting_id: &str, line: &str, done: bool) -> Result<()> {
-        let now = self.notes(meeting_id).await?;
-        let wanted = boxed(line).map(|(_, words)| words.to_string());
-        let mut found = false;
-        let lines: Vec<String> = now
-            .markdown
-            .split('\n')
-            .map(|l| match boxed(l) {
-                Some((was, words)) if !found && was != done && Some(words) == wanted.as_deref() => {
-                    found = true;
-                    let at = l.find('[').unwrap_or(0);
-                    let after = l[at..].find(']').map_or(l.len(), |n| at + n + 1);
-                    format!("{}[{}]{}", &l[..at], if done { "x" } else { " " }, &l[after..])
-                }
-                _ => l.to_string(),
-            })
-            .collect();
-        if !found {
+    /// Ticks (or unticks) a line of a meeting's notes: the `nth` whose words are `line`. Only that
+    /// box changes, in the document and in its Markdown, in one transaction.
+    pub async fn note_tick(&self, meeting_id: &str, line: &str, nth: usize, done: bool) -> Result<()> {
+        let mut tx = self.change(meeting_id).await?;
+        if !crate::notes::tick(&mut tx, meeting_id, &words_of(line), nth, done).await? {
             return Err(anyhow!("That line of the notes has changed. Open the meeting to tick it there."));
         }
-        self.save_notes(meeting_id, &lines.join("\n"), Some(&now.markdown)).await?;
-        Ok(())
+        Self::finish(tx, meeting_id).await
     }
 }
 
@@ -202,8 +316,8 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub async fn note_tick(state: Lib<'_>, meeting_id: String, line: String, done: bool) -> Result<(), String> {
-        state.0.as_ref().map_err(Clone::clone)?.note_tick(&meeting_id, &line, done).await.map_err(plainly)
+    pub async fn note_tick(state: Lib<'_>, meeting_id: String, line: String, nth: usize, done: bool) -> Result<(), String> {
+        state.0.as_ref().map_err(Clone::clone)?.note_tick(&meeting_id, &line, nth, done).await.map_err(plainly)
     }
 }
 

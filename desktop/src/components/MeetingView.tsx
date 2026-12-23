@@ -12,6 +12,7 @@ import { AskBox } from './AskBox';
 import { MyNotes } from './MyNotes';
 import { WhoWasThere } from './WhoWasThere';
 import { RenameField } from './MeetingActions';
+import { firstWords, toNotes } from '@/lib/typed';
 import { MeetingMore } from './MeetingMore';
 import { CopyPanel, meetingItems } from './Handoff';
 import { isSlot, Transcript } from './Transcript';
@@ -449,7 +450,7 @@ type PageInfo = {
 };
 
 export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio: firstAudio = null, fresh = false, next: firstNext = null }: { meeting: Meeting; at?: number | null } & PageInfo) {
-  const { reading, setReading, renameMeeting, listing, fileMeeting } = useLibrary();
+  const { reading, setReading, renameMeeting, openMeeting, listing, fileMeeting } = useLibrary();
   // The folder as the list knows it, so a drag in the sidebar shows here at once
   const row = listing?.meetings.find((m) => m.id === loaded.id);
   const folder = row ? (listing?.folders.find((f) => f.id === row.folder_id) ?? null) : loaded.folder;
@@ -488,6 +489,10 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
   const [pageProblem, setPageProblem] = useState<string | null>(null);
   const [audio, setAudio] = useState<AudioView | null>(firstAudio);
   const [notes, setNotes] = useState(loaded.notes_markdown);
+  const notesSaved = (md: string) => {
+    setNotes(md);
+    openMeeting(loaded.id, firstWords(md));
+  };
   const [hidden, setHidden] = useState(false);
   useEffect(() => setHidden(readFlag(TRANSCRIPT_HIDDEN_KEY)), []);
   const split = useSplit();
@@ -557,7 +562,11 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
     <article className="meeting" data-reading={reading}>
       <header className="meeting-head">
         {naming && row ? (
-          <RenameField row={row} onDone={(said) => (setNaming(false), said && say(said))} />
+          <RenameField row={row} onDone={(said, left) => {
+              setNaming(false);
+              if (said) say(said);
+              if (!left) toNotes();
+            }} />
         ) : (
           <h1 tabIndex={-1}>
             {meeting.elsewhere || !row ? (
@@ -678,7 +687,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
         <div className="columns notes-first">
           <div className="middle">
             <NoRecording meetingId={meeting.id} elsewhere={meeting.elsewhere} />
-            <Notes meeting={meeting} focus={fresh} onSaved={setNotes} people={people} />
+            <Notes meeting={meeting} focus={fresh} onSaved={notesSaved} people={people} />
             {/* Parity: once there is something to tidy, or a summary to show */}
             {(notes?.trim() || writer.text || writer.phase !== 'idle') && summarySheet}
           </div>
@@ -692,7 +701,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
           <div className="middle">
             {summarySheet}
             <AskBox meetingId={meeting.id} segments={meeting.segments} onLine={goToTime} />
-            <Notes meeting={meeting} focus={fresh} onSaved={setNotes} people={people} />
+            <Notes meeting={meeting} focus={fresh} onSaved={notesSaved} people={people} />
           </div>
           {!hidden && !reading && <SplitBar share={split.share} onMove={split.set} columns={columns} />}
           {(!hidden || reading) && (

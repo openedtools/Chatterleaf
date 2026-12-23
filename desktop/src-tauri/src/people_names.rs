@@ -161,6 +161,12 @@ impl Names {
         out
     }
 
+    /// Whether a written name could be somebody here: one person, or one of several
+    pub fn knows(&self, written: &str) -> bool {
+        let words: Vec<String> = words(written).iter().map(|w| folded(w.text)).collect();
+        self.owner(written).is_some() || matches!(words.as_slice(), [one] if self.by_first.contains_key(one))
+    }
+
     /// Who an owner written in a summary is, or None when that is not certain. "Sam" is Sam Smith
     /// when he is the only Sam; "Sam S." must fit the last name; "Sam Smith" is never Sam Brown.
     pub fn owner(&self, written: &str) -> Option<usize> {
@@ -362,7 +368,9 @@ fn unlisted(line: &str) -> Option<Task> {
         _ => task,
     };
     let words = task.trim_end_matches('.').to_lowercase();
-    let nothing = NOBODY.contains(&words.as_str()) || ["none noted", "no action items", "nothing"].contains(&words.as_str());
+    let nothing = NOBODY.contains(&words.as_str())
+        || words == "nothing"
+        || ["none ", "no action", "no task", "no next step", "no follow"].iter().any(|n| words.starts_with(n));
     (!nothing && task.chars().any(char::is_alphanumeric)).then_some(Task { owners: Vec::new(), task, due, at })
 }
 

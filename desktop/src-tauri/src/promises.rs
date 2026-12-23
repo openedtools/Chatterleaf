@@ -42,8 +42,12 @@ pub struct Promise {
     pub meeting: Met,
     /// The line of the typed notes it stands on; None when a summary says it
     pub line: Option<String>,
+    /// How many lines before it there say the same
+    pub nth: usize,
     /// Ticked in the notes
     pub done: bool,
+    /// Those notes are another device's, so the tick cannot go in them
+    pub fixed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -114,46 +118,54 @@ impl Library {
         let names = Names::new(people.iter().map(|p| p.1.as_str()));
         let summaries = self.summaries(&meetings.iter().map(|m| m.met.id.as_str()).collect()).await?;
         let notes = self.typed_notes().await?;
+        let elsewhere: HashSet<String> =
+            sqlx::query_scalar("SELECT id FROM meetings WHERE origin_device IS NOT NULL").fetch_all(&self.pool).await?.into_iter().collect();
         let me = self.who_is_me().await?;
         let mine = me.map_or(PromiseBy { id: None, name: YOU.into() }, |m| PromiseBy { id: Some(m.id), name: m.name });
         let mut out: Vec<Promise> = Vec::new();
         for m in meetings {
-            let typed = notes.get(&m.met.id).map(|n| typed::noted(n, |name| names.owner(name).is_some())).unwrap_or_default();
+            let typed = notes.get(&m.met.id).map(|n| typed::noted(n, |name| names.knows(name))).unwrap_or_default();
             let here = out.len();
+            let person = |written: String| match names.owner(&written) {
+                _ if typed::is_me(&written) => mine.clone(),
+                Some(i) => PromiseBy { id: Some(people[i].0.clone()), name: people[i].1.clone() },
+                None => PromiseBy { id: None, name: written },
+            };
             out.extend(typed.into_iter().map(|t| {
                 let mut by: Vec<PromiseBy> = Vec::new();
-                for written in t.owners {
-                    let one = match names.owner(&written) {
-                        _ if typed::is_me(&written) => mine.clone(),
-                        Some(i) => PromiseBy { id: Some(people[i].0.clone()), name: people[i].1.clone() },
-                        None => PromiseBy { id: None, name: written },
-                    };
-                    if !by.contains(&one) {
-                        by.push(one);
+                match t.whose {
+                    typed::Whose::Mine => by.push(mine.clone()),
+                    typed::Whose::Unsure => {}
+                    typed::Whose::Theirs(who) => {
+                        for one in who.into_iter().map(&person) {
+                            if !by.contains(&one) {
+                                by.push(one);
+                            }
+                        }
                     }
                 }
-                if by.is_empty() {
-                    by.push(mine.clone());
-                }
-                Promise { task: t.task, by, due: t.due, at: None, meeting: m.met.clone(), line: Some(t.line), done: t.done }
+                let fixed = elsewhere.contains(&m.met.id);
+                Promise { task: t.task, by, due: t.due, at: None, meeting: m.met.clone(), line: Some(t.line), nth: t.nth, done: t.done, fixed }
             }));
             let Some(text) = summaries.get(&m.met.id) else { continue };
             // A summary that tidied the notes says the same again: the note's own line stands
-            let said: HashSet<String> = out[here..].iter().map(|p| same_words(&p.task)).collect();
-            out.extend(every_task(text).into_iter().map(|t| owned(t, &names)).filter(|t| !said.contains(&same_words(&t.task))).map(|t| {
+            let said: Vec<(String, Vec<PromiseBy>)> = out[here..].iter().map(|p| (same_words(&p.task), p.by.clone())).collect();
+            let repeats = |p: &Promise| {
+                let words = same_words(&p.task);
+                // Said by somebody else, it is another promise
+                said.iter().any(|(w, by)| *w == words && (p.by.is_empty() || by.is_empty() || by.iter().any(|b| p.by.contains(b))))
+            };
+            let told = every_task(text).into_iter().map(|t| owned(t, &names)).map(|t| {
                 let mut by: Vec<PromiseBy> = Vec::new();
-                for written in t.owners {
-                    let one = match names.owner(&written) {
-                        Some(i) => PromiseBy { id: Some(people[i].0.clone()), name: people[i].1.clone() },
-                        None => PromiseBy { id: None, name: written },
-                    };
+                for one in t.owners.into_iter().map(&person) {
                     // "Sam, Sam B." can be one person
                     if !by.contains(&one) {
                         by.push(one);
                     }
                 }
-                Promise { task: t.task, by, due: t.due, at: t.at, meeting: m.met.clone(), line: None, done: false }
-            }));
+                Promise { task: t.task, by, due: t.due, at: t.at, meeting: m.met.clone(), line: None, nth: 0, done: false, fixed: false }
+            });
+            out.extend(told.filter(|p| !repeats(p)));
         }
         Ok(out)
     }

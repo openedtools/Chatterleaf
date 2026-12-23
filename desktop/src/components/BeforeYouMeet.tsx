@@ -13,6 +13,7 @@ import { beforeMeeting, isDone, lateFirst, promiseKey, type Before, type Promise
 import type { Person } from '@/lib/types';
 import { Torn } from './Paper';
 import { PaperScrap } from './PaperScrap';
+import { useNewMeeting } from './MeetingActions';
 import { PromiseList, useDone } from './PromiseList';
 
 /** How many people are offered before anything is typed */
@@ -28,6 +29,7 @@ export function BeforeYouMeet({ chosen, onChoose }: { chosen: string[]; onChoose
   const [before, setBefore] = useState<Before | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const { done, mark, problem: tickProblem } = useDone();
+  const { make, busy } = useNewMeeting();
   // Ticked here stays in sight until the page is left, so a slip can be taken back
   const [ticked, setTicked] = useState<Set<string>>(new Set());
 
@@ -115,7 +117,12 @@ export function BeforeYouMeet({ chosen, onChoose }: { chosen: string[]; onChoose
       )}
       {before && before.people.length > 0 && (
         <Torn tone="sheet" seed={6} label={`Before you meet ${who}`}>
-          <h2 className="section-title">Before you meet {who}</h2>
+          <div className="before-head">
+            <h2 className="section-title">Before you meet {who}</h2>
+            <button type="button" className="text-link" disabled={busy} onClick={() => void make(null, before.people.map((p) => p.name))}>
+              Start the meeting
+            </button>
+          </div>
           <p className="model-note">
             {last
               ? `${count(before.times, 'meeting')} together. The last was ${last.meeting.created_at ? shortDate(last.meeting.created_at) : 'on a day that is not known'}.`
@@ -126,7 +133,7 @@ export function BeforeYouMeet({ chosen, onChoose }: { chosen: string[]; onChoose
           <div className="before-sides">
             <div>
               <h3 className="part-title">{several ? 'They promised' : `${who} promised`}</h3>
-              {theirs.length > 0 ? <PromiseList promises={theirs} done={done} onMark={tick} label="What they promised" /> : <p className="model-note">Nothing open.</p>}
+              {theirs.length > 0 ? <PromiseList promises={theirs} done={done} onMark={tick} label="What they promised" owners={several} /> : <p className="model-note">Nothing open.</p>}
             </div>
             <div>
               <h3 className="part-title">You promised</h3>

@@ -8,7 +8,7 @@ import type { Speaker } from './speakers';
 export const addAttendee = (meetingId: string, name: string) => invoke<Speaker[]>('attendee_add', { meetingId, name });
 export const removeAttendee = (meetingId: string, key: string) => invoke<Speaker[]>('attendee_remove', { meetingId, key });
 /** Ticks the box of that line in the meeting's notes */
-export const tickNote = (meetingId: string, line: string, done: boolean) => invoke<void>('note_tick', { meetingId, line, done });
+export const tickNote = (meetingId: string, line: string, nth: number, done: boolean) => invoke<void>('note_tick', { meetingId, line, nth, done });
 
 /** Who was there, once each, by name */
 export function whoWasThere(all: Speaker[]): { key: string; name: string; spoke: boolean }[] {
@@ -21,18 +21,73 @@ export function whoWasThere(all: Speaker[]): { key: string; name: string; spoke:
   return [...out.values()];
 }
 
-const MARK = /^(\s*)(?:[-*+] )?(?:\[[ xX]?\] ?|(?:decision|decided): ?)?/i;
+/** The names in what was typed: "Priya, Tom and Lou" is three, unless one person is called so */
+export function namesIn(typed: string, known: string[] = []): string[] {
+  const whole = typed.trim();
+  if (known.some((n) => n.toLowerCase() === whole.toLowerCase())) return [whole];
+  return whole.split(/[,;]|\s+(?:and|&)\s+/i).map((n) => n.replace(/^(?:and|&)\s+/i, '').trim()).filter(Boolean);
+}
+
+/** The keyboard goes to My notes */
+export const toNotes = () => void requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-my-notes] textarea')?.focus());
+
+/** How notes begin, to tell unnamed meetings apart (as `first_words` in the core) */
+export function firstWords(markdown: string): string | null {
+  for (const line of markdown.split('\n')) {
+    const words = line.replace(/^\s*(?:[-*+] |#+ |\d+\. )?(?:\\?\[[ xX]?\\?\] )?/, '').replace(/\\(?=[^\p{L}\p{N}\s])|\*\*|~~|`/gu, '').trim();
+    if (/^\[image/i.test(words) || !/[\p{L}\p{N}]/u.test(words)) continue;
+    const chars = [...words];
+    return chars.length > 60 ? `${chars.slice(0, 60).join('').trimEnd()}\u2026` : words;
+  }
+  return null;
+}
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export type Sounds = { from: number; to: number; who: string; words: string; line: string };
+
+/** The last line that reads like something someone took on ("Tom to ring the Hales by Thursday",
+ *  "I'll send it") and is not marked. `typing` is where the cursor is, whose line is not done yet. */
+export function soundsPromised(text: string, people: string[], typing: number | null, no: Set<string>): Sounds | null {
+  const names = new Map<string, string>();
+  for (const n of people) {
+    const first = n.split(' ')[0].toLowerCase();
+    names.set(n.toLowerCase(), n);
+    if (people.filter((o) => o.split(' ')[0].toLowerCase() === first).length === 1) names.set(first, n);
+  }
+  const who = [...names.keys()].sort((a, b) => b.length - a.length).map(escaped).join('|');
+  const said = new RegExp(`^\\s*(?:[-*+] )?(?:(i[\u2019']ll|i will|i need to|i have to)|(${who || '(?!)'}) (?:to|will|needs to|has to)) (?!not |be |have )(\\S.*)$`, 'iu');
+  let found: Sounds | null = null;
+  let from = 0;
+  for (const line of text.split('\n')) {
+    const to = from + line.length;
+    const m = typing != null && typing >= from && typing <= to ? null : said.exec(line);
+    if (m && !no.has(line)) found = { from, to, who: m[1] ? 'me' : names.get(m[2].toLowerCase())!, words: m[3], line };
+    from = to + 1;
+  }
+  return found;
+}
+
+const MARK = /^(\s*)(?:[-*+] )?(?:(\[[ xX]?\]) ?|(decision|decided): ?)?/i;
 
 /** Marks the line the cursor is on, keeping its words. `who` is null for a decision, '' for a
- *  promise with nobody named yet. The cursor goes to the end of the line. */
-export function markLine(text: string, at: number, who: string | null): { text: string; at: number } {
+ *  promise with nobody named yet. A name the line had before (one of `people`) gives way, a
+ *  tick stays, and a picture's line is left alone. Marked the same way again, it is plain. The cursor goes to the end of the line. */
+export function markLine(text: string, at: number, who: string | null, people: string[] = []): { text: string; at: number } {
   const from = text.lastIndexOf('\n', at - 1) + 1;
   const end = text.indexOf('\n', at);
   const to = end < 0 ? text.length : end;
   const line = text.slice(from, to);
-  const [mark, space] = line.match(MARK)!;
-  const words = line.slice(mark.length);
-  const next = `${space}- ${who === null ? 'Decision: ' : who ? `[ ] ${who}: ` : '[ ] '}${words}`;
+  if (/^\s*\[image/i.test(line)) return { text, at };
+  const [mark, space, box, decided] = line.match(MARK)!;
+  let words = line.slice(mark.length);
+  const colon = words.indexOf(':');
+  const had = words.slice(0, colon).trim().toLowerCase();
+  const owned = !!box && colon > 0 && ['me', ...people].some((n) => n.toLowerCase() === had);
+  if (owned) words = words.slice(colon + 1).trimStart();
+  const again = who === null ? !!decided : owned && had === who.toLowerCase();
+  const tick = box && /x/i.test(box) ? '[x]' : '[ ]';
+  const next = again ? space + words : `${space}- ${who === null ? 'Decision: ' : who ? `${tick} ${who}: ` : `${tick} `}${words}`;
   return { text: text.slice(0, from) + next + text.slice(to), at: from + next.length };
 }
 
@@ -40,7 +95,7 @@ export function markLine(text: string, at: number, who: string | null): { text: 
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const DAY_WORD = /^(sun|mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?)(day)?$/;
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const LONG_AGO = 60 * 86_400_000;
 
 /** The day a promise is due, reckoned from its meeting ("Friday" is the first one after it), or
@@ -61,7 +116,7 @@ export function dueDay(due: string | null, met: string | null): Date | null {
   const rest = DAY_WORD.test(words[0]) ? words.slice(1) : words;
   if (rest.length < 2 || rest.length > 3) return null;
   const n = rest.findIndex((w) => /^\d{1,2}$/.test(w));
-  const month = n === 0 || n === 1 ? MONTHS.findIndex((m) => new RegExp(`^${m}[a-z]*$`).test(rest[1 - n])) : -1;
+  const month = n === 0 || n === 1 ? MONTHS.findIndex((m) => rest[1 - n] === m || rest[1 - n] === m.slice(0, 3) || (m === 'september' && rest[1 - n] === 'sept')) : -1;
   if (month < 0) return null;
   if (rest.length === 3) return /^\d{4}$/.test(rest[2]) ? real(Number(rest[2]), month, Number(rest[n])) : null;
   const day = real(from.getFullYear(), month, Number(rest[n]));

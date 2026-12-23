@@ -44,7 +44,8 @@ test('today shows the time, last year the numbers, and a default name reads New 
       const out = (await inner(cmd, args)) as { meetings?: { title: string; created_at: string }[] };
       if (!out || typeof out !== 'object' || !Array.isArray(out.meetings)) return out;
       const change = [
-        { title: 'Meeting, 16 Dec 2026 14:05', created_at: '2026-12-16T14:05:00.000Z' },
+        // With no notes: with some, the list shows how they begin (typed.spec.ts)
+        { title: 'Meeting, 16 Dec 2026 14:05', created_at: '2026-12-16T14:05:00.000Z', opening: null },
         { title: 'Recording, 9 Dec 2026 08:30', created_at: '2026-12-09T08:30:00.000Z' },
         { title: '2025-12-16 Budget review', created_at: '2025-12-16T14:05:00.000Z' },
       ];

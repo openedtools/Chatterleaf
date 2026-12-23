@@ -128,8 +128,8 @@ export async function mockPeople(page: Page, options: PeopleOptions = {}) {
 
     if (o.typed) {
       promises.unshift(
-        { ...vow(0, 'Send the budget', [['person-alex', 'Alex Morgan']], 'Friday'), line: '[ ] me: Send the budget by Friday', done: false } as (typeof promises)[number],
-        { ...vow(0, 'Water the ferns', [['person-lou', 'Lou']]), line: '- [x] Lou: Water the ferns', done: true } as (typeof promises)[number],
+        { ...vow(0, 'Send the budget', [['person-alex', 'Alex Morgan']], 'Friday'), line: 'me: Send the budget by Friday', nth: 0, done: false } as (typeof promises)[number],
+        { ...vow(0, 'Water the ferns', [['person-lou', 'Lou']]), line: 'Lou: Water the ferns', nth: 0, done: true } as (typeof promises)[number],
         vow(0, 'Find a new shed key', []),
       );
     }
