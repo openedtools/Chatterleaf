@@ -199,6 +199,8 @@ export type Found = {
   in_title: boolean;
   snippet: Snippet | null;
   lines: number;
+  /** The words are in the typed notes */
+  in_notes?: boolean;
 };
 
 // ===== AE6: meetings made, renamed and deleted; the meeting page (desktop/src-tauri/src/meetings.rs) =====

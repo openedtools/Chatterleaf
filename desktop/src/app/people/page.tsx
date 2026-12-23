@@ -151,7 +151,7 @@ function People() {
       </nav>
       {view === 'list' ? (
         <>
-          <p className="lede">Everyone named as a speaker. To name someone, open a meeting and click a speaker in “Who spoke when”.</p>
+          <p className="lede">Everyone you have met. In a meeting, add who was there under its title, or click a speaker in “Who spoke when”.</p>
           {problem && (
             <p className="problem" role="alert">
               {problem}

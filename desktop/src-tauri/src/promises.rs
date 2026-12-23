@@ -1,25 +1,31 @@
-//! Promises (a prototype): everything the summaries say someone took on, gathered from every
+//! Promises (a prototype): everything the summaries and the typed notes say someone took on, gathered from every
 //! meeting; and what to know before meeting someone again. Like the people map, nothing here is
-//! stored and no AI is asked: each answer is read afresh from the summaries, so a changed or
+//! stored and no AI is asked: each answer is read afresh from them, so a changed or
 //! deleted meeting leaves nothing behind.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
 use serde::Serialize;
 
 use crate::library::Library;
 use crate::people_links::{Chosen, MapMe, Met, TalksAbout, Which};
-use crate::people_names::{decisions, tasks, Names};
+use crate::people_names::{decisions, every_task, Names, Task};
+use crate::typed;
 
 /// The most people one "Before you meet" is about
 pub const MOST_ASKED: usize = 8;
 /// How many earlier meetings it shows
 const LAST_MEETINGS: usize = 3;
+/// How many lines of the last meeting's notes it shows
+const NOTE_LINES: usize = 5;
+/// The person's own promise, when nobody is marked "This is me"
+pub const YOU: &str = "You";
 /// How many topics it shows
 const MOST_TOPICS: usize = 8;
 
-/// Who took something on: the person it means, or only the words when nobody (or two people) fit
+/// Who took something on: the person it means, or only the words when nobody (or two people) fit.
+/// A promise by nobody at all has no owner a summary named.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PromiseBy {
     pub id: Option<String>,
@@ -34,6 +40,10 @@ pub struct Promise {
     pub due: Option<String>,
     pub at: Option<f64>,
     pub meeting: Met,
+    /// The line of the typed notes it stands on; None when a summary says it
+    pub line: Option<String>,
+    /// Ticked in the notes
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -48,13 +58,15 @@ pub struct Promises {
 pub struct Earlier {
     pub meeting: Met,
     pub decisions: Vec<String>,
+    /// The first lines of what was typed there, for the latest meeting only
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Before {
     pub people: Vec<MapMe>,
     pub me: Option<MapMe>,
-    /// Meetings where all of them spoke
+    /// Meetings where all of them were
     pub times: usize,
     /// The latest of those, newest first
     pub earlier: Vec<Earlier>,
@@ -66,7 +78,33 @@ pub struct Before {
     pub topics: Vec<TalksAbout>,
 }
 
+/// "Priya to write the plan" and "Sam will test it" as theirs, when the library knows that name
+fn owned(t: Task, names: &Names) -> Task {
+    if !t.owners.is_empty() {
+        return t;
+    }
+    for joint in [" to ", " will ", " needs to ", " should ", ": "] {
+        let Some((who, rest)) = t.task.split_once(joint) else { continue };
+        let owners = crate::people_names::owners(who);
+        if !owners.is_empty() && owners.iter().all(|n| names.owner(n).is_some()) && !rest.trim().is_empty() {
+            let (task, due) = typed::by_when(rest.trim());
+            return Task { owners, task, due: t.due.or(due), at: t.at };
+        }
+    }
+    t
+}
+
+/// A task's words alone, for telling that two lines say the same
+fn same_words(task: &str) -> String {
+    task.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().join(" ")
+}
+
 impl Library {
+    /// Every meeting's typed notes
+    async fn typed_notes(&self) -> Result<HashMap<String, String>> {
+        Ok(sqlx::query_as::<_, (String, String)>("SELECT meeting_id, body_markdown FROM meeting_user_notes").fetch_all(&self.pool).await?.into_iter().collect())
+    }
+
     async fn who_is_me(&self) -> Result<Option<MapMe>> {
         let me: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM people WHERE is_me = 1 ORDER BY id LIMIT 1").fetch_optional(&self.pool).await?;
         Ok(me.map(|(id, name)| MapMe { id, name }))
@@ -75,10 +113,34 @@ impl Library {
     async fn promised(&self, meetings: &[Chosen], people: &[(String, String)]) -> Result<Vec<Promise>> {
         let names = Names::new(people.iter().map(|p| p.1.as_str()));
         let summaries = self.summaries(&meetings.iter().map(|m| m.met.id.as_str()).collect()).await?;
-        let mut out = Vec::new();
+        let notes = self.typed_notes().await?;
+        let me = self.who_is_me().await?;
+        let mine = me.map_or(PromiseBy { id: None, name: YOU.into() }, |m| PromiseBy { id: Some(m.id), name: m.name });
+        let mut out: Vec<Promise> = Vec::new();
         for m in meetings {
+            let typed = notes.get(&m.met.id).map(|n| typed::noted(n, |name| names.owner(name).is_some())).unwrap_or_default();
+            let here = out.len();
+            out.extend(typed.into_iter().map(|t| {
+                let mut by: Vec<PromiseBy> = Vec::new();
+                for written in t.owners {
+                    let one = match names.owner(&written) {
+                        _ if typed::is_me(&written) => mine.clone(),
+                        Some(i) => PromiseBy { id: Some(people[i].0.clone()), name: people[i].1.clone() },
+                        None => PromiseBy { id: None, name: written },
+                    };
+                    if !by.contains(&one) {
+                        by.push(one);
+                    }
+                }
+                if by.is_empty() {
+                    by.push(mine.clone());
+                }
+                Promise { task: t.task, by, due: t.due, at: None, meeting: m.met.clone(), line: Some(t.line), done: t.done }
+            }));
             let Some(text) = summaries.get(&m.met.id) else { continue };
-            out.extend(tasks(text).into_iter().map(|t| {
+            // A summary that tidied the notes says the same again: the note's own line stands
+            let said: HashSet<String> = out[here..].iter().map(|p| same_words(&p.task)).collect();
+            out.extend(every_task(text).into_iter().map(|t| owned(t, &names)).filter(|t| !said.contains(&same_words(&t.task))).map(|t| {
                 let mut by: Vec<PromiseBy> = Vec::new();
                 for written in t.owners {
                     let one = match names.owner(&written) {
@@ -90,7 +152,7 @@ impl Library {
                         by.push(one);
                     }
                 }
-                Promise { task: t.task, by, due: t.due, at: t.at, meeting: m.met.clone() }
+                Promise { task: t.task, by, due: t.due, at: t.at, meeting: m.met.clone(), line: None, done: false }
             }));
         }
         Ok(out)
@@ -127,14 +189,29 @@ impl Library {
 
         let latest: Vec<&Chosen> = together.iter().copied().take(LAST_MEETINGS).collect();
         let summaries = self.summaries(&latest.iter().map(|m| m.met.id.as_str()).collect()).await?;
+        let notes = self.typed_notes().await?;
         let earlier = latest
             .iter()
-            .map(|m| Earlier { meeting: m.met.clone(), decisions: summaries.get(&m.met.id).map(|t| decisions(t)).unwrap_or_default() })
+            .enumerate()
+            .map(|(n, m)| {
+                let typed = notes.get(&m.met.id).map(String::as_str).unwrap_or_default();
+                let mut settled = typed::noted_decisions(typed);
+                for d in summaries.get(&m.met.id).map(|t| decisions(t)).unwrap_or_default() {
+                    if !settled.iter().any(|s| same_words(s) == same_words(&d)) {
+                        settled.push(d);
+                    }
+                }
+                Earlier { meeting: m.met.clone(), decisions: settled, notes: if n == 0 { typed::opening(typed, NOTE_LINES) } else { Vec::new() } }
+            })
             .collect();
 
         let wanted: HashSet<&str> = asked.iter().map(|i| people[*i].0.as_str()).collect();
         let is_theirs = |p: &Promise| p.by.iter().any(|b| b.id.as_deref().is_some_and(|id| wanted.contains(id)));
-        let is_mine = |p: &Promise| me.as_ref().is_some_and(|m| p.by.iter().any(|b| b.id.as_deref() == Some(m.id.as_str())));
+        let is_mine = |p: &Promise| p.by.iter().any(|b| match (&b.id, &me) {
+            (Some(id), Some(m)) => *id == m.id,
+            (None, None) => b.name == YOU,
+            _ => false,
+        });
         let all = self.promised(&meetings, &people).await?;
         let theirs = all.iter().filter(|p| is_theirs(p)).cloned().collect();
         // Something taken on together stands once, with theirs

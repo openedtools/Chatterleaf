@@ -43,7 +43,7 @@ export function useNewMeeting() {
 }
 
 /** A meeting's name typed in place: Enter keeps it, Escape leaves it as it was */
-function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: string | null) => void }) {
+export function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: string | null) => void }) {
   const { renameMeeting: showName } = useLibrary();
   const [name, setName] = useState(row.title);
   const [problem, setProblem] = useState<string | null>(null);

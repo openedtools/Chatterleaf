@@ -3735,27 +3735,90 @@ kbd {
 
 /* A meeting with notes and no recording yet */
 .no-recording {
-  margin: 8px 0 16px;
-  padding: 18px 20px;
-  border: 1px dashed rgb(var(--line-strong) / 0.45);
-  border-radius: 8px;
-  background: rgb(var(--sheet) / 0.5);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 4px 0 14px;
 }
 
 .no-recording h3 {
-  margin: 0 0 4px;
-  font-size: 17px;
+  margin: 0;
+  font-size: 14px;
 }
 
 .no-recording p {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 13.5px;
   color: rgb(var(--ink-muted));
 }
 
-.no-recording .why {
-  margin: 8px 0 0;
-  font-size: 12.5px;
+/* A sheet whose menu is open lies over the next one */
+.torn:has([aria-haspopup][aria-expanded='true']) {
+  position: relative;
+  z-index: 5;
+}
+
+.title-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: text;
+}
+
+.title-button:hover {
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--line-strong) / 0.6);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+}
+
+/* Who was at a meeting */
+.who-there {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  font-size: 14px;
+}
+
+.who-there-label {
+  color: rgb(var(--ink-muted));
+}
+
+.who-there-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 4px;
+  background: rgb(var(--sage-tint));
+}
+
+.who-there-name button {
+  min-width: 24px;
+  min-height: 24px;
+  margin-right: -7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: rgb(var(--ink-muted));
+  cursor: pointer;
+}
+
+.who-there input {
+  width: 180px;
+  padding: 3px 8px;
+  border: 1px solid rgb(var(--line-strong) / 0.5);
+  border-radius: 4px;
+  background: rgb(var(--paper));
+  font: inherit;
+  color: rgb(var(--ink));
 }
 
 /* A summary changed by hand */
@@ -3970,6 +4033,9 @@ kbd {
 }
 
 .notes-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
   margin: 4px 0 0;
   font-size: 13px;
 }
@@ -4962,6 +5028,10 @@ kbd {
 
 .promise-due {
   color: rgb(var(--accent-strong));
+}
+
+.promise-due[data-late='true'] {
+  font-weight: 600;
 }
 
 .before-who {

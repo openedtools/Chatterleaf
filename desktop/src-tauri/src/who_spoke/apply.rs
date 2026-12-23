@@ -335,6 +335,14 @@ impl Library {
                 .filter_map(|(id, old)| Some((id.clone(), hand_speaker[old.as_ref()?]))),
         );
 
+        // Said to be there by hand: named, with no lines and no voice. Detection does not hear them.
+        let by_word: Vec<(String,)> = sqlx::query_as(
+            "SELECT DISTINCT person_id FROM meeting_speakers WHERE meeting_id = ?1 AND person_id IS NOT NULL AND voiceprint IS NULL
+             AND speaker_key NOT IN (SELECT speaker FROM transcripts WHERE meeting_id = ?1 AND speaker IS NOT NULL) ORDER BY speaker_key",
+        )
+        .bind(meeting_id)
+        .fetch_all(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM meeting_speakers WHERE meeting_id = ?")
             .bind(meeting_id)
             .execute(&mut *tx)
@@ -367,6 +375,16 @@ impl Library {
                 .bind(format!("S{}", who + 1))
                 .bind(id)
                 .bind(meeting_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for (person,) in by_word.iter().filter(|(p,)| !speakers.iter().any(|w| named.get(w) == Some(p))) {
+            let key = crate::speakers::next_key(&mut tx, meeting_id).await?;
+            Self::slot(&mut tx, meeting_id, &key).await?;
+            sqlx::query("UPDATE meeting_speakers SET person_id = ? WHERE meeting_id = ? AND speaker_key = ?")
+                .bind(person)
+                .bind(meeting_id)
+                .bind(&key)
                 .execute(&mut *tx)
                 .await?;
         }

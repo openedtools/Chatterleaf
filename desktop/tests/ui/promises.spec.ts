@@ -21,7 +21,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.getByRole('navigation', { name: 'Library' }).getByRole('link', { name: 'Promises' }).click();
     await expect(page.getByRole('heading', { level: 2 }).filter({ hasText: /^(You|Lou|Priya)/ })).toHaveText([/^You/, /^Lou/, /^Priya/]);
     const lou = page.getByRole('region', { name: 'Lou', exact: true });
-    await expect(lou).toContainText('Order the pond linerDue FridayPond committee 5:37');
+    await expect(lou).toContainText('Order the pond linerOverdue since Nov 13Pond committee 5:37');
     await expect(lou.getByRole('link', { name: 'Pond committee, at 5:37' })).toHaveAttribute('href', '/meeting/?id=meeting-pond-committee&t=337');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/promises-${scheme}.png` });
   });
@@ -78,5 +78,5 @@ test('meeting several people asks for all of them, and a tick there can be taken
 
 test('with no promises the page says where they come from', async ({ page }) => {
   await ready(page, '/promises/', { empty: true });
-  await expect(page.getByText('They show here once a summary has action items.')).toBeVisible();
+  await expect(page.getByText('Action items in summaries show here too.')).toBeVisible();
 });

@@ -16,6 +16,10 @@ export type PeopleOptions = {
   filesProblem?: string;
   /** Who "This is me" is */
   me?: string;
+  /** Promises from typed notes: one late, one that nobody is named for */
+  typed?: boolean;
+  /** Why ticking a note's line is refused */
+  tickProblem?: string;
   /** Hold each answer about topics' finding until the test sends events */
   holdFind?: boolean;
 };
@@ -122,6 +126,15 @@ export async function mockPeople(page: Page, options: PeopleOptions = {}) {
       vow(4, 'Count the lily pads again', [['person-robin', 'Robin Vale']]),
     ];
 
+    if (o.typed) {
+      promises.unshift(
+        { ...vow(0, 'Send the budget', [['person-alex', 'Alex Morgan']], 'Friday'), line: '[ ] me: Send the budget by Friday', done: false } as (typeof promises)[number],
+        { ...vow(0, 'Water the ferns', [['person-lou', 'Lou']]), line: '- [x] Lou: Water the ferns', done: true } as (typeof promises)[number],
+        vow(0, 'Find a new shed key', []),
+      );
+    }
+    const there = new Map<string, { key: string; person_id: string; name: string; lines: number; voice: boolean }[]>();
+
     const before = w.__more;
     const mine: More = (cmd, args, c) => {
       emit = c.emit;
@@ -159,10 +172,31 @@ export async function mockPeople(page: Page, options: PeopleOptions = {}) {
           const both = all.filter((m) => ids.every((id) => (m.who as string[]).includes(id)));
           return [{
             people: ids.map((id) => ({ id, name: nameOf(c, id) })), me: { id: 'person-alex', name: 'Alex Morgan' }, times: both.length,
-            earlier: both.slice(0, 3).map((m, i) => ({ meeting: met(m), decisions: i === 0 ? ['Buy two benches for the pond.', 'Fix the water tap by the gate.'] : [] })),
+            earlier: both.slice(0, 3).map((m, i) => ({ meeting: met(m), decisions: i === 0 ? ['Buy two benches for the pond.', 'Fix the water tap by the gate.'] : [], notes: i === 0 && o.typed ? ['Frost is late this year'] : [] })),
             theirs: ids.flatMap(by), yours: both.length ? by('person-alex') : [], topics: both.length ? [{ topic: 'Seed swap', meetings: 2 }, { topic: 'Pond liner', meetings: 1 }] : [],
           }];
         }
+        case 'speakers_list':
+          return [structuredClone(there.get(args.meetingId as string) ?? [])];
+        case 'attendee_add': {
+          calls.push({ cmd, args });
+          const id = args.meetingId as string;
+          const now = there.get(id) ?? [];
+          const name = String(args.name).trim();
+          if (!now.some((p) => same(p.name, name))) now.push({ key: `S${now.length + 1}`, person_id: `person-${name.toLowerCase()}`, name, lines: 0, voice: false });
+          there.set(id, now);
+          return [structuredClone(now)];
+        }
+        case 'attendee_remove': {
+          calls.push({ cmd, args });
+          const id = args.meetingId as string;
+          there.set(id, (there.get(id) ?? []).filter((p) => p.key !== args.key));
+          return [structuredClone(there.get(id))];
+        }
+        case 'note_tick':
+          calls.push({ cmd, args });
+          if (o.tickProblem) throw o.tickProblem;
+          return [null];
         case 'person_said': {
           calls.push({ cmd, args });
           const name = nameOf(c, args.personId as string);

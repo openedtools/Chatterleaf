@@ -1,8 +1,8 @@
 'use client';
 
 // Promises (a prototype): everything anyone took on, in every meeting, on one page, to tick when it
-// is done; and Before you meet (?view=before&with=<ids>). Both are read from the summaries already
-// there: no AI is asked.
+// is done; and Before you meet (?view=before&with=<ids>). Both are read from the notes and
+// summaries already there: no AI is asked.
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -12,7 +12,7 @@ import { PaperScrap } from '@/components/PaperScrap';
 import { PromiseList, useDone } from '@/components/PromiseList';
 import { problemText } from '@/lib/api';
 import { count, personHref } from '@/lib/peopleMap';
-import { allPromises, beforeHref, groups, promiseKey, type Choice, type Promises } from '@/lib/promises';
+import { allPromises, beforeHref, groups, isDone, type Choice, type Promises } from '@/lib/promises';
 
 export default function PromisesPage() {
   return (
@@ -65,7 +65,7 @@ function Everything() {
 
   return (
     <>
-      <p className="lede">What everyone agreed to do, from the summaries of all your meetings. Ticks stay on this computer.</p>
+      <p className="lede">What everyone agreed to do, from your notes and the summaries of all your meetings. Ticking a line from your notes ticks it there too; other ticks stay on this computer.</p>
       {(problem ?? tickProblem) && (
         <p className="problem" role="alert">
           {problem ?? tickProblem}
@@ -97,7 +97,7 @@ function Everything() {
         </div>
       )}
       <p className="model-note promise-said" role="status">
-        {last && done[promiseKey(last)] && (
+        {last && isDone(last, done) && (
           <>
             Done: {last.task}{' '}
             <button
@@ -133,7 +133,7 @@ function Everything() {
       {all && shown.length === 0 && (
         <div className="nothing-yet">
           <PaperScrap seed={8} />
-          <p>{all.promises.length === 0 ? 'No promises yet. They show here once a summary has action items.' : 'Nothing open here.'}</p>
+          <p>{all.promises.length === 0 ? 'No promises yet. In a meeting\u2019s notes, use Promise to mark a line. Action items in summaries show here too.' : 'Nothing open here.'}</p>
         </div>
       )}
       {older > 0 && (

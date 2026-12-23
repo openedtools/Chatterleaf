@@ -11,7 +11,9 @@ import { inApp, problemText } from '@/lib/api';
 import { addAnswer, ADD_TO_NOTE, getNotes, notesFlushed, notesPending, onNotesFlush, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
 import { parseBlocks } from '@/lib/markdown';
 import { addNotePicture, addNotePictureFile, PICTURE_KINDS, refusal, takePictures, withLine, withoutLine } from '@/lib/parity-recording';
+import { markLine } from '@/lib/typed';
 import { Blocks } from './Markdown';
+import { Menu } from './Menu';
 import { NotePictures } from './NotePictures';
 import { markNotesUnsaved } from '@/lib/meetings';
 
@@ -27,6 +29,8 @@ type Props = {
   focus?: boolean;
   /** Parity: the notes as they are now saved, so the summary knows there are some */
   onSaved?: (markdown: string) => void;
+  /** Who was there, offered when a line is marked as a promise */
+  people?: string[];
 };
 
 type Status = 'idle' | 'saving' | 'saved' | 'problem';
@@ -45,7 +49,7 @@ function base64(file: Blob): Promise<string> {
 const unsaved = new Map<string, { text: string; base: string }>();
 const TRY_AGAIN_MS = 5000;
 
-export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false, onSaved }: Props) {
+export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false, onSaved, people = [] }: Props) {
   const told = useRef(onSaved);
   told.current = onSaved;
   const [text, setText] = useState<string | null>(null);
@@ -215,6 +219,17 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
     [meetingId, flush, setPending],
   );
 
+  // The line the cursor is on becomes a promise or a decision, its words kept
+  const markAs = (who: string | null) => {
+    const el = area.current;
+    const put = markLine(latest.current, el ? el.selectionStart : latest.current.length, who);
+    change(put.text);
+    window.requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(put.at, put.at);
+    });
+  };
+
   // Parity: pictures, one after another, each on a line of its own where the cursor is
   const picker = useRef<HTMLInputElement>(null);
   const addPictures = useCallback(
@@ -295,7 +310,19 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
       )}
       <NotePictures meetingId={meetingId} text={text ?? shown ?? ''} onRemove={editing ? (line) => change(withoutLine(latest.current, line)) : undefined} />
       {editing && (
-        <p className="notes-add">
+        <div className="notes-add">
+          <Menu
+            label="Mark this line as a promise"
+            className="text-link"
+            button="Promise"
+            items={[
+              { key: 'me', label: 'I will', onChoose: () => markAs('me') },
+              ...people.map((name) => ({ key: `person-${name}`, label: `${name} will`, onChoose: () => markAs(name) })),
+            ]}
+          />
+          <button type="button" className="text-link" title="Mark this line as a decision" onClick={() => markAs(null)}>
+            Decision
+          </button>
           <button type="button" className="text-link" onClick={() => picker.current?.click()}>
             Add a picture
           </button>
@@ -312,7 +339,7 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
               void addFiles(files);
             }}
           />
-        </p>
+        </div>
       )}
       <p className="notes-status" role="status" aria-live="polite">
         {status === 'saving' ? 'Saving\u2026' : status === 'saved' ? 'Saved' : '\u00a0'}

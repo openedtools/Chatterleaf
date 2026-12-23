@@ -1,0 +1,87 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mockCore } from './mock-core';
+import { mockMore } from './mock-ae5b';
+import { mockPeople, peopleCalls, type PeopleOptions } from './mock-people';
+import { mockAe6 } from './mock-ae6';
+
+// A meeting with typed notes only: who was there, promises and decisions, and where they show.
+
+const SHOTS = process.env.SHOTS_DIR;
+const ready = async (page: Page, url: string, options: PeopleOptions = {}) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T10:00:00Z'));
+  await mockCore(page);
+  await mockMore(page);
+  await mockPeople(page, options);
+  await mockAe6(page);
+  await page.goto(url);
+};
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`a typed meeting: who was there, a promise, a decision, a name (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await ready(page, '/');
+    await page.getByTestId('home').getByRole('button', { name: 'New meeting', exact: true }).click();
+    const notes = page.getByRole('textbox', { name: 'My notes' });
+    await expect(notes).toBeFocused();
+
+    await page.getByRole('button', { name: 'Who was there?' }).click();
+    const who = page.getByRole('combobox', { name: 'Who was there' });
+    await who.fill('Priya');
+    await who.press('Enter');
+    await expect(who).toHaveValue('');
+    await who.fill('Lou');
+    await who.press('Enter');
+    const there = page.getByRole('group', { name: 'Who was there' });
+    await expect(there.locator('.who-there-name')).toHaveText([/^Priya/, /^Lou/]);
+
+    await notes.click();
+    await page.keyboard.type('Frost is late\nchase the hall contract by Friday');
+    await page.getByRole('button', { name: 'Mark this line as a promise' }).click();
+    await page.getByRole('menuitem', { name: 'Lou will' }).click();
+    await expect(notes).toHaveValue('Frost is late\n- [ ] Lou: chase the hall contract by Friday');
+    // The cursor is at the end of the line, ready to go on
+    await expect(notes).toBeFocused();
+    await page.keyboard.type('\nvisit on 14 January');
+    await page.getByRole('button', { name: 'Decision' }).click();
+    await expect(notes).toHaveValue(/\n- Decision: visit on 14 January$/);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/typed-meeting-${scheme}.png` });
+
+    await there.getByRole('button', { name: 'Priya was not there' }).click();
+    await expect(there.locator('.who-there-name')).toHaveText([/^Lou/]);
+
+    await page.getByRole('heading', { level: 1 }).getByRole('button').click();
+    await page.getByRole('main').getByRole('textbox', { name: /^New name for/ }).fill('Hall visit');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: 'Hall visit' })).toBeVisible();
+  });
+
+  test(`promises from notes: late first, ticked in the note (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await ready(page, '/promises/', { typed: true });
+    const mine = page.getByRole('list', { name: 'What you promised' });
+    await expect(mine.getByRole('listitem').first()).toContainText('Send the budgetOverdue since Nov 13');
+    await expect(page.getByText('Water the ferns')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'No one named' })).toContainText('Find a new shed key');
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/typed-promises-${scheme}.png` });
+    await page.getByRole('checkbox', { name: 'Send the budget' }).click();
+    await expect(page.getByRole('checkbox', { name: 'Send the budget' })).toHaveCount(0);
+    expect(await peopleCalls(page, 'note_tick')).toEqual([{ meetingId: 'meeting-pond-committee', line: '[ ] me: Send the budget by Friday', done: true }]);
+    await page.getByLabel('Show done').check();
+    await expect(page.getByRole('checkbox', { name: 'Water the ferns' })).toBeChecked();
+  });
+}
+
+test('a tick the note refuses is taken back, and says why', async ({ page }) => {
+  await ready(page, '/promises/', { typed: true, tickProblem: 'That line of the notes has changed. Open the meeting to tick it there.' });
+  const box = page.getByRole('checkbox', { name: 'Send the budget' });
+  await box.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'has changed' })).toBeVisible();
+  await expect(box).not.toBeChecked();
+});
+
+test('before you meet shows how the last notes began', async ({ page }) => {
+  await ready(page, '/promises/?view=before&with=person-lou', { typed: true });
+  await expect(page.getByRole('heading', { name: 'From your notes last time' })).toBeVisible();
+  await expect(page.getByText('Frost is late this year')).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/typed-before.png` });
+});

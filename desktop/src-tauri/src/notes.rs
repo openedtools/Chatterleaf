@@ -56,6 +56,12 @@ fn escape(text: &str) -> String {
 
 /// A paragraph's line, escaped where its start would read as a heading or a list
 fn escape_start(line: String) -> String {
+    // A box typed with no list mark stays as it was typed ("[ ] me: call"), unless a link follows
+    for (escaped, typed) in [("\\[ \\] ", "[ ] "), ("\\[x\\] ", "[x] "), ("\\[X\\] ", "[X] "), ("\\[\\] ", "[] ")] {
+        if let Some(rest) = line.strip_prefix(escaped) {
+            return format!("{typed}{rest}");
+        }
+    }
     let digits = line.chars().take_while(char::is_ascii_digit).count();
     if line.starts_with('#') || line.starts_with("- ") || line.starts_with("+ ") || line.starts_with(' ') {
         format!("\\{line}")

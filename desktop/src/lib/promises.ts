@@ -1,20 +1,22 @@
-// Promises (a prototype): what the core gathers from the summaries (desktop/src-tauri/src/promises.rs),
-// and which of them are done. The ticks are kept in the window's storage on this computer only: the
-// library, the summaries and the other devices are not changed by them. A tick belongs to a
+// Promises (a prototype): what the core gathers from the summaries and the typed notes
+// (desktop/src-tauri/src/promises.rs), and which of them are done. A promise from the notes is
+// ticked in the note itself. A summary's ticks are kept in the window's storage on this computer
+// only: the library, the summaries and the other devices are not changed by them. A tick belongs to a
 // meeting, the words and who they are for, so a summary written again asks again.
 
 import { invoke } from '@tauri-apps/api/core';
 import type { Met } from './peopleMap';
+import { dueDay, isOverdue } from './typed';
 
 export type PromiseBy = { id: string | null; name: string };
-export type Promised = { task: string; by: PromiseBy[]; due: string | null; at: number | null; meeting: Met };
+export type Promised = { task: string; by: PromiseBy[]; due: string | null; at: number | null; meeting: Met; /** The line of the typed notes it stands on */ line?: string | null; /** Ticked there */ done?: boolean };
 type Someone = { id: string; name: string };
 export type Promises = { promises: Promised[]; me: Someone | null };
 export type Before = {
   people: Someone[];
   me: Someone | null;
   times: number;
-  earlier: { meeting: Met; decisions: string[] }[];
+  earlier: { meeting: Met; decisions: string[]; /** How the notes of the latest one begin */ notes?: string[] }[];
   theirs: Promised[];
   yours: Promised[];
   topics: { topic: string; meetings: number }[];
@@ -34,6 +36,12 @@ const local = (): Store | null => (typeof window === 'undefined' ? null : window
 export const promiseKey = (p: Promised) =>
   [p.meeting.id, p.task.trim().toLowerCase(), ...p.by.map((b) => b.id ?? b.name.toLowerCase()).sort()].join('\u001f');
 
+/** Done as ticked here, else as its note says ('' here takes a note's tick back) */
+export const isDone = (p: Promised, done: Done) => {
+  const here = done[promiseKey(p)];
+  return here === undefined ? !!p.done : here !== '';
+};
+
 export function readDone(store = local()): Done {
   try {
     const found: unknown = JSON.parse(store?.getItem(DONE_KEY) ?? '{}');
@@ -48,6 +56,7 @@ export function readDone(store = local()): Done {
 export function markDone(p: Promised, done: boolean, now = new Date(), store = local()): { done: Done; kept: boolean } {
   const next = readDone(store);
   if (done) next[promiseKey(p)] = now.toISOString();
+  else if (p.done) next[promiseKey(p)] = '';
   else delete next[promiseKey(p)];
   try {
     store?.setItem(DONE_KEY, JSON.stringify(next));
@@ -64,7 +73,14 @@ export type Group = { key: string; name: string; id: string | null; mine: boolea
 
 export const names = (by: PromiseBy[]) => (by.length < 2 ? (by[0]?.name ?? '') : `${by.slice(0, -1).map((b) => b.name).join(', ')} and ${by[by.length - 1].name}`);
 
-const isMine = (p: Promised, me: Someone | null) => !!me && p.by.some((b) => b.id === me.id);
+/** The core calls the person "You" until somebody is marked "This is me" */
+const isMine = (p: Promised, me: Someone | null) => p.by.some((b) => (me ? b.id === me.id : b.id === null && b.name === 'You'));
+
+/** What is late first, the longest late at the top; the rest as they came */
+export function lateFirst(all: Promised[], now = new Date()): Promised[] {
+  const late = (p: Promised) => (isOverdue(p.due, p.meeting.created_at, now) ? dueDay(p.due, p.meeting.created_at)!.getTime() : Infinity);
+  return all.map((p) => [late(p), p] as const).sort(([a], [b]) => (a === b ? 0 : a - b)).map(([, p]) => p);
+}
 
 /** The promises chosen, under who made them: yours first, then whoever has most. A meeting with
  *  no known day is always shown. */
@@ -75,11 +91,12 @@ export function groups(all: Promises, done: Done, choice: Choice, now = new Date
     const mine = isMine(p, all.me);
     if (choice.who !== 'all' && (choice.who === 'me') !== mine) continue;
     if (since !== null && p.meeting.created_at && Date.parse(p.meeting.created_at) < since) continue;
-    if (!choice.done && done[promiseKey(p)]) continue;
+    if (!choice.done && isDone(p, done)) continue;
     const key = p.by.map((b) => b.id ?? b.name.toLowerCase()).sort().join('\u001f');
-    const g = out.get(key) ?? { key, name: names(p.by), id: p.by.length === 1 ? p.by[0].id : null, mine: mine && p.by.length === 1, promises: [] };
+    const g = out.get(key) ?? { key, name: names(p.by) || 'No one named', id: p.by.length === 1 ? p.by[0].id : null, mine: mine && p.by.length === 1, promises: [] };
     g.promises.push(p);
     out.set(key, g);
   }
+  for (const g of out.values()) g.promises = lateFirst(g.promises, now);
   return [...out.values()].sort((a, b) => Number(b.mine) - Number(a.mine) || b.promises.length - a.promises.length || a.name.localeCompare(b.name));
 }

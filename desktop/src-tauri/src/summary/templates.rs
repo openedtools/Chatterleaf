@@ -232,6 +232,11 @@ pub fn list(folder: Option<&Path>) -> Vec<TemplateInfo> {
     out
 }
 
+fn is_actions(title: &str) -> bool {
+    let title = title.to_lowercase();
+    ["action", "next step", "follow-up", "follow up", "to do", "commitment"].iter().any(|w| title.contains(w))
+}
+
 /// The template as instructions to a model: each section as a level-two heading, with what goes
 /// under it and in what shape. `times` asks for the time of each decision.
 pub fn render(t: &Template, times: bool) -> String {
@@ -248,6 +253,10 @@ pub fn render(t: &Template, times: bool) -> String {
         }
         if let Some(example) = s.example_item_format.as_deref().filter(|f| !f.trim().is_empty()) {
             out.push_str(&format!(" For example: {}", example.trim()));
+        }
+        // The shape Promises reads: who, then what (a template's own layout wins)
+        if s.item_format.is_none() && s.example_item_format.is_none() && matches!(s.format, Shape::List) && is_actions(&s.title) {
+            out.push_str(" Start each item with who took it on, in bold, then a colon and the task, then when it is due in brackets if a day was said: **Name**: the task (due Friday). Write **Unassigned** when nobody took it on.");
         }
         if times && super::is_decisions(&s.title) {
             out.push_str(" End each decision with the time of the transcript line where it was made, in square brackets as the transcript writes it, for example [12:34].");

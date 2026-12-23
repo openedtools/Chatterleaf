@@ -5,9 +5,11 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import { problemText } from '@/lib/api';
 import { clock, shortDate } from '@/lib/format';
 import { meetingHref } from '@/lib/peopleMap';
-import { markDone, promiseKey, readDone, type Done, type Promised } from '@/lib/promises';
+import { isDone, markDone, promiseKey, readDone, type Done, type Promised } from '@/lib/promises';
+import { dueDay, isOverdue, tickNote } from '@/lib/typed';
 
 /** Which are done, and a way to change one */
 export function useDone() {
@@ -15,6 +17,17 @@ export function useDone() {
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => setDone(readDone()), []);
   const mark = useCallback((p: Promised, yes: boolean) => {
+    if (p.line) {
+      // The note holds this tick; shown at once, and put back if the note refuses it
+      const show = (on: boolean) => setDone((d) => ({ ...d, [promiseKey(p)]: on ? new Date().toISOString() : '' }));
+      show(yes);
+      setProblem(null);
+      tickNote(p.meeting.id, p.line, yes).catch((e) => {
+        show(!yes);
+        setProblem(problemText(e));
+      });
+      return;
+    }
     const r = markDone(p, yes);
     setDone(r.done);
     setProblem(r.kept ? null : 'This tick could not be saved, so it is gone when the app closes.');
@@ -26,7 +39,8 @@ export function PromiseList({ promises, done, onMark, label }: { promises: Promi
   return (
     <ul className="promise-list" aria-label={label}>
       {promises.map((p, i) => {
-        const yes = !!done[promiseKey(p)];
+        const yes = isDone(p, done);
+        const late = !yes && isOverdue(p.due, p.meeting.created_at);
         return (
           <li key={`${promiseKey(p)}-${i}`} data-done={yes}>
             <label>
@@ -34,7 +48,7 @@ export function PromiseList({ promises, done, onMark, label }: { promises: Promi
               <span className="promise-task">{p.task}</span>
             </label>
             <span className="model-note promise-from">
-              {p.due && <span className="promise-due">Due {p.due}</span>}
+              {p.due && <span className="promise-due" data-late={late}>{late ? `Overdue since ${shortDate(dueDay(p.due, p.meeting.created_at)!.toISOString())}` : `Due ${p.due}`}</span>}
               <Link href={meetingHref(p.meeting.id, p.at)} aria-label={`${p.meeting.title}${p.at != null ? `, at ${clock(p.at)}` : ''}`}>
                 {p.meeting.title}
                 {p.at != null && ` ${clock(p.at)}`}

@@ -45,7 +45,7 @@ test('a title match, nothing found, Escape, and opening a meeting at its line', 
 
   await field.fill('zebra crossing');
   await expect(results.getByRole('heading')).toHaveText('Nothing found');
-  await expect(results).toContainText('No title or transcript holds \u201czebra crossing\u201d.');
+  await expect(results).toContainText('No title, transcript or note holds \u201czebra crossing\u201d.');
 
   await field.press('Escape');
   await expect(field).toHaveValue('');

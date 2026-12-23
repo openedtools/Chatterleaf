@@ -21,6 +21,7 @@ pub mod import;
 pub mod notes;
 pub mod onboarding;
 pub mod speakers;
+pub mod typed;
 
 // AE5c: sync, the Claude connector, the Markdown export, the tray and the look
 pub mod vault;
@@ -447,6 +448,9 @@ pub fn run() {
             people_links::commands::person_remove,
             promises::commands::promises_all,
             promises::commands::before_meeting,
+            typed::commands::attendee_add,
+            typed::commands::attendee_remove,
+            typed::commands::note_tick,
             topics::commands::topics_list,
             topics::commands::topic_use,
             topics::commands::topic_rename,
