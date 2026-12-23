@@ -47,7 +47,13 @@ pub fn fenced(text: &str, tag: &str) -> String {
     out
 }
 
-/// The transcript as lines with times and speakers
+/// One line of text: breaks inside it (and other runs of space) become single spaces, so no part
+/// of what was said can stand as a line, with a time and a speaker, of its own
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The transcript as lines with times and speakers, one line to each segment
 pub fn transcript_lines(segments: &[Segment]) -> Vec<String> {
     segments
         .iter()
@@ -55,8 +61,8 @@ pub fn transcript_lines(segments: &[Segment]) -> Vec<String> {
         .map(|s| {
             let time = s.start.map(|t| format!("[{}] ", clock(t))).unwrap_or_default();
             match speaker(s) {
-                Some(who) => format!("{time}{who}: {}", s.text.trim()),
-                None => format!("{time}{}", s.text.trim()),
+                Some(who) => format!("{time}{}: {}", one_line(&who), one_line(&s.text)),
+                None => format!("{time}{}", one_line(&s.text)),
             }
         })
         .collect()
