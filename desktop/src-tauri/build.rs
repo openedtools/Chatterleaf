@@ -183,6 +183,8 @@ const COMMANDS: &[&str] = &[
     "person_said",
     "person_rename",
     "person_remove",
+    // Listen (a prototype)
+    "listen_problem",
     "topics_list",
     "topic_use",
     "topic_rename",

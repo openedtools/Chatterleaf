@@ -179,6 +179,7 @@
     "allow-people-map",
     "allow-person-links",
     "allow-person-said",
+    "allow-listen-problem",
     "allow-person-rename",
     "allow-person-remove",
     "allow-topics-list",

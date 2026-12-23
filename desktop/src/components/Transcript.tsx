@@ -29,6 +29,8 @@ type Props = {
   createdAt?: string | null;
   /** AE6: lines still being read in pages */
   more?: number;
+  /** Play the recording from a line's time, when there is audio */
+  onPlay?: (seconds: number) => void;
 };
 
 type Check = { state: 'idle' | 'running' | 'done'; step: string | null; problem: string | null; note: string | null; found: Suggestion[] };
@@ -128,7 +130,7 @@ function Finding({
 }
 
 /** Drawn again only when its own lines change: not for each word of a summary arriving beside it */
-export const Transcript = memo(function Transcript({ meetingId, segments, lit, locked, onChange, parts = [], createdAt = null, more = 0 }: Props) {
+export const Transcript = memo(function Transcript({ meetingId, segments, lit, locked, onChange, parts = [], createdAt = null, more = 0, onPlay }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [moving, setMoving] = useState<string | null>(null);
@@ -415,7 +417,13 @@ export const Transcript = memo(function Transcript({ meetingId, segments, lit, l
               ),
               // The paragraph carries its first line's id (a later line's own span carries its id)
               <li key={s.id} id={`line-${s.id}`} className="line paragraph" data-lit={p.lines.some((l) => l.id === lit)} data-edited={!!s.edited_from}>
-                <time>{clock(p.start)}</time>
+                {onPlay && p.start != null ? (
+                  <button type="button" className="line-play" aria-label={`Play from ${clock(p.start)}`} title="Play from here" onClick={() => onPlay(p.start ?? 0)}>
+                    <time>{clock(p.start)}</time>
+                  </button>
+                ) : (
+                  <time>{clock(p.start)}</time>
+                )}
                 {moving === s.id ? (
                   <select
                     className="line-speaker"

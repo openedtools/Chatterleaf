@@ -32,6 +32,7 @@ pub mod tray;
 // AE6: the release build, updates, the log file and bringing an older library up to date
 pub mod release;
 pub mod upgrade;
+pub mod listen;
 pub mod log_file;
 pub mod updates;
 // AE6: meetings made, renamed and deleted; the meeting page's audio, parts and pages
@@ -119,6 +120,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // Listen (a prototype): a meeting's own audio, by its id
+        .register_asynchronous_uri_scheme_protocol(listen::SCHEME, listen::answer)
         // Parity: a notification when a recording starts and is saved (asked from here only)
         .plugin(tauri_plugin_notification::init())
         // AE6: what the update check found, until it is installed
@@ -444,6 +447,7 @@ pub fn run() {
             people_links::commands::person_said,
             people_links::commands::person_rename,
             people_links::commands::person_remove,
+            listen::commands::listen_problem,
             topics::commands::topics_list,
             topics::commands::topic_use,
             topics::commands::topic_rename,

@@ -50,6 +50,8 @@ const AUDIO_NAMES: [&str; 10] = [
     "audio.webm",
     "audio.wma",
 ];
+/// Why a meeting with a part in a folder of its own is not transcribed again
+pub const APART: &str = "Part of this meeting's audio is still kept apart, so it cannot be transcribed again whole.";
 /// Added to the title of a meeting transcribed again
 pub const AGAIN: &str = " (transcribed again)";
 /// The title of an import whose file name gives none
@@ -367,9 +369,7 @@ impl Library {
             .fetch_optional(pool)
             .await?;
         if apart.is_some() {
-            return Ok(Err(
-                "Part of this meeting's audio is still kept apart, so it cannot be transcribed again whole.".into(),
-            ));
+            return Ok(Err(APART.into()));
         }
         let audio = folder_path
             .as_deref()
