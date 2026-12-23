@@ -519,6 +519,35 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_left_without_its_header_does_not_stop_the_audio() {
+        // What a full disk leaves when the empty piece cannot be removed either
+        for left in [0, 20, 44] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut w = CheckpointWriter::create(dir.path(), 1000).unwrap();
+            std::fs::write(dir.path().join(chunk_name(0)), &header(1000, 0)[..left]).unwrap();
+            w.push(&[0.5; 1000]).unwrap();
+            w.finish().unwrap();
+            let samples: u64 = our_chunks(dir.path()).iter().map(|c| wav_samples(c)).sum();
+            assert_eq!(samples, 1000, "{left} bytes left");
+        }
+    }
+
+    #[test]
+    fn a_piece_in_the_way_that_holds_sound_or_is_locked_is_stepped_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = CheckpointWriter::create(dir.path(), 1000).unwrap();
+        // A folder by the piece's name stands for a file another program holds
+        std::fs::create_dir(dir.path().join(chunk_name(0))).unwrap();
+        let mut sound = header(1000, 200).to_vec();
+        sound.extend([7u8; 200]);
+        std::fs::write(dir.path().join(chunk_name(1)), &sound).unwrap();
+        w.push(&[0.5; 1000]).unwrap();
+        w.finish().unwrap();
+        assert_eq!(std::fs::read(dir.path().join(chunk_name(1))).unwrap(), sound, "never written over");
+        assert_eq!(wav_samples(&dir.path().join(chunk_name(2))), 1000);
+    }
+
+    #[test]
     fn a_gap_longer_than_a_piece_is_split_across_pieces() {
         long_gap(31);
         long_gap(95);
