@@ -238,7 +238,7 @@ export function OllamaModels({ onReady }: { onReady: (model: string) => void }) 
           {list.map((m) => (
             <li key={m.name}>
               <span>
-                {m.name} <span className="model-note">{size(m.size)}</span>
+                {m.name} <span className="model-note">{m.elsewhere ? 'Runs in Ollama\u2019s cloud' : size(m.size)}</span>
               </span>
               {confirming === m.name ? (
                 <>
@@ -398,7 +398,7 @@ export function Guide({ view, goTo }: { view: AiView; goTo: (setting: string) =>
   }, []);
   // A time is only true of the model it was taken with
   useEffect(() => setTried(null), [view.provider, view.model]);
-  const local = view.provider === 'builtin-ai' || view.provider === 'ollama' || view.provider === 'custom-openai';
+  const local = view.provider === 'builtin-ai' || (!view.model_in_cloud && (view.provider === 'ollama' || view.provider === 'custom-openai'));
   const run = async () => {
     setBusy(true);
     setTried(null);

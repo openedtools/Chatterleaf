@@ -168,9 +168,11 @@ export function privacySentence(f: PrivacyFacts): Part[] {
   else if (f.providerCloud && f.allowCloud) {
     const company = COMPANY[f.provider] ?? f.providerLabel ?? 'the service';
     parts.push({ text: `summaries, names, Ask and the transcript check use ${f.providerLabel ?? company}, so the transcript goes to ${company}`, setting: 'summary-model' });
-  } else if (f.providerCloud) parts.push({ text: `summaries wait until cloud services are allowed`, setting: 'summary-model' });
+  } else if (f.providerCloud || (f.modelInCloud && !f.allowCloud)) parts.push({ text: `summaries wait until cloud services are allowed`, setting: 'summary-model' });
   else if (remote) {
     parts.push({ text: `summaries, names, Ask and the transcript check use the model server at ${hostOf(f.endpoint!)}, so the transcript leaves this computer`, setting: 'summary-model' });
+  } else if (f.modelInCloud) {
+    parts.push({ text: 'summaries, names, Ask and the transcript check use a model in Ollama\u2019s cloud, so the transcript goes there', setting: 'summary-model' });
   } else parts.push({ text: `summaries are written on this computer`, setting: 'summary-model' });
   parts.push({ text: ', ' }, { text: KEEPS[f.retention ?? ''] ?? 'recordings are kept until you delete them', setting: 'retention' }, { text: ', and ' });
   if (remote) parts.push({ text: f.allowCloud ? 'cloud services are allowed too' : 'no cloud service is used', setting: 'cloud' }, { text: '.' });

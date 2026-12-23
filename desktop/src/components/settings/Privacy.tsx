@@ -39,6 +39,7 @@ export function PrivacySentence({
     allowCloud: ai?.allow_cloud ?? false,
     retention: retention?.setting ?? null,
     endpoint,
+    modelInCloud: ai?.model_in_cloud ?? false,
     loaded: !unread && !!ai && !!retention,
     soundTo: sendsSound(service && ai ? { ...service, allow_cloud: ai.allow_cloud } : null) ? 'Soniox' : null,
   });

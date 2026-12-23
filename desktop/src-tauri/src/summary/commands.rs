@@ -16,6 +16,7 @@ use crate::library::Library;
 use crate::providers::builtin::{self, BuiltInConnection, Helper};
 use crate::providers::claude::{self, ClaudeConnection};
 use crate::providers::keys::{self, KeyStore};
+use crate::providers::ollama;
 use crate::providers::openai::{OpenAiConnection, Tuning};
 use crate::providers::{self, AiError, Connection, Kind, Timeouts};
 use crate::speech::store::ModelState;
@@ -35,6 +36,25 @@ pub struct Ai {
     /// The built-in models' files and downloads
     pub built_in: Arc<super::models::SummaryModels>,
     jobs: Mutex<HashMap<String, CancellationToken>>,
+}
+
+/// Where the chosen model runs
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Runs {
+    Here,
+    /// On other computers, a company's or the person's own; named as a refusal names it
+    Elsewhere(String),
+    /// Asked for through this computer's Ollama, which passes it on to its own servers
+    OllamaCloud(String),
+}
+
+/// How long the Ollama on this computer has to say what a model is: before work, and for Settings
+const ASK_BEFORE_WORK: Duration = Duration::from_secs(5);
+const ASK_FOR_SETTINGS: Duration = Duration::from_secs(2);
+
+/// True when a server of one's own is most likely Ollama, by its usual port
+fn ollama_port(address: &str) -> bool {
+    reqwest::Url::parse(address.trim()).is_ok_and(|u| u.port() == Some(11434))
 }
 
 impl Ai {
@@ -69,6 +89,45 @@ impl Ai {
         self.key(provider).await.map(|k| k.is_some()).map_err(|e| e.to_string())
     }
 
+    /// Where a choice's model runs. The one place that decides it, for refusing it while cloud
+    /// services are off and for what Settings says.
+    pub(super) async fn runs(&self, choice: &AiChoice, wait: Duration) -> Runs {
+        let Some(info) = choice.provider.as_deref().and_then(providers::provider) else {
+            return Runs::Here;
+        };
+        if info.cloud {
+            return Runs::Elsewhere(info.label.into());
+        }
+        let (address, model, account, elsewhere, ask) = match (info.id, &choice.custom) {
+            ("ollama", _) => {
+                let address = choice.ollama_endpoint.as_deref().unwrap_or(providers::OLLAMA_DEFAULT);
+                (address, &choice.model, "ollama", "Ollama on another computer", true)
+            }
+            ("custom-openai", Some(c)) if !c.endpoint.trim().is_empty() => {
+                let model = if c.model.trim().is_empty() { &choice.model } else { &c.model };
+                (c.endpoint.as_str(), model, "custom-openai", "A server on another computer", ollama_port(&c.endpoint))
+            }
+            _ => return Runs::Here,
+        };
+        if !providers::is_local_address(address) {
+            return Runs::Elsewhere(elsewhere.into());
+        }
+        let named = ollama::runs_elsewhere(model, None);
+        let passed_on = named || (ask && !model.trim().is_empty() && {
+            // A key that cannot be read stops the work itself, with its own words
+            let key = self.key(account).await.ok().flatten();
+            match ollama::Ollama::new(address, key, Timeouts::default()) {
+                Ok(here) => here.elsewhere(model, wait).await,
+                Err(_) => false,
+            }
+        });
+        if passed_on {
+            Runs::OllamaCloud(format!("The Ollama model {}", model.trim()))
+        } else {
+            Runs::Here
+        }
+    }
+
     /// The chosen model, ready to answer, or why it cannot be used
     pub async fn connect(&self, choice: &AiChoice) -> Result<Connection, AiError> {
         let Some(id) = choice.provider.as_deref() else {
@@ -76,8 +135,8 @@ impl Ai {
         };
         let info = providers::provider(id)
             .ok_or_else(|| AiError::Other("The saved summary model is not one this app knows. Choose one in Settings, Summaries.".into()))?;
-        if info.cloud && !choice.allow_cloud {
-            return Err(AiError::CloudOff(info.label.into()));
+        if let (Runs::Elsewhere(who) | Runs::OllamaCloud(who), false) = (self.runs(choice, ASK_BEFORE_WORK).await, choice.allow_cloud) {
+            return Err(AiError::CloudOff(who));
         }
         let timeouts = Timeouts::default();
         match info.id {
@@ -93,9 +152,6 @@ impl Ai {
             }
             "ollama" => {
                 let endpoint = choice.ollama_endpoint.clone().unwrap_or_else(|| providers::OLLAMA_DEFAULT.into());
-                if !providers::is_local_address(&endpoint) && !choice.allow_cloud {
-                    return Err(AiError::CloudOff("Ollama on another computer".into()));
-                }
                 let trimmed = endpoint.trim().trim_end_matches('/');
                 let base = if trimmed.ends_with("/v1") {
                     trimmed.to_string()
@@ -113,9 +169,6 @@ impl Ai {
                     .clone()
                     .filter(|c| !c.endpoint.trim().is_empty())
                     .ok_or_else(|| AiError::Other("Enter the server's address in Settings, Summaries.".into()))?;
-                if !providers::is_local_address(&custom.endpoint) && !choice.allow_cloud {
-                    return Err(AiError::CloudOff("A server on another computer".into()));
-                }
                 let model = if custom.model.trim().is_empty() {
                     choice.model.clone()
                 } else {
@@ -298,6 +351,7 @@ pub(super) async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
             has_key,
         });
     }
+    let model_in_cloud = matches!(ai.runs(&choice, ASK_FOR_SETTINGS).await, Runs::OllamaCloud(_));
     let suggested = super::machine::summary_model(&super::machine::this_machine());
     Ok(AiView {
         provider: choice.provider.as_deref().and_then(providers::provider).map(|p| p.id.to_string()),
@@ -308,7 +362,7 @@ pub(super) async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
         ollama_endpoint: choice.ollama_endpoint.unwrap_or_else(|| providers::OLLAMA_DEFAULT.into()),
         custom: choice.custom,
         allow_cloud: choice.allow_cloud,
-        model_in_cloud: false,
+        model_in_cloud,
         providers: rows,
         built_in: builtin::MODELS
             .iter()
