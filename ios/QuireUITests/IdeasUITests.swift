@@ -66,11 +66,12 @@ final class IdeasUITests: XCTestCase {
         }
     }
 
-    @MainActor private func app(_ more: [String: String] = [:], dark: Bool = false) -> XCUIApplication {
+    @MainActor private func app(_ more: [String: String] = [:], dark: Bool = false, large: Bool = false) -> XCUIApplication {
         XCUIDevice.shared.appearance = dark ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment = ["QUIRE_FRESH_DEFAULTS": "1", "QUIRE_DEVICE_ID": device, "QUIRE_MODEL_DIR": NSTemporaryDirectory(), "QUIRE_PRETEND_MIC": "1"].merging(more) { $1 }
         app.launchArguments += ["-nameMeetingsAutomatically", "0", "-summarizeWhenRecordingEnds", "0"]
+        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
         return app
     }
@@ -172,6 +173,58 @@ final class IdeasUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
             app.terminate()
         }
+    }
+}
+
+extension IdeasUITests {
+    /// Scrolls until `b` can be tapped, at the largest text size
+    @MainActor private func reach(_ app: XCUIApplication, _ b: XCUIElement, _ what: String, _ line: UInt = #line) {
+        _ = b.waitForExistence(timeout: 5)
+        for _ in 0..<10 where !(b.exists && b.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(b.exists && b.isHittable, what, line: line)
+    }
+
+    @MainActor func testBothFitAtTheLargestTextSize() throws {
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("ideas-\(UUID().uuidString)")
+        try fill(vault)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let first = app(["QUIRE_VAULT_PATH": vault.path], large: true)
+        go(first, "People")
+        let open = first.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Before you meet'")).firstMatch
+        reach(first, open, "Before you meet")
+        open.tap()
+        let sam = first.sheetButton("Sam Lee")
+        reach(first, sam, "Sam Lee")
+        sam.tap()
+        let show = first.buttons["Show"].firstMatch
+        reach(first, show, "Show")
+        show.tap()
+        XCTAssertTrue(first.staticTexts["Sam Lee agreed to"].waitForExistence(timeout: 10))
+        keep("large-before")
+        reach(first, first.buttons.matching(NSPredicate(format: "label CONTAINS 'second quote'")).firstMatch, "the last promise")
+        keep("large-before-lower")
+        first.terminate()
+
+        guard let folder = appFolder() else { throw XCTSkip("the app's folder can only be reached on a simulator") }
+        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+        addTeardownBlock {
+            let now = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in now where !before.contains(name) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+        }
+        try fill(folder, audio: folder)
+        let second = app(large: true)
+        let meeting = second.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", pad ? "Spring fair plan" : "Latest recording")).firstMatch
+        reach(second, meeting, "the meeting")
+        meeting.tap()
+        XCTAssertTrue(second.staticTexts["Audio kept"].firstMatch.waitForExistence(timeout: 10))
+        keep("large-meeting")
+        let short = second.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Short version'")).firstMatch
+        reach(second, short, "Short version")
+        short.tap()
+        reach(second, second.buttons["Next moment"], "Next moment")
+        keep("large-short")
+        reach(second, second.buttons["Play the whole meeting"], "Play the whole meeting")
+        second.terminate()
     }
 }
 

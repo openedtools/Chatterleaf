@@ -8,6 +8,11 @@ import XCTest
 final class AccessibilityUITests: XCTestCase {
     private let device = "dev-7e570002"
 
+    override func setUpWithError() throws {
+        // It walks the iPhone's tabs. On iPad WorkspaceUITests checks the labels of its own pages.
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "the iPhone's pages")
+    }
+
     private func vaultWithPhoneMeeting() throws -> String {
         let source = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

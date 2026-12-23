@@ -139,6 +139,7 @@ struct AudioSection: View {
     @State private var playback: AudioPlayback?
     @State private var saved: SavedAudio?
     @State private var moments: [Moment] = []
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// This iPhone's copy: `.aac` from I5 on, `.m4a` for recordings made before
     private var localAudio: URL? {
@@ -233,15 +234,20 @@ struct AudioSection: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(playback.short ? "" : "Plays only what the summary is about")
                 if let i = playback.moment, i < playback.moments.count {
-                    HStack(alignment: .top, spacing: 4) {
+                    // At the largest text sizes the buttons go under the words, not beside them
+                    let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 4))
+                    layout {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Moment \(i + 1) of \(playback.moments.count)").font(.caption).foregroundStyle(Theme.inkMuted)
                             ForEach(playback.moments[i].says, id: \.self) { Text($0).font(.subheadline).foregroundStyle(Theme.ink) }
                         }
                         .accessibilityElement(children: .combine)
-                        Spacer(minLength: 0)
-                        step("backward.end.fill", "Previous moment", playback, to: i - 1)
-                        step("forward.end.fill", "Next moment", playback, to: i + 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: textSize.isAccessibilitySize ? 24 : 4) {
+                            step("backward.end.fill", "Previous moment", playback, to: i - 1)
+                            step("forward.end.fill", "Next moment", playback, to: i + 1)
+                        }
                     }
                     .padding(12)
                     .background(Theme.surface, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
@@ -251,7 +257,7 @@ struct AudioSection: View {
     }
 
     private func step(_ symbol: String, _ label: String, _ playback: AudioPlayback, to i: Int) -> some View {
-        Button { playback.seek(to: playback.moments[i].from) } label: { Image(systemName: symbol).frame(width: 44, height: 44).contentShape(.rect) }
+        Button { playback.seek(to: playback.moments[i].from) } label: { Image(systemName: symbol).dynamicTypeSize(...DynamicTypeSize.accessibility1).frame(width: 44, height: 44).contentShape(.rect) }
             .tint(Theme.accentStrong).disabled(!playback.moments.indices.contains(i)).accessibilityLabel(label)
     }
 
