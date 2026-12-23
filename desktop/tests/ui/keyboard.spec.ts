@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockCore } from './mock-core';
+import { mockPeople } from './mock-people';
 
 // Every page can be used from the keyboard alone (spec F-UI-8, NF-2): Tab moves through the
 // page's controls, every control it lands on shows where the focus is and has a name, the focus is
@@ -9,6 +10,8 @@ const PAGES: [string, string][] = [
   ['Home', '/'],
   ['a saved meeting', '/meeting/?id=meeting-pond-committee'],
   ['People', '/people/'],
+  ['Promises', '/promises/'],
+  ['Before you meet', '/promises/?view=before&with=person-lou'],
   ['Settings', '/settings/'],
   ['Settings, About', '/settings/?section=about'],
   ['the consent guide', '/consent/'],
@@ -48,6 +51,7 @@ for (const [what, url] of PAGES) {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await mockCore(page);
+    if (url.startsWith('/promises')) await mockPeople(page);
     await page.goto(url);
     await expect(page.locator('main, [role="main"]').first()).toBeVisible();
     // Let the page settle so a late render does not move the focus

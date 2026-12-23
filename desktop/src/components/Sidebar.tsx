@@ -16,7 +16,7 @@ import { leafColour, useLibrary } from './Library';
 import { useRecorder } from './Recorder';
 import { clock, phaseName } from '@/lib/recording';
 import { createFolder, deleteFolder, markdownOn, problemText, renameFolder, showFolderFiles } from '@/lib/api';
-import { GearIcon, HomeIcon, MoreIcon, PanelIcon, PeopleIcon, PlusIcon, StackIcon } from './Icons';
+import { GearIcon, HomeIcon, MoreIcon, PanelIcon, PeopleIcon, PlusIcon, PromiseIcon, StackIcon } from './Icons';
 import { LeafMark, SidebarEdge } from './Paper';
 import { Menu } from './Menu';
 import { PaperScrap } from './PaperScrap';
@@ -351,6 +351,7 @@ export function Sidebar({ folded, onFold }: { folded: boolean; onFold: (on: bool
           {listing && <NewMeetingRow folded />}
           {live && icon('/record/', `${phaseName(live.phase)}, ${clock(live.seconds)}`, <span className={`float-dot${live.phase === 'paused' ? ' paused' : ''}`} aria-hidden="true" />)}
           {icon('/people/', 'People', <PeopleIcon />)}
+          {icon('/promises/', 'Promises', <PromiseIcon />)}
         </div>
         <div className="folded-foot">{icon('/settings/', 'Settings', <GearIcon />)}</div>
       </nav>
@@ -390,6 +391,10 @@ export function Sidebar({ folded, onFold }: { folded: boolean; onFold: (on: bool
         <Link href="/people/" className="row" aria-current={path.startsWith('/people') ? 'page' : undefined}>
           <PeopleIcon />
           People
+        </Link>
+        <Link href="/promises/" className="row" aria-current={path.startsWith('/promises') ? 'page' : undefined}>
+          <PromiseIcon />
+          Promises
         </Link>
         <Link href="/settings/" className="row" aria-current={path.startsWith('/settings') ? 'page' : undefined}>
           <GearIcon />

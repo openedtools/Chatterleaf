@@ -111,6 +111,17 @@ export async function mockPeople(page: Page, options: PeopleOptions = {}) {
       };
     };
 
+    const vow = (n: number, task: string, by: [string | null, string][], due: string | null = null, at: number | null = null) => ({ task, by: by.map(([id, name]) => ({ id, name })), due, at, meeting: met(all[n]) });
+    const promises = o.empty ? [] : [
+      vow(0, 'Order the pond liner', [['person-lou', 'Lou']], 'Friday', 337),
+      vow(0, 'Send Lou the bench prices', [['person-alex', 'Alex Morgan']], null, 430),
+      vow(0, 'Arrange the tap repair by the gate', [['person-priya', 'Priya']], '1 December', 903),
+      vow(1, 'Write the board note', [['person-lou', 'Lou']]),
+      vow(2, 'Book the hall for the show', [['person-alex', 'Alex Morgan'], ['person-robin', 'Robin Vale']]),
+      vow(2, 'Pay the deposit', [[null, 'The treasurer']]),
+      vow(4, 'Count the lily pads again', [['person-robin', 'Robin Vale']]),
+    ];
+
     const before = w.__more;
     const mine: More = (cmd, args, c) => {
       emit = c.emit;
@@ -138,6 +149,19 @@ export async function mockPeople(page: Page, options: PeopleOptions = {}) {
               talks_about: [{ topic: 'Seed swap', meetings: 2 }, { topic: 'Pond liner', meetings: 1 }],
             },
           ];
+        }
+        case 'promises_all':
+          return [{ promises, me: { id: 'person-alex', name: 'Alex Morgan' } }];
+        case 'before_meeting': {
+          calls.push({ cmd, args });
+          const ids = args.people as string[];
+          const by = (id: string) => promises.filter((p) => p.by.some((b) => b.id === id));
+          const both = all.filter((m) => ids.every((id) => (m.who as string[]).includes(id)));
+          return [{
+            people: ids.map((id) => ({ id, name: nameOf(c, id) })), me: { id: 'person-alex', name: 'Alex Morgan' }, times: both.length,
+            earlier: both.slice(0, 3).map((m, i) => ({ meeting: met(m), decisions: i === 0 ? ['Buy two benches for the pond.', 'Fix the water tap by the gate.'] : [] })),
+            theirs: ids.flatMap(by), yours: both.length ? by('person-alex') : [], topics: both.length ? [{ topic: 'Seed swap', meetings: 2 }, { topic: 'Pond liner', meetings: 1 }] : [],
+          }];
         }
         case 'person_said': {
           calls.push({ cmd, args });

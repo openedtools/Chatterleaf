@@ -175,7 +175,7 @@ pub(crate) struct Chosen {
 }
 
 /// People by their place in the list, with their ids and names
-type People = Vec<(String, String)>;
+pub(crate) type People = Vec<(String, String)>;
 
 /// Newest first; meetings with no readable time last
 fn newest_first(meetings: &mut [Chosen]) {
@@ -228,7 +228,7 @@ impl Library {
         Ok(out)
     }
 
-    async fn everyone(&self) -> Result<People> {
+    pub(crate) async fn everyone(&self) -> Result<People> {
         Ok(sqlx::query_as("SELECT id, name FROM people ORDER BY name COLLATE NOCASE, id").fetch_all(&self.pool).await?)
     }
 
@@ -247,7 +247,7 @@ impl Library {
     }
 
     /// The summaries of these meetings, as Markdown
-    async fn summaries(&self, wanted: &HashSet<&str>) -> Result<HashMap<String, String>> {
+    pub(crate) async fn summaries(&self, wanted: &HashSet<&str>) -> Result<HashMap<String, String>> {
         let rows: Vec<(String, Option<String>)> =
             sqlx::query_as("SELECT meeting_id, COALESCE(result_backup, result) FROM summary_processes").fetch_all(&self.pool).await?;
         Ok(rows

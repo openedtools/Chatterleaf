@@ -179,6 +179,8 @@
     "allow-people-map",
     "allow-person-links",
     "allow-person-said",
+    "allow-promises-all",
+    "allow-before-meeting",
     "allow-person-rename",
     "allow-person-remove",
     "allow-topics-list",
