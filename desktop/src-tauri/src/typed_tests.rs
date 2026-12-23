@@ -40,14 +40,14 @@ fn nobody_is_guessed_from_words_that_only_look_like_a_name() {
     for own in ["book the room", "book the room: the big one", "URGENT: call the bank", "Friday: call the bank", "\u{c608}\u{c0b0} \u{bcf4}\u{b0b4}\u{ae30}: now", "call Sam at 10:30"] {
         assert_eq!(told(&format!("[ ] {own}")), [(String::new(), own.to_string(), None, false)], "{own}");
     }
-    for unsure in ["Budget: send it to Lou", "Robin: bring tea"] {
+    for unsure in ["\u{c9c0}\u{bbfc}: book it", "Budget: send it to Lou", "Robin: bring tea"] {
         assert_eq!(told(&format!("[ ] {unsure}")), [("?".to_string(), unsure.to_string(), None, false)], "{unsure}");
     }
 }
 
 #[test]
 fn by_someone_or_some_amount_is_no_day() {
-    for whole in ["get it checked by Sam", "get it signed by Mary", "get it approved by Marcus", "have it read by May", "cut costs by 10%", "expand by 3 markets", "drop by the end"] {
+    for whole in ["get it checked by Sam", "get it signed by Mary", "get it approved by Marcus", "get it approved by Jan", "have it read by May", "cut costs by 10%", "expand by 3 markets", "drop by the end"] {
         assert_eq!(by_when(whole), (whole.to_string(), None));
     }
     for day in ["Friday", "Friday morning", "next Tuesday", "14 January", "Jan 14th", "3 May 2027", "end of the week", "March", "2026-12-09", "5pm", "Mon 14 Dec"] {
@@ -165,7 +165,7 @@ async fn another_device_s_note_says_its_tick_stays_here() {
 async fn the_same_words_from_somebody_else_are_another_promise_and_me_is_the_person() {
     let (_dir, path, library) = library().await;
     library.save_notes(PLANTING, "[ ] Lou: review the draft\n[ ] me: send the budget", None).await.unwrap();
-    let summary = "## Action Items\n- **Sam**: Review the draft (due Friday)\n- **Lou**: Review the draft\n- **Me**: Send the budget to Sam\n- No action items were identified.\n- None identified.";
+    let summary = "## Action Items\n- **Sam**: Review the draft (due Friday)\n- **Lou**: Review the draft\n- **Me**: Send the budget to Sam\n- **Lou and Sam**: Send the budget\n- None of the benches fit, so order new ones\n- No action items were identified.\n- None identified.";
     sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES (?, 'completed', '2026-11-12T11:00:00Z', '2026-11-12T11:00:00Z', ?)")
         .bind(PLANTING)
         .bind(serde_json::json!({ "markdown": summary }).to_string())
@@ -174,7 +174,7 @@ async fn the_same_words_from_somebody_else_are_another_promise_and_me_is_the_per
         .unwrap();
     let all: Vec<_> = here(&library).await.into_iter().map(|p| (p.by.first().map(|b| b.name.clone()).unwrap_or_default(), p.task)).collect();
     let is = |who: &str, task: &str| (who.to_string(), task.to_string());
-    assert_eq!(all, [is("Lou", "review the draft"), is("You", "send the budget"), is("Sam", "Review the draft"), is("You", "Send the budget to Sam")]);
+    assert_eq!(all, [is("Lou", "review the draft"), is("You", "send the budget"), is("Sam", "Review the draft"), is("You", "Send the budget to Sam"), is("Lou", "Send the budget"), is("", "None of the benches fit, so order new ones")]);
 }
 
 #[tokio::test]
@@ -243,4 +243,40 @@ async fn the_list_carries_how_notes_begin() {
     library.save_notes(PLANTING, "Frost is late\nmore", None).await.unwrap();
     let row = library.listing().await.unwrap().meetings.into_iter().find(|m| m.id == PLANTING).unwrap();
     assert_eq!(row.opening.as_deref(), Some("Frost is late"));
+}
+
+#[tokio::test]
+async fn an_editor_open_since_before_a_tick_puts_it_on_the_right_line() {
+    for (old, typed, want) in [
+        ("Mon\n- [ ] me: chase\nTue\n- [ ] me: chase", "Mon\n- [ ] me: chase\nTue\n- [ ] me: chase\nmore", "Mon\n- [ ] me: chase\nTue\n- [x] me: chase\nmore"),
+        ("- [x] me: chase\nTue\n- [ ] me: chase", "- [x] me: chase\nTue\n- [ ] me: chase\nmore", "- [x] me: chase\nTue\n- [x] me: chase\nmore"),
+        // Reworded here meanwhile: the old wording does not come back
+        ("- [ ] me: chase\n- [ ] me: chase", "- [ ] me: chase\n- [ ] me: call the bank", "- [x] me: chase\n- [ ] me: call the bank"),
+    ] {
+        let (_dir, _path, library) = library().await;
+        let base = library.save_notes(PLANTING, old, None).await.unwrap().markdown;
+        library.note_tick(PLANTING, "me: chase", 1, true).await.unwrap();
+        assert_eq!(library.save_notes(PLANTING, typed, Some(&base)).await.unwrap().markdown, want);
+    }
+}
+
+#[tokio::test]
+async fn an_older_paragraph_with_a_plus_is_ticked_where_its_text_says() {
+    let (_dir, path, library) = library().await;
+    library.save_notes(PLANTING, "x", None).await.unwrap();
+    let block = |text: &str| serde_json::json!({ "id": text, "type": "paragraph", "props": { "textColor": "default", "backgroundColor": "default", "textAlignment": "left" }, "children": [], "content": [{ "type": "text", "text": text, "styles": {} }] });
+    let blocks = serde_json::json!([block("+ [ ] me: call"), block("[ ] me: call")]).to_string();
+    sqlx::query("UPDATE meeting_user_notes SET body_blocks = ?, body_markdown = '+ [ ] me: call\n[ ] me: call' WHERE meeting_id = ?").bind(blocks).bind(PLANTING).execute(&raw(&path).await).await.unwrap();
+    library.note_tick(PLANTING, "me: call", 0, true).await.unwrap();
+    assert_eq!(stored(&path).await, "+ [x] me: call\n[ ] me: call");
+    assert_eq!(library.notes(PLANTING).await.unwrap().markdown, "\\+ [x] me: call\n[ ] me: call".replace("\\+ [x]", "\\+ \\[x\\]"));
+}
+
+#[tokio::test]
+async fn words_with_a_backslash_are_found_in_notes() {
+    let (_dir, _path, library) = library().await;
+    library.save_notes(PLANTING, "kept in C:\\\\forms\nsee budget_2026", None).await.unwrap();
+    for q in ["budget_2026", "forms"] {
+        assert!(library.search_meetings(q).await.unwrap().iter().any(|f| f.in_notes), "{q}");
+    }
 }

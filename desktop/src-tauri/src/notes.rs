@@ -537,22 +537,39 @@ fn settled(text: &str, pictures: &Pictures) -> String {
     }
 }
 
-/// `merge`, with every text whose lines the editor has seen
-fn merge_unseen(seen: &[&str], now: &str, text: &str) -> String {
-    let seen: std::collections::HashSet<&str> = seen.iter().flat_map(|t| t.lines()).map(str::trim).collect();
-    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-    let mut added: Vec<&str> = Vec::new();
-    for line in now.lines().filter(|l| !l.trim().is_empty() && !seen.contains(l.trim())) {
-        // A line the editor has, ticked meanwhile on the Promises page: only its box is new
-        let ticked = crate::typed::box_on(line).and_then(|(words, done)| {
-            let same = lines.iter().position(|l| crate::typed::box_on(l).is_some_and(|(w, d)| w == words && d != done))?;
-            Some((same, done))
-        });
-        match ticked {
-            Some((at, done)) => lines[at] = crate::typed::with_tick(&lines[at], done),
-            None => added.push(line),
+/// The boxed lines of a text: the words, how many before say the same, whether ticked, which line
+fn boxes<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(String, usize, bool, usize)> {
+    let mut out: Vec<(String, usize, bool, usize)> = Vec::new();
+    for (at, line) in lines.enumerate() {
+        if let Some((words, done)) = crate::typed::box_on(line) {
+            let nth = out.iter().filter(|b| b.0 == words).count();
+            out.push((words, nth, done, at));
         }
     }
+    out
+}
+
+/// `merge`, with every text whose lines the editor has seen; the first is the one it began from
+fn merge_unseen(seen: &[&str], now: &str, text: &str) -> String {
+    let was = boxes(seen[0].lines());
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    // Boxes ticked (or unticked) meanwhile on the Promises page: only the box is new. A line
+    // reworded or taken out here stays so.
+    let ticked: Vec<_> = boxes(now.lines()).into_iter().filter(|n| was.iter().any(|w| (&w.0, w.1) == (&n.0, n.1) && w.2 != n.2)).collect();
+    let here = boxes(text.split('\n'));
+    for (words, nth, done, _) in &ticked {
+        let alike: Vec<_> = here.iter().filter(|b| b.0 == *words).collect();
+        if let Some(b) = alike.get(*nth).or(alike.last()) {
+            lines[b.3] = crate::typed::with_tick(&lines[b.3], *done);
+        }
+    }
+    let seen: std::collections::HashSet<&str> = seen.iter().flat_map(|t| t.lines()).map(str::trim).collect();
+    let added: Vec<&str> = now
+        .lines()
+        .enumerate()
+        .filter(|(at, l)| !l.trim().is_empty() && !seen.contains(l.trim()) && !ticked.iter().any(|t| t.3 == *at))
+        .map(|(_, l)| l)
+        .collect();
     let text = lines.join("\n");
     if added.is_empty() {
         return text;
@@ -716,7 +733,11 @@ fn tick_block(blocks: &mut [Value], words: &str, nth: &mut usize, done: bool) ->
         let mut alone = b.clone();
         alone["children"] = json!([]);
         let mut line = Vec::new();
-        let boxed = blocks_to_markdown(&[alone], 0, &mut line).ok().and_then(|()| crate::typed::box_on(line.first()?));
+        let boxed = blocks_to_markdown(&[alone], 0, &mut line).ok().and_then(|()| {
+            // An older paragraph typed as "+ [ ] call" reads "\\+ [ ] call"
+            let line = line.first()?;
+            crate::typed::box_on(line.strip_prefix('\\').filter(|l| l.starts_with(['+', '-'])).unwrap_or(line))
+        });
         if boxed.is_some_and(|(w, _)| w == words) {
             if *nth == 0 {
                 if b["type"] == "checkListItem" {

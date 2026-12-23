@@ -51,21 +51,25 @@ export function WhoWasThere({ meetingId, elsewhere, changed, onPeople }: { meeti
       setBusy(false);
     }
   };
-  // Every name typed is kept, by Enter or by going elsewhere
-  const add = async (left: boolean) => {
-    if (busy) return;
-    if (name.trim()) {
+  // Every name typed is kept, by Enter or by going elsewhere, one after another
+  const turn = useRef<Promise<unknown>>(Promise.resolve());
+  const add = (left: boolean) => {
+    const typed = name.trim();
+    if (left) setAdding(false);
+    if (!typed) return;
+    // Ready for the next name at once
+    setName('');
+    turn.current = turn.current.then(async () => {
       const kept = await change(async () => {
-        let now = all;
-        for (const one of namesIn(name, known)) now = await addAttendee(meetingId, one);
+        let now: Speaker[] = [];
+        for (const one of namesIn(typed, known)) now = await addAttendee(meetingId, one);
         return now;
       });
-      if (!kept) return;
-      setName('');
-    }
-    if (left) setAdding(false);
-    // Ready for the next name
-    else field.current?.focus();
+      if (kept) return;
+      // Back in the field, unless another name is there by now
+      setAdding(true);
+      setName((n) => n || typed);
+    });
   };
   if (elsewhere && there.length === 0) return null;
   return (
@@ -86,7 +90,7 @@ export function WhoWasThere({ meetingId, elsewhere, changed, onPeople }: { meeti
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void add(false);
+              add(false);
             }}
           >
             <input
@@ -111,7 +115,7 @@ export function WhoWasThere({ meetingId, elsewhere, changed, onPeople }: { meeti
               }}
               onBlur={(e) => {
                 // Another app in front is not going elsewhere
-                if (document.activeElement !== e.target) void add(true);
+                if (document.activeElement !== e.target) add(true);
               }}
             />
             <datalist id="who-there-names">

@@ -82,9 +82,9 @@ export function markLine(text: string, at: number, who: string | null, people: s
   const [mark, space, box, decided] = line.match(MARK)!;
   let words = line.slice(mark.length);
   const colon = words.indexOf(':');
-  const had = words.slice(0, colon).trim().toLowerCase();
+  const had = words.slice(0, colon).replace(/\*\*/g, '').trim().toLowerCase();
   const owned = !!box && colon > 0 && ['me', ...people].some((n) => n.toLowerCase() === had);
-  if (owned) words = words.slice(colon + 1).trimStart();
+  if (owned) words = words.slice(colon + 1).replace(/^\*\*/, '').trimStart();
   const again = who === null ? !!decided : owned && had === who.toLowerCase();
   const tick = box && /x/i.test(box) ? '[x]' : '[ ]';
   const next = again ? space + words : `${space}- ${who === null ? 'Decision: ' : who ? `${tick} ${who}: ` : `${tick} `}${words}`;

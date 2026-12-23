@@ -163,3 +163,23 @@ test('before you meet two people says whose each promise is, and starts the meet
   await expect(page.getByRole('textbox', { name: 'My notes' })).toBeFocused();
   await expect(page.locator('.who-there-name')).toHaveCount(2);
 });
+
+test('names typed fast are all kept, and a name being typed is kept by the new meeting keys', async ({ page }) => {
+  await ready(page, '/');
+  await page.getByTestId('home').getByRole('button', { name: 'New meeting', exact: true }).click();
+  await page.getByRole('button', { name: 'Who was there?' }).click();
+  await page.keyboard.type('Priya\nLou\nTom');
+  await page.getByRole('textbox', { name: 'My notes' }).click();
+  await expect(page.locator('.who-there-name')).toHaveText([/^Priya/, /^Lou/, /^Tom/]);
+  await expect(page.getByRole('textbox', { name: 'My notes' })).toBeFocused();
+
+  await page.getByRole('heading', { level: 1 }).getByRole('button').click();
+  await page.keyboard.type('Sports day');
+  // The form's own button does not close it
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('main').getByRole('button', { name: 'Suggest a name' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+n' : 'Control+n');
+  await expect(page.getByRole('link', { name: /^Sports day/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^Meeting, / })).toBeVisible();
+});

@@ -25,6 +25,7 @@ describe('typed meetings', () => {
   test('marked the same way again, a line is plain', () => {
     expect(markLine('- [ ] Lou: chase', 0, 'Lou', ['Lou']).text).toBe('chase');
     expect(markLine('- Decision: two benches', 0, null).text).toBe('two benches');
+    expect(markLine('- [ ] **Lou**: chase', 0, 'Dana', ['Lou']).text).toBe('- [ ] Dana: chase');
     // From a promise to a decision, the name goes too
     expect(markLine('- [ ] Lou: two benches', 0, null, ['Lou']).text).toBe('- Decision: two benches');
   });

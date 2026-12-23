@@ -370,7 +370,10 @@ fn unlisted(line: &str) -> Option<Task> {
     let words = task.trim_end_matches('.').to_lowercase();
     let nothing = NOBODY.contains(&words.as_str())
         || words == "nothing"
-        || ["none ", "no action", "no task", "no next step", "no follow"].iter().any(|n| words.starts_with(n));
+        // "None identified", "No action items were noted", but not "None of the benches fit, so..."
+        || (["none ", "no action", "no task", "no next step", "no follow"].iter().any(|n| words.starts_with(n))
+            && (words.split_whitespace().count() <= 3
+                || ["noted", "identified", "recorded", "mentioned", "assigned", "discussed", "found", "agreed"].iter().any(|n| words.ends_with(n))));
     (!nothing && task.chars().any(char::is_alphanumeric)).then_some(Task { owners: Vec::new(), task, due, at })
 }
 

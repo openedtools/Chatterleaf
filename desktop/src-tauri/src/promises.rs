@@ -150,10 +150,18 @@ impl Library {
             let Some(text) = summaries.get(&m.met.id) else { continue };
             // A summary that tidied the notes says the same again: the note's own line stands
             let said: Vec<(String, Vec<PromiseBy>)> = out[here..].iter().map(|p| (same_words(&p.task), p.by.clone())).collect();
-            let repeats = |p: &Promise| {
+            // Whoever the notes already have it from is left out; anyone else took it on too
+            let rest = |mut p: Promise| {
                 let words = same_words(&p.task);
-                // Said by somebody else, it is another promise
-                said.iter().any(|(w, by)| *w == words && (p.by.is_empty() || by.is_empty() || by.iter().any(|b| p.by.contains(b))))
+                let noted: Vec<_> = said.iter().filter(|(w, _)| *w == words).collect();
+                if noted.is_empty() {
+                    return Some(p);
+                }
+                if p.by.is_empty() || noted.iter().any(|(_, by)| by.is_empty()) {
+                    return None;
+                }
+                p.by.retain(|b| !noted.iter().any(|(_, by)| by.contains(b)));
+                (!p.by.is_empty()).then_some(p)
             };
             let told = every_task(text).into_iter().map(|t| owned(t, &names)).map(|t| {
                 let mut by: Vec<PromiseBy> = Vec::new();
@@ -165,7 +173,7 @@ impl Library {
                 }
                 Promise { task: t.task, by, due: t.due, at: t.at, meeting: m.met.clone(), line: None, nth: 0, done: false, fixed: false }
             });
-            out.extend(told.filter(|p| !repeats(p)));
+            out.extend(told.filter_map(rest));
         }
         Ok(out)
     }

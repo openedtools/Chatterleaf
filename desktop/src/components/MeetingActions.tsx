@@ -99,7 +99,15 @@ export function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: s
     }
   };
   return (
-    <form className="folder-name-form meeting-name-form" onSubmit={(e) => void submit(e)}>
+    <form
+      className="folder-name-form meeting-name-form"
+      onSubmit={(e) => void submit(e)}
+      onBlur={(e) => {
+        // The form's own button, or another app in front, is not going elsewhere
+        if (e.currentTarget.contains(e.relatedTarget) || document.activeElement === e.target) return;
+        void submit(null);
+      }}
+    >
       <input
         ref={field}
         autoFocus
@@ -117,10 +125,6 @@ export function RenameField({ row, onDone }: { row: MeetingRow; onDone: (said: s
             over.current = true;
             onDone(null);
           }
-        }}
-        onBlur={(e) => {
-          // Another app in front is not going elsewhere
-          if (document.activeElement !== e.target) void submit(null);
         }}
         onFocus={(e) => e.target.select()}
       />
@@ -331,6 +335,8 @@ export function NewMeetingRow({ folded = false }: { folded?: boolean }) {
     const key = (e: KeyboardEvent) => {
       if (!isNewKey(e) || e.repeat) return;
       e.preventDefault();
+      // A name being typed is kept first
+      (document.activeElement as HTMLElement | null)?.blur();
       void make(null);
     };
     window.addEventListener('keydown', key);

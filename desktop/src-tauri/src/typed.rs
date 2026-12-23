@@ -125,7 +125,7 @@ const MONTHS: [&str; 24] = [
     "september", "october", "november", "december",
 ];
 /// Months that are people's names too: a day must stand with them
-const ALSO_NAMES: [&str; 4] = ["may", "april", "june", "august"];
+const ALSO_NAMES: [&str; 5] = ["jan", "may", "april", "june", "august"];
 
 /// Whether these words name a day or an hour: "Fri", "14 January", "end of March", "5pm"
 fn is_when(words: &[String]) -> bool {
@@ -181,7 +181,9 @@ fn named(before: &str, known: &impl Fn(&str) -> bool) -> Option<Whose> {
         let small = n.to_lowercase();
         n.split_whitespace().count() <= 3
             && !DAYS.contains(&small.as_str())
-            && n.split_whitespace().all(|w| w.starts_with(char::is_uppercase) && w.chars().skip(1).any(char::is_lowercase))
+            && (n.split_whitespace().all(|w| w.starts_with(char::is_uppercase) && w.chars().skip(1).any(char::is_lowercase))
+                // One word in a script with no capitals
+                || n.chars().all(|c| c.is_alphabetic() && !c.is_uppercase() && !c.is_lowercase()))
     };
     (!who.is_empty() && who.iter().all(|n| is_me(n) || known(n) || like_a_name(n))).then_some(Whose::Unsure)
 }

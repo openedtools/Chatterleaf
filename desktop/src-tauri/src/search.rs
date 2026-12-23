@@ -186,7 +186,7 @@ impl Library {
               LIMIT {MOST}",
             title = holds("m.title", 1),
             line = holds("t.transcript", 1),
-            notes = holds("REPLACE(u.body_markdown, '\\', '')", 1),
+            notes = format!("({} OR {})", holds("REPLACE(u.body_markdown, '\\', '')", 1), holds("u.body_markdown", 1)),
         )))
         .bind(&pattern)
         .bind(&typed)
@@ -200,7 +200,7 @@ impl Library {
             .into_iter()
             .map(|(id, title, created, folder_id, in_title, n, text, start, notes)| {
                 // The first line of the notes that holds the words
-                let noted = notes.and_then(|t| t.replace('\\', "").lines().find_map(|l| snippet(l.trim(), &query, None)));
+                let noted = notes.and_then(|t| [t.replace('\\', ""), t.clone()].iter().find_map(|t| t.lines().find_map(|l| snippet(l.trim(), &query, None))));
                 Found {
                     in_title: in_title && find(&title, &query).is_some(),
                     id,
