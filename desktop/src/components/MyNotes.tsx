@@ -11,9 +11,10 @@ import { inApp, problemText } from '@/lib/api';
 import { addAnswer, ADD_TO_NOTE, getNotes, notesFlushed, notesPending, onNotesFlush, saveNotes, SAVE_AFTER_MS, type AddToNote } from '@/lib/notes';
 import { parseBlocks } from '@/lib/markdown';
 import { addNotePicture, addNotePictureFile, PICTURE_KINDS, refusal, takePictures, withLine, withoutLine } from '@/lib/parity-recording';
-import { markLine, soundsPromised } from '@/lib/typed';
+import { type Box, boxKey, markLine, pastBox, soundsPromised, tickBox } from '@/lib/typed';
 import { Blocks } from './Markdown';
 import { Menu } from './Menu';
+import { NoteBoxes } from './NoteBoxes';
 import { NotePictures } from './NotePictures';
 import { markNotesUnsaved } from '@/lib/meetings';
 
@@ -243,6 +244,21 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
     else window.requestAnimationFrame(place);
   };
 
+  // A box is ticked in the text, so Undo takes it back; the keyboard stays where it was
+  const caret = useRef<number | null>(null);
+  const tick = (box: Box) => {
+    const el = area.current;
+    const had = document.activeElement;
+    const next = tickBox(latest.current, box);
+    const grew = next.length - latest.current.length;
+    const moved = (at: number) => (at >= box.words ? at + grew : at);
+    write(next, moved(el?.selectionStart ?? 0), moved(el?.selectionEnd ?? 0));
+    if (had !== el && had instanceof HTMLElement) had.focus({ preventScroll: true });
+  };
+  const ticking = useRef(tick);
+  ticking.current = tick;
+  const onTick = useCallback((box: Box) => ticking.current(box), []);
+
   // The line the cursor is on becomes a promise or a decision, its words kept
   const markAs = (who: string | null) => {
     const el = area.current;
@@ -319,27 +335,44 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
           {locked && <p className="notes-hint">Recorded on another device; its notes are changed there.</p>}
         </>
       ) : (
-        <textarea
-          ref={area}
-          className="notes-page"
-          aria-label="My notes"
-          placeholder="Write your notes..."
-          value={text}
-          spellCheck
-          onChange={(e) => change(e.target.value)}
-          onSelect={(e) => setTyping(e.currentTarget.selectionStart)}
-          onPaste={(e) => {
-            // Copied text wins over the picture of it some apps put beside it
-            const files = [...e.clipboardData.files];
-            if (!files.length || e.clipboardData.getData('text/plain')) return;
-            e.preventDefault();
-            void addFiles(files);
-          }}
-          onBlur={() => {
-            setTyping(null);
-            if (latest.current !== base.current) void flush();
-          }}
-        />
+        <div className="notes-paper">
+          <textarea
+            ref={area}
+            className="notes-page"
+            aria-label="My notes"
+            placeholder="Write your notes..."
+            value={text}
+            spellCheck
+            onChange={(e) => change(e.target.value)}
+            onSelect={(e) => {
+              const el = e.currentTarget;
+              const to = el.selectionStart === el.selectionEnd ? pastBox(el.value, el.selectionStart, caret.current) : null;
+              if (to !== null) el.setSelectionRange(to, to);
+              caret.current = el.selectionStart === el.selectionEnd ? el.selectionStart : null;
+              setTyping(el.selectionStart);
+            }}
+            onKeyDown={(e) => {
+              const el = e.currentTarget;
+              if (e.nativeEvent.isComposing || el.selectionStart !== el.selectionEnd) return;
+              const put = boxKey(el.value, el.selectionStart, e.key);
+              if (!put) return;
+              e.preventDefault();
+              write(put.text, put.at);
+            }}
+            onPaste={(e) => {
+              // Copied text wins over the picture of it some apps put beside it
+              const files = [...e.clipboardData.files];
+              if (!files.length || e.clipboardData.getData('text/plain')) return;
+              e.preventDefault();
+              void addFiles(files);
+            }}
+            onBlur={() => {
+              setTyping(null);
+              if (latest.current !== base.current) void flush();
+            }}
+          />
+          <NoteBoxes text={text} onTick={onTick} />
+        </div>
       )}
       <NotePictures meetingId={meetingId} text={text ?? shown ?? ''} onRemove={editing ? (line) => change(withoutLine(latest.current, line)) : undefined} />
       {editing && sounds && (

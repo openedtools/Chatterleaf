@@ -183,3 +183,69 @@ test('names typed fast are all kept, and a name being typed is kept by the new m
   await expect(page.getByRole('link', { name: /^Sports day/ })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: /^Meeting, / })).toBeVisible();
 });
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`promises in the notes are real tick boxes (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await ready(page, '/');
+    await page.getByTestId('home').getByRole('button', { name: 'New meeting', exact: true }).click();
+    const notes = page.getByRole('textbox', { name: 'My notes' });
+    const long = 'Lou: chase the hall contract and ask whether the tables, the chairs and the long benches from last year are still in the shed behind the hall';
+    await notes.pressSequentially(`Frost is late\n- [ ] me: send the budget\n- [ ] ${long}\n- [x] Priya: ring the plumber`);
+    const boxes = page.locator('.note-box input');
+    await expect(boxes).toHaveCount(3);
+    await expect(page.getByRole('checkbox', { name: 'Priya: ring the plumber' })).toBeChecked();
+
+    // Each box lies on its own line: the unseen words are as tall as the page's own, also when a line wraps
+    const heights = await page.locator('.notes-paper').evaluate((paper) => {
+      const area = paper.querySelector('textarea')!;
+      const last = [...paper.querySelectorAll('.note-boxes > span')].pop()!;
+      const was = area.style.cssText;
+      area.style.minHeight = '0';
+      area.style.height = '0';
+      const typed = area.scrollHeight;
+      area.style.cssText = was;
+      return { typed, laid: last.getBoundingClientRect().bottom - paper.getBoundingClientRect().top };
+    });
+    expect(Math.abs(heights.typed - heights.laid)).toBeLessThan(12);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/ticks-${scheme}.png` });
+
+    // Ticked while typing: the text says so, and the next key lands where the cursor was
+    await page.getByRole('checkbox', { name: 'me: send the budget' }).click();
+    await expect(notes).toHaveValue(/- \[x\] me: send the budget/);
+    await expect(notes).toBeFocused();
+    await page.keyboard.type('!');
+    await expect(notes).toHaveValue(/ring the plumber!$/);
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.getByRole('checkbox', { name: 'me: send the budget' })).not.toBeChecked();
+
+    // By keyboard too, which stays on the box
+    const first = page.getByRole('checkbox', { name: 'me: send the budget' });
+    await first.focus();
+    await page.keyboard.press('Space');
+    await expect(first).toBeChecked();
+    await expect(first).toBeFocused();
+  });
+}
+
+test('the cursor never lands inside a box, and Backspace takes the box off', async ({ page }) => {
+  await ready(page, '/');
+  await page.getByTestId('home').getByRole('button', { name: 'New meeting', exact: true }).click();
+  const notes = page.getByRole('textbox', { name: 'My notes' });
+  await notes.pressSequentially('one\n- [ ] two');
+  const at = () => notes.evaluate((el: HTMLTextAreaElement) => el.selectionStart);
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowLeft');
+  await expect.poll(at).toBe(10);
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(at).toBe(3);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(at).toBe(10);
+  await page.keyboard.press('Enter');
+  await expect(notes).toHaveValue('one\n\n- [ ] two');
+  await page.keyboard.press('Backspace');
+  await expect(notes).toHaveValue('one\n\ntwo');
+  await expect(page.locator('.note-box')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(notes).toHaveValue('one\n\n- [ ] two');
+});

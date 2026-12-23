@@ -1,11 +1,12 @@
 // Tab stays inside a window that asks something, and the focus goes back where it was afterwards
 
-import { useEffect, type RefObject } from 'react';
+import { useLayoutEffect, type RefObject } from 'react';
 
 const REACHED = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 export function useKeepFocus(box: RefObject<HTMLElement | null>, open = true): void {
-  useEffect(() => {
+  // As the window appears, not a moment later: a quick Tab would land behind it
+  useLayoutEffect(() => {
     const el = box.current;
     if (!open || !el) return;
     const before = el.contains(document.activeElement) ? null : document.activeElement;
