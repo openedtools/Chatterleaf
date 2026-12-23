@@ -7,7 +7,7 @@
 //! (an empty line is an empty paragraph), headings, bulleted, numbered and checked lists (nested
 //! by two spaces), with bold, italic, code, struck-through text and links; characters Markdown
 //! would read as marks are escaped. Notes are editable only when their blocks come back exactly
-//! from that Markdown (`round_trips`): anything else (a table, underline, a colour, a
+//! from that Markdown (`round_trips`), and are shown as they were typed (`as_typed`): anything else (a table, underline, a colour, a
 //! centred line, a mention) is shown but not edited here, so nothing in it is ever lost. Saved
 //! blocks keep the ids of the blocks they match. A picture is a line of its own in the editor and
 //! `[image]` in the stored Markdown (`note_pictures`).
@@ -163,12 +163,45 @@ fn blocks_to_markdown(blocks: &[Value], depth: usize, out: &mut Vec<String>) -> 
 const NOT_EDITABLE: &str =
     "These notes use formatting this app cannot edit yet (such as a colour, underline or a mention). They are shown as they are.";
 
-/// The notes as Markdown lines from the stored document; falls back to the stored Markdown. They
-/// are editable only when the lines make the same blocks again.
+/// The stored Markdown with its pictures' lines back, when it is this document: what was typed,
+/// letter for letter. Lines made from the blocks would count a list again ("1." for "24.") and
+/// write marks their own way (`a_b_c` as `a*b*c`).
+fn as_typed(blocks: &[Value], markdown: &str) -> Option<String> {
+    fn pictures<'a>(blocks: &'a [Value], out: &mut Vec<&'a Value>) {
+        for b in blocks {
+            if b["type"] == "image" {
+                out.push(b);
+            }
+            pictures(b["children"].as_array().map(Vec::as_slice).unwrap_or(&[]), out);
+        }
+    }
+    let mut found = Vec::new();
+    pictures(blocks, &mut found);
+    let mut found = found.into_iter();
+    let mut lines = Vec::new();
+    for line in markdown.split('\n') {
+        let named = (line.trim() == crate::note_pictures::IN_TEXT).then(|| found.next()).flatten();
+        lines.push(match named {
+            Some(b) => format!("{}{}", &line[..line.len() - line.trim_start().len()], crate::note_pictures::line_for(b)?),
+            None => line.to_string(),
+        });
+    }
+    let text = lines.join("\n");
+    round_trips(blocks, &text).then_some(text)
+}
+
+/// The notes as the editor's lines: as they were typed when the stored Markdown is the stored
+/// document's, else made from the document. They are editable only when the lines make the same
+/// blocks again.
 pub fn read_notes(blocks: Option<&str>, markdown: Option<&str>) -> Notes {
     let parsed = blocks.and_then(|b| serde_json::from_str::<Value>(b).ok());
     match parsed.as_ref().and_then(Value::as_array) {
+        // Text alone, as a synced meeting's notes come: the Markdown is the whole note
+        Some(list) if list.is_empty() => Notes { markdown: markdown.unwrap_or_default().to_string(), editable: true, reason: None },
         Some(list) => {
+            if let Some(typed) = markdown.and_then(|m| as_typed(list, m)) {
+                return Notes { markdown: typed, editable: true, reason: None };
+            }
             let mut lines = Vec::new();
             let shown = |reason: String| Notes {
                 markdown: markdown.unwrap_or_default().to_string(),
