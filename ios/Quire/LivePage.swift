@@ -14,6 +14,7 @@ struct LivePage: View {
     /// Closes a recording that could not start
     var onClose: () -> Void
     @Environment(\.pageIsShort) private var short
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var jump: Int?
     @State private var pane = Pane.transcript
 
@@ -22,7 +23,7 @@ struct LivePage: View {
 
     var body: some View {
         GeometryReader { geo in
-            if WorkspaceLayout.splits(geo.size.width) {
+            if WorkspaceLayout.splits(geo.size.width, largeText: textSize.isAccessibilitySize) {
                 SplitPanes(width: geo.size.width) { transcript } right: {
                     VStack(spacing: 0) {
                         if !short { heading }

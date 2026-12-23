@@ -54,6 +54,7 @@ private struct MeetingWorkspace: View {
     @AppStorage("transcriptHidden") private var transcriptHidden = false
     @State private var correcting = false
     @Environment(\.pageIsShort) private var short
+    @Environment(\.dynamicTypeSize) private var textSize
     let current: VaultMeeting
     let workspace: Workspace
     let recording: Bool
@@ -81,7 +82,7 @@ private struct MeetingWorkspace: View {
 
     var body: some View {
         GeometryReader { geo in
-            let split = WorkspaceLayout.splits(geo.size.width)
+            let split = WorkspaceLayout.splits(geo.size.width, largeText: textSize.isAccessibilitySize)
             Group {
                 if split, !transcriptHidden {
                     SplitPanes(width: geo.size.width) { transcriptPane(hideButton: true) } right: { workPane(split: true) }
@@ -289,7 +290,7 @@ private struct MeetingWorkspace: View {
                     Button { transcriptHidden = false } label: { Image(systemName: "sidebar.leading").frame(width: 44, height: 44) }
                         .tint(Theme.inkMuted).accessibilityLabel("Show the transcript").hoverEffect()
                 }
-                PillTabs(selection: $pane, tabs: tabs(split: split))
+                PillTabs(selection: $pane, tabs: tabs(split: split)).layoutPriority(1)
                 Spacer(minLength: 0)
                 ViewThatFits(in: .horizontal) {
                     CopyAll(text: notesAndTranscript, short: false)
@@ -479,6 +480,15 @@ struct PillTabs<Tab: Hashable>: View {
     @Binding var selection: Tab
     let tabs: [(id: Tab, name: String)]
     var body: some View {
+        // Like the system's own bars, the tabs stop growing at some size; past the page's edge they scroll
+        ViewThatFits(in: .horizontal) {
+            pills
+            ScrollView(.horizontal, showsIndicators: false) { pills }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    private var pills: some View {
         HStack(spacing: 2) {
             ForEach(tabs, id: \.id) { tab in
                 let on = tab.id == selection

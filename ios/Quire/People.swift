@@ -502,9 +502,10 @@ struct PeoplePage: View {
     let selected: String?
     let width: Double
     let go: (Page) -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let both = WorkspaceLayout.splits(width) && !asWeb
+        let both = WorkspaceLayout.splits(width, largeText: textSize.isAccessibilitySize) && !asWeb
         HStack(spacing: 0) {
             if both || selected == nil {
                 VStack(alignment: .leading, spacing: 4) {

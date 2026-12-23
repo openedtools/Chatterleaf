@@ -184,6 +184,14 @@ extension IdeasUITests {
         XCTAssertTrue(b.exists && b.isHittable, what, line: line)
     }
 
+    /// Not under the sidebar and not past the window's edge
+    @MainActor private func inside(_ app: XCUIApplication, _ e: XCUIElement, _ what: String, sidebarToo: Bool = false, _ line: UInt = #line) {
+        XCTAssertTrue(e.waitForExistence(timeout: 10), what, line: line)
+        let (window, frame) = (app.windows.firstMatch.frame, e.frame)
+        let left = !sidebarToo && app.buttons["Close the sidebar"].exists ? WorkspaceLayout.sidebarWidth : 0
+        XCTAssertTrue(frame.minX >= left && frame.maxX <= window.maxX, "\(what) at \(frame), the page from \(left) to \(window.maxX)", line: line)
+    }
+
     @MainActor func testBothFitAtTheLargestTextSize() throws {
         let vault = FileManager.default.temporaryDirectory.appendingPathComponent("ideas-\(UUID().uuidString)")
         try fill(vault)
@@ -216,14 +224,35 @@ extension IdeasUITests {
         let meeting = second.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", pad ? "Spring fair plan" : "Latest recording")).firstMatch
         reach(second, meeting, "the meeting")
         meeting.tap()
-        XCTAssertTrue(second.staticTexts["Audio kept"].firstMatch.waitForExistence(timeout: 10))
+        if !pad { XCTAssertTrue(second.staticTexts["Audio kept"].firstMatch.waitForExistence(timeout: 10)) }
         keep("large-meeting")
+        if pad {
+            // One column at this size, clear of the sidebar and inside the page
+            inside(second, second.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Copy'")).firstMatch, "Copy")
+            inside(second, second.staticTexts["Spring fair plan"].firstMatch, "the title", sidebarToo: true)
+            let (tab, menu) = (second.buttons["Summary"].firstMatch.frame, second.buttons["More"].firstMatch.frame)
+            XCTAssertTrue(tab.width > 60 && tab.maxX < menu.minX, "the whole Summary tab shows: \(tab)")
+            second.buttons["Transcript"].firstMatch.tap()
+            inside(second, second.staticTexts["Audio kept"].firstMatch, "Audio kept")
+            inside(second, second.buttons["Speed"].firstMatch, "Speed")
+            keep("large-transcript")
+        }
         let short = second.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Short version'")).firstMatch
         reach(second, short, "Short version")
         short.tap()
         reach(second, second.buttons["Next moment"], "Next moment")
         keep("large-short")
         reach(second, second.buttons["Play the whole meeting"], "Play the whole meeting")
+        if pad {
+            second.buttons["Continue recording"].firstMatch.tap()
+            XCTAssertTrue(second.buttons["Stop"].firstMatch.waitForExistence(timeout: 10))
+            if second.buttons["Got it"].waitForExistence(timeout: 3) { second.buttons["Got it"].tap() }
+            inside(second, second.buttons["Stop"].firstMatch, "Stop")
+            inside(second, second.buttons["My notes"].firstMatch, "My notes")
+            keep("large-recording")
+            second.buttons["Stop"].firstMatch.tap()
+            XCTAssertTrue(second.buttons["Continue recording"].firstMatch.waitForExistence(timeout: 20) || second.buttons["Transcript"].firstMatch.exists)
+        }
         second.terminate()
     }
 }

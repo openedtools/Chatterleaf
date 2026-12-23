@@ -165,7 +165,8 @@ struct AudioSection: View {
             }
             if case let .kept(until) = status, mine, compact {
                 if let playback, playback.available {
-                    line(playback)
+                    // On one line only while its words are small enough to share it
+                    if textSize.isAccessibilitySize { player(playback) } else { line(playback) }
                     shortVersion(playback)
                 }
             } else if case let .kept(until) = status, mine {
@@ -228,7 +229,7 @@ struct AudioSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 Button { if playback.short { playback.leaveShort() } else { playback.playShort(moments) } } label: {
                     Label(playback.short ? "Play the whole meeting" : "Short version, \(roughLength(momentsLength(moments)))", systemImage: playback.short ? "waveform" : "scissors")
-                        .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
+                        .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 44)
                         .foregroundStyle(Theme.accentStrong).background(Theme.accentTint, in: .capsule).contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
@@ -301,7 +302,7 @@ struct AudioSection: View {
                     ForEach([Float(1), 1.25, 1.5, 2], id: \.self) { r in Button("\(r.formatted())×") { playback.rate = r } }
                 } label: {
                     Text("\(playback.rate.formatted(.number.precision(.fractionLength(1))))×").font(.subheadline.weight(.medium))
-                        .frame(width: 56, height: 44).background(Theme.surface, in: Capsule())
+                        .fixedSize().padding(.horizontal, 10).frame(minWidth: 56, minHeight: 44).background(Theme.surface, in: Capsule())
                 }
                 .accessibilityLabel("Speed")
                 Spacer()

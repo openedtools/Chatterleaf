@@ -31,6 +31,13 @@ import Testing
     #expect(!WorkspaceLayout.splits(WorkspaceLayout(width: 694, sidebarOpen: false).contentWidth))
 }
 
+@Test func veryLargeTextGetsOnePaneUnlessThePageIsWide() {
+    let upright = WorkspaceLayout(width: 1032, sidebarOpen: true).contentWidth
+    #expect(WorkspaceLayout.splits(upright))
+    #expect(!WorkspaceLayout.splits(upright, largeText: true))
+    #expect(WorkspaceLayout.splits(WorkspaceLayout(width: 1376, sidebarOpen: false).contentWidth, largeText: true))
+}
+
 @Test func theDividerStaysBetweenAFifthAndFourFifths() {
     #expect(paneRatio(0.05, width: 2000) == 0.2)
     #expect(paneRatio(0.95, width: 2000) == 0.8)
