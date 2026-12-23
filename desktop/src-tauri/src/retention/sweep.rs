@@ -852,6 +852,75 @@ mod tests {
         assert!(empty.join("audio.mp4").exists());
     }
 
+    /// Says in the folder that a stretch was not transcribed, or (`left` false) that nothing is
+    fn not_transcribed(folder: &Path, left: bool) {
+        let losses = if left { r#"{"at":60.0,"seconds":5.0,"kind":"untranscribed"}"# } else { "" };
+        let text = format!(
+            r#"{{"version":"1.0","meeting_id":null,"meeting_name":"Made up","created_at":"2026-12-01T09:00:00Z","completed_at":null,"duration_seconds":90.0,"devices":{{"microphone":null,"system_audio":null}},"audio_file":"audio.mp4","transcript_file":"transcripts.json","sample_rate":48000,"status":"completed","losses":[{losses}]}}"#
+        );
+        std::fs::write(folder.join("metadata.json"), text).unwrap();
+    }
+
+    #[tokio::test]
+    async fn right_after_save_waits_while_speech_is_not_transcribed() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::AfterSave).await.unwrap();
+        let folder = recording(&lib, "meeting-a", at(1, 9), 3).await;
+        not_transcribed(&folder, true);
+        for day in [1, 20] {
+            lib.library
+                .retention_sweep(&lib.roots, at(day, 10), &none(), Guards::default())
+                .await
+                .unwrap();
+            assert!(folder.join("audio.mp4").exists(), "day {day}");
+        }
+        // Transcribed since: the person's setting counts again
+        not_transcribed(&folder, false);
+        lib.library
+            .retention_sweep(&lib.roots, at(21, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert!(!folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn a_deadline_already_set_waits_while_speech_is_not_transcribed() {
+        let lib = library().await;
+        lib.library.set_retention(Retention::Day).await.unwrap();
+        let mut folders = Vec::new();
+        for i in 0..5 {
+            folders.push(recording(&lib, &format!("meeting-{i}"), at(1, 9), 2).await);
+        }
+        // Stamped with a deadline, as version 0.15.0 did
+        lib.library
+            .retention_sweep(&lib.roots, at(1, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(state(&lib, "meeting-0").await.0.as_deref(), Some("h24"));
+        folders.iter().for_each(|f| not_transcribed(f, true));
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(5, 10), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert_eq!((r.deleted, r.held.len()), (0, 0), "nothing deleted, and nobody asked about them");
+        assert!(folders.iter().all(|f| f.join("audio.mp4").exists()));
+        // Applying a setting to every recording leaves them alone too
+        let p = lib.library.retention_apply(Retention::Day, at(5, 10), false, false).await.unwrap();
+        assert_eq!(p.due_now, 0);
+        // What the person deletes by hand goes
+        lib.library.meeting_delete_audio("meeting-0", &lib.roots).await.unwrap();
+        assert!(!folders[0].join("audio.mp4").exists());
+        not_transcribed(&folders[1], false);
+        let r = lib
+            .library
+            .retention_sweep(&lib.roots, at(5, 11), &none(), Guards::default())
+            .await
+            .unwrap();
+        assert_eq!(r.deleted, 1);
+        assert!(!folders[1].join("audio.mp4").exists());
+    }
+
     #[tokio::test]
     async fn right_after_save_keeps_audio_when_speakers_were_to_be_found() {
         let lib = library().await;
