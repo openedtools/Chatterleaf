@@ -34,7 +34,7 @@ export const MORE: Record<string, string[]> = {
   'name-format': ['A field with nothing to say, such as the folder of a meeting in no folder, is left out along with the dash or comma beside it. Meetings already named keep their names.'],
   cloud: [
     'A cloud service is any company whose computers do the work instead of yours. With this off, no transcript, note or sound is sent to one, even if a key is saved.',
-    'Turning it off takes effect at once, also in the middle of a recording.',
+    'Turning it off takes effect at once, also in the middle of a recording or a summary. A summary you already had is kept, and a model on this computer finishes what it is doing.',
   ],
   retention: [
     'A recording\u2019s time counts from when it ended. Its page says when its audio goes, and has a button to keep it.',

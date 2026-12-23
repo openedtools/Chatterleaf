@@ -18,7 +18,7 @@ use crate::providers::claude::{self, ClaudeConnection};
 use crate::providers::keys::{self, KeyStore};
 use crate::providers::ollama;
 use crate::providers::openai::{OpenAiConnection, Tuning};
-use crate::providers::{self, AiError, Connection, Kind, Timeouts};
+use crate::providers::{self, AiError, Connection, Kind, Leave, ProviderInfo, Timeouts, Withdrawn};
 use crate::speech::store::ModelState;
 use crate::writes::{AiChoice, CustomServer};
 
@@ -36,6 +36,10 @@ pub struct Ai {
     /// The built-in models' files and downloads
     pub built_in: Arc<super::models::SummaryModels>,
     jobs: Mutex<HashMap<String, CancellationToken>>,
+    /// The leave that connections to models elsewhere are given now
+    leave: Mutex<Arc<Leave>>,
+    /// One change of the cloud switch or the model at a time, so the leave follows what is saved
+    changing: tokio::sync::Mutex<()>,
 }
 
 /// Where the chosen model runs
@@ -67,6 +71,8 @@ impl Ai {
             keys,
             helper,
             jobs: Mutex::new(HashMap::new()),
+            leave: Mutex::default(),
+            changing: tokio::sync::Mutex::default(),
         }
     }
 
@@ -135,9 +141,21 @@ impl Ai {
         };
         let info = providers::provider(id)
             .ok_or_else(|| AiError::Other("The saved summary model is not one this app knows. Choose one in Settings, Summaries.".into()))?;
-        if let (Runs::Elsewhere(who) | Runs::OllamaCloud(who), false) = (self.runs(choice, ASK_BEFORE_WORK).await, choice.allow_cloud) {
-            return Err(AiError::CloudOff(who));
+        // Taken first: a switch turned off from here on is noticed, however far this has come
+        let leave = self.leave.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let away = match self.runs(choice, ASK_BEFORE_WORK).await {
+            Runs::Here => false,
+            Runs::Elsewhere(who) | Runs::OllamaCloud(who) if !choice.allow_cloud => return Err(AiError::CloudOff(who)),
+            Runs::Elsewhere(_) | Runs::OllamaCloud(_) => true,
+        };
+        let mut connection = self.connection(choice, info).await?;
+        if away {
+            connection.needs(leave);
         }
+        Ok(connection)
+    }
+
+    async fn connection(&self, choice: &AiChoice, info: &'static ProviderInfo) -> Result<Connection, AiError> {
         let timeouts = Timeouts::default();
         match info.id {
             "builtin-ai" => {
@@ -472,15 +490,48 @@ pub async fn ai_set_key(
 }
 
 impl Ai {
-    /// Turns cloud services on or off
+    /// Turns cloud services on or off. Off stops all work that sends to a model elsewhere, at once;
+    /// what was stopped does not go on when they are turned on again.
     pub(crate) async fn allow_cloud(&self, library: &Library, allow: bool) -> anyhow::Result<()> {
-        library.set_allow_cloud(allow).await
+        let _one = self.changing.lock().await;
+        library.set_allow_cloud(allow).await?;
+        let mut leave = self.leave.lock().unwrap_or_else(|e| e.into_inner());
+        if !allow {
+            leave.take_back(Withdrawn::CloudOff);
+        } else if leave.taken_back().is_some() {
+            *leave = Arc::default();
+        }
+        Ok(())
     }
 
-    /// Saves which model is used
+    /// Saves which model is used. When the work would now go somewhere else, what is still being
+    /// sent to the model chosen before stops; a model on this computer finishes what it is doing.
     async fn choose(&self, library: &Library, provider: &str, model: &str, ollama: Option<&str>, custom: Option<&CustomServer>) -> anyhow::Result<()> {
-        library.save_ai_choice(provider, model, ollama, custom).await
+        let _one = self.changing.lock().await;
+        let before = place(&library.ai_choice().await?);
+        library.save_ai_choice(provider, model, ollama, custom).await?;
+        if place(&library.ai_choice().await?) != before {
+            let mut leave = self.leave.lock().unwrap_or_else(|e| e.into_inner());
+            // Taken back already: cloud services are off, and stay so
+            if leave.taken_back().is_none() {
+                leave.take_back(Withdrawn::OtherModel);
+                *leave = Arc::default();
+            }
+        }
+        Ok(())
     }
+}
+
+/// Where a choice sends the work: the provider, and for a server its address and model too (one
+/// Ollama has models here and in its cloud)
+fn place(choice: &AiChoice) -> (Option<&'static str>, String, String) {
+    let id = choice.provider.as_deref().and_then(providers::provider).map(|p| p.id);
+    let (address, model) = match (id, &choice.custom) {
+        (Some("ollama"), _) => (choice.ollama_endpoint.as_deref().unwrap_or(providers::OLLAMA_DEFAULT), choice.model.as_str()),
+        (Some("custom-openai"), Some(c)) => (c.endpoint.as_str(), c.model.as_str()),
+        _ => ("", ""),
+    };
+    (id, address.trim_end_matches('/').to_string(), model.to_string())
 }
 
 #[tauri::command]
@@ -517,14 +568,8 @@ pub async fn ai_models(
     }
     let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
     let cancel = CancellationToken::new();
-    let listed = tokio::time::timeout(Duration::from_secs(20), async {
-        match &connection {
-            Connection::OpenAi(c) => c.models(&cancel).await,
-            Connection::Claude(c) => c.models(&cancel).await,
-            Connection::BuiltIn(_) => Ok(Vec::new()),
-        }
-    })
-    .await
+    let listed = tokio::time::timeout(Duration::from_secs(20), connection.models(&cancel))
+        .await
     .map_err(|_| format!("{} took too long to list its models.", connection.label()))?;
     listed.map_err(|e| e.to_string())
 }
