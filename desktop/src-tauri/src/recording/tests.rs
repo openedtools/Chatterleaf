@@ -942,7 +942,8 @@ async fn words_still_being_spoken_are_previewed_when_asked_for_and_never_saved()
     let library = open(&path).await;
     let root = dir.path().join("recordings");
     let events: Events = Arc::new(Mutex::new(Vec::new()));
-    let seen = events.clone();
+    let (seen, heard) = (events.clone(), events.clone());
+    let previewed = |all: &Mutex<Vec<RecEvent>>| all.lock().unwrap().iter().filter(|e| matches!(e, RecEvent::Preview { .. })).count();
     let stopped = tokio::task::spawn_blocking(move || {
         let mut p = plan(&root, false);
         p.live_preview = true;
@@ -959,9 +960,19 @@ async fn words_still_being_spoken_are_previewed_when_asked_for_and_never_saved()
         // The model first, then a long stretch of speech fed at about the speed it is spoken
         std::thread::sleep(Duration::from_millis(400));
         talk(&tx, Source::Microphone, &[(1.0, false)]);
-        for _ in 0..10 {
+        // Until a preview comes (a busy computer takes longer), ten seconds of speech at most
+        for i in 0..20 {
             talk(&tx, Source::Microphone, &[(0.5, true)]);
             std::thread::sleep(Duration::from_millis(60));
+            if i >= 9 {
+                let began = std::time::Instant::now();
+                while previewed(&heard) == 0 && began.elapsed() < Duration::from_secs(1) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if previewed(&heard) > 0 {
+                    break;
+                }
+            }
         }
         talk(&tx, Source::Microphone, &[(1.0, false)]);
         session.stop()

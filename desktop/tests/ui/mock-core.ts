@@ -84,7 +84,7 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
           { id: 'gemma3:1b', label: 'Gemma 3 1B, fastest', size_mb: 1019, downloaded: false },
         ],
         helper_found: true,
-        claude_models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
+        claude_models: ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5'],
       };
       const keys = new Map<string, string>();
 
@@ -336,7 +336,7 @@ export async function mockCore(page: Page, { problem, recorder = {} }: { problem
             const p = ai.providers.find((r) => r.id === c.provider);
             if (!p) throw new Error('That provider is not one this app knows.');
             ai.provider = c.provider;
-            ai.model = c.model || (c.provider === 'claude' ? 'claude-sonnet-5-5' : c.provider === 'builtin-ai' ? 'qwen3.5:4b' : '');
+            ai.model = c.model || (c.provider === 'claude' ? 'claude-sonnet-5-6' : c.provider === 'builtin-ai' ? 'qwen3.5:4b' : '');
             if (c.provider === 'ollama' && c.endpoint) ai.ollama_endpoint = c.endpoint;
             return aiView();
           }

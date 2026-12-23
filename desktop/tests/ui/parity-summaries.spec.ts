@@ -285,7 +285,7 @@ test('a cloud model says about what it costs, and offers the cheap one', async (
   await settings(page).getByRole('radio', { name: /Claude/ }).check();
   const cost = settings(page).getByRole('note', { name: 'Cost' });
   await expect(cost).toContainText('A summary of a one-hour meeting costs about $0.04 with this model.');
-  await expect(cost).toContainText('Prices checked 30 November 2026');
+  await expect(cost).toContainText('Prices checked 22 December 2026');
   await cost.scrollIntoViewIfNeeded();
   await shoot(page, 'cost');
   await cost.getByRole('button', { name: 'price page' }).click();

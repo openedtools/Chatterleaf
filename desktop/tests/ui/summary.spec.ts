@@ -146,7 +146,7 @@ test('chooses the summary model in Settings: cloud asks first, keys go in and ne
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Summaries' }).click();
   await who.getByRole('radio', { name: /Claude/ }).check();
   await expect(sheet.getByRole('group', { name: 'Who writes summaries' })).toContainText('Needs an API key.');
-  await expect(sheet.getByRole('combobox', { name: 'Model' })).toHaveValue('claude-sonnet-5-5');
+  await expect(sheet.getByRole('combobox', { name: 'Model' })).toHaveValue('claude-sonnet-5-6');
   const key = sheet.getByRole('textbox', { name: 'API key' });
   await key.fill('test-key-not-real');
   await sheet.getByRole('button', { name: 'Save key' }).click();

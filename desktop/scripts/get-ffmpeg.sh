@@ -23,7 +23,7 @@ is() { [ -f "$2" ] && [ "$(shasum -a 256 "$2" | cut -d' ' -f1)" = "$1" ]; }
 if ! is "$program_sum" "$folder/$name"; then
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
-  curl -fsSL -o "$work/$archive" "https://github.com/openedtools/Chatterleaf/releases/download/ffmpeg-8.0.1/$archive"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$work/$archive" "https://github.com/openedtools/Chatterleaf/releases/download/ffmpeg-8.0.1/$archive"
   is "$archive_sum" "$work/$archive" || { echo "$archive is not the file expected; nothing was kept." >&2; exit 1; }
   unzip -qj "$work/$archive" "*$program" -d "$work/out"
   is "$program_sum" "$work/out/$program" || { echo "The FFmpeg inside $archive is not the one expected; nothing was kept." >&2; exit 1; }

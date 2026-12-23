@@ -1045,7 +1045,7 @@ mod tests {
         let Connection::Claude(c) = a.connect(&choice("claude", "", true)).await.unwrap() else {
             panic!()
         };
-        assert_eq!(c.model, "claude-sonnet-5-5");
+        assert_eq!(c.model, "claude-sonnet-5-6");
     }
 
     #[test]

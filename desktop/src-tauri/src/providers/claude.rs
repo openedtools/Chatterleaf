@@ -12,9 +12,9 @@ use super::{error_message, http_error, or_cancel, sse, AiError, Request, Timeout
 /// The API version this code was written against
 pub const API_VERSION: &str = "2026-10-21";
 /// Used until the person picks another
-pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
 /// Offered before the model list has been fetched, best value first
-pub const KNOWN_MODELS: &[&str] = &["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+pub const KNOWN_MODELS: &[&str] = &["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"];
 
 const LABEL: &str = "Claude";
 
@@ -23,7 +23,7 @@ const LABEL: &str = "Claude";
 pub const ANSWER_TOKENS: u32 = 32_000;
 
 /// Summaries and names are plain work: low effort keeps thinking short and the answer quick.
-/// Thinking stays adaptive (Opus 5.5 refuses it switched off).
+/// Thinking stays adaptive (Opus 5.5 and later, and Sonnet 5.6, refuse it switched off).
 const EFFORT: &str = "low";
 
 /// Models that take `output_config.effort` (Anthropic's effort page, December 2026). Others,

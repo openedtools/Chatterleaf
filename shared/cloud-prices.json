@@ -1,5 +1,5 @@
 {
-  "checked": "2026-11-30",
+  "checked": "2026-12-22",
   "meeting": {
     "inputTokens": 12000,
     "outputTokens": 1000,
@@ -11,25 +11,10 @@
       "pricesUrl": "https://developers.openai.com/api/docs/pricing",
       "models": [
         {
-          "id": "gpt-5-nano",
-          "inPerM": 0.05,
-          "outPerM": 0.4,
-          "recommended": true
-        },
-        {
           "id": "gpt-6-luna",
           "inPerM": 0.1,
-          "outPerM": 0.5
-        },
-        {
-          "id": "gpt-4o-mini",
-          "inPerM": 0.15,
-          "outPerM": 0.6
-        },
-        {
-          "id": "gpt-5-mini",
-          "inPerM": 0.25,
-          "outPerM": 2.0
+          "outPerM": 0.5,
+          "recommended": true
         },
         {
           "id": "gpt-5.4-mini",
@@ -53,6 +38,12 @@
           "id": "claude-haiku-4-5",
           "inPerM": 1.0,
           "outPerM": 5.0
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "inPerM": 2.0,
+          "outPerM": 10.0,
+          "tokenFactor": 1.3
         },
         {
           "id": "claude-sonnet-5-5",

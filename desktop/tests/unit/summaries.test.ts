@@ -60,7 +60,7 @@ describe('about what a summary costs', () => {
   });
 
   test('a dated name has its family’s price, an unknown one none', () => {
-    expect(priceOf('openai', 'gpt-4o-mini-2026-07-18')?.id).toBe('gpt-4o-mini');
+    expect(priceOf('openai', 'gpt-5.4-mini-2026-07-18')?.id).toBe('gpt-5.4-mini');
     expect(priceOf('claude', 'claude-haiku-4-5-20261001')?.id).toBe('claude-haiku-4-5');
     expect(priceOf('gemini', 'models/gemini-2.5-flash-lite')?.id).toBe('gemini-2.5-flash-lite');
     expect(priceOf('openai', 'gpt-4o')).toBeNull();
@@ -69,7 +69,7 @@ describe('about what a summary costs', () => {
 
   test('offers the suggested model, and says when it is the one chosen', () => {
     expect(costGuide('claude', 'claude-opus-5-5')).toMatchObject({ chosen: null, same: false, suggested: { id: 'claude-haiku-5-5', cost: 'about $0.002' } });
-    expect(costGuide('openai', 'gpt-5-nano')?.same).toBe(true);
+    expect(costGuide('openai', 'gpt-6-luna')?.same).toBe(true);
     expect(costGuide('gemini', '')?.note).toContain('free tier');
   });
 });
