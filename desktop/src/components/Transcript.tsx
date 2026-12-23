@@ -8,7 +8,7 @@
 // "Replace everywhere" makes the same change in every line of the meeting, also undone at once.
 // Nothing changes without a yes.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { splitSpeaker } from '@/lib/speakers';
 import { PaperScrap } from './PaperScrap';
 import { cancelCheck, checkTranscript, editLine, fixLine, getMeeting, inApp, lineSpeaker, onCheck, replaceEverywhere, replaceInLines, restoreLines, undoLine } from '@/lib/api';
@@ -127,7 +127,8 @@ function Finding({
   );
 }
 
-export function Transcript({ meetingId, segments, lit, locked, onChange, parts = [], createdAt = null, more = 0 }: Props) {
+/** Drawn again only when its own lines change: not for each word of a summary arriving beside it */
+export const Transcript = memo(function Transcript({ meetingId, segments, lit, locked, onChange, parts = [], createdAt = null, more = 0 }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [moving, setMoving] = useState<string | null>(null);
@@ -524,4 +525,4 @@ export function Transcript({ meetingId, segments, lit, locked, onChange, parts =
       )}
     </section>
   );
-}
+});
