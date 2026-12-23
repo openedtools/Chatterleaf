@@ -5,5 +5,3 @@ foreach(setting IN ITEMS
     LLAMA_OPENSSL) # the engine never goes online, and must not pick up this computer's OpenSSL
   set(${setting} OFF CACHE BOOL "Chatterleaf: the same build for every PC" FORCE)
 endforeach()
-# Microsoft's C++ runtime goes inside the programs: a new PC does not have it, and without it nothing starts
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "Chatterleaf: the runtime inside the program" FORCE)
