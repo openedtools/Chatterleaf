@@ -147,7 +147,7 @@ private func prices() throws -> CloudPrices {
     let file = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("frontend/src/config/cloud-prices.json")
+        .appendingPathComponent("shared/cloud-prices.json")
     return try CloudPrices(data: Data(contentsOf: file))
 }
 

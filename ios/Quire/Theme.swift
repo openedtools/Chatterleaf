@@ -1,4 +1,4 @@
-// The desktop's design tokens (frontend/src/styles/tokens.css), light and dark, so both apps
+// The desktop's design tokens (desktop/src/app/globals.css), light and dark, so both apps
 // share one look (spec F-IOS-UI-1).
 
 import SwiftUI

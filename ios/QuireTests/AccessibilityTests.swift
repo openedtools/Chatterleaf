@@ -62,11 +62,11 @@ func everyPairPassesAA(dark: Bool) {
     }
 }
 
-/// The desktop's tokens.css, read from the repository (shared with the phone, never copied by hand)
+/// The desktop's colours, from the top of its globals.css
 private func desktopTokens() throws -> (light: [String: [Double]], dark: [String: [Double]]) {
     let css = try String(contentsOf: URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("frontend/src/styles/tokens.css"), encoding: .utf8)
+        .appendingPathComponent("desktop/src/app/globals.css"), encoding: .utf8)
     func read(_ selector: String) -> [String: [Double]] {
         guard let start = css.range(of: "\(selector) {") else { return [:] }
         let block = css[start.upperBound...].prefix { $0 != "}" }
@@ -77,24 +77,24 @@ private func desktopTokens() throws -> (light: [String: [Double]], dark: [String
         return out
     }
     let light = read(":root")
-    return (light, light.merging(read(".dark")) { _, dark in dark })
+    return (light, light.merging(read(":root[data-theme='dark']")) { _, dark in dark })
 }
 
-@Test func theColoursAreStillTheDesktopTokens() throws {
+/// The paper, ink and accent are the same on both. The computer has its own speaker colours, and a
+/// darker sage for its small text.
+@Test func theSharedColoursAreStillTheDesktops() throws {
     let tokens = try desktopTokens()
-    var named: [(String, Color)] = [
-        ("paper", Theme.paper), ("surface", Theme.surface), ("line", Theme.line), ("line-strong", Theme.lineStrong),
-        ("ink", Theme.ink), ("ink-muted", Theme.inkMuted), ("accent", Theme.accent), ("accent-strong", Theme.accentStrong),
-        ("on-accent", Theme.onAccent), ("sage", Theme.sage), ("warning", Theme.warning),
-        ("accent-tint", Theme.accentTint), ("danger", Theme.danger), ("surface-hover", Theme.surfaceHover),
+    let shared: [(String, Color)] = [
+        ("paper", Theme.paper), ("surface", Theme.surface), ("surface-hover", Theme.surfaceHover), ("line", Theme.line),
+        ("line-strong", Theme.lineStrong), ("ink", Theme.ink), ("ink-muted", Theme.inkMuted), ("accent", Theme.accent),
+        ("accent-strong", Theme.accentStrong), ("accent-tint", Theme.accentTint), ("warning", Theme.warning),
     ]
-    named += Theme.speakers.enumerated().flatMap { [("speaker-\($0.offset + 1)", $0.element.fill), ("speaker-\($0.offset + 1)-ink", $0.element.ink)] }
-    for (name, color) in named {
-        #expect(tokens.light[name] != nil && tokens.dark[name] != nil, "\(name) is in tokens.css")
-        if let light = tokens.light[name] { #expect(rgb(color, dark: false) == light, "\(name) light") }
-        if let dark = tokens.dark[name] { #expect(rgb(color, dark: true) == dark, "\(name) dark") }
+    for (name, color) in shared {
+        let light = try #require(tokens.light[name], "\(name) is in globals.css")
+        let dark = try #require(tokens.dark[name], "\(name) is in globals.css")
+        #expect(rgb(color, dark: false) == light, "\(name) light")
+        #expect(rgb(color, dark: true) == dark, "\(name) dark")
     }
-    #expect(tokens.light.count > 5, "tokens.css was read")
 }
 
 // ===== One-tap copy (the owner's request, 2026-11-03) =====

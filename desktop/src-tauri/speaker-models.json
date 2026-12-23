@@ -1,0 +1,34 @@
+{
+  "models": [
+    {
+      "id": "speaker-voices",
+      "engine": "speaker",
+      "label": "Speaker model",
+      "languages": "many",
+      "note": "Tells one voice from another, to find who spoke each line. WeSpeaker ResNet34 (Apache 2.0).",
+      "files": [
+        {
+          "name": "wespeaker_en_voxceleb_resnet34.onnx",
+          "bytes": 26534365,
+          "sha256": "5ef208a9da1453335308a6b6f4e6dfbd7e183a38b604de0a57664f45d257fe94",
+          "url": "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/0743f301363dec56491a490f6d6cbc9d67f9a3bf/wespeaker_en_voxceleb_resnet34.onnx"
+        }
+      ]
+    },
+    {
+      "id": "speaker-turns",
+      "engine": "speaker",
+      "label": "Better detection",
+      "languages": "many",
+      "note": "Follows who is speaking from moment to moment, so a line where two people talk becomes a line for each. NVIDIA Nemotron-3-Diarization (OpenMDW 1.1).",
+      "files": [
+        {
+          "name": "nemotron3-diarization-int8.onnx",
+          "bytes": 105940330,
+          "sha256": "d6fe309c1f95514cdb027718970f52196a242bf29a49b58f710229c0aea56b99",
+          "url": "https://github.com/openedtools/Quire/releases/download/speaker-model-1/nemotron3-diarization-int8.onnx"
+        }
+      ]
+    }
+  ]
+}

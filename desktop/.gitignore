@@ -1,0 +1,9 @@
+/node_modules
+/.next
+/out
+/next-env.d.ts
+/test-results
+/playwright-report
+*.tsbuildinfo
+# The programs bundled beside the app (FFmpeg, the summary helper), placed by scripts/release.sh
+/src-tauri/binaries/

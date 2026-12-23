@@ -1,0 +1,9 @@
+{
+  "quire": 1,
+  "note_id": "01KA0000000000000000000P1A",
+  "segments": [
+    {"id":"seg-line-11","start":0.0,"end":480.0,"speaker":1,"text":"The north beds get the tomatoes again, the south beds go to beans."},
+    {"id":"seg-line-12","start":480.0,"end":1100.0,"speaker":2,"text":"Then the marigolds along the edges, to keep the pests down."},
+    {"id":"seg-line-13","start":1100.0,"end":1680.0,"speaker":3,"text":"Sounds good. Compost goes on in February."}
+  ]
+}

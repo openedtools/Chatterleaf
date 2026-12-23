@@ -1,9 +1,8 @@
-// "Copy notes + transcript", as on the desktop (frontend/src/lib/copyForAI.ts): one block of
+// "Copy notes + transcript": one block of
 // Markdown to paste into any AI chat. Copying is the person's own action; nothing is sent anywhere.
 
 import Foundation
 
-/// The desktop's words exactly; a test compares the two.
 public let copyForAIPrompt = """
 Please write a clear summary of the meeting below. It has two parts: <my_notes>, the notes I took during the meeting, and <transcript>, an automatic transcript that may have mistakes and wrong speaker names.
 

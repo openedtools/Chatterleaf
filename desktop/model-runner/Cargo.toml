@@ -1,0 +1,27 @@
+[package]
+name = "chatterleaf-model"
+version = "0.1.0"
+description = "Runs Chatterleaf's built-in summary models on this computer"
+authors = ["openedtools"]
+license = "AGPL-3.0-only"
+edition = "2021"
+rust-version = "1.89"
+
+# On its own, like the app beside it
+[workspace]
+
+[features]
+metal = ["llama-cpp-2/metal"]
+vulkan = ["llama-cpp-2/vulkan"]
+
+[dependencies]
+llama-cpp-2 = "=0.1.146"
+# Its other half, held to the same version (it would otherwise move ahead and not fit)
+llama-cpp-sys-2 = "=0.1.146"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,196 @@
+{
+  "checked": "2026-12-22",
+  "meeting": {
+    "inputTokens": 12000,
+    "outputTokens": 1000,
+    "note": "About one hour of talk plus the summary prompt and a one-page summary"
+  },
+  "providers": {
+    "openai": {
+      "company": "OpenAI",
+      "pricesUrl": "https://developers.openai.com/api/docs/pricing",
+      "models": [
+        {
+          "id": "gpt-6-luna",
+          "inPerM": 0.1,
+          "outPerM": 0.5,
+          "recommended": true
+        },
+        {
+          "id": "gpt-5.4-mini",
+          "inPerM": 0.75,
+          "outPerM": 4.5
+        }
+      ]
+    },
+    "claude": {
+      "company": "Anthropic",
+      "pricesUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "models": [
+        {
+          "id": "claude-haiku-5-5",
+          "inPerM": 0.1,
+          "outPerM": 0.5,
+          "tokenFactor": 1.3,
+          "recommended": true
+        },
+        {
+          "id": "claude-haiku-4-5",
+          "inPerM": 1.0,
+          "outPerM": 5.0
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "inPerM": 2.0,
+          "outPerM": 10.0,
+          "tokenFactor": 1.3
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "inPerM": 2.0,
+          "outPerM": 10.0,
+          "tokenFactor": 1.3
+        }
+      ]
+    },
+    "gemini": {
+      "company": "Google",
+      "pricesUrl": "https://aistudio.google.com/docs/pricing",
+      "freeTierNote": "On Google's free tier, Google may use what you send to improve its products.",
+      "models": [
+        {
+          "id": "gemini-2.5-flash-lite",
+          "inPerM": 0.1,
+          "outPerM": 0.4,
+          "recommended": true
+        },
+        {
+          "id": "gemini-3.1-flash-lite",
+          "inPerM": 0.25,
+          "outPerM": 1.5
+        },
+        {
+          "id": "gemini-3.5-flash-lite",
+          "inPerM": 0.3,
+          "outPerM": 2.5
+        }
+      ]
+    },
+    "groq": {
+      "company": "Groq",
+      "pricesUrl": "https://console.groq.com/docs/models",
+      "freeTierNote": "Groq's free plan allows only a little text each minute, so it can refuse a long meeting.",
+      "models": [
+        {
+          "id": "openai/gpt-oss-20b",
+          "inPerM": 0.17,
+          "outPerM": 0.36
+        },
+        {
+          "id": "openai/gpt-oss-120b",
+          "inPerM": 0.33,
+          "outPerM": 0.71,
+          "recommended": true
+        }
+      ]
+    },
+    "openrouter": {
+      "company": "OpenRouter",
+      "pricesUrl": "https://openrouter.ai/models",
+      "models": [
+        {
+          "id": "openai/gpt-6-luna",
+          "inPerM": 0.1,
+          "outPerM": 0.5,
+          "recommended": true
+        },
+        {
+          "id": "anthropic/claude-haiku-5.5",
+          "inPerM": 0.1,
+          "outPerM": 0.5,
+          "tokenFactor": 1.3
+        },
+        {
+          "id": "mistralai/mistral-small-2603",
+          "inPerM": 0.15,
+          "outPerM": 0.6
+        },
+        {
+          "id": "google/gemini-3.1-flash-lite",
+          "inPerM": 0.25,
+          "outPerM": 1.5
+        }
+      ]
+    }
+  },
+  "transcription": {
+    "note": "Per hour of audio. Speech recognition prices, checked with the summary prices.",
+    "services": [
+      {
+        "name": "Soniox",
+        "liveHr": 0.12,
+        "fileHr": 0.1,
+        "speakers": "Included",
+        "training": "Never",
+        "url": "https://soniox.com/pricing",
+        "inQuire": true
+      },
+      {
+        "name": "Groq Whisper",
+        "liveHr": null,
+        "fileHr": 0.04,
+        "speakers": "No",
+        "training": "Not stated",
+        "url": "https://groq.com/pricing"
+      },
+      {
+        "name": "OpenAI gpt-4o-mini-transcribe",
+        "liveHr": null,
+        "fileHr": 0.18,
+        "speakers": "Separate model, $0.36",
+        "training": "No",
+        "url": "https://developers.openai.com/api/docs/pricing"
+      },
+      {
+        "name": "ElevenLabs Scribe",
+        "liveHr": 0.22,
+        "fileHr": 0.2,
+        "speakers": "Files only",
+        "training": "Free tier reportedly yes",
+        "url": "https://elevenlabs.io/pricing/api"
+      },
+      {
+        "name": "AssemblyAI",
+        "liveHr": 0.3,
+        "fileHr": 0.21,
+        "speakers": "Extra $0.12 live, $0.02 files",
+        "training": "Yes by default; free plan cannot opt out",
+        "url": "https://www.assemblyai.com/pricing"
+      },
+      {
+        "name": "Deepgram Nova-3",
+        "liveHr": 0.288,
+        "fileHr": 0.258,
+        "speakers": "Extra $0.12 live; included for files",
+        "training": "Opt out per request",
+        "url": "https://deepgram.com/pricing"
+      },
+      {
+        "name": "Speechmatics",
+        "liveHr": 0.45,
+        "fileHr": 0.45,
+        "speakers": "Included",
+        "training": "Not stated",
+        "url": "https://www.speechmatics.com/pricing"
+      },
+      {
+        "name": "OpenAI live transcription",
+        "liveHr": 1.02,
+        "fileHr": null,
+        "speakers": "No",
+        "training": "No",
+        "url": "https://developers.openai.com/api/docs/pricing"
+      }
+    ]
+  }
+}

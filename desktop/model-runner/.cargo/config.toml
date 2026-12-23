@@ -1,0 +1,14 @@
+# The oldest macOS the app runs on, as the earlier app sets it. Without this, a release build is made
+# for a far older macOS and whisper.cpp fails to compile (std::filesystem needs 10.15 or later).
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-mmacosx-version-min=14.2"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-mmacosx-version-min=14.2"]
+
+[env]
+MACOSX_DEPLOYMENT_TARGET = { value = "14.2", force = true }
+CMAKE_OSX_DEPLOYMENT_TARGET = "14.2"
+# llama.cpp carries a downloader this program never uses. Without this it links whatever OpenSSL the
+# computer has, or fails to build with a newer one. Build from this folder so it applies.
+CMAKE_DISABLE_FIND_PACKAGE_OpenSSL = "TRUE"

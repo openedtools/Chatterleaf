@@ -1,0 +1,108 @@
+[package]
+name = "chatterleaf"
+version = "0.15.0"
+description = "Chatterleaf, a private meeting recorder (the new desktop app)"
+authors = ["openedtools"]
+license = "AGPL-3.0-only"
+edition = "2021"
+rust-version = "1.89"
+
+# Its own workspace: this app keeps its own Cargo.lock, apart from the old app's
+[workspace]
+
+[lib]
+name = "chatterleaf_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Builds a fictional library for tests and for running the app in development. Off in the app
+# itself, so the app has no way to run migrations.
+sample = ["sqlx/migrate"]
+# Turned on only at the switch (plan AE6), when this app replaces the earlier one. Until then every
+# build, debug or release, needs CHATTERLEAF_DATA_DIR and refuses the real data folder.
+shipped = []
+
+[[example]]
+name = "sample_library"
+required-features = ["sample"]
+
+# Development only: transcribe an audio file with a downloaded model
+[[example]]
+name = "transcribe"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+# "Check for updates" in Settings (the earlier app's channel and key); installing comes with AE6
+tauri-plugin-updater = "2"
+# AE5c: the folder chooser for sync and the Markdown export
+tauri-plugin-dialog = "2"
+# AE5c: vault text is NFC on every device (sync-format.md section 3)
+unicode-normalization = "0.1"
+# AE5c: checks that a Markdown export holds nothing live before it is written
+pulldown-cmark = { version = "0.12", default-features = false }
+# AE5c: where Claude Desktop keeps its settings, and the data folder for `--mcp`
+dirs = "6"
+# AE5c: opening the app again brings the open window forward
+tauri-plugin-single-instance = "2"
+# Live transcription by Soniox, when chosen (speech/soniox.rs): a WebSocket over the TLS that
+# reqwest already brings, checked against the system's certificates
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+rustls-platform-verifier = "0.7"
+# A notification when a recording starts and is saved (Settings, General)
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "net", "process"] }
+# Speech (plan AE2): downloads, checks and the two engines
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json"] }
+futures-util = "0.3"
+sha2 = "0.11"
+# ONNX Runtime for Parakeet. The build downloads pyke's prebuilt runtime and links it statically,
+# on Windows too, so there is no onnxruntime.dll to clash with System32's and no `load-dynamic`.
+# On Windows ort-sys always links DirectML (pyke's Windows builds carry it, though no `directml`
+# feature is on here), so the program imports DirectML.dll: a Windows hand check (plan AE6).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "tls-native", "api-31"] }
+tokio-util = "0.7"
+# Compares paths without Windows' verbatim prefix
+dunce = "1"
+# Parity: the language of a transcript, so a summary is written in it
+whatlang = "0.16"
+ndarray = "0.17"
+# AI providers (plan AE3): API keys in the system's credential store, under the earlier app's names
+keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
+url = "2"
+# Parity: pictures in notes cross to the window as text
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+symphonia = { version = "0.6", default-features = false, features = ["aac", "isomp4", "wav", "pcm", "mp3", "flac"] }
+
+# Recording (plan AE4): the microphone and the computer's sound (a Core Audio process tap on the
+# Mac, WASAPI loopback on Windows)
+cpal = "0.18"
+rtrb = "0.3"
+trash = "5"
+libc = "0.2"
+# AE6 package 5, speakers from saved audio: the voice model's sound features and the grouping
+realfft = "3.5"
+nalgebra = { version = "0.34", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
+# The microphone permission: read it and ask for it
+objc2 = "0.6"
+block2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = "0.16"
+
+[dev-dependencies]
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "chrono"] }
+tempfile = "3"

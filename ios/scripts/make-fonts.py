@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Makes the iPad app's fonts from the desktop's own (frontend/node_modules/@fontsource-variable):
+"""Makes the iPad app's fonts from the desktop's own (desktop/node_modules/@fontsource-variable):
 Source Sans 3 and Source Serif 4, SIL Open Font License 1.1. The web files are split by alphabet and
 hold every weight; iOS wants one file for each weight. Needs `pip install fonttools brotli` and
-`pnpm install` in frontend/.
+`bun install` in desktop/.
 
 The licence keeps the name "Source" for Adobe's own releases, so these changed copies are called
 Quire Sans and Quire Serif. Their copyright and licence text stay inside the files.
@@ -16,7 +16,7 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-WEB = ROOT / "frontend/node_modules/@fontsource-variable"
+WEB = ROOT / "desktop/node_modules/@fontsource-variable"
 OUT = ROOT / "ios/Quire/Fonts"
 ALPHABETS = ["latin", "latin-ext", "vietnamese", "greek", "greek-ext", "cyrillic", "cyrillic-ext"]
 NAMES = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}

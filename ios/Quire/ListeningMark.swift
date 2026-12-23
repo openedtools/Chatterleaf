@@ -1,5 +1,5 @@
 // The app's mark while it listens: its sound wave moves gently, and stays still when the person
-// asks iOS for less motion. The drawing is the desktop's (frontend/scripts/brand-mark.mjs).
+// asks iOS for less motion. The drawing is the desktop's (scripts/brand-mark.mjs).
 
 import SwiftUI
 

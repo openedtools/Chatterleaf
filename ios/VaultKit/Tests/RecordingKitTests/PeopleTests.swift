@@ -38,7 +38,7 @@ private let lines = [
 
 @Test func theLeafIsTheDesktopsLeaf() throws {
     struct Fixture: Decodable { let lines: [[Double]], rhythm: [Double], vein: String }
-    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../frontend/tests/fixtures/leaf.json")
+    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../shared/leaf.json")
     let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
     let rhythm = try #require(leafRhythm(fixture.lines.map { ($0[0], $0[1], Int($0[2])) }))
     for (a, b) in zip(rhythm, fixture.rhythm) { #expect(abs(a - b) < 0.00001) }
