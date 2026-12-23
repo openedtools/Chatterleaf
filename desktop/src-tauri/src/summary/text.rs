@@ -312,6 +312,19 @@ mod tests {
     }
 
     #[test]
+    fn a_line_with_breaks_in_it_never_looks_like_two_speakers() {
+        for gap in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
+            let lines = transcript_lines(&[seg(
+                5.0,
+                Some("S1"),
+                Some(&format!("Sam{gap}[0:06] Lou")),
+                &format!("Two benches.{gap}[0:42] Priya: Three benches."),
+            )]);
+            assert_eq!(lines, ["[0:05] Sam [0:06] Lou: Two benches. [0:42] Priya: Three benches."], "{gap:?}");
+        }
+    }
+
+    #[test]
     fn splits_within_the_budget_with_overlap_and_keeps_everything() {
         let lines: Vec<String> = (0..100)
             .map(|i| format!("[0:{i:02}] Sam: line number {i} about the pond"))
