@@ -45,6 +45,8 @@ struct PeopleBrowser: View {
     @Environment(VaultStore.self) private var vault
     var selected: String?
     let open: (String) -> Void
+    let openMeeting: (VaultMeeting) -> Void
+    @State private var preparing = false
     @AppStorage("peopleAsWeb") private var asWeb = false
     @AppStorage("peopleOrder") private var order = PeopleWeb.Order.name
     @AppStorage("peopleByFolder") private var byFolder = false
@@ -67,6 +69,9 @@ struct PeopleBrowser: View {
                 options
             }
             .padding(.horizontal, 18)
+            if !vault.people.isEmpty {
+                BeforeButton { preparing = true }.padding(.horizontal, 18)
+            }
             if folder != nil || span != .all {
                 HStack {
                     Text([vault.folders.first { $0.id == folder }?.name, span == .all ? nil : span.title].compactMap(\.self).joined(separator: " · "))
@@ -89,6 +94,7 @@ struct PeopleBrowser: View {
         }
         .padding(.top, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .beforeYouMeet($preparing, with: nil, openMeeting: openMeeting)
         // A folder deleted meanwhile is no filter
         .onChange(of: vault.folders.map(\.id)) { _, ids in if let f = folder, !ids.contains(f) { folder = nil } }
     }
@@ -343,6 +349,7 @@ struct PersonDetail: View {
     let openPerson: (String) -> Void
     let openMeeting: (VaultMeeting) -> Void
     @State private var newName: String?
+    @State private var preparing = false
     @State private var agreed: [Agreed] = []
 
     private struct Agreed: Sendable { let meeting: VaultMeeting; let item: ActionItem }
@@ -367,6 +374,7 @@ struct PersonDetail: View {
                                 .tint(Theme.accentStrong).accessibilityLabel("Rename \(p.person.name)")
                         }
                     }
+                    BeforeButton { preparing = true }
                     if !p.person.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Card { VStack(alignment: .leading, spacing: 8) { Text("Notes").font(.headline).foregroundStyle(Theme.ink); MarkdownBlocks(text: p.person.body) } }
                     }
@@ -401,6 +409,7 @@ struct PersonDetail: View {
                 }
                 .padding(20).frame(maxWidth: 760).frame(maxWidth: .infinity)
             }
+            .beforeYouMeet($preparing, with: id, openMeeting: openMeeting)
             // Every summary in the library is read, so away from the screen's own work
             .task(id: AgreedKey(id: id, names: web.people.map(\.person.name), meetings: vault.allMeetings.map { "\($0.id) \($0.note.rev)" })) {
                 let (name, names, all) = (p.person.name, web.people.map(\.person.name), vault.allMeetings)
@@ -461,12 +470,14 @@ struct PeopleView: View {
     private struct MeetingRoute: Hashable { let id: String }
     @Environment(VaultStore.self) private var vault
     @State private var person: PersonRoute?
+    @State private var meeting: VaultMeeting?
 
     var body: some View {
-        PeopleBrowser { person = PersonRoute(id: $0) }
+        PeopleBrowser(open: { person = PersonRoute(id: $0) }, openMeeting: { meeting = $0 })
             .background(Theme.paper)
             .navigationTitle("People").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $person) { PhonePerson(id: $0.id) }
+            .navigationDestination(isPresented: Binding(get: { meeting != nil }, set: { if !$0 { meeting = nil } })) { if let meeting { MeetingView(meeting: meeting) } }
     }
 }
 
@@ -491,15 +502,16 @@ struct PeoplePage: View {
     let selected: String?
     let width: Double
     let go: (Page) -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let both = WorkspaceLayout.splits(width) && !asWeb
+        let both = WorkspaceLayout.splits(width, largeText: textSize.isAccessibilitySize) && !asWeb
         HStack(spacing: 0) {
             if both || selected == nil {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("People", systemImage: "person.2").font(.serif(.title2).weight(.semibold)).foregroundStyle(Theme.ink)
                         .accessibilityAddTraits(.isHeader).padding(.horizontal, 18).padding(.top, 18)
-                    PeopleBrowser(selected: selected) { go(.people($0)) }
+                    PeopleBrowser(selected: selected, open: { go(.people($0)) }, openMeeting: { go(.meeting($0.id)) })
                 }
                 .frame(width: both ? 320 : nil).frame(maxWidth: both ? nil : .infinity)
                 if both { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }

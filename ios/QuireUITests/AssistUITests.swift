@@ -127,18 +127,29 @@ final class ContinueUITests: XCTestCase {
         app.staticTexts["Pond benches"].tap()
         app.buttons["More"].tap()
         app.buttons["Continue recording"].tap()
-        XCTAssertTrue(app.staticTexts["Continuing \u{201C}Pond benches\u{201D}"].waitForExistence(timeout: 5))
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "continue-recording"
-        shot.lifetime = .keepAlways
-        add(shot)
-        // The stand-in model cannot start; the meeting must be exactly as it was
+        // The stand-in model cannot start, so the recording screen can come and go within a second;
+        // the meeting must be exactly as it was
         _ = app.staticTexts["The recording could not start."].waitForExistence(timeout: 10)
         let note = try parseNote(Data(contentsOf: session.noteURL))
         XCTAssertEqual(note.title, "Pond benches")
         let ref = try XCTUnwrap(note.transcript)
         let (_, lines) = try parseSidecar(Data(contentsOf: copy.appendingPathComponent(ref.file)))
         XCTAssertEqual(lines.count, 2)
+
+        // With a microphone that answers, the recording screen opens on that meeting and stays
+        app.terminate()
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Not in a folder"].waitForExistence(timeout: 10))
+        app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
+        app.staticTexts["Pond benches"].tap()
+        app.buttons["More"].tap()
+        app.buttons["Continue recording"].tap()
+        XCTAssertTrue(app.staticTexts["Continuing \u{201C}Pond benches\u{201D}"].waitForExistence(timeout: 15))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "continue-recording"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     /// Notes written before are still there once the meeting has been continued and stopped

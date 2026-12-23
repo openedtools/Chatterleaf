@@ -137,8 +137,12 @@ final class CloudUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Get a key"].waitForExistence(timeout: 3))
         app.swipeUp()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Add your Google key'")).firstMatch.exists)
-        // The swipe can carry the field off the top
-        for _ in 0..<4 where !(key.exists && key.isHittable) { app.swipeDown(velocity: .slow) }
+        // The swipe can carry the field off the top, or under the title bar, where it still counts as
+        // hittable but a tap lands on the bar and scrolls Settings to its top. Back in short steps.
+        let bar = app.navigationBars["Settings"]
+        for _ in 0..<12 where !(key.exists && key.isHittable && key.frame.minY > bar.frame.maxY) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         key.tap()
         key.typeText("test-key-not-real")
         app.buttons["Save key"].tap()

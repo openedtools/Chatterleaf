@@ -26,6 +26,9 @@ func audioStatusText(_ note: Note, now: Date = Date(), fileStillHere: Bool = fal
     }
 }
 
+/// "45 sec", "2 min"
+func roughLength(_ seconds: Double) -> String { seconds < 55 ? "\(max(5, Int((seconds / 5).rounded()) * 5)) sec" : "\(max(1, Int((seconds / 60).rounded()))) min" }
+
 @MainActor
 @Observable
 final class AudioPlayback {
@@ -34,6 +37,11 @@ final class AudioPlayback {
     private(set) var playing = false
     private(set) var duration: Double = 0
     var position: Double = 0
+    /// The short version's moments, while only those play
+    private(set) var moments: [Moment] = []
+    var short: Bool { !moments.isEmpty }
+    /// The moment being heard, or the next one
+    var moment: Int? { if !short { nil } else { switch momentStep(moments, at: position) { case let .playing(i), let .skip(i): i; case .over: nil } } }
     var rate: Float = 1 {
         didSet { player?.rate = rate }
     }
@@ -55,6 +63,7 @@ final class AudioPlayback {
             playing = false
             timer?.cancel()
         } else {
+            if short { stayInMoments() }
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             try? AVAudioSession.sharedInstance().setActive(true)
             player.rate = rate
@@ -66,6 +75,12 @@ final class AudioPlayback {
                     guard let self, let player = self.player else { return }
                     self.position = player.currentTime
                     if !player.isPlaying {
+                        self.playing = false
+                        if self.short { self.stayInMoments() }
+                        return
+                    }
+                    if self.short, self.stayInMoments() == .over {
+                        player.pause()
                         self.playing = false
                         return
                     }
@@ -79,6 +94,33 @@ final class AudioPlayback {
         position = seconds
     }
 
+    /// Moves on to the next moment when this one is over; after the last, back to the first
+    @discardableResult private func stayInMoments() -> MomentStep {
+        let step = momentStep(moments, at: position)
+        switch step {
+        case .playing: break
+        case let .skip(i): seek(to: moments[i].from)
+        case .over: if let first = moments.first { seek(to: first.from) }
+        }
+        return step
+    }
+
+    func playShort(_ moments: [Moment]) {
+        guard let first = moments.first else { return }
+        self.moments = moments
+        seek(to: first.from)
+        if !playing { toggle() }
+    }
+
+    /// The whole meeting again, from where it is
+    func leaveShort() { moments = [] }
+
+    /// Somewhere the person chose: the whole meeting plays on from there
+    func go(to seconds: Double) {
+        leaveShort()
+        seek(to: seconds)
+    }
+
     func stop() {
         player?.stop()
         playing = false
@@ -89,12 +131,15 @@ final class AudioPlayback {
 struct AudioSection: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
-    let note: Note
+    let meeting: VaultMeeting
+    private var note: Note { meeting.note }
     /// One line, as in the desktop's transcript pane: the iPad's
     var compact = false
     @State private var confirmDelete = false
     @State private var playback: AudioPlayback?
     @State private var saved: SavedAudio?
+    @State private var moments: [Moment] = []
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// This iPhone's copy: `.aac` from I5 on, `.m4a` for recordings made before
     private var localAudio: URL? {
@@ -119,9 +164,16 @@ struct AudioSection: View {
                 }
             }
             if case let .kept(until) = status, mine, compact {
-                if let playback, playback.available { line(playback) }
+                if let playback, playback.available {
+                    // On one line only while its words are small enough to share it
+                    if textSize.isAccessibilitySize { player(playback) } else { line(playback) }
+                    shortVersion(playback)
+                }
             } else if case let .kept(until) = status, mine {
-                if let playback, playback.available { player(playback) }
+                if let playback, playback.available {
+                    player(playback)
+                    shortVersion(playback)
+                }
                 HStack(spacing: 12) {
                     if until != nil {
                         Button("Keep this one", action: keep)
@@ -140,6 +192,7 @@ struct AudioSection: View {
             let id = note.id
             saved = await Task.detached { savedAudio(in: localVaultFolder()).first { $0.meetingID == id && !$0.isPart } }.value
         }
+        .task(id: MomentsKey(id: note.id, rev: note.rev, lines: meeting.segments?.count ?? 0, length: playback?.duration ?? 0)) { await findMoments() }
         .onDisappear { playback?.stop() }
         .confirmationDialog("Delete the audio of this meeting?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete audio", role: .destructive) {
@@ -153,6 +206,62 @@ struct AudioSection: View {
         }
     }
 
+    /// What the short version depends on
+    private struct MomentsKey: Equatable { let id: String, rev: Int64, lines: Int, length: Double }
+
+    /// Every line is compared with the summary, so away from the screen's own work
+    private func findMoments() async {
+        guard let playback, playback.available, let lines = meeting.segments, let end = lines.map(\.end).max() else { return moments = [] }
+        let (length, summary) = (playback.duration, bodySections(note.body).summary)
+        // Audio that stops well before the transcript does is not all there
+        guard !isThoughts(note), length > end - 5 else { return moments = [] }
+        let names = Dictionary(note.speakers.filter { $0.person != nil }.map { ($0.slot, vault.speakerName($0.slot, in: note)) }, uniquingKeysWith: { a, _ in a })
+        let found = await Task.detached { RecordingKit.shortVersion(segments: lines, summary: summary, speakers: names, length: length) }.value
+        guard !Task.isCancelled else { return }
+        moments = isShort(found, length: length) ? found : []
+        // Written again meanwhile: these are not the moments playing
+        if playback.short, playback.moments != moments { playback.leaveShort() }
+    }
+
+    /// The button, and while it plays, what the summary says about the moment being heard
+    @ViewBuilder private func shortVersion(_ playback: AudioPlayback) -> some View {
+        if !moments.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Button { if playback.short { playback.leaveShort() } else { playback.playShort(moments) } } label: {
+                    Label(playback.short ? "Play the whole meeting" : "Short version, \(roughLength(momentsLength(moments)))", systemImage: playback.short ? "waveform" : "scissors")
+                        .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 44)
+                        .foregroundStyle(Theme.accentStrong).background(Theme.accentTint, in: .capsule).contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(playback.short ? "" : "Plays only what the summary is about")
+                if let i = playback.moment, i < playback.moments.count {
+                    // At the largest text sizes the buttons go under the words, not beside them
+                    let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 4))
+                    layout {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Moment \(i + 1) of \(playback.moments.count)").font(.caption).foregroundStyle(Theme.inkMuted)
+                            ForEach(playback.moments[i].says, id: \.self) { Text($0).font(.subheadline).foregroundStyle(Theme.ink) }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: textSize.isAccessibilitySize ? 24 : 4) {
+                            step("backward.end.fill", "Previous moment", playback, to: i - 1)
+                            step("forward.end.fill", "Next moment", playback, to: i + 1)
+                        }
+                    }
+                    .padding(12)
+                    .background(Theme.surface, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+                }
+            }
+        }
+    }
+
+    private func step(_ symbol: String, _ label: String, _ playback: AudioPlayback, to i: Int) -> some View {
+        Button { playback.seek(to: playback.moments[i].from) } label: { Image(systemName: symbol).dynamicTypeSize(...DynamicTypeSize.accessibility1).frame(width: 44, height: 44).contentShape(.rect) }
+            .tint(Theme.accentStrong).disabled(!playback.moments.indices.contains(i)).accessibilityLabel(label)
+    }
+
     private func keep() {
         Task { await housekeeper.change(note.id, vault: vault) { keepAudio(&$0, now: Date(), deviceID: phoneDeviceID()) } }
     }
@@ -162,7 +271,7 @@ struct AudioSection: View {
         HStack(spacing: 8) {
             Button { playback.toggle() } label: { Image(systemName: playback.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44).contentShape(.rect) }
                 .accessibilityLabel(playback.playing ? "Pause" : "Play")
-            Slider(value: Binding(get: { playback.position }, set: { playback.seek(to: $0) }), in: 0...max(playback.duration, 1))
+            Slider(value: Binding(get: { playback.position }, set: { playback.go(to: $0) }), in: 0...max(playback.duration, 1))
                 .tint(Theme.accent).accessibilityLabel("Position").accessibilityValue(clock(playback.position))
             Text("\(clock(playback.position)) / \(clock(playback.duration))").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted).fixedSize()
             Menu {
@@ -178,7 +287,7 @@ struct AudioSection: View {
     /// The concept's player: the scrubber with its times, then speed, a large play button and back 15 seconds
     private func player(_ playback: AudioPlayback) -> some View {
         VStack(spacing: 10) {
-            Slider(value: Binding(get: { playback.position }, set: { playback.seek(to: $0) }), in: 0...max(playback.duration, 1))
+            Slider(value: Binding(get: { playback.position }, set: { playback.go(to: $0) }), in: 0...max(playback.duration, 1))
                 .tint(Theme.accent)
                 .accessibilityLabel("Position")
                 .accessibilityValue(clock(playback.position))
@@ -193,7 +302,7 @@ struct AudioSection: View {
                     ForEach([Float(1), 1.25, 1.5, 2], id: \.self) { r in Button("\(r.formatted())×") { playback.rate = r } }
                 } label: {
                     Text("\(playback.rate.formatted(.number.precision(.fractionLength(1))))×").font(.subheadline.weight(.medium))
-                        .frame(width: 56, height: 44).background(Theme.surface, in: Capsule())
+                        .fixedSize().padding(.horizontal, 10).frame(minWidth: 56, minHeight: 44).background(Theme.surface, in: Capsule())
                 }
                 .accessibilityLabel("Speed")
                 Spacer()
@@ -205,7 +314,7 @@ struct AudioSection: View {
                 }
                 .accessibilityLabel(playback.playing ? "Pause" : "Play")
                 Spacer()
-                Button { playback.seek(to: max(0, playback.position - 15)) } label: {
+                Button { playback.go(to: max(0, playback.position - 15)) } label: {
                     Image(systemName: "gobackward.15").font(.title3).frame(width: 56, height: 44)
                 }
                 .accessibilityLabel("Back 15 seconds")
