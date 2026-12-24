@@ -21,6 +21,11 @@ let titleFormatKey = "meetingNameFormat"
 /// Whether a recording is named when it ends (Settings, on unless turned off, plan PL1).
 func autoNameOn() -> Bool { UserDefaults.standard.object(forKey: autoNameKey) as? Bool ?? true }
 
+let summaryLanguageKey = "summaryLanguageDefault"
+
+/// The language summaries are written in, from Settings; nil for the meeting's own.
+func summaryLanguage() -> String? { UserDefaults.standard.string(forKey: summaryLanguageKey).flatMap { $0.isEmpty ? nil : $0 } }
+
 /// The name format from Settings (plan PL2).
 func titleFormat() -> String {
     let saved = UserDefaults.standard.string(forKey: titleFormatKey)?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -112,7 +117,7 @@ final class Assistant {
                 // Thoughts become one clear prompt instead of meeting notes (PN4)
                 let markdown = isThoughts(meeting.note)
                     ? try await makePrompt(segments: meeting.segments ?? [], model: model)
-                    : try await Summarizer(model: model).summarize(
+                    : try await Summarizer(model: model, language: summaryLanguage()).summarize(
                         segments: meeting.segments ?? [], speakers: speakers, notes: bodySections(meeting.note.body).notes)
                 try Task.checkCancellation()
                 let modelName = model.name

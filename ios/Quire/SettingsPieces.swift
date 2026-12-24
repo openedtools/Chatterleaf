@@ -134,6 +134,36 @@ extension View {
     }
 }
 
+/// A short list with one chosen, each with a line saying what it does (the desktop's Choices)
+struct ChoiceList<Value: Hashable>: View {
+    @Binding var chosen: Value
+    let choices: [(value: Value, title: String, line: String)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(choices, id: \.value) { choice in
+                let on = choice.value == chosen
+                Button { chosen = choice.value } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: on ? "largecircle.fill.circle" : "circle").font(.title3)
+                            .foregroundStyle(on ? Theme.accentStrong : Theme.lineStrong)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(choice.title).foregroundStyle(Theme.ink)
+                            Text(choice.line).font(.subheadline).foregroundStyle(Theme.inkMuted).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .multilineTextAlignment(.leading).padding(.vertical, 6).frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore).accessibilityLabel(choice.title).accessibilityValue(choice.line)
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { chosen = choice.value }
+            }
+        }
+    }
+}
+
 /// One of several things to choose from; what the chosen one still needs opens under it
 struct ChoiceCard<Detail: View>: View {
     let on: Bool

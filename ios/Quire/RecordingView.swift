@@ -13,7 +13,7 @@ Rules about recording and transcribing conversations differ by place, and some c
 A good habit: tell everyone, get a clear yes, and follow your organization's policy. This is general guidance, not legal advice.
 """
 
-private let reminderKey = "show_recording_notification"
+let reminderKey = "show_recording_notification"
 
 func reminderEnabled() -> Bool { UserDefaults.standard.object(forKey: reminderKey) as? Bool ?? true }
 
