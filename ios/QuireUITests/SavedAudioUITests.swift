@@ -28,7 +28,8 @@ final class SavedAudioUITests: XCTestCase {
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = nil
         app.launch()
         app.tabBars.buttons["Settings"].tap()
-        let link = app.buttons["Audio on this iPhone"]
+        app.buttons["Privacy"].tap()
+        let link = app.buttons["Show the audio"]
         for _ in 0..<6 where !link.isHittable { app.swipeUp() }
         link.tap()
         XCTAssertTrue(app.buttons["Share the audio"].firstMatch.waitForExistence(timeout: 10))
@@ -37,7 +38,11 @@ final class SavedAudioUITests: XCTestCase {
         let said = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'This audio could not be transcribed'")).firstMatch
         XCTAssertTrue(said.waitForExistence(timeout: 20))
         app.navigationBars.buttons.firstMatch.tap()
-        app.buttons["Recording report"].tap()
+        app.navigationBars.buttons["Settings"].tap()
+        app.buttons["Recording"].firstMatch.tap()
+        let open = app.buttons["Open the recording report"]
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        open.tap()
         let report = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'What is saved here'")).firstMatch
         XCTAssertTrue(report.waitForExistence(timeout: 10))
         app.navigationBars.buttons.firstMatch.tap()

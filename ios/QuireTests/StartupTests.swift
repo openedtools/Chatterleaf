@@ -160,3 +160,29 @@ private let nowhere = URL(fileURLWithPath: "/nowhere")
     #expect(Microphone.preferred(among: withAirPods, thoughts: false, chosen: "airpods") == "airpods")
     #expect(Microphone.preferred(among: phoneOnly, thoughts: false, chosen: "airpods") == nil, "chosen but not here: iOS chooses")
 }
+
+@Test func anotherModelTakesOverOnceItIsReadyAndTheOldOneWorksUntilThen() async throws {
+    let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in
+        if place.path == "/second" { try await Task.sleep(for: .milliseconds(600)) }
+        return { _ in place.path }
+    })
+    let (first, second) = (URL(fileURLWithPath: "/first"), URL(fileURLWithPath: "/second"))
+    try await transcriber.prepare(from: first)
+    let switching = Task { try await transcriber.prepare(from: second) }
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(try await transcriber.transcribe([0]) == "/first", "no words are lost while the other one loads")
+    try await switching.value
+    #expect(try await transcriber.transcribe([0]) == "/second")
+    // Back again while nothing loads, and twice in a row: the last one asked for wins
+    async let one: Void = transcriber.prepare(from: first)
+    async let two: Void = transcriber.prepare(from: second)
+    _ = try await (one, two)
+    #expect(["/first", "/second"].contains(try await transcriber.transcribe([0])))
+}
+
+@Test func aFaintVoiceIsMadeLouderAndALoudOneLeftAlone() {
+    #expect(abs((lifted([0.03, -0.015]).max() ?? 0) - 0.3) < 0.001)
+    #expect(abs((lifted([0.002]).max() ?? 0) - 0.04) < 0.001, "never more than twenty times")
+    #expect(lifted([0.5, -0.2]) == [0.5, -0.2])
+    #expect(lifted([0.0001]) == [0.0001], "silence stays silence")
+}

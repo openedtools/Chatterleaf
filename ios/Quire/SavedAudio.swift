@@ -203,7 +203,7 @@ final class Retranscriber {
                 await housekeeper.run(vault: vault)
                 outcome[audio.id] = "Done. It is a new meeting: \(title)." + (done.missed >= 1 ? " \(clock(done.missed)) of it could not be transcribed." : "")
                 if meeting == nil { await assistant.nameAfterRecording(done.id, vault: vault, housekeeper: housekeeper) }
-                if autoSummaryOn() { assistant.summarize(done.id, vault: vault, housekeeper: housekeeper) }
+                if autoSummaryOn(), !hasOwnSummary(done.id, vault: vault) { assistant.summarize(done.id, vault: vault, housekeeper: housekeeper) }
             } catch SavedAudioError.noWords {
                 outcome[audio.id] = "No words were found in this audio. It is still here."
             } catch {

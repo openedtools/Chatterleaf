@@ -168,8 +168,15 @@ public struct Summarizer: Sendable {
         let text = segments.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .sorted { $0.start < $1.start }
             .map { formatLine($0, speaker: $0.speaker.flatMap { speakers[$0] }) }.joined()
-        guard !text.isEmpty else { throw TextModelError.nothingToSummarize }
+        guard !text.isEmpty else {
+            // A meeting that was only typed: the notes are what there is
+            guard let typed = notes?.trimmingCharacters(in: .whitespacesAndNewlines), !typed.isEmpty else { throw TextModelError.nothingToSummarize }
+            return try await report(on: "Notes typed during the meeting; there is no transcript.\n" + typed, notes: nil)
+        }
+        return try await report(on: text, notes: notes)
+    }
 
+    private func report(on text: String, notes: String?) async throws -> String {
         let window = await model.contextTokens
         // The final report's instructions are long; the transcript gets what is left after them and the answer
         let finalRoom = max(400, window - answerAndPromptTokens - roughTokens(finalReportInstructions(hasNotes: true)))
@@ -286,7 +293,48 @@ public func setSummary(_ note: inout Note, markdown: String, model: String, now:
     }
     note.body = "\n## Summary\n\n\(withNewline(demoteSectionHeadings(markdown)))" + rest
     note.summary = SummaryMeta(status: "done", generatedAt: timestampString(now), model: model)
+    note.extra.removeAll { $0.0 == ownSummaryKey }
     touch(&note, now: now, deviceID: deviceID)
+}
+
+/// Marks a summary as the person's own (an unknown key to older readers, which keep it)
+let ownSummaryKey = "summary_by"
+
+/// Whether the person wrote, pasted or changed this summary, so the app never replaces it unasked
+public func isOwnSummary(_ note: Note) -> Bool {
+    note.extra.contains { $0.0 == ownSummaryKey && $0.1 == .str("me") } && bodySections(note.body).summary != nil
+}
+
+/// The person's own summary: written, pasted from an AI of theirs, or an earlier one changed (which
+/// keeps the name of the model that began it). Empty words take the summary away. Notes stay byte
+/// for byte. Returns whether anything changed.
+@discardableResult
+public func setOwnSummary(_ note: inout Note, text: String, now: Date, deviceID: String) -> Bool {
+    let text = pastedSummary(text)
+    let before = bodySections(note.body).summary
+    guard text != (before ?? "") else { return false }
+    let model = before == nil ? nil : note.summary?.model
+    setSummary(&note, markdown: text, model: "", now: now, deviceID: deviceID)
+    note.summary = SummaryMeta(status: "done", generatedAt: timestampString(now), model: model)
+    if text.isEmpty {
+        note.body = notesStart(note.body).map { String(note.body[$0...]) } ?? ""
+        note.summary = nil
+    } else {
+        note.extra.append((ownSummaryKey, .str("me")))
+    }
+    return true
+}
+
+/// An answer copied from an AI chat, without the code fence some put around the whole of it
+func pastedSummary(_ text: String) -> String {
+    let clean = text.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    var lines = clean.components(separatedBy: "\n")
+    guard lines.count > 2, ["```", "```markdown", "```md"].contains(lines[0].trimmingCharacters(in: .whitespaces).lowercased()),
+          lines.last?.trimmingCharacters(in: .whitespaces) == "```",
+          !lines.dropFirst().dropLast().contains(where: { $0.hasPrefix("```") }) else { return clean }
+    lines.removeFirst()
+    lines.removeLast()
+    return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
 /// "Add to note": a labelled, AI-generated question and answer at the end of `## Notes` (desktop

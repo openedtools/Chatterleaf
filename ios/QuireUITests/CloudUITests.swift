@@ -35,7 +35,9 @@ final class CloudUITests: XCTestCase {
     }
 
     @MainActor private func openSettings(_ app: XCUIApplication) {
-        app.buttons["Settings"].firstMatch.tap()
+        app.tabBars.buttons["Settings"].tap()
+        // Left inside a section: back to the list
+        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { app.navigationBars.buttons.firstMatch.tap() }
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
     }
 
@@ -52,39 +54,44 @@ final class CloudUITests: XCTestCase {
         }
     }
 
+    /// A section of Settings, from its list
+    @MainActor private func section(_ name: String, in app: XCUIApplication) {
+        if app.navigationBars.buttons["Settings"].exists { app.navigationBars.buttons["Settings"].tap() }
+        let row = app.buttons[name].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), name)
+        row.tap()
+        XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5), name)
+    }
+
     @MainActor func testSonioxIsOffUntilItIsChosenAndAllowedByName() throws {
         let app = XCUIApplication()
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
         app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
         app.launch()
         openSettings(app)
-        let toggle = app.switches["Allow sending data to cloud services"]
-        scrollTo(toggle, in: app)
-        toggle.switches.firstMatch.tap()
-        app.alerts.buttons["Allow"].tap()
-        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Transcribe with'")).firstMatch
-        for _ in 0..<6 where !picker.isHittable { app.swipeUp(velocity: .slow) }
-        for _ in 0..<8 where !picker.isHittable { app.swipeDown(velocity: .slow) }
-        picker.tap()
-        app.buttons["Soniox, sends audio"].tap()
+        section("Transcription", in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["speech-in-use"].label.contains("Parakeet v3, on this iPhone"), "the model in use is named")
+        XCTAssertTrue(app.buttons["Parakeet v3"].isSelected)
+        keep(app, "speech-models")
+        let soniox = app.buttons["Soniox, sends audio"]
+        scrollTo(soniox, in: app)
+        soniox.tap()
         let question = app.alerts["Send audio to Soniox?"]
         XCTAssertTrue(question.waitForExistence(timeout: 5))
         XCTAssertTrue(question.staticTexts.containing(NSPredicate(format: "label CONTAINS 'no longer done only on this iPhone'")).firstMatch.exists)
         keep(app, "soniox-question")
         question.buttons["Don't allow"].tap()
-        XCTAssertTrue(app.buttons["Transcribe with, This iPhone"].waitForExistence(timeout: 5), "no means no")
-        picker.tap()
-        app.buttons["Soniox, sends audio"].tap()
+        XCTAssertTrue(app.buttons["Parakeet v3"].waitForExistence(timeout: 5) && app.buttons["Parakeet v3"].isSelected, "no means no")
+        soniox.tap()
         question.buttons["Allow"].tap()
         XCTAssertTrue(app.buttons["Stop sending audio to Soniox"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.secureTextFields["Soniox API key"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["speech-in-use"].label.contains("Parakeet v3"), "without a key, the device goes on transcribing")
         keep(app, "soniox-settings")
 
-        // A summary provider chosen with the switch already on is asked about by name too
-        let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model'")).firstMatch
-        scrollTo(model, in: app)
-        model.tap()
-        app.buttons["Gemini (Google)"].firstMatch.tap()
+        // A summary provider is asked about by name too
+        section("Summaries", in: app)
+        app.buttons["Gemini (Google)"].tap()
         XCTAssertTrue(app.alerts["Send meetings to Google?"].waitForExistence(timeout: 5))
     }
 
@@ -99,29 +106,20 @@ final class CloudUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Not in a folder"].waitForExistence(timeout: 10))
 
         openSettings(app)
-        let toggle = app.switches["Allow sending data to cloud services"]
-        scrollTo(toggle, in: app)
+        section("Privacy", in: app)
+        let toggle = app.switches["Send to cloud services"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "0", "cloud services start off")
-        // Choosing a provider with the switch off says Apple's model is still used
-        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model'")).firstMatch
-        scrollTo(picker, in: app)
-        picker.tap()
-        app.buttons["Gemini (Google)"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Turn on cloud services above'")).firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["privacy-sentence"].firstMatch.label.contains("nothing is sent to cloud services"))
+        keep(app, "privacy-settings")
 
-        // The switch asks first, with the desktop's wording
-        scrollTo(toggle, in: app)
-        toggle.switches.firstMatch.tap()
-        let alert = app.alerts["Allow cloud services?"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 3))
-        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Google, OpenAI, Anthropic, Groq or OpenRouter'")).firstMatch.exists)
-        alert.buttons["Allow"].tap()
-        // Then again by name, with what is sent, before anything can go to that provider
+        // Choosing a provider asks once, by name, with what is sent
+        section("Summaries", in: app)
+        app.buttons["Gemini (Google)"].tap()
         let named = app.alerts["Send meetings to Google?"]
         XCTAssertTrue(named.waitForExistence(timeout: 3))
-        XCTAssertTrue(named.staticTexts.containing(NSPredicate(format: "label CONTAINS 'transcript, your notes and your questions to Google'")).firstMatch.exists)
+        XCTAssertTrue(named.staticTexts.containing(NSPredicate(format: "label CONTAINS 'transcript, your notes and your questions to Google' AND label CONTAINS 'turns on cloud services'")).firstMatch.exists)
         named.buttons["Allow"].tap()
-        XCTAssertEqual(toggle.value as? String, "1")
 
         // Each model's cost, and the cheapest named
         let cost = app.staticTexts["cloud-cost-line"]
@@ -135,11 +133,10 @@ final class CloudUITests: XCTestCase {
         let leftover = app.buttons["Remove key"]
         if leftover.waitForExistence(timeout: 2) { leftover.tap() }
         XCTAssertTrue(app.buttons["Get a key"].waitForExistence(timeout: 3))
-        app.swipeUp()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Add your Google key'")).firstMatch.exists)
         // The swipe can carry the field off the top, or under the title bar, where it still counts as
         // hittable but a tap lands on the bar and scrolls Settings to its top. Back in short steps.
-        let bar = app.navigationBars["Settings"]
+        let bar = app.navigationBars["Summaries"]
         for _ in 0..<12 where !(key.exists && key.isHittable && key.frame.minY > bar.frame.maxY) {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 0.2)
         }
@@ -200,12 +197,16 @@ final class CloudUITests: XCTestCase {
             back += 1
         }
         openSettings(app)
-        scrollTo(toggle, in: app)
-        toggle.switches.firstMatch.tap()
-        XCTAssertEqual(toggle.value as? String, "0")
+        section("Summaries", in: app)
         let remove = app.buttons["Remove key"]
         scrollTo(remove, in: app)
         remove.tap()
         XCTAssertTrue(app.buttons["Get a key"].waitForExistence(timeout: 3))
+        section("Privacy", in: app)
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1", "allowing Google turned it on")
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertTrue(app.descendants(matching: .any)["privacy-sentence"].firstMatch.label.contains("nothing is sent to cloud services"))
     }
 }

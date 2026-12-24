@@ -6,24 +6,13 @@ import SwiftUI
 let privacyPolicyURL = URL(string: "https://github.com/openedtools/Quire/blob/main/PRIVACY_POLICY.md")!
 let supportURL = URL(string: "https://github.com/openedtools/Quire/issues")!
 
-struct AboutSection: View {
-    var body: some View {
-        Section("About") {
-            NavigationLink("Your privacy") { PrivacyView() }
-            Link("Help and feedback", destination: supportURL)
-            NavigationLink("Licences") { LicencesView() }
-            LabeledContent("Version", value: appVersion)
-        }
-    }
-}
-
 struct PrivacyView: View {
     private let points: [(String, String)] = [
         ("No account, no tracking", "Chatterleaf has no sign-in, no ads and no usage statistics. Its makers never receive your recordings, transcripts or notes."),
         ("Recording stays with you", "Sound is recorded and turned into text on this iPhone. Chatterleaf sends the audio nowhere, unless you turn on cloud services and choose Soniox to transcribe: then the sound goes to Soniox while you record, with your own key. Your own backups of this iPhone may include it."),
-        ("Summaries", "Apple's model on this iPhone writes them, or the built-in model if you download it. If you turn on cloud services and allow a provider, the transcript, your notes and your questions go to that provider, with your own key."),
+        ("Summaries", "Apple's model on this iPhone writes them, or the built-in model if you download it. If you turn on cloud services and allow a provider, the transcript, your notes and your questions go to that provider, with your own key. \u{201C}Copy for your AI\u{201D} only puts the meeting on the clipboard; what you paste it into is your choice."),
         ("Your folder", "If you choose a folder to sync, Chatterleaf writes meetings there as plain files. A folder in iCloud Drive is uploaded by Apple, under your Apple account."),
-        ("The models", "The speech model and the built-in summary model are each downloaded once from Hugging Face, when you ask. Like any website, it sees your internet address. Nothing about your meetings is sent."),
+        ("The models", "Parakeet and the built-in summary model are each downloaded once from Hugging Face, when you ask. Like any website, it sees your internet address. If you choose Apple's speech model instead, iOS fetches it from Apple when it is not here yet. Nothing about your meetings is sent."),
         ("Deleting", "Delete a meeting and its files go with it. Deleting the app removes what is only on this iPhone, and leaves your synced folder alone. Cloud keys stay in the Keychain until you tap Remove key."),
     ]
 

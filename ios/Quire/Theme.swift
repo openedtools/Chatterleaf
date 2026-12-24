@@ -17,6 +17,8 @@ enum Theme {
     /// A sheet lifted off the page, such as the discs that ripple out from Home's leaf: the page's
     /// own cream in light mode, a lighter warm paper in dark mode so it never reads as a black hole
     static let liftedPaper = token(rgb(250, 246, 238), rgb(122, 106, 90))
+    /// The desktop's sheet of paper, as under its settings and summaries
+    static let sheet = token(rgb(247, 241, 229), rgb(39, 34, 29))
     static let surface = token(rgb(242, 235, 221), rgb(42, 37, 32))
     static let surfaceHover = token(rgb(238, 230, 215), rgb(53, 47, 40))
     static let line = token(rgb(228, 218, 202), rgb(58, 51, 43))

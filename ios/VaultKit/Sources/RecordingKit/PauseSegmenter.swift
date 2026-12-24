@@ -1,6 +1,7 @@
 // Cuts 16 kHz mono audio into pieces at pauses, so each piece can be transcribed as soon as the
-// speaker stops (plan PI7). Loudness against an adaptive noise floor: Parakeet copes with
-// silence itself, so the cut only has to land between words, not be exact.
+// speaker stops (plan PI7). Loudness against the room's own noise: the speech model copes with
+// silence itself, so the cut only has to land between words, not be exact. When in doubt, sound is
+// passed on: a line too many can be deleted, words never written down are gone.
 
 public struct AudioPiece: Equatable, Sendable {
     /// Seconds from the start of the recording
@@ -33,7 +34,14 @@ public struct PauseSegmenter: Sendable {
     private var buffer: [Float] = []
     private var bufferStart = 0
     private var consumed = 0
-    private var noiseFloor: Float = 0.002
+    /// The room's own loudness: it drops at once to anything quieter and climbs slowly, doubling in
+    /// about ten seconds, so a quiet voice never passes for the room
+    private var room: Float = 0.002
+    /// The loudest frame of the piece so far, and how it stood out from the room
+    private var loudest: Float = 0
+    private var stoodOut: Float = 0
+    /// Below this is a microphone with nothing in front of it
+    static let nothing: Float = 0.0006
     private var silentFrames = 0
     private var heardSpeech = false
     private var firstDone = false
@@ -61,14 +69,15 @@ public struct PauseSegmenter: Sendable {
             let chunk = pending[at..<(at + frame)]
             at += frame
             let level = Self.rms(chunk)
-            let speech = level > max(noiseFloor * 3, 0.004)
+            room = level < room ? max(level, 0.0001) : min(room * 1.002, level)
+            loudest = max(loudest, level)
+            stoodOut = max(stoodOut, level / room)
+            let speech = level > max(room * 2.5, Self.nothing * 1.5)
             if speech {
                 heardSpeech = true
                 silentFrames = 0
             } else {
                 silentFrames += 1
-                // The floor follows the room slowly, only from quiet frames
-                noiseFloor = noiseFloor * 0.95 + level * 0.05
             }
             buffer += chunk
             consumed += frame
@@ -81,9 +90,7 @@ public struct PauseSegmenter: Sendable {
             if heardSpeech && (first || (paused && seconds >= minimumSeconds) || seconds >= maximumSeconds) {
                 out.append(cut())
             } else if !heardSpeech && seconds >= maximumSeconds {
-                // Nothing but quiet: drop it, it holds no words
-                bufferStart = consumed
-                buffer = []
+                if mayHoldWords { out.append(cut()) } else { drop() }
             }
         }
         return out
@@ -95,6 +102,16 @@ public struct PauseSegmenter: Sendable {
         heardSpeech && from < buffer.count ? Array(buffer[from...]) : []
     }
 
+    /// Whether anything in the piece rose above the room, though not clearly enough to be speech: a
+    /// voice only just over a fan. A steady hum varies by far less.
+    private var mayHoldWords: Bool { heardSpeech || (loudest > Self.nothing && stoodOut > 1.7) }
+
+    private mutating func drop() {
+        bufferStart = consumed
+        buffer = []
+        (loudest, stoodOut) = (0, 0)
+    }
+
     private mutating func cut() -> AudioPiece {
         let piece = AudioPiece(start: Double(bufferStart) / Double(Self.sampleRate), samples: buffer)
         bufferStart = consumed
@@ -102,6 +119,7 @@ public struct PauseSegmenter: Sendable {
         heardSpeech = false
         firstDone = true
         silentFrames = 0
+        (loudest, stoodOut) = (0, 0)
         return piece
     }
 
@@ -110,9 +128,8 @@ public struct PauseSegmenter: Sendable {
         buffer += pending
         consumed += pending.count
         pending = []
-        guard heardSpeech, !buffer.isEmpty else {
-            bufferStart = consumed
-            buffer = []
+        guard mayHoldWords, !buffer.isEmpty else {
+            drop()
             return nil
         }
         return cut()

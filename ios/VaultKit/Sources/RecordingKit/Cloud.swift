@@ -135,7 +135,7 @@ private func cloudError(_ provider: CloudProvider, status: Int, json: [String: A
     }
     switch status {
     case 401, 403, 400 where lower.contains("api key"):
-        return .unavailable("\(company) did not accept the key. Check it in Settings, Summaries and Ask.")
+        return .unavailable("\(company) did not accept the key. Check it in Settings, Summaries.")
     case 402, 429:
         return .unavailable("\(company) refused the request: too many requests, or the account has no credit left. Try again later, or check your plan with \(company).")
     case 500...:

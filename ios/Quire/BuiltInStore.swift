@@ -195,8 +195,9 @@ private final class PartWriter: NSObject, URLSessionDataDelegate, @unchecked Sen
 
 // ===== Settings =====
 
-/// "Built-in model" in Settings: what it is, its size, and a download that asks first.
-struct BuiltInModelSection: View {
+/// "Built-in" among who writes summaries: what it is, its size, and a download that asks first.
+struct BuiltInChoice: View {
+    @Binding var engine: String
     @State private var store = BuiltInStore.shared
     @State private var askDownload = false
     @State private var askCellular = false
@@ -204,56 +205,52 @@ struct BuiltInModelSection: View {
 
     private var size: String { ByteCountFormatter.string(fromByteCount: store.offer?.bytes ?? 0, countStyle: .file) }
 
+    private var line: String {
+        guard let offer = store.offer else { return here("This iPhone does not have the memory or speed for it.") }
+        return here("\(offer.label), on this iPhone. Free, needs no Apple Intelligence, and nothing is sent anywhere. \(size).")
+    }
+
     var body: some View {
-        Section {
-            if let offer = store.offer {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(offer.label).foregroundStyle(Theme.ink)
-                    Text(here("Writes summaries, answers and names on this iPhone, without Apple Intelligence. A long meeting can take several minutes. Keep Chatterleaf open while it works.")).font(.footnote).foregroundStyle(Theme.inkMuted)
-                    controls
-                }
-                .alert("Download the built-in model?", isPresented: $askDownload) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Download") {
-                        Task {
-                            if await ModelStore.onExpensiveNetwork() { askCellular = true } else { store.download() }
-                        }
-                    }
-                } message: {
-                    Text("\(size) from Hugging Face, checked before use. Nothing else is sent.")
-                }
-            } else {
-                Text(here("This iPhone does not have the memory or speed for the built-in model. You can use your own key for a cloud service instead."))
-                    .font(.footnote).foregroundStyle(Theme.inkMuted)
-            }
-        } header: {
-            Text("Built-in model")
+        ChoiceCard(on: engine == builtInEngine, title: here("Built-in, on this iPhone"), line: line, available: store.offer != nil || store.state == .ready) {
+            engine = builtInEngine
+        } detail: {
+            controls
+            Text("A long meeting can take several minutes. Keep Chatterleaf open while it works.").font(.footnote).foregroundStyle(Theme.inkMuted)
         }
-        .alert("You are on mobile data", isPresented: $askCellular) {
-            Button("Wait for Wi-Fi", role: .cancel) {}
-            Button("Download anyway") { store.download() }
-        } message: {
-            Text("The model is \(size). Downloading it may use your data plan.")
+        .alert("Download the built-in model?", isPresented: $askDownload) {
+            Button("Cancel", role: .cancel) {}
+            Button("Download") {
+                Task {
+                    if await ModelStore.onExpensiveNetwork() { askCellular = true } else { store.download() }
+                }
+            }
+        } message: { Text("\(size) from Hugging Face, checked before use. Nothing else is sent.") }
+        // On a view of its own: two alerts on one view and the second can stay away
+        .background {
+            Color.clear.alert("You are on mobile data", isPresented: $askCellular) {
+                Button("Wait for Wi-Fi", role: .cancel) {}
+                Button("Download anyway") { store.download() }
+            } message: { Text("The model is \(size). Downloading it may use your data plan.") }
         }
     }
 
     @ViewBuilder private var controls: some View {
         switch store.state {
         case .ready:
-            Label("Downloaded and checked", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.sage)
-            Button("Delete the model", role: .destructive) { askDelete = true }.font(.footnote).buttonStyle(.borderless)
+            Label("Downloaded and checked", systemImage: "checkmark").font(.footnote).foregroundStyle(Theme.inkMuted)
+            Button("Delete the model", role: .destructive) { askDelete = true }.settingLink(danger: true)
                 .alert("Delete the built-in model?", isPresented: $askDelete) {
                     Button("Cancel", role: .cancel) {}
                     Button("Delete", role: .destructive) { store.delete() }
                 } message: { Text("This frees \(size). Your summaries stay, and you can download it again.") }
         case let .downloading(done):
-            ProgressView(value: done) { Text("Downloading \(Int(done * 100))% of \(size). Keep Chatterleaf open.").font(.footnote) }
-            Button("Cancel download") { store.cancelDownload() }.font(.footnote).buttonStyle(.borderless)
+            ProgressView(value: done) { Text("Downloading, \(Int(done * 100))%. Keep Chatterleaf open.").font(.footnote) }.tint(Theme.accentStrong)
+            Button("Cancel download") { store.cancelDownload() }.settingLink()
         case let .failed(message):
             Text(message).font(.footnote).foregroundStyle(Theme.warning)
-            Button("Try again") { askDownload = true }.buttonStyle(.borderless)
+            Button("Try again") { askDownload = true }.settingLink()
         case .missing:
-            Button("Download (\(size))") { askDownload = true }.buttonStyle(.borderless)
+            Button("Download (\(size))") { askDownload = true }.settingLink()
         }
     }
 }

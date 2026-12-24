@@ -153,7 +153,7 @@ final class IdeasUITests: XCTestCase {
             if !dark { keep("people") }
             tap(app, "Before you meet")
             XCTAssertTrue(app.staticTexts["Who are you meeting?"].firstMatch.waitForExistence(timeout: 5))
-            app.sheetButton("Sam Lee").tap()
+            app.chooseInSheet("Sam Lee")
             if !dark { keep("who") }
             app.buttons["Show"].tap()
             XCTAssertTrue(app.staticTexts["Sam Lee agreed to"].waitForExistence(timeout: 10))
@@ -211,7 +211,7 @@ extension IdeasUITests {
         open.tap()
         let sam = first.sheetButton("Sam Lee")
         reach(first, sam, "Sam Lee")
-        sam.tap()
+        first.chooseInSheet("Sam Lee")
         let show = first.buttons["Show"].firstMatch
         reach(first, show, "Show")
         show.tap()
@@ -267,6 +267,17 @@ extension IdeasUITests {
 
 private extension XCUIApplication {
     /// The list behind a sheet has the same names
+    /// Chooses a person in "Who are you meeting?". A tap while the sheet still slides in can miss,
+    /// so it is repeated until the choice shows
+    @MainActor func chooseInSheet(_ name: String) {
+        let show = buttons["Show"].firstMatch
+        for _ in 0..<4 where !show.isEnabled {
+            sheetButton(name).tap()
+            _ = show.wait(for: \.isEnabled, toEqual: true, timeout: 3)
+        }
+        XCTAssertTrue(show.isEnabled, "\(name) is chosen")
+    }
+
     @MainActor func sheetButton(_ name: String) -> XCUIElement {
         let all = buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name))
         _ = all.firstMatch.waitForExistence(timeout: 5)
@@ -376,7 +387,7 @@ extension IdeasUITests {
             open.tap()
             let sam = app.sheetButton("Sam Lee")
             reach(app, sam, "Sam Lee")
-            sam.tap()
+            app.chooseInSheet("Sam Lee")
             reach(app, app.buttons["Show"].firstMatch, "Show")
             app.buttons["Show"].firstMatch.tap()
             let late = app.buttons.matching(NSPredicate(format: "label CONTAINS 'order the compost' AND label CONTAINS 'Late, due '")).firstMatch

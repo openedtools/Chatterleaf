@@ -15,7 +15,11 @@ struct AppleModel: TextModel {
 
     /// Why summaries and Ask cannot run on this iPhone now, or nil when they can.
     static var unavailableReason: String? {
-        switch SystemLanguageModel.default.availability {
+        #if DEBUG
+        // UI tests: a device without Apple Intelligence
+        if ProcessInfo.processInfo.environment["QUIRE_NO_APPLE_AI"] != nil { return here("This iPhone does not support Apple Intelligence, so summaries and Ask are not available on it.") }
+        #endif
+        return switch SystemLanguageModel.default.availability {
         case .available: nil
         case .unavailable(.deviceNotEligible): here("This iPhone does not support Apple Intelligence, so summaries and Ask are not available on it.")
         case .unavailable(.appleIntelligenceNotEnabled): "Turn on Apple Intelligence in Settings to make summaries and ask questions."

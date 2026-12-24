@@ -56,7 +56,7 @@ func madeOnDevice(_ name: String?) -> Bool {
     if localModel() is BuiltInModel { return BuiltInHost.recordingNow() ? BuiltInHost.recordingFirst : nil }
     guard let reason = AppleModel.unavailableReason else { return nil }
     guard !ready, BuiltInStore.shared.offer != nil else { return reason }
-    return reason + " You can download Chatterleaf's own model in Settings, Summaries and Ask."
+    return reason + " You can download Chatterleaf's own model in Settings, Summaries."
 }
 
 // ===== Running =====
@@ -234,7 +234,7 @@ final class BuiltInHost {
         switch error as? EngineError {
         case .tooLong?: TextModelError.tooLong
         case .noMemory?: problem(BuiltInHold.memory)
-        case .notLoaded?: TextModelError.unavailable("The built-in model could not be opened. Delete it in Settings, Summaries and Ask, and download it again.")
+        case .notLoaded?: TextModelError.unavailable("The built-in model could not be opened. Delete it in Settings, Summaries, and download it again.")
         case .stopped?, .failed?: TextModelError.unavailable("The built-in model stopped partway. Try again.")
         case nil: error
         }

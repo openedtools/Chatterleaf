@@ -102,7 +102,7 @@ struct LivePage: View {
                     Text(clock(recorder.elapsed)).font(.system(size: short ? timeSize * 0.6 : timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
                         .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
                 }
-                if !short, recorder.phase == .recording || recorder.phase == .paused { MicrophoneChoice(onPicked: recorder.microphonePicked, quiet: true) }
+                if !short, recorder.phase == .recording || recorder.phase == .paused { RecordingWith(onPicked: recorder.microphonePicked) }
                 controls
                 lines
                 messages

@@ -23,7 +23,6 @@ final class Workspace {
     var openOver = false
     var openFolders: Set<String> = []
     var query = ""
-    var settings = SettingsGroup.general
     /// A new meeting that holds nothing yet, so it is not a file (F-PAD-8)
     var draft: VaultMeeting?
     var reminderShown = false
@@ -106,13 +105,13 @@ struct WorkspaceView: View {
         case let .meeting(id):
             MeetingPage(id: id, workspace: workspace, recording: live != nil).id(id)
         case let .people(person): PeoplePage(selected: person, width: layout.contentWidth) { workspace.page = $0 }
-        case .settings: SettingsPage(group: $workspace.settings)
+        case .settings: SettingsView()
         case .about: AboutPage()
         case .home, .live:
             HomePage(
                 recording: live != nil, importNote: importNote, latest: latest, onNew: { workspace.newMeeting() },
                 onRecord: onRecord, onOptions: onOptions, onThoughts: onThoughts,
-                onVault: { workspace.settings = .sync; workspace.page = .settings })
+                onVault: { SettingsRequest.shared.open(.library, row: "sync") })
         }
     }
 
@@ -183,7 +182,7 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image("Mark").resizable().frame(width: 28, height: 28).accessibilityHidden(true)
-                Text("Chatterleaf").font(.serif(.title2)).foregroundStyle(Theme.ink)
+                Text("Chatterleaf").font(.serif(.title2)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer()
                 Button(action: toggle) { Image(systemName: "sidebar.left").frame(width: 44, height: 44) }
                     .tint(Theme.inkMuted).accessibilityLabel("Close the sidebar").hoverEffect()
