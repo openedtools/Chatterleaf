@@ -200,8 +200,7 @@ struct SettingsPartPage: View {
     @ViewBuilder private var rows: some View {
         switch part {
         case .recording: RecordingSettings()
-        case .transcription:
-            SettingRow("speech-model", hint: "What turns speech into text. The ones on this iPhone send your recordings nowhere.") { EmptyView() } below: { SpeechChoices() }
+        case .transcription: TranscriptionSettings()
         case .summaries: SummarySettings()
         case .library: LibrarySettings()
         case .privacy: PrivacySettings()
@@ -226,6 +225,16 @@ private struct RecordingSettings: View {
     }
 }
 
+private struct TranscriptionSettings: View {
+    @AppStorage(showUnsureKey) private var showUnsure = true
+    var body: some View {
+        SettingRow("speech-model", hint: "What turns speech into text. The ones on this iPhone send your recordings nowhere.") { EmptyView() } below: { SpeechChoices() }
+        SettingRow("confidence-dots", more: "The mark is the model's own estimate: outlined when it was a little unsure of a line, filled when it was very unsure. Apple's model does not say. A line with no mark can still be wrong, so check names and numbers.", small: true) {
+            SettingSwitch(id: "confidence-dots", on: $showUnsure)
+        }
+    }
+}
+
 private struct SummarySettings: View {
     @AppStorage(autoSummaryKey) private var autoSummary = true
     @AppStorage(autoNameKey) private var autoName = true
@@ -237,8 +246,7 @@ private struct SummarySettings: View {
     /// Apple's model writes fewer languages than are listed here
     private var tooFew: String? {
         _ = (engine, cloudAllowed)
-        guard let name = summaryLanguages.first(where: { $0.code == language })?.name, currentModel() is AppleModel, AppleModel.unavailableReason == nil, !AppleModel.writes(language) else { return nil }
-        return "Apple's model does not write \(name). Choose another model above, or summaries will fail."
+        return summaryLanguageProblem(language, elsewhere: "above")
     }
 
     var body: some View {

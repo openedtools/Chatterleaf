@@ -219,12 +219,12 @@ struct RecordingView: View {
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         Group {
                             if index >= notesFrom {
-                                PaperNote(line: line, index: index, bookmarks: marks[index] ?? [])
+                                PaperNote(line: line, index: index, bookmarks: marks[index] ?? [], sure: recorder.sure[line.id])
                             } else {
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(clock(line.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(line.text).foregroundStyle(Theme.inkMuted)
+                                        LineWords(text: line.text, sure: recorder.sure[line.id]).foregroundStyle(Theme.inkMuted)
                                         BookmarkMarks(times: marks[index] ?? [])
                                     }
                                 }

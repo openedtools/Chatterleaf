@@ -150,6 +150,8 @@ private func stubAnswer(_ request: URLRequest) -> (Data, Int) {
         ? "1 | pond | Pond | a name\\n2 | tap | trap | misheard word\\n3 | benches | beeches | misheard word\\n4 | benches | beeches | misheard word"
         : sent.contains("meeting_content")
         ? "The water tap costs forty pounds to fix [00:20]."
+        : sent.contains("Write in German,")
+        ? "# Teich\\n\\n## Summary\\nDer Ausschuss kauft zwei Teichbaenke."
         : "# Pond benches\\n\\n## Summary\\nThe committee agreed to buy two benches.\\n\\n## Action Items\\n- Sam orders the benches by Friday."
     let body = request.url?.host == CloudProvider.claude.endpoint.host
         ? #"{"content":[{"type":"text","text":"\#(text)"}],"stop_reason":"end_turn"}"#

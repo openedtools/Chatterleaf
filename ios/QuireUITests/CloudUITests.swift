@@ -171,6 +171,20 @@ final class CloudUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'agreed to buy two benches'")).firstMatch.exists)
         keep(app, "cloud-summary")
 
+        // This summary alone in another language, asked for in the next one made
+        let language = app.buttons["Language of this summary"]
+        scrollTo(language, in: app)
+        XCTAssertEqual(language.value as? String, "Auto")
+        language.tap()
+        let german = app.buttons["German"]
+        for _ in 0..<6 where !(german.exists && german.isHittable) { app.swipeUp(velocity: .slow) }
+        german.tap()
+        XCTAssertTrue(language.waitForExistence(timeout: 5))
+        XCTAssertEqual(language.value as? String, "German")
+        keep(app, "summary-language")
+        app.buttons["Summarize again"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'zwei Teichbaenke'")).firstMatch.waitForExistence(timeout: 15), "asked for in German")
+
         // Check transcript: says who it goes to, changes nothing by itself, and the same change in
         // two lines can be taken at once
         app.buttons["Transcript"].tap()

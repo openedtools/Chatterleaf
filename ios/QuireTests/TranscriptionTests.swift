@@ -25,6 +25,8 @@ func aSpokenSentenceComesBackAsText() async throws {
     let text = try await transcriber.transcribe(samples).lowercased()
     #expect(text.contains("garden club"))
     #expect(text.contains("benches"))
+    let sure = try #require(try await transcriber.hear(samples).sure)
+    #expect(Unsure(sure) == nil, "clear speech gets no question mark: \(sure)")
 }
 
 @Test(.enabled(if: modelDirectory != nil, "set TEST_RUNNER_QUIRE_MODEL_DIR to the model folder"))

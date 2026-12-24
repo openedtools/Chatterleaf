@@ -48,6 +48,7 @@ public let allSettings: [SettingInfo] = [
     .init("transcript-only", .recording, "Transcript only: do not save audio", "Saves the words and no audio file.", "no audio privacy consent words only"),
     .init("report", .recording, "Recording report", "What happened during the last recordings, to send if something went wrong.", "problem help log interrupted"),
     .init("speech-model", .transcription, "Speech model", "What turns speech into text.", "parakeet apple soniox whisper download language transcribe engine cloud key"),
+    .init("confidence-dots", .transcription, "Show unsure words", "A small question mark beside a line the model was unsure of, while recording.", "confidence dots indicator accuracy"),
     .init("summary-model", .summaries, "Who writes summaries", "Used for summaries, names, Ask and the transcript check.", "ai model provider claude anthropic openai gpt gemini google groq openrouter apple intelligence llm key api"),
     .init("auto-summary", .summaries, "Summarize when a recording ends", "Writes a summary by itself. One you wrote is never replaced.", "automatic auto summary after recording"),
     .init("summary-language", .summaries, "Language of summaries", "For the summaries made from now on.", "translate english german french spanish"),

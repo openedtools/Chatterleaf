@@ -7,6 +7,12 @@ import VaultKit
 
 private func reply(_ json: String) throws -> SonioxReply { try JSONDecoder().decode(SonioxReply.self, from: Data(json.utf8)) }
 
+@Test func aLineSaysHowSureSonioxWas() throws {
+    var t = SonioxTokens()
+    let lines = t.apply(try reply(#"{"tokens":[{"text":"Two ","is_final":true,"confidence":0.9},{"text":"benches","is_final":true,"confidence":0.4},{"text":"<fin>","is_final":true}]}"#).tokens ?? [])
+    #expect(abs((lines.first?.sure ?? 0) - 0.65) < 0.001)
+}
+
 @Test func wordsBecomeAPreviewAndThenALineWithItsMainSpeaker() throws {
     var t = SonioxTokens()
     #expect(t.apply(try reply(#"{"tokens":[{"text":"We ","is_final":true,"speaker":"2"},{"text":"agr","is_final":false}]}"#).tokens ?? []).isEmpty)

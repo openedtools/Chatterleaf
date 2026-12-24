@@ -164,7 +164,7 @@ private let nowhere = URL(fileURLWithPath: "/nowhere")
 @Test func anotherModelTakesOverOnceItIsReadyAndTheOldOneWorksUntilThen() async throws {
     let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in
         if place.path == "/second" { try await Task.sleep(for: .milliseconds(600)) }
-        return { _ in place.path }
+        return { _ in Heard(text: place.path) }
     })
     let (first, second) = (URL(fileURLWithPath: "/first"), URL(fileURLWithPath: "/second"))
     try await transcriber.prepare(from: first)
@@ -178,7 +178,7 @@ private let nowhere = URL(fileURLWithPath: "/nowhere")
 @Test func changingBackWhileTheOtherModelLoadsKeepsTheOneAskedForLast() async throws {
     let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in
         if place.path == "/second" { try await Task.sleep(for: .milliseconds(300)) }
-        return { _ in place.path }
+        return { _ in Heard(text: place.path) }
     })
     let (first, second) = (URL(fileURLWithPath: "/first"), URL(fileURLWithPath: "/second"))
     try await transcriber.prepare(from: first)
