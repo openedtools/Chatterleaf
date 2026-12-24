@@ -20,7 +20,8 @@ final class OneTapUITests: XCTestCase {
         return app
     }
 
-    @MainActor func testTheSecondTapRecordsAtOnce() {
+    @MainActor func testTheSecondTapRecordsAtOnce() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad records on its own page (WorkspaceUITests)")
         let app = launch()
         app.buttons["Record"].tap()
         XCTAssertTrue(app.navigationBars["Record"].waitForExistence(timeout: 5), "the first time shows the choices")
