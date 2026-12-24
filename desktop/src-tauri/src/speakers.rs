@@ -659,11 +659,20 @@ pub mod commands {
         state.0.as_ref().map_err(Clone::clone)
     }
 
+    /// What the log says about a change that did not happen: a fixed phrase, because a refusal can
+    /// name a person
+    pub(super) fn for_log(e: &anyhow::Error) -> &'static str {
+        if e.downcast_ref::<sqlx::Error>().is_some() {
+            "the library could not be read or changed"
+        } else {
+            "a change was refused, and the person was told why"
+        }
+    }
+
     /// These messages are this app's own sentences, so they are shown as they are
     fn said(e: anyhow::Error) -> String {
-        let shown = e.to_string();
-        eprintln!("speakers: {}", if shown.len() > 200 { "failed" } else { shown.as_str() }); // log-ok: own sentences only
-        shown
+        eprintln!("speakers: {}", for_log(&e));
+        e.to_string()
     }
 
     #[tauri::command]

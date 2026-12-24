@@ -71,9 +71,10 @@ pub fn make_private(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Makes a new, empty folder for a recording inside `root`
+/// Makes a new, empty folder for a recording inside `root`. Its errors, like the others here, are
+/// logged, so they never hold a path: the folder is named after the meeting.
 pub fn make_meeting_folder(root: &Path, title: &str, now: DateTime<Utc>) -> Result<PathBuf> {
-    std::fs::create_dir_all(root).with_context(|| format!("make the recordings folder {}", root.display()))?;
+    std::fs::create_dir_all(root).context("make the recordings folder")?;
     let stem = format!("{}_{}", sanitize(title), now.format("%Y-%m-%d_%H-%M-%S"));
     let mut last = None;
     for _ in 0..5 {
@@ -85,7 +86,7 @@ pub fn make_meeting_folder(root: &Path, title: &str, now: DateTime<Utc>) -> Resu
                 return Ok(path);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
-            Err(e) => return Err(e).with_context(|| format!("make {}", path.display())),
+            Err(e) => return Err(e).context("make the meeting's folder"),
         }
     }
     Err(last
@@ -99,11 +100,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let temp = path.with_file_name(format!(".{name}.tmp"));
     {
         use std::io::Write;
-        let mut f = create_private(&temp).with_context(|| format!("write {}", temp.display()))?;
+        let mut f = create_private(&temp).context("write a file in the meeting's folder")?;
         f.write_all(bytes)?;
         f.sync_data()?;
     }
-    std::fs::rename(&temp, path).with_context(|| format!("replace {}", path.display()))?;
+    std::fs::rename(&temp, path).context("replace a file in the meeting's folder")?;
     Ok(())
 }
 
@@ -289,6 +290,34 @@ impl Default for TranscriptFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What goes wrong with a meeting's folder is logged, and the folder is named after the title
+    #[test]
+    fn a_folder_or_file_that_cannot_be_written_is_reported_without_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let when = Utc::now();
+        let not_a_folder = dir.path().join("Heron talk");
+        std::fs::write(&not_a_folder, "").unwrap();
+        let mut said = vec![make_meeting_folder(&not_a_folder, "Heron talk", when).unwrap_err()];
+        said.push(write_atomic(&not_a_folder.join("Heron talk.json"), b"{}").unwrap_err());
+        // The temporary file is written, but a folder stands where the file should go
+        let taken = dir.path().join("Heron talk.json");
+        std::fs::create_dir_all(taken.join("inside")).unwrap();
+        said.push(write_atomic(&taken, b"{}").unwrap_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = dir.path().join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+            said.push(make_meeting_folder(&locked, "Heron talk", when).unwrap_err());
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        for e in said {
+            let logged = format!("{e:#}");
+            assert!(!logged.contains("Heron") && !logged.contains('/'), "{logged}");
+        }
+    }
 
     #[test]
     fn titles_become_safe_folder_names() {

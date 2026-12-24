@@ -253,12 +253,11 @@ async fn read_meeting(library: &Library, meeting_id: &str, only: Option<&str>) -
     if lines.is_empty() {
         return Err("This transcript has no times, so voices cannot be matched to its lines.".into());
     }
-    let name = apply::file_name(&audio);
     let samples = tauri::async_runtime::spawn_blocking(move || crate::speech::audio::read_file(&audio))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| {
-            eprintln!("speakers: the audio ({name}) could not be read: {e:#}");
+            eprintln!("speakers: the audio could not be read: {e:#}");
             "The recording could not be read, so speakers cannot be detected from it.".to_string()
         })?;
     Ok((samples, lines, total))

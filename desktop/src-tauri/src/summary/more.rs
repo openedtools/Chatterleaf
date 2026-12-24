@@ -182,6 +182,14 @@ fn ollama_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
+/// Refuses to fetch a model that could not be used while cloud services are off
+fn may_pull(allow_cloud: bool, name: &str) -> Result<(), String> {
+    if !allow_cloud && providers::ollama::runs_elsewhere(name, None) {
+        return Err(AiError::CloudOff(format!("The Ollama model {name}")).to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn ollama_models(state: tauri::State<'_, crate::State>, ai: AiState<'_>) -> Result<Vec<OllamaModel>, String> {
     let ollama = ollama(library(&state)?, &ai).await?;
@@ -200,7 +208,13 @@ pub async fn ollama_pull(
     model: String,
 ) -> Result<(), String> {
     let name = ollama_name(&model)?;
-    let ollama = ollama(library(&state)?, &ai).await?;
+    let library = library(&state)?;
+    let choice = library
+        .ai_choice()
+        .await
+        .map_err(failed("reading the choice", "The AI settings could not be read."))?;
+    may_pull(choice.allow_cloud, &name)?;
+    let ollama = ollama(library, &ai).await?;
     let cancel = CancellationToken::new();
     if !ai.start_job(PULL_JOB.into(), &cancel) {
         return Err("Ollama is already downloading a model.".into());
@@ -324,7 +338,7 @@ pub async fn model_speed_test(state: tauri::State<'_, crate::State>, ai: AiState
         .ai_choice()
         .await
         .map_err(failed("reading the choice", "The AI settings could not be read."))?;
-    on_this_computer(&choice)?;
+    runs_here(&ai, &choice).await?;
     let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
     let cancel = CancellationToken::new();
     if !ai.start_job(SPEED_JOB.into(), &cancel) {
@@ -339,6 +353,16 @@ pub async fn model_speed_test(state: tauri::State<'_, crate::State>, ai: AiState
 }
 
 /// The speed test sends nothing anywhere, so it is only for a model on this computer
+async fn runs_here(ai: &Ai, choice: &crate::writes::AiChoice) -> Result<(), String> {
+    on_this_computer(choice)?;
+    match ai.runs(choice, Duration::from_secs(5)).await {
+        commands::Runs::Here => Ok(()),
+        _ => Err(ELSEWHERE.into()),
+    }
+}
+
+const ELSEWHERE: &str = "The speed test is for models on this computer. The one chosen runs elsewhere.";
+
 fn on_this_computer(choice: &crate::writes::AiChoice) -> Result<(), String> {
     let here = match choice.provider.as_deref().and_then(providers::provider).map(|p| p.id) {
         None => return Err("Choose or download a model on this computer first.".into()),
@@ -350,7 +374,7 @@ fn on_this_computer(choice: &crate::writes::AiChoice) -> Result<(), String> {
     if here {
         Ok(())
     } else {
-        Err("The speed test is for models on this computer. The one chosen runs elsewhere.".into())
+        Err(ELSEWHERE.into())
     }
 }
 
@@ -712,6 +736,12 @@ mod tests {
         for bad in ["", "two words", "a\"b"] {
             assert!(ollama_name(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_cloud_model_is_not_fetched_while_cloud_services_are_off() {
+        assert!(may_pull(false, "gemma4:cloud").unwrap_err().contains("switched off"));
+        assert!(may_pull(true, "gemma4:cloud").is_ok() && may_pull(false, "llama3.2").is_ok());
     }
 
     #[tokio::test]

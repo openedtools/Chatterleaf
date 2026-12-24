@@ -127,6 +127,8 @@ export type AiView = {
   ollama_endpoint: string;
   custom: CustomServer | null;
   allow_cloud: boolean;
+  /** The chosen Ollama model is one Ollama runs on its own servers, not on this computer */
+  model_in_cloud?: boolean;
   providers: ProviderRow[];
   built_in: BuiltInRow[];
   helper_found: boolean;
@@ -239,7 +241,7 @@ export type AudioDone = { result: 'deleted' | 'waiting' | 'shared' | 'outside' |
 /** A meeting's summary language: its own choice, and what its transcript is in */
 export type LanguageView = { language: string | null; kept_here: boolean } & ({ found: 'one'; code: string } | { found: 'two'; code: string; other: string } | { found: 'unsure' });
 
-export type OllamaModel = { name: string; size: number };
+export type OllamaModel = { name: string; size: number; elsewhere?: boolean };
 
 /** A model that answered, and how long it took */
 export type Tried = { model: string; seconds: number };
