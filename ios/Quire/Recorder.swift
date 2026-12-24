@@ -177,6 +177,9 @@ final class Recorder {
     private(set) var hearing = ""
     /// That the sound is going to Soniox, or that it stopped and this device carries on
     private(set) var cloudNote: String?
+    /// What turns this recording into text, by name
+    private(set) var transcribedBy = ""
+    private var onDevice = ""
     private var soniox: SonioxStream?
     private let transcriber: Transcriber?
     private let transcribe: @Sendable ([Float]) async throws -> String
@@ -335,6 +338,8 @@ final class Recorder {
             // first lines are not held up by it. Usually it is ready already: the app prepares it
             // when it opens. If not, the screen says so while this waits for the same work.
             step = "speech model"
+            onDevice = speechHere(AppleSpeech.language(of: modelDirectory) == nil ? LocalSpeech.parakeet.name : LocalSpeech.apple.name)
+            transcribedBy = onDevice
             // With Soniox, the recording starts at once; the model gets ready meanwhile, in case
             if let key = activeSonioxKey(), let transcriber, !Recorder.pretends {
                 Task { try? await transcriber.prepare(from: modelDirectory) }
@@ -542,9 +547,11 @@ final class Recorder {
     private func use(_ stream: SonioxStream) {
         soniox = stream
         cloudNote = "Sending audio to Soniox"
+        transcribedBy = speechOverInternet
         stream.onWords = { [weak self] in self?.hearing = $0 }
         stream.onStop = { [weak self] in
             self?.cloudNote = "The connection to Soniox stopped. This iPhone transcribes the rest."
+            self.map { $0.transcribedBy = $0.onDevice }
             self?.report("soniox-stopped")
         }
     }

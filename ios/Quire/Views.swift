@@ -292,6 +292,8 @@ struct RootView: View {
         importNote = "Transcribing the imported recording"
         Task {
             let directory = models.directory
+            models.beginFile()
+            defer { models.endFile() }
             do {
                 _ = try await Recorder.importRecording(
                     from: url, transcriptOnly: transcriptOnly, transcriber: transcriber, modelDirectory: directory,
@@ -309,12 +311,21 @@ struct RootView: View {
     /// afterwards like a recording, and its copy is removed once imported.
     private func importNextShared() {
         guard !importingShared, recording == nil, !shared.isEmpty else { return }
+        // Without a speech model it waits here; it goes on by itself once there is one
+        guard models.state == .ready else {
+            if models.state != .checking {
+                importNote = "The shared recording is waiting for a speech model. Download one (Record, then Speech model) and keep Chatterleaf open."
+            }
+            return
+        }
+        models.beginFile()
         let url = shared.removeFirst()
         importingShared = true
         importNote = shared.isEmpty ? "Transcribing the shared recording" : "Transcribing the shared recordings (\(shared.count + 1) to go)"
         Task {
             defer {
                 removeSharedCopy(url)
+                models.endFile()
                 importingShared = false
                 importNextShared()
             }
@@ -400,9 +411,10 @@ struct RootView: View {
             continueMeeting(id)
         }
         // Prepare the speech model as soon as it is available, so the slow first run after an
-        // update happens here and not at the start of a meeting
-        .task(id: models.state == .ready ? models.directory : nil) {
-            guard models.state == .ready else { return }
+        // update happens here and not at the start of a meeting. Not while something is being
+        // transcribed: a recording or a file keeps one model from start to end
+        .task(id: models.state == .ready && recording == nil && models.files == 0 ? models.directory : nil) {
+            guard models.state == .ready, recording == nil, models.files == 0 else { return }
             try? await transcriber.prepare(from: models.directory)
         }
         .sheet(isPresented: $showStart, onDismiss: { recordInto = nil }) {
@@ -429,16 +441,12 @@ struct RootView: View {
                 return
             }
             guard url.isFileURL else { return }
-            guard models.state == .ready else {
-                importNote = "Download the transcription model first (Record, then Transcription), then share the recording again."
-                removeSharedCopy(url)
-                return
-            }
             shared.append(url)
             importNextShared()
         }
         // A share that came in during a recording waits for it to end
         .onChange(of: recording == nil) { _, idle in if idle { importNextShared() } }
+        .onChange(of: models.state) { importNextShared() }
         .fullScreenCover(isPresented: Binding(get: { recording != nil && !wide }, set: { shown in
             guard !shown, !wide, let live = recording else { return }
             // Closed before it recorded: notes typed while the window was wide are kept

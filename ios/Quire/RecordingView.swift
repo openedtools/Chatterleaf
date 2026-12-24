@@ -91,7 +91,7 @@ struct RecordingView: View {
                 heading
                 Text(clock(recorder.elapsed)).font(.system(size: timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
                     .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
-                if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(onPicked: recorder.microphonePicked) }
+                if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
                 controls
                 transcript
                 if let id = recorder.meetingID {
@@ -323,7 +323,7 @@ struct RecordStartView: View {
                     }
                     if models.state == .ready {
                         Section("Transcription") {
-                            NavigationLink { SpeechModelPage() } label: { LabeledContent("Speech model", value: speechInUse()) }
+                            NavigationLink { SpeechModelPage() } label: { LabeledContent("Speech model", value: speechInUse(models)) }
                         }
                     }
                     Section {

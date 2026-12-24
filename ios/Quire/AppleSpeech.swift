@@ -9,6 +9,7 @@ import Speech
 
 let speechModelKey = "speechModel"
 let appleSpeechLanguageKey = "appleSpeechLanguage"
+let appleReadyKey = "appleSpeechReady"
 
 /// The speech models that run on this device
 enum LocalSpeech: String, CaseIterable, Identifiable {
@@ -19,9 +20,12 @@ enum LocalSpeech: String, CaseIterable, Identifiable {
 }
 
 /// What turns speech into text now, in a few words: "Parakeet v3, on this iPad"
-func speechInUse() -> String {
-    activeSonioxKey() != nil ? "Soniox, over the internet" : here("\(LocalSpeech.chosen.name), on this iPhone")
+@MainActor func speechInUse(_ models: ModelStore) -> String {
+    activeSonioxKey() != nil ? speechOverInternet : speechHere((models.inUse?.speech ?? models.speech).name)
 }
+
+let speechOverInternet = "Soniox, over the internet"
+func speechHere(_ name: String) -> String { here("\(name), on this iPhone") }
 
 enum AppleSpeech {
     enum Readiness: Equatable { case unavailable, notInstalled, ready }
@@ -72,6 +76,14 @@ enum AppleSpeech {
             .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
     }
 
+    /// The one it knows that is closest to a language, by Apple's own rules (Traditional Chinese is
+    /// not Simplified, and Brazil's Portuguese is not Portugal's)
+    static func nearest(_ language: String) async -> String? {
+        let wanted = Locale(identifier: language)
+        let found = SpeechTranscriber.isAvailable ? await SpeechTranscriber.supportedLocale(equivalentTo: wanted) : await DictationTranscriber.supportedLocale(equivalentTo: wanted)
+        return found?.identifier(.bcp47)
+    }
+
     static func readiness(_ language: String) async -> Readiness {
         guard let module = await module(language) else { return .unavailable }
         return switch await AssetInventory.status(forModules: [module.module]) {
@@ -84,6 +96,13 @@ enum AppleSpeech {
     /// Has iOS fetch the language's model, if it is not there
     static func install(_ language: String, progress: @escaping @Sendable (Double) -> Void) async throws {
         guard let module = await module(language) else { throw TextModelError.unavailable("Apple's speech model does not know this language here.") }
+        // iOS holds a few languages for each app. When there is no room for another, the ones
+        // neither asked for nor in use are given back
+        let held = await AssetInventory.reservedLocales
+        if held.count >= AssetInventory.maximumReservedLocales {
+            let keep = [language, UserDefaults.standard.string(forKey: appleReadyKey)]
+            for other in held where !keep.contains(other.identifier(.bcp47)) { await AssetInventory.release(reservedLocale: other) }
+        }
         guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module.module]) else { return }
         let watch = request.progress.observe(\.fractionCompleted) { now, _ in progress(now.fractionCompleted) }
         defer { watch.invalidate() }

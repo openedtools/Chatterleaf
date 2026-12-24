@@ -168,6 +168,7 @@ final class Retranscriber {
             return
         }
         running = audio.id
+        models.beginFile()
         progress = 0
         outcome[audio.id] = nil
         let title = meeting.map { "\($0.note.title) (transcribed again)" } ?? defaultRecordingTitle(audio.began)
@@ -185,6 +186,7 @@ final class Retranscriber {
         Task {
             defer {
                 running = nil
+                models.endFile()
                 waitingFor = nil
                 UIApplication.shared.isIdleTimerDisabled = false
                 giveBack()

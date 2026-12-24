@@ -157,6 +157,7 @@ struct MicrophoneChoice: View {
 
 /// Under the time while recording: the microphone, Voice Isolation, and what turns speech into text
 struct RecordingWith: View {
+    let transcribedBy: String
     let onPicked: () -> Void
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -168,7 +169,9 @@ struct RecordingWith: View {
     @ViewBuilder private var parts: some View {
         MicrophoneChoice(onPicked: onPicked, quiet: true)
         VoiceIsolation(quiet: true)
-        Label(speechInUse(), systemImage: "text.quote").font(.footnote).foregroundStyle(Theme.inkMuted)
-            .accessibilityLabel("Transcribed by \(speechInUse())")
+        if !transcribedBy.isEmpty {
+            Label(transcribedBy, systemImage: "text.quote").font(.footnote).foregroundStyle(Theme.inkMuted)
+                .accessibilityLabel("Transcribed by \(transcribedBy)")
+        }
     }
 }

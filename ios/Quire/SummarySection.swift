@@ -39,7 +39,8 @@ struct SummarySection: View {
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(Assistant.self) private var assistant
     @State private var editing: Words?
-    @State private var replacing = false
+    @State private var replacing: Replacing?
+    @State private var drafts = SummaryDrafts.shared
     /// What "Copy for your AI" copied: pasted straight back, it is not an answer
     @State private var copiedForAI: String?
     @State private var pastedItBack = false
@@ -49,6 +50,9 @@ struct SummarySection: View {
         let text: String
         let pasted: Bool
     }
+
+    /// What would take the place of the person's own words, asked first
+    private enum Replacing: Equatable { case made, pasted(String) }
 
     private var mine: Bool { housekeeper.isPhoneMeeting(meeting.note) }
     private var thoughts: Bool { isThoughts(meeting.note) }
@@ -61,7 +65,7 @@ struct SummarySection: View {
             if let summary {
                 if mine || copies {
                     HStack {
-                        if mine { Button("Edit \(what)", systemImage: "square.and.pencil") { editing = Words(text: summary, pasted: false) }.font(.subheadline.weight(.medium)).frame(minHeight: 44) }
+                        if mine { Button("Edit \(what)", systemImage: "square.and.pencil") { write(summary) }.font(.subheadline.weight(.medium)).frame(minHeight: 44) }
                         Spacer()
                         if copies { CopyButton(text: summary, what: what) }
                     }
@@ -70,6 +74,15 @@ struct SummarySection: View {
                 if let madeBy { Text(madeBy).font(.caption).foregroundStyle(Theme.inkMuted) }
             } else if !mine {
                 Text(thoughts ? "No prompt yet." : "No summary yet.").foregroundStyle(Theme.inkMuted)
+            }
+            if mine, editing == nil, let draft = drafts.kept[meeting.id] {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("You have a \(what) you did not save yet.").font(.subheadline).foregroundStyle(Theme.warning)
+                    FlowRow(spacing: 10) {
+                        Button("Go on with it") { write(draft.text) }.buttonStyle(.bordered)
+                        Button("Discard it", role: .destructive) { drafts.drop(meeting.id) }.buttonStyle(.bordered)
+                    }
+                }
             }
             if mine {
                 switch assistant.work[meeting.id] {
@@ -95,10 +108,23 @@ struct SummarySection: View {
             }
         }
         .sheet(item: $editing) { words in SummaryEditor(meeting: meeting, text: words.text, pasted: words.pasted) }
-        .alert("Replace your \(what)?", isPresented: $replacing) {
+        .alert("Replace your \(what)?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), presenting: replacing) { by in
             Button("Cancel", role: .cancel) {}
-            Button("Replace it", role: .destructive, action: make)
-        } message: { Text("You wrote or changed this \(what). A new one takes its place.") }
+            Button("Replace it", role: .destructive) {
+                switch by {
+                case .made: make(replacingOwn: true)
+                case let .pasted(text): editing = Words(text: text, pasted: true)
+                }
+            }
+        } message: { by in
+            Text("You wrote or changed this \(what). " + (by == .made ? "A new one takes its place." : "The pasted one takes its place once you save it."))
+        }
+    }
+
+    /// Opens the editor, with the words not saved yet if there are any
+    private func write(_ text: String) {
+        let draft = drafts.kept[meeting.id]
+        editing = Words(text: draft?.text ?? text, pasted: draft?.pasted ?? false)
     }
 
     /// Who made it, said only when a model did
@@ -110,7 +136,7 @@ struct SummarySection: View {
         return by + (own ? ", changed by you." : ".")
     }
 
-    private func make() { assistant.summarize(meeting.id, vault: vault, housekeeper: housekeeper) }
+    private func make(replacingOwn: Bool = false) { assistant.summarize(meeting.id, replacingOwn: replacingOwn, vault: vault, housekeeper: housekeeper) }
 
     // ===== The ways to get one =====
 
@@ -126,7 +152,7 @@ struct SummarySection: View {
                 way("doc.on.clipboard", "Use your own AI", "Copy the meeting into Claude, ChatGPT or any other chat, then paste its answer back here.") { ownAI }
                 Divider().overlay(Theme.line)
                 way("square.and.pencil", "Write it yourself", nil) {
-                    Button("Write the \(what)") { editing = Words(text: "", pasted: false) }.buttonStyle(.bordered)
+                    Button("Write the \(what)") { write("") }.buttonStyle(.bordered)
                 }
             }
             .background(Theme.surface, in: .rect(cornerRadius: 14))
@@ -147,7 +173,7 @@ struct SummarySection: View {
     @ViewBuilder private var maker: some View {
         if assistUnavailableReason() == nil {
             Button(thoughts ? (summary == nil ? "Make it a prompt" : "Make the prompt again") : (summary == nil ? "Summarize" : "Summarize again")) {
-                if isOwnSummary(meeting.note) { replacing = true } else { make() }
+                if isOwnSummary(meeting.note) { replacing = .made } else { make() }
             }
             .buttonStyle(.bordered)
             .disabled(!hasContent)
@@ -182,7 +208,9 @@ struct SummarySection: View {
                 guard let text = words.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return }
                 Task { @MainActor in
                     pastedItBack = text == copiedForAI
-                    if !pastedItBack { editing = Words(text: text, pasted: true) }
+                    if pastedItBack { return }
+                    // Words of the person's own, saved or not, are not lost to a paste unasked
+                    if isOwnSummary(meeting.note) || drafts.kept[meeting.id] != nil { replacing = .pasted(text) } else { editing = Words(text: text, pasted: true) }
                 }
             }
             .labelStyle(.titleAndIcon).buttonBorderShape(.capsule).tint(Theme.accentStrong)
@@ -231,6 +259,35 @@ struct FlowRow: Layout {
     }
 }
 
+/// Summaries being written and not saved yet, by meeting. A window that changes size can close the
+/// editor, and iOS can end the app: the words are offered again either way.
+@MainActor
+@Observable
+final class SummaryDrafts {
+    static let shared = SummaryDrafts()
+    struct Draft: Codable, Equatable { var text: String; var pasted: Bool }
+    private(set) var kept: [String: Draft]
+    @ObservationIgnored private let file: URL
+
+    init(file: URL = URL.applicationSupportDirectory.appendingPathComponent("unsaved-summaries.json")) {
+        self.file = file
+        kept = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Draft].self, from: $0) } ?? [:]
+    }
+
+    /// In memory with every letter, and in the file when the app leaves the screen (`write`)
+    func keep(_ id: String, _ draft: Draft) { kept[id] = draft }
+
+    func drop(_ id: String) {
+        guard kept.removeValue(forKey: id) != nil else { return }
+        write()
+    }
+
+    func write() {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
+    }
+}
+
 /// Writing, pasting or changing the summary. Saved only on Save, and the sheet stays until it is.
 struct SummaryEditor: View {
     let meeting: VaultMeeting
@@ -245,11 +302,13 @@ struct SummaryEditor: View {
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(Assistant.self) private var assistant
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
 
     init(meeting: VaultMeeting, text: String, pasted: Bool) {
         self.meeting = meeting
         self.pasted = pasted
-        first = text
+        // What is saved now, so a draft taken up again counts as changed
+        first = pasted ? text : bodySections(meeting.note.body).summary ?? ""
         _text = State(initialValue: text)
     }
 
@@ -276,12 +335,23 @@ struct SummaryEditor: View {
             }
         }
         .interactiveDismissDisabled(changed)
-        .onAppear { if first.isEmpty { typing = true } }
+        .onAppear {
+            if text.isEmpty { typing = true }
+            if changed { keep() }
+        }
+        .onChange(of: text) { if changed { keep() } else { SummaryDrafts.shared.drop(meeting.id) } }
+        .onChange(of: phase) { if phase != .active { SummaryDrafts.shared.write() } }
+        .onDisappear { SummaryDrafts.shared.write() }
         .alert("Leave without saving?", isPresented: $leaving) {
             Button("Keep editing", role: .cancel) {}
-            Button("Leave", role: .destructive) { dismiss() }
+            Button("Leave", role: .destructive) {
+                SummaryDrafts.shared.drop(meeting.id)
+                dismiss()
+            }
         } message: { Text("What you changed here is not kept.") }
     }
+
+    private func keep() { SummaryDrafts.shared.keep(meeting.id, .init(text: text, pasted: pasted)) }
 
     private func save() {
         saving = true
@@ -291,7 +361,10 @@ struct SummaryEditor: View {
         Task {
             let after = await housekeeper.edit(id, vault: vault) { setOwnSummary(&$0, text: words, now: Date(), deviceID: device) }
             saving = false
-            if after == nil { problem = "Not saved. Your words are still here; try again." } else { dismiss() }
+            if after == nil { problem = "Not saved. Your words are still here; try again." } else {
+                SummaryDrafts.shared.drop(id)
+                dismiss()
+            }
         }
     }
 }

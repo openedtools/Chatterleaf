@@ -27,6 +27,11 @@ final class SummaryUITests: XCTestCase {
         app.launchEnvironment["QUIRE_DEVICE_ID"] = device
         app.launchEnvironment["QUIRE_NO_APPLE_AI"] = "1"
         app.launch()
+        openSummary(app)
+        return app
+    }
+
+    @MainActor private func openSummary(_ app: XCUIApplication) {
         if !pad {
             XCTAssertTrue(app.staticTexts["Not in a folder"].waitForExistence(timeout: 10))
             app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
@@ -36,7 +41,6 @@ final class SummaryUITests: XCTestCase {
         meeting.tap()
         let tab = app.buttons["Summary"].firstMatch
         if tab.waitForExistence(timeout: pad ? 2 : 8) { tab.tap() }
-        return app
     }
 
     @MainActor private func keep(_ app: XCUIApplication, _ name: String) {
@@ -83,6 +87,42 @@ final class SummaryUITests: XCTestCase {
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'And a map.'")).firstMatch.waitForExistence(timeout: 10))
         keep(app, "summary-mine")
+        // Pasting over my own words asks first
+        UIPasteboard.general.string = "Something else."
+        let paste = app.buttons["Paste"].firstMatch
+        scroll(to: paste, app)
+        paste.tap()
+        XCTAssertTrue(app.alerts["Replace your summary?"].waitForExistence(timeout: 8))
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(saved().contains("And a map."))
+    }
+
+    @MainActor func testWordsNotSavedYetAreStillThereAfterTheAppIsEnded() throws {
+        let app = try launch()
+        let write = app.buttons["Write the summary"]
+        XCTAssertTrue(write.waitForExistence(timeout: 8))
+        scroll(to: write, app)
+        write.tap()
+        let field = app.textViews["Summary"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Half a thought")
+        // iOS ends apps that are out of sight
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        Thread.sleep(forTimeInterval: 1)
+        app.terminate()
+        app.launch()
+        openSummary(app)
+        let go = app.buttons["Go on with it"]
+        XCTAssertTrue(go.waitForExistence(timeout: 8))
+        keep(app, "summary-unsaved")
+        go.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue((field.value as? String ?? "").contains("Half a thought"))
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Half a thought"].waitForExistence(timeout: 10))
+        XCTAssertFalse(go.exists, "saved, so nothing is left to go on with")
     }
 
     @MainActor func testTheMeetingGoesToMyAIAndItsAnswerComesBack() throws {
