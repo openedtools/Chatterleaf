@@ -199,6 +199,8 @@ extension IdeasUITests {
     }
 
     @MainActor func testBothFitAtTheLargestTextSize() throws {
+        // Upright, the iPad folds the sidebar with its meetings away
+        if pad { XCUIDevice.shared.orientation = .landscapeLeft }
         let vault = FileManager.default.temporaryDirectory.appendingPathComponent("ideas-\(UUID().uuidString)")
         try fill(vault)
         defer { try? FileManager.default.removeItem(at: vault) }
