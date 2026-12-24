@@ -32,10 +32,20 @@ protocol SonioxSocket: AnyObject, Sendable {
 final class SonioxConnection: SonioxSocket {
     private let task: URLSessionWebSocketTask
 
-    init() {
+    /// The key goes with the connection, in its list of protocols. Soniox refuses a key sent in the
+    /// first message from 15 January 2027. (iOS keeps the Authorization header for itself.)
+    init(key: String, address: URL = URL(string: "wss://stt-rt.soniox.com/transcribe-websocket")!) {
         // net: cloud: streams speech to Soniox for live transcription; cloud switch on, Soniox chosen and agreed to
-        task = URLSession(configuration: .ephemeral).webSocketTask(with: URL(string: "wss://stt-rt.soniox.com/transcribe-websocket")!)
+        task = URLSession(configuration: .ephemeral).webSocketTask(with: address, protocols: Self.protocols(key: key))
         task.resume()
+    }
+
+    /// A key with a character no connection can carry is left out: Soniox then refuses the stream,
+    /// and the recording goes on with the device's own transcription, as with any wrong key
+    static func protocols(key: String) -> [String] {
+        let marks = "!#$%&'*+-.^_`|~"
+        let fits = !key.isEmpty && key.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || marks.contains($0)) }
+        return ["soniox-api-key"] + (fits ? [key] : [])
     }
 
     func send(_ message: URLSessionWebSocketTask.Message, done: @escaping @Sendable (Bool) -> Void) {
@@ -73,11 +83,11 @@ final class SonioxStream {
     var onWords: (String) -> Void = { _ in }
     var onStop: () -> Void = {}
 
-    init(key: String, socket: any SonioxSocket, patience: Duration = .seconds(10)) {
+    init(socket: any SonioxSocket, patience: Duration = .seconds(10)) {
         self.socket = socket
         self.patience = patience
         let config: [String: Any] = [
-            "api_key": key, "model": "stt-rt-v6", "audio_format": "pcm_s16le", "sample_rate": PauseSegmenter.sampleRate,
+            "model": "stt-rt-v6", "audio_format": "pcm_s16le", "sample_rate": PauseSegmenter.sampleRate,
             "num_channels": 1, "enable_speaker_diarization": true,
         ]
         send(.string(String(decoding: (try? JSONSerialization.data(withJSONObject: config)) ?? Data(), as: UTF8.self)))
