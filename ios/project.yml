@@ -36,6 +36,9 @@ targets:
       - package: VaultKit
         product: RecordingKit
       - package: FluidAudio
+      # The built-in summary model's engine, built from source: run scripts/build-llama.sh first
+      - framework: Frameworks/llama.xcframework
+        embed: false
       - target: QuireCard
     info:
       path: Quire/Info.plist

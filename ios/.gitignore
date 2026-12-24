@@ -6,3 +6,5 @@ xcuserdata/
 Local.xcconfig
 *.mobileprovision
 /Quire.xcodeproj/
+# llama.cpp, built by scripts/build-llama.sh
+/Frameworks/
