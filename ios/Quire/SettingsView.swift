@@ -218,7 +218,7 @@ private struct RecordingSettings: View {
             MicrophoneChoice(boxed: true)
         }
         SettingRow("voice-isolation", hint: "Apple's setting that lifts voices out of a noisy room. Worth turning on for most meetings.",
-                   more: "Apple lets only you turn this on, not an app. It opens Apple's panel; iOS then remembers the choice for Chatterleaf. If the panel shows no choice, start a recording and tap Voice Isolation under the time.", small: true) { VoiceIsolation() }
+                   more: "Apple lets only you turn this on, not an app. It opens Apple's panel, with the microphone on only while the panel is open and nothing kept; iOS then remembers the choice for Chatterleaf. Choose it here and not in Apple's microphone menu, where it does not always stay.", small: true) { VoiceIsolation() }
         SettingRow("transcript-only", more: "Whether you need people's consent depends on where you and they are, and it does not change with this setting.", small: true) {
             SettingSwitch(id: "transcript-only", on: $transcriptOnly)
         }

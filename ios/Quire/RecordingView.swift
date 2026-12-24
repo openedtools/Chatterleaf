@@ -298,7 +298,7 @@ struct RecordStartView: View {
                         MicrophoneChoice()
                         LabeledContent("Voice Isolation") { VoiceIsolation() }
                     } footer: {
-                        Text("Voice Isolation is Apple's setting that lifts voices out of the room; only you can turn it on. AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
+                        Text("Voice Isolation is Apple's setting that lifts voices out of the room; only you can turn it on. Choose it here and not in the microphone menu, where it does not always stay. AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
                     }
                     Section {
                         Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)

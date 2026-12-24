@@ -370,6 +370,7 @@ final class Recorder {
             guard !cancelled else { return }
             let audioSession = AVAudioSession.sharedInstance()
             if !Recorder.pretends {
+                VoicePanel.close()
                 // Headsets at full quality where they can (plan PAD12)
                 try Microphone.configure(audioSession)
                 // The microphone chosen last, or a headset for your thoughts; otherwise iOS chooses
@@ -584,7 +585,7 @@ final class Recorder {
             + "engine=\(engine.isRunning ? "running" : "stopped") input=\(currentInput()) waiting=\(Int(backlogSeconds))s"
     }
 
-    nonisolated private static func usable(_ format: AVAudioFormat) -> Bool { format.sampleRate > 0 && format.channelCount > 0 }
+    nonisolated static func usable(_ format: AVAudioFormat) -> Bool { format.sampleRate > 0 && format.channelCount > 0 }
 
     /// No format is named: one that has just changed would stop the app, and the converter follows
     /// whatever arrives
