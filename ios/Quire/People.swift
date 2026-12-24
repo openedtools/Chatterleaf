@@ -355,7 +355,7 @@ struct PersonDetail: View {
     /// Whose device this is, for what their notes say "me" took on
     @AppStorage(mePersonKey) private var me = ""
 
-    private struct Agreed: Sendable { let meeting: VaultMeeting; let item: ActionItem; let late: Bool }
+    private struct Agreed: Sendable { let meeting: VaultMeeting; let promise: Promised }
     private struct AgreedKey: Equatable { let id: String; let me: String; let people: [String]; let meetings: [String] }
 
     var body: some View {
@@ -420,7 +420,7 @@ struct PersonDetail: View {
                     let names = NamesKnown(people)
                     let there = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                     let theirs = newestFirst(all).flatMap { VaultKit.promised(in: $0.note, me: me, names: names).filter { !$0.done && $0.by.contains(id) } }
-                    return lateFirst(theirs).prefix(20).compactMap { p in there[p.meeting].map { Agreed(meeting: $0, item: p.item, late: p.late) } }
+                    return lateFirst(theirs).prefix(20).compactMap { p in there[p.meeting].map { Agreed(meeting: $0, promise: p) } }
                 }.value
                 if !Task.isCancelled { agreed = found }
             }
@@ -441,8 +441,8 @@ struct PersonDetail: View {
                 ForEach(Array(agreed.enumerated()), id: \.offset) { _, i in
                     line { openMeeting(i.meeting) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(i.item.task).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
-                            Text([i.item.due.map { i.late ? "Late, due \($0)" : "Due \($0)" }, i.meeting.note.title].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                            Text(i.promise.item.task).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                            Text([dueText(i.promise), i.meeting.note.title].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
                         }
                         Spacer(minLength: 0)
                     }

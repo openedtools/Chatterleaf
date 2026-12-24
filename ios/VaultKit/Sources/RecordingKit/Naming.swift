@@ -27,10 +27,15 @@ private let defaultTitlePatterns = [
 
 /// The name a phone recording starts with, in one fixed shape whatever the phone's language, so
 /// it can be told apart from a typed name: "Recording, 3 Nov 2026 14:05".
-public func defaultRecordingTitle(_ date: Date, calendar: Calendar = .current) -> String {
+public func defaultRecordingTitle(_ date: Date, calendar: Calendar = .current) -> String { dated("Recording", date, calendar) }
+
+/// The same for a meeting that is only typed, as the desktop names one: "Meeting, 3 Nov 2026 14:05".
+public func defaultMeetingTitle(_ date: Date, calendar: Calendar = .current) -> String { dated("Meeting", date, calendar) }
+
+private func dated(_ what: String, _ date: Date, _ calendar: Calendar) -> String {
     let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-    return String(format: "Recording, %d %@ %04d %02d:%02d", c.day ?? 1, months[(c.month ?? 1) - 1], c.year ?? 0, c.hour ?? 0, c.minute ?? 0)
+    return String(format: "%@, %d %@ %04d %02d:%02d", what, c.day ?? 1, months[(c.month ?? 1) - 1], c.year ?? 0, c.hour ?? 0, c.minute ?? 0)
 }
 
 /// True while a meeting still has the name it was given when it was made, so an automatic name

@@ -199,7 +199,7 @@ struct RootView: View {
                 }
             }
         } else if !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let note = typedMeeting(title: defaultRecordingTitle(Date()), now: Date(), deviceID: phoneDeviceID())
+            let note = typedMeeting(title: defaultMeetingTitle(Date()), now: Date(), deviceID: phoneDeviceID())
             workspace.page = .home
             Task {
                 if await housekeeper.edit(note.id, draft: note, folderID: live.folderID, vault: vault, { setNotes(&$0, text: typed, now: Date(), deviceID: phoneDeviceID()) }) != nil {
@@ -502,7 +502,7 @@ struct HomeView: View {
                     .font(.subheadline).underline().foregroundStyle(Theme.ink)
                     // The iPad's New meeting: notes, and who was there, with nothing recorded
                     Button("Write without recording") {
-                        written = VaultMeeting(note: typedMeeting(title: defaultRecordingTitle(Date()), now: Date(), deviceID: phoneDeviceID()), folderID: nil, segments: [])
+                        written = VaultMeeting(note: typedMeeting(title: defaultMeetingTitle(Date()), now: Date(), deviceID: phoneDeviceID()), folderID: nil, segments: [])
                     }
                     .font(.subheadline).underline().foregroundStyle(Theme.ink)
                     if let latest {

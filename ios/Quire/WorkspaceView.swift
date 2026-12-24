@@ -29,7 +29,7 @@ final class Workspace {
     var reminderShown = false
 
     func newMeeting(in folderID: String? = nil) {
-        let note = typedMeeting(title: defaultRecordingTitle(Date()), now: Date(), deviceID: phoneDeviceID())
+        let note = typedMeeting(title: defaultMeetingTitle(Date()), now: Date(), deviceID: phoneDeviceID())
         draft = VaultMeeting(note: note, folderID: folderID, segments: [])
         page = .meeting(note.id)
     }

@@ -563,6 +563,7 @@ struct NotesEditor: View {
     var read: (() -> Void)?
     @State private var selection: TextSelection?
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.pageIsShort) private var short
 
     /// Marks the line the cursor is on, or the last one before anything was typed here
@@ -581,7 +582,8 @@ struct NotesEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !short || problem { HStack {
+            // At the largest sizes the words being written need the room
+            if !(short || textSize.isAccessibilitySize) || problem { HStack {
                 Label(problem ? "Not saved yet. Chatterleaf tries again as you type." : "Saved as you type. The summary builds on them.", systemImage: problem ? "exclamationmark.triangle" : "square.and.pencil")
                     .font(.footnote).foregroundStyle(problem ? Theme.warning : Theme.inkMuted)
                 Spacer()

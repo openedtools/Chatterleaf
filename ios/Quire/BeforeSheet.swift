@@ -192,6 +192,12 @@ private struct BeforeSheet: View {
     }
 }
 
+/// "Due Friday" as written, or the day itself once that has passed
+func dueText(_ p: Promised) -> String? {
+    if let day = p.day { return "Late, due \(day.formatted(.dateTime.month(.abbreviated).day()))" }
+    return p.item.due.map { "Due \($0)" }
+}
+
 private struct Promises: View {
     let title: String
     let promises: [Promised]
@@ -226,7 +232,7 @@ private struct Promises: View {
 
     private func about(_ p: Promised) -> String {
         let meeting = vault.meeting(p.meeting).map { m in "\(meetingLabel(m.note).title), \(shortDate(meetingLabel(m.note)))" }
-        return [showOwner ? p.item.owner : nil, p.item.due.map { p.late ? "Late, due \($0)" : "Due \($0)" }, meeting].compactMap(\.self).joined(separator: " · ")
+        return [showOwner ? p.item.owner : nil, dueText(p), meeting].compactMap(\.self).joined(separator: " · ")
     }
 }
 

@@ -15,7 +15,7 @@ public struct Promised: Equatable, Sendable, Identifiable {
     /// Its day is certain and has passed
     public let late: Bool
     /// That day, when it is late
-    let day: Date?
+    public let day: Date?
     /// Stands for the person whose device this is when they have not said which name is theirs
     public static let you = "you"
 }
