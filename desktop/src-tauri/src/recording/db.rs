@@ -243,6 +243,38 @@ impl Library {
         Ok(true)
     }
 
+    /// Speech noted as not transcribed was tried again: the notes about it (`before`) go, and those
+    /// about what is still not (`after`) are there. Other lines stay as they are, and so do notes
+    /// the person typed in.
+    pub async fn retried_notes(&self, meeting_id: &str, before: &[super::files::Loss], after: &[super::files::Loss]) -> Result<()> {
+        let pool = self.writer().await?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let existing: Option<(String,)> = sqlx::query_as("SELECT body_markdown FROM meeting_user_notes WHERE meeting_id = ?")
+            .bind(meeting_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some((existing,)) = existing.filter(|(md,)| only_ours(md)) else {
+            return Ok(());
+        };
+        let (gone, still) = (our_lines(&[], before), our_lines(&[], after));
+        let lines: Vec<String> = existing
+            .lines()
+            .map(|l| l.trim().trim_start_matches("- ").to_string())
+            .filter(|l| !l.is_empty() && !gone.contains(l))
+            .chain(still)
+            .collect();
+        let (markdown, blocks) = notes_from_lines(&lines);
+        sqlx::query("UPDATE meeting_user_notes SET body_blocks = ?, body_markdown = ?, updated_at = ? WHERE meeting_id = ?")
+            .bind(&blocks)
+            .bind(&markdown)
+            .bind(now_text())
+            .bind(meeting_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Marks a meeting as changed just now (while it is recorded or saved, see `heartbeat`)
     pub async fn touch_meeting(&self, meeting_id: &str) -> Result<()> {
         let pool = self.writer().await?;

@@ -29,7 +29,9 @@ export function useDone() {
       return;
     }
     const r = markDone(p, yes);
-    setDone(r.done);
+    // Only this one changes: ticks a note holds are not in this storage
+    const key = promiseKey(p);
+    setDone(({ [key]: _, ...rest }) => (key in r.done ? { ...rest, [key]: r.done[key] } : rest));
     setProblem(r.kept ? null : 'This tick could not be saved, so it is gone when the app closes.');
   }, []);
   return { done, mark, problem };

@@ -129,9 +129,14 @@ fn run_ffmpeg(ffmpeg: &Path, args: &[OsString]) -> Result<()> {
     }
     let out = cmd.output().with_context(|| format!("run {}", ffmpeg.display()))?;
     if !out.status.success() {
-        // FFmpeg's message names files and formats, never what was said
-        let why = String::from_utf8_lossy(&out.stderr);
-        bail!("ffmpeg failed: {}", why.lines().last().unwrap_or("").trim());
+        // This is logged, and FFmpeg's message can name the folder, which holds the meeting's title:
+        // only the reason after the name is kept, and only when no part of a path is in it
+        let said = String::from_utf8_lossy(&out.stderr);
+        let why = said.lines().last().and_then(|l| l.rsplit_once(": ")).map(|(_, why)| why.trim());
+        match why.filter(|w| !w.is_empty() && !w.contains(['/', '\\', '\'', '"'])) {
+            Some(why) => bail!("ffmpeg failed: {why}"),
+            None => bail!("ffmpeg failed ({})", out.status),
+        }
     }
     Ok(())
 }
@@ -265,7 +270,7 @@ pub fn join(folder: &Path, ffmpeg: Option<&Path>) -> Result<Option<Joined>> {
     let target = folder.join(&name);
     if target.exists() {
         let _ = std::fs::remove_file(&temp);
-        bail!("{} appeared during the join; the pieces were kept", target.display());
+        bail!("the joined file's name was taken during the join; the pieces were kept");
     }
     std::fs::rename(&temp, &target)?;
     remove_pieces(&dir, &pieces);
@@ -310,6 +315,23 @@ pub(crate) mod tests {
             w.push(block).unwrap();
         }
         w.finish().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_ffmpeg_says_is_reported_without_the_recording_s_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (said, kept) in [
+            ("/made/up/Heron talk_2026/concat_list.txt: No such file or directory", "No such file or directory"),
+            ("Error opening output /made/up/Heron talk_2026/audio.mp4", "exit"),
+        ] {
+            let program = dir.path().join("ffmpeg");
+            std::fs::write(&program, format!("#!/bin/sh\necho '{said}' >&2\nexit 1\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let logged = format!("{:#}", run_ffmpeg(&program, &[]).unwrap_err());
+            assert!(!logged.contains("Heron") && !logged.contains('/') && logged.contains(kept), "{logged}");
+        }
     }
 
     #[test]

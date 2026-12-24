@@ -16,7 +16,7 @@
 //! meeting from another device, and moves the meeting's time so sync and the export see it.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{anyhow, Result};
 
@@ -549,9 +549,4 @@ impl Library {
             mode != crate::recording::options::TRANSCRIPT_ONLY && kind.as_deref() != Some(crate::recording::options::THOUGHTS) && !elsewhere
         }))
     }
-}
-
-/// The file name of a meeting's audio, for logs (never the folder: it can hold a title)
-pub fn file_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }

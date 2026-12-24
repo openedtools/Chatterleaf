@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isLoopback, privacySentence, RETENTION_CHOICES, searchSettings, sectionsWith, sentenceText, SETTINGS, SECTIONS } from '../../src/lib/settings';
+import { CLOUD_ASK, isLoopback, privacySentence, RETENTION_CHOICES, searchSettings, sectionsWith, sentenceText, SETTINGS, SECTIONS } from '../../src/lib/settings';
 import { sendsSound } from '../../src/lib/speechPrices';
 
 describe('settings search', () => {
@@ -77,6 +77,16 @@ describe('the privacy sentence', () => {
     expect(local).toContain('nothing is sent to cloud services');
   });
 
+  test('an Ollama model that runs in its cloud is never said to be on this computer', () => {
+    const ollama = { ...base, provider: 'ollama', providerLabel: 'Ollama', endpoint: 'http://localhost:11434', modelInCloud: true };
+    const on = sentenceText(privacySentence({ ...ollama, allowCloud: true }));
+    expect(on).toContain("a model in Ollama\u2019s cloud, so the transcript goes there");
+    expect(on).toContain('cloud services are allowed.');
+    const off = sentenceText(privacySentence(ollama));
+    expect(off).toContain('summaries wait until cloud services are allowed');
+    for (const text of [on, off]) expect(text).not.toContain('summaries are written on this computer');
+  });
+
   test('loopback addresses are the only ones counted as this computer', () => {
     for (const a of ['http://localhost:11434', 'http://127.0.0.1:8080/v1', 'http://[::1]:1234', 'http://models.localhost', 'http://127.4.5.6']) expect(isLoopback(a)).toBe(true);
     for (const a of ['http://192.168.0.2', 'http://localhost.example.com', 'not a url', '', 'http://10.0.0.1']) expect(isLoopback(a)).toBe(false);
@@ -89,5 +99,19 @@ describe('the privacy sentence', () => {
 
   test('the retention choices start with keeping everything and use the stored names', () => {
     expect(RETENTION_CHOICES.map((c) => c.value)).toEqual(['keep', 'd30', 'd14', 'd7', 'h24', 'off']);
+  });
+});
+
+describe('what turning cloud services on allows', () => {
+  const said = CLOUD_ASK.join(' ');
+
+  test('names and summaries made by themselves are not hidden behind "when you ask"', () => {
+    expect(said).not.toContain('choose one and ask');
+    expect(said).toMatch(/by itself.*recording ends/);
+    expect(said).toContain('Name meetings automatically');
+  });
+
+  test('everything that sends a transcript or sound is named', () => {
+    for (const part of ['summary', 'name', 'answer', 'topics', 'transcript check', 'Soniox']) expect(said).toContain(part);
   });
 });

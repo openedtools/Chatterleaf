@@ -271,3 +271,12 @@ async fn a_persons_page_shows_what_they_said_and_their_folder() {
     assert!(folders.iter().all(|f| f.folder_id.as_deref() == Some(GARDEN)), "{folders:?}");
     assert_eq!(folders.len(), 3);
 }
+
+#[test]
+fn a_name_in_a_refusal_is_for_the_person_never_the_log() {
+    let refusal = anyhow!("Priya Example is named in meetings recorded on another device, so they can only be merged there.");
+    let logged = commands::for_log(&refusal);
+    assert!(!logged.contains("Priya"), "{logged}");
+    let broken = anyhow::Error::from(sqlx::Error::PoolClosed);
+    assert_ne!(commands::for_log(&broken), logged, "a library that cannot be read is told apart");
+}

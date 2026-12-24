@@ -3,6 +3,8 @@
 //! text, ending with `data: [DONE]`. Models are listed by `GET {base}/models`. OpenAI, Groq,
 //! OpenRouter, Gemini's compatible address, Ollama (at `/v1`) and LM Studio all work this way.
 
+use std::sync::Arc;
+
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -30,6 +32,8 @@ pub struct OpenAiConnection {
     /// The longest answer to ask for (services refuse more than their models allow)
     pub answer_tokens: u32,
     pub timeouts: Timeouts,
+    /// Held when the model is not on this computer (see `Leave`)
+    pub leave: Option<Arc<super::Leave>>,
     client: reqwest::Client,
 }
 
@@ -46,6 +50,7 @@ impl OpenAiConnection {
             chunk_tokens: 6_000,
             answer_tokens: 4_096,
             timeouts,
+            leave: None,
             client,
         })
     }

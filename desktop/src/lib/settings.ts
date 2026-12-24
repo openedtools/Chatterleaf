@@ -108,6 +108,8 @@ export type PrivacyFacts = {
   retention: string | null;
   /** The address of the model server, for a server-based provider (Ollama, a custom server) */
   endpoint: string | null;
+  /** The Ollama on this computer passes the chosen model's work on to Ollama's own servers */
+  modelInCloud?: boolean;
   /** Both the summary and the recordings settings were read */
   loaded: boolean;
   /** Live recordings are sent to this service ("Soniox"), or null */
@@ -166,15 +168,24 @@ export function privacySentence(f: PrivacyFacts): Part[] {
   else if (f.providerCloud && f.allowCloud) {
     const company = COMPANY[f.provider] ?? f.providerLabel ?? 'the service';
     parts.push({ text: `summaries, names, Ask and the transcript check use ${f.providerLabel ?? company}, so the transcript goes to ${company}`, setting: 'summary-model' });
-  } else if (f.providerCloud) parts.push({ text: `summaries wait until cloud services are allowed`, setting: 'summary-model' });
+  } else if (f.providerCloud || (f.modelInCloud && !f.allowCloud)) parts.push({ text: `summaries wait until cloud services are allowed`, setting: 'summary-model' });
   else if (remote) {
     parts.push({ text: `summaries, names, Ask and the transcript check use the model server at ${hostOf(f.endpoint!)}, so the transcript leaves this computer`, setting: 'summary-model' });
+  } else if (f.modelInCloud) {
+    parts.push({ text: 'summaries, names, Ask and the transcript check use a model in Ollama\u2019s cloud, so the transcript goes there', setting: 'summary-model' });
   } else parts.push({ text: `summaries are written on this computer`, setting: 'summary-model' });
   parts.push({ text: ', ' }, { text: KEEPS[f.retention ?? ''] ?? 'recordings are kept until you delete them', setting: 'retention' }, { text: ', and ' });
   if (remote) parts.push({ text: f.allowCloud ? 'cloud services are allowed too' : 'no cloud service is used', setting: 'cloud' }, { text: '.' });
   else parts.push({ text: f.allowCloud ? 'cloud services are allowed' : 'nothing is sent to cloud services', setting: 'cloud' }, { text: '.' });
   return parts;
 }
+
+/** What turning cloud services on allows, asked before it is done */
+export const CLOUD_ASK = [
+  'When you ask a cloud model for a summary, a name, an answer, topics or a transcript check, the meeting\u2019s transcript and your notes go to that company.',
+  'Some of it happens by itself when a recording ends: a meeting with its first, dated name gets one from its topic, and a summary is written if you turned that on. Both have a switch under Summaries: Name meetings automatically, and Summarise when a recording ends.',
+  'Nothing is sent unless a cloud service is chosen. If you choose Soniox under Transcription, the sound of your live recordings goes there too.',
+];
 
 /** The sentence as plain text (for tests and screen readers) */
 export const sentenceText = (parts: Part[]) => parts.map((p) => p.text).join('');
