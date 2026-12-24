@@ -80,7 +80,7 @@ final class Assistant {
         let model = currentModel()
         // A warm phone makes no summary on the device until it cools (PI22); it starts by itself
         // then. A cloud summary does not warm the phone.
-        if model is AppleModel, heatAction(ProcessInfo.processInfo.thermalState) != .normal {
+        if worksOnDevice(model), heatAction(ProcessInfo.processInfo.thermalState) != .normal {
             work[id] = .waitingToCool
             waiting[id] = { [weak self] in self?.summarize(id, vault: vault, housekeeper: housekeeper) }
             return
@@ -137,7 +137,7 @@ final class Assistant {
     /// missing model leaves the default name.
     func nameAfterRecording(_ id: String, vault: VaultStore, housekeeper: Housekeeper) async {
         guard autoNameOn(), assistUnavailableReason() == nil,
-              !(currentModel() is AppleModel) || heatAction(ProcessInfo.processInfo.thermalState) == .normal,
+              !worksOnDevice(currentModel()) || heatAction(ProcessInfo.processInfo.thermalState) == .normal,
               let meeting = await loadMeeting(id, vaultRoot: vault.rootURL), isDefaultTitle(meeting.note.title) else { return }
         let folder = vault.folders.first { $0.id == vault.folderID(of: meeting) }?.name ?? ""
         guard let name = try? await suggestName(meeting, folder: folder) else { return }

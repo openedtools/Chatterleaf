@@ -1232,7 +1232,7 @@ struct SummarySection: View {
         }
         if let meta = current.note.summary, meta.status == "done", bodySections(current.note.body).summary != nil {
             // Only a summary this iPhone made says so; a desktop one names its model
-            Text(mine && meta.model == AppleModel().name ? here("AI generated on this iPhone.") : "AI generated" + (meta.model.map { " by \($0)." } ?? "."))
+            Text(mine && madeOnDevice(meta.model) ? here("AI generated on this iPhone.") : "AI generated" + (meta.model.map { " by \($0)." } ?? "."))
                 .font(.caption).foregroundStyle(Theme.inkMuted)
         }
         if mine {
@@ -1387,6 +1387,7 @@ struct SettingsForm: View {
                 }
                 if shows(.models) {
                     SummaryModelSection()
+                    BuiltInModelSection()
                 }
                 if shows(.general) {
                     Section {

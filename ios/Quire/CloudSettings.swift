@@ -77,13 +77,13 @@ final class SavedKeys {
 
 /// The model for summaries, Ask, names and prompts now.
 func currentModel() -> any TextModel {
-    guard let provider = activeProvider(), let key = Keychain.read(provider) else { return AppleModel() }
+    guard let provider = activeProvider(), let key = Keychain.read(provider) else { return localModel() }
     return CloudModel(provider: provider, model: chosenModel(provider), key: key, send: cloudSend)
 }
 
 /// Why summaries and Ask cannot run now, in plain words, or nil when they can.
 @MainActor func assistUnavailableReason() -> String? {
-    guard let provider = activeProvider() else { return AppleModel.unavailableReason }
+    guard let provider = activeProvider() else { return localUnavailableReason() }
     if !SavedKeys.shared.has(provider) { return "Add your \(provider.company) key in Settings, Summaries and Ask." }
     if chosenModel(provider).isEmpty { return "Choose a \(provider.company) model in Settings, Summaries and Ask." }
     return nil
@@ -253,6 +253,7 @@ struct SummaryModelSection: View {
         Section {
             Picker("Model", selection: $engine) {
                 Text(here("Apple, on this iPhone")).tag(appleEngine)
+                if BuiltInStore.shared.state == .ready || engine == builtInEngine { Text(here("Built-in, on this iPhone")).tag(builtInEngine) }
                 ForEach(CloudProvider.allCases) { Text($0.label).tag($0.rawValue) }
             }
             // On this row, which is always here: on the section, choosing a provider changes its rows and the question is lost
@@ -290,6 +291,7 @@ struct SummaryModelSection: View {
         if let provider = activeProvider() {
             return "Each summary, answer and name sends the transcript and your notes to \(provider.company)."
         }
+        if localModel() is BuiltInModel { return here("Made by the built-in model on this iPhone; nothing is sent anywhere.") }
         return here("Made by Apple's model on this iPhone; nothing is sent anywhere.")
     }
 
