@@ -169,7 +169,7 @@ final class StoreShots: XCTestCase {
     @MainActor func testSettings() {
         let app = launch()
         go(app, "Settings")
-        XCTAssertTrue((pad ? app.buttons["General"] : app.staticTexts["Keep audio"]).firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Transcription"].firstMatch.waitForExistence(timeout: 8))
         keep("settings")
         app.swipeUp(velocity: .slow)
         keep("settings-lower")

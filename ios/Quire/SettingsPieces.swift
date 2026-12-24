@@ -38,7 +38,7 @@ struct SettingsSheet<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 VStack(spacing: -1) {
-                    TornWave(base: 0.45, amplitude: 1.6, cycles: 7.3, phase: 0.9).fill(Theme.sheet).frame(height: 9)
+                    TornWave(base: 0.45, amplitude: 1.6, cycles: 7.3, phase: 0.9).fill(Theme.sheet).frame(height: 9).clipped()
                     UnevenRoundedRectangle(bottomLeadingRadius: 4, bottomTrailingRadius: 4).fill(Theme.sheet)
                 }
                 .padding(.top, -7)

@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var path = NavigationPath()
     @State private var wide: Bool?
     @State private var query = ""
+    @FocusState private var searching: Bool
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -36,6 +37,7 @@ struct SettingsView: View {
         }
         .onChange(of: request.asked, initial: true) { old, now in
             guard now > 0, old != now || request.row != nil else { return }
+            searching = false
             query = ""
             path = NavigationPath()
             if wide != true { path.append(request.part) }
@@ -60,7 +62,7 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(spacing: 2) { ForEach(SettingsPart.allCases) { tab($0) } }
                 }
-                .scrollBounceBehavior(.basedOnSize).frame(width: 196)
+                .scrollBounceBehavior(.basedOnSize).frame(width: 208)
                 if query.isEmpty {
                     SettingsPartPage(part: request.part, padding: 32).id(request.part).environment(\.settingsWide, true)
                 } else {
@@ -79,13 +81,14 @@ struct SettingsView: View {
     private func tab(_ part: SettingsPart) -> some View {
         let on = query.isEmpty && part == request.part
         return Button {
+            searching = false
             query = ""
             request.row = nil
             request.part = part
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: part.symbol).font(.callout).foregroundStyle(on ? Theme.accentStrong : Theme.inkMuted).frame(width: 22).accessibilityHidden(true)
-                Text(part.title).font(.serif(.body)).foregroundStyle(on ? Theme.accentStrong : Theme.ink)
+                Text(part.title).font(.serif(.body)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(on ? Theme.accentStrong : Theme.ink)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).frame(minHeight: 44)
@@ -97,7 +100,7 @@ struct SettingsView: View {
     private var search: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(Theme.inkMuted).accessibilityHidden(true)
-            TextField("Search settings", text: $query).autocorrectionDisabled().textInputAutocapitalization(.never).foregroundStyle(Theme.ink)
+            TextField("Search settings", text: $query).autocorrectionDisabled().textInputAutocapitalization(.never).foregroundStyle(Theme.ink).focused($searching).accessibilityLabel("Search settings")
             if !query.isEmpty {
                 Button("Clear the search", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly).foregroundStyle(Theme.inkMuted).buttonStyle(.plain)
             }

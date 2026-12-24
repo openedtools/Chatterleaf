@@ -31,7 +31,8 @@ final class QuireUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Record & Transcribe"].waitForExistence(timeout: 5))
         app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Choose the folder"].firstMatch.exists)
+        app.buttons["Library"].tap()
+        XCTAssertTrue(app.buttons["Choose the folder"].firstMatch.waitForExistence(timeout: 5))
     }
 
     /// PAD8: Home's title stays at the top, clear of the clock and camera, when the page scrolls
@@ -82,6 +83,7 @@ final class QuireUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["Settings"].firstMatch.tap()
+        app.buttons["Library"].tap()
         XCTAssertTrue(app.buttons["Show in Files"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["sync-line"].exists)
         let settings = XCTAttachment(screenshot: app.screenshot())
@@ -114,11 +116,17 @@ final class QuireUITests: XCTestCase {
     @MainActor func testRetentionIsChosenInSettingsWithItsLimitsSaidPlainly() {
         let app = launch(vault: nil)
         app.buttons["Settings"].tap()
+        // Found by typing, and opened at its place
+        let search = app.textFields["Search settings"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("keep audio")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep audio'")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Privacy"].waitForExistence(timeout: 5))
         let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep audio'")).firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         XCTAssertEqual(picker.label, "Keep audio, 7 days", "the desktop's default")
-        // The limits are under the retention section's "More about this" (plan PN5): vault first, retention second
-        app.buttons.matching(identifier: "More about this").element(boundBy: 1).tap()
+        app.buttons["More about this"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'outside Chatterleaf\\'s control'")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'cannot delete anything'")).firstMatch.exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
