@@ -265,3 +265,118 @@ private extension XCUIApplication {
         return all.allElementsBoundByIndex.last { $0.isHittable } ?? all.firstMatch
     }
 }
+
+// ===== A meeting that is only typed =====
+
+extension IdeasUITests {
+    /// Every note file under a folder, as text
+    private func written(_ root: URL) -> String {
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.pathExtension == "md" } ?? []
+        return files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+    }
+
+    @MainActor private func aTypedMeeting(dark: Bool, large: Bool) throws {
+        defer { XCUIDevice.shared.appearance = .light }
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("ideas-\(UUID().uuidString)")
+        try fill(vault)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let name = large ? "large-" : dark ? "dark-" : ""
+        let app = app(["QUIRE_VAULT_PATH": vault.path], dark: dark, large: large)
+        let new = pad ? app.buttons["New meeting"].firstMatch : app.buttons["Write without recording"].firstMatch
+        reach(app, new, "a new meeting without recording")
+        if !pad { keep(name + "typed-home") }
+        new.tap()
+        let editor = app.textViews["My notes"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        editor.typeText("Frost is late\nring the hall by Friday")
+        app.buttons["Promise"].firstMatch.tap()
+        let mine = app.buttons["I promised"].firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 5))
+        keep(name + "typed-who")
+        mine.tap()
+        let marked = "Frost is late\n- [ ] me: ring the hall by Friday"
+        XCTAssertEqual(editor.value as? String, marked)
+        // Typing goes on where the mark left the cursor
+        editor.typeText(" noon\nplant in April")
+        app.buttons["Decision"].firstMatch.tap()
+        XCTAssertEqual(editor.value as? String, marked + " noon\n- Decision: plant in April")
+        keep(name + "typed-editing")
+        app.buttons["Done"].firstMatch.tap()
+
+        let box = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'me: ring the hall by Friday noon'")).firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        XCTAssertEqual(box.value as? String, "Not done")
+        XCTAssertGreaterThanOrEqual(box.frame.height, 44)
+        reach(app, box, "the box")
+        box.tap()
+        let done = NSPredicate(format: "value == 'Done'")
+        expectation(for: done, evaluatedWith: box)
+        waitForExpectations(timeout: 10)
+        keep(name + "typed-ticked")
+
+        // Who was there, with nothing recorded
+        let people = app.buttons["Add people"].firstMatch
+        if !people.isHittable { app.swipeDown() }
+        reach(app, people, "Add people")
+        people.tap()
+        let add = app.buttons["Add someone"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        reach(app, app.buttons["Sam Lee"].firstMatch, "Sam Lee")
+        app.buttons["Sam Lee"].firstMatch.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        keep(name + "typed-people")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Sam Lee"].firstMatch.waitForExistence(timeout: 10))
+        // The file itself, wherever it is by now
+        var said = ""
+        for _ in 0..<20 {
+            said = written(vault) + (appFolder().map(written) ?? "")
+            if said.contains("- [x] me: ring the hall by Friday noon\n- Decision: plant in April"), said.contains("source: \"typed\"") { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(said.contains("- [x] me: ring the hall by Friday noon\n- Decision: plant in April"), "the tick is in the file")
+        app.terminate()
+        if let folder = appFolder() {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasSuffix(".md") {
+                let file = folder.appendingPathComponent(name)
+                if (try? String(contentsOf: file, encoding: .utf8))?.contains("ring the hall by Friday noon") == true { try? FileManager.default.removeItem(at: file) }
+            }
+        }
+    }
+
+    @MainActor func testAMeetingWithoutARecording() throws { try aTypedMeeting(dark: false, large: false) }
+    @MainActor func testAMeetingWithoutARecordingInTheDark() throws { try aTypedMeeting(dark: true, large: false) }
+    @MainActor func testAMeetingWithoutARecordingInLargeText() throws { try aTypedMeeting(dark: false, large: true) }
+
+    /// What was typed counts in Before you meet, late things first
+    @MainActor func testBeforeYouMeetReadsTypedNotes() throws {
+        defer { XCUIDevice.shared.appearance = .light }
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("ideas-\(UUID().uuidString)")
+        try fill(vault)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        var note = typedMeeting(title: "Garden walk", now: Date().addingTimeInterval(-86_400 * 9), deviceID: device)
+        note.speakers = [Speaker(slot: 1, name: "Sam Lee", person: person(1))]
+        note.body = "\n## Notes\n\n- [ ] Sam: order the compost by tomorrow\n- [x] Sam: lend the ladder\n- [ ] me: draw the beds\n- Decision: beans by the wall\nFrost is late\n"
+        try Data(renderNote(note).utf8).write(to: vault.appendingPathComponent("\(note.id).md"))
+        for (dark, large) in [(false, false), (true, false), (false, true)] {
+            let app = app(["QUIRE_VAULT_PATH": vault.path], dark: dark, large: large)
+            go(app, "People")
+            let open = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Before you meet'")).firstMatch
+            reach(app, open, "Before you meet")
+            open.tap()
+            let sam = app.sheetButton("Sam Lee")
+            reach(app, sam, "Sam Lee")
+            sam.tap()
+            reach(app, app.buttons["Show"].firstMatch, "Show")
+            app.buttons["Show"].firstMatch.tap()
+            let late = app.buttons.matching(NSPredicate(format: "label CONTAINS 'order the compost' AND label CONTAINS 'Late, due tomorrow'")).firstMatch
+            reach(app, late, "the late promise")
+            keep((large ? "large-" : dark ? "dark-" : "") + "typed-before")
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'ladder'")).firstMatch.exists, "a ticked one is done")
+            reach(app, app.buttons.matching(NSPredicate(format: "label CONTAINS 'draw the beds'")).firstMatch, "yours, without saying who you are")
+            app.terminate()
+        }
+    }
+}
