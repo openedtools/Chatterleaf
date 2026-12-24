@@ -249,7 +249,7 @@ struct BuiltInChoice: View {
         case let .failed(message):
             Text(message).font(.footnote).foregroundStyle(Theme.warning)
             Button("Try again") { askDownload = true }.settingLink()
-        case .missing:
+        case .missing, .checking:
             Button("Download (\(size))") { askDownload = true }.settingLink()
         }
     }
