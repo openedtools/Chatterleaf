@@ -218,7 +218,7 @@ private struct RecordingSettings: View {
             MicrophoneChoice(boxed: true)
         }
         SettingRow("voice-isolation", hint: "Apple's setting that lifts voices out of a noisy room. Worth turning on for most meetings.",
-                   more: "Apple lets only you turn this on, not an app. It opens Apple's panel; iOS then remembers the choice for Chatterleaf. If the panel shows no choice, start a recording and tap Voice Isolation under the time.", small: true) { VoiceIsolation() }
+                   more: "Apple lets only you turn this on, not an app. It opens Apple's panel, with the microphone on only while the panel is open and nothing kept; iOS then remembers the choice for Chatterleaf. Choose it here and not in Apple's microphone menu, where it does not always stay.", small: true) { VoiceIsolation() }
         SettingRow("transcript-only", more: "Whether you need people's consent depends on where you and they are, and it does not change with this setting.", small: true) {
             SettingSwitch(id: "transcript-only", on: $transcriptOnly)
         }
@@ -230,9 +230,29 @@ private struct SummarySettings: View {
     @AppStorage(autoSummaryKey) private var autoSummary = true
     @AppStorage(autoNameKey) private var autoName = true
     @AppStorage(titleFormatKey) private var nameFormat = defaultTitleFormat
+    @AppStorage(summaryLanguageKey) private var language = ""
+    @AppStorage(summaryEngineKey) private var engine = appleEngine
+    @AppStorage(cloudAllowedKey) private var cloudAllowed = false
+
+    /// Apple's model writes fewer languages than are listed here
+    private var tooFew: String? {
+        _ = (engine, cloudAllowed)
+        guard let name = summaryLanguages.first(where: { $0.code == language })?.name, currentModel() is AppleModel, AppleModel.unavailableReason == nil, !AppleModel.writes(language) else { return nil }
+        return "Apple's model does not write \(name). Choose another model above, or summaries will fail."
+    }
+
     var body: some View {
         SettingRow("summary-model") { EmptyView() } below: { SummaryChoices() }
         SettingRow("auto-summary", small: true) { SettingSwitch(id: "auto-summary", on: $autoSummary) }
+        SettingRow("summary-language") {
+            Picker("Language of summaries", selection: $language) {
+                Text("Auto: as the meeting").tag("")
+                ForEach(summaryLanguages, id: \.code) { Text($0.name).tag($0.code) }
+            }
+            .pickerStyle(.menu).tint(Theme.ink).settingBox()
+        } below: {
+            if let tooFew { Text(tooFew).font(.footnote).foregroundStyle(Theme.warning) }
+        }
         SettingRow("auto-name", small: true) { SettingSwitch(id: "auto-name", on: $autoName) }
         SettingRow("name-format", hint: "Example: " + formatTitle(nameFormat, TitleFields(
             start: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date()), topic: "Budget review", folder: "Garden Club")),
@@ -247,6 +267,7 @@ private struct PrivacySettings: View {
     @AppStorage("audioRetention") private var retention = Retention.standard.rawValue
     @AppStorage(transcriptionEngineKey) private var engine = ""
     @AppStorage(summaryEngineKey) private var summaryEngine = appleEngine
+    @AppStorage(reminderKey) private var reminder = true
     @State private var confirming = false
 
     /// The sentence, each part of it leading to its setting
@@ -278,15 +299,16 @@ private struct PrivacySettings: View {
                     Button("Allow") { turnCloudOn() }
                 } message: { Text(cloudConfirmation) }
         }
-        SettingRow("retention", hint: (Retention(rawValue: retention) ?? .standard).explanation,
-                   more: "Changes apply to new recordings. Audio stays on this iPhone and is never put in the Chatterleaf folder. Deleting removes it from this iPhone and from that folder, checked file by file. Deletion runs when Chatterleaf opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything.") {
-            Picker("Keep audio", selection: $retention) { ForEach(Retention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) } }
-                .pickerStyle(.menu).tint(Theme.ink).settingBox()
+        SettingRow("retention", more: "Changes apply to new recordings. Audio stays on this iPhone and is never put in the Chatterleaf folder. Deleting removes it from this iPhone and from that folder, checked file by file. Deletion runs when Chatterleaf opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything.") {
+            EmptyView()
         } below: {
+            ChoiceList(chosen: Binding(get: { Retention(rawValue: retention) ?? .standard }, set: { retention = $0.rawValue }),
+                       choices: Retention.choices.map { ($0, $0.choice, $0.explanation) })
             // What deletion cannot reach stays in view (Phase N review)
             Text("iCloud's Recently Deleted, backups and low-level storage recovery are outside Chatterleaf's control.").font(.footnote).foregroundStyle(Theme.inkMuted)
         }
         SettingRow("saved-audio", small: true) { NavigationLink("Show the audio") { SavedAudioView() }.settingLink() }
+        SettingRow("reminder", small: true) { SettingSwitch(id: "reminder", on: $reminder) }
         SettingRow("telling-people", small: true) { NavigationLink("Read the guidance") { ConsentGuideView() }.settingLink() }
         SettingRow("privacy-page", small: true) { NavigationLink("Read it") { PrivacyView() }.settingLink() }
     }
@@ -298,13 +320,12 @@ private struct GeneralSettings: View {
     @AppStorage(copySpeakersKey) private var speakers = true
     @AppStorage(copyParagraphsKey) private var paragraphs = true
     var body: some View {
-        SettingRow("appearance") {
-            Picker("Appearance", selection: $appearance) {
-                Text(here("As the iPhone is")).tag("")
-                Text("Light").tag("light")
-                Text("Dark").tag("dark")
-            }
-            .pickerStyle(.menu).tint(Theme.ink).settingBox()
+        SettingRow("appearance") { EmptyView() } below: {
+            ChoiceList(chosen: $appearance, choices: [
+                ("", here("As the iPhone is"), here("Light by day and dark by night, if the iPhone switches.")),
+                ("light", "Light", "Cream paper."),
+                ("dark", "Dark", "Warm dark paper."),
+            ])
         }
         SettingRow("copy-choices") {
             VStack(alignment: .leading, spacing: 10) {
@@ -319,7 +340,7 @@ private struct GeneralSettings: View {
 
 private struct AboutSettings: View {
     var body: some View {
-        SettingRow("version", small: true) { Text(appVersion).foregroundStyle(Theme.ink).textSelection(.enabled) }
+        SettingRow("version", small: true) { Text(versionAndBuild).foregroundStyle(Theme.ink).textSelection(.enabled) }
         SettingRow("help", small: true) { Link("Open on GitHub", destination: supportURL).settingLink() }
         SettingRow("licences", small: true) { NavigationLink("Read the licences") { LicencesView() }.settingLink() }
     }

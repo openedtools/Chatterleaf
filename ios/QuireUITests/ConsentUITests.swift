@@ -37,4 +37,53 @@ final class ConsentUITests: XCTestCase {
         app.buttons["Read more"].tap()
         XCTAssertTrue(app.staticTexts["What to do"].waitForExistence(timeout: 5))
     }
+
+    /// "Never show this again" was for good: nothing in Settings brought the reminder back
+    @MainActor func testAReminderTurnedOffForGoodComesBackFromSettings() {
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
+        app.launch()
+        app.buttons["Record"].tap()
+        app.buttons["Start recording"].tap()
+        let never = app.switches["Never show this again"]
+        XCTAssertTrue(never.waitForExistence(timeout: 5))
+        never.switches.firstMatch.tap()
+        app.buttons["Got it"].tap()
+        // Kept over a restart, and turned on again in Settings
+        app.terminate()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = nil
+        app.launch()
+        app.buttons["Settings"].tap()
+        app.buttons["Privacy"].tap()
+        let reminder = app.switches["Remind me to tell people"]
+        for _ in 0..<6 where !reminder.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertEqual(reminder.value as? String, "0")
+        (reminder.switches.firstMatch.exists ? reminder.switches.firstMatch : reminder).tap()
+        XCTAssertEqual(reminder.value as? String, "1")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "settings-reminder"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// A bookmark says it was made, on the recording screen
+    @MainActor func testABookmarkSaysItWasMade() {
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
+        app.launch()
+        app.buttons["Record"].tap()
+        app.buttons["Start recording"].tap()
+        XCTAssertTrue(app.buttons["Got it"].waitForExistence(timeout: 5))
+        app.buttons["Got it"].tap()
+        app.buttons["Bookmark this moment"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Bookmarked at'")).firstMatch.waitForExistence(timeout: 3))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "bookmark-made"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

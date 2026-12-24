@@ -119,11 +119,13 @@ struct PaperButtonStyle: ButtonStyle {
 struct PaperNote: View {
     let line: Segment
     let index: Int
+    var bookmarks: [Double] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(clock(line.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
             Text(line.text).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            BookmarkMarks(times: bookmarks)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14).padding(.vertical, 11)

@@ -35,6 +35,7 @@ enum InProgress {
     static func add(_ id: String) { ids.withLock { _ = $0.insert(id) } }
     static func remove(_ id: String) { ids.withLock { _ = $0.remove(id) } }
     static func contains(_ id: String) -> Bool { ids.withLock { $0.contains(id) } }
+    static var any: Bool { ids.withLock { !$0.isEmpty } }
 }
 
 /// Recordings begun and not yet finished, kept across launches. After the app is ended in the

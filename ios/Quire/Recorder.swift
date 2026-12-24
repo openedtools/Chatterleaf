@@ -370,6 +370,7 @@ final class Recorder {
             guard !cancelled else { return }
             let audioSession = AVAudioSession.sharedInstance()
             if !Recorder.pretends {
+                VoicePanel.close()
                 // Headsets at full quality where they can (plan PAD12)
                 try Microphone.configure(audioSession)
                 // The microphone chosen last, or a headset for your thoughts; otherwise iOS chooses
@@ -584,7 +585,7 @@ final class Recorder {
             + "engine=\(engine.isRunning ? "running" : "stopped") input=\(currentInput()) waiting=\(Int(backlogSeconds))s"
     }
 
-    nonisolated private static func usable(_ format: AVAudioFormat) -> Bool { format.sampleRate > 0 && format.channelCount > 0 }
+    nonisolated static func usable(_ format: AVAudioFormat) -> Bool { format.sampleRate > 0 && format.channelCount > 0 }
 
     /// No format is named: one that has just changed would stop the app, and the converter follows
     /// whatever arrives
@@ -1064,8 +1065,18 @@ final class Recorder {
         phase = .recording
     }
 
-    func bookmark() {
-        try? session?.bookmark(at: recordedSeconds)
+    /// The bookmarks made in this recording, on the meeting's own times, as its lines are
+    private(set) var bookmarks: [Double] = []
+
+    /// Where the bookmark is, or nil when there is no recording to put it in
+    @discardableResult func bookmark() -> Double? {
+        guard session != nil else { return nil }
+        // The recording keeps it even if this write fails, and writes it with its next line
+        do { try session?.bookmark(at: recordedSeconds) } catch {
+            interruptionNote = here("Chatterleaf could not save the bookmark yet. Check that the iPhone has free space.")
+        }
+        bookmarks = session?.bookmarks ?? []
+        return bookmarks.last
     }
 
     func stop(note: String? = nil) async {

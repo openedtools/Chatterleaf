@@ -247,7 +247,7 @@ struct WorkspaceView: View {
                 SideRow(name: "Import audio", symbol: "square.and.arrow.down", action: onImport)
                 SideRow(name: "Settings", symbol: "gearshape", selected: workspace.page == .settings) { workspace.page = .settings }
                 SideRow(name: "About", symbol: "info.circle", selected: workspace.page == .about) { workspace.page = .about }
-                Text("Chatterleaf \(appVersion)").font(.caption).foregroundStyle(Theme.inkMuted).padding(.horizontal, 8).padding(.top, 4)
+                Text("Chatterleaf \(versionAndBuild)").font(.caption).foregroundStyle(Theme.inkMuted).padding(.horizontal, 8).padding(.top, 4)
             }
             .padding(.horizontal, 8).padding(.vertical, 8)
         }
@@ -299,6 +299,12 @@ private extension View {
 }
 
 var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+
+/// With the build in brackets, as TestFlight writes it: several builds can carry one version
+var versionAndBuild: String {
+    guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return appVersion }
+    return "\(appVersion) (\(build))"
+}
 
 private struct WideLabel: View {
     let name: String

@@ -123,9 +123,11 @@ final class QuireUITests: XCTestCase {
         search.typeText("keep audio")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep audio'")).firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Privacy"].waitForExistence(timeout: 5))
-        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep audio'")).firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        XCTAssertEqual(picker.label, "Keep audio, 7 days", "the desktop's default")
+        let week = app.buttons["For 7 days"], month = app.buttons["For 30 days"]
+        XCTAssertTrue(week.waitForExistence(timeout: 5))
+        XCTAssertTrue(week.isSelected, "the desktop's default")
+        month.tap()
+        XCTAssertTrue(month.isSelected && !week.isSelected, "one at a time")
         app.buttons["More about this"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'outside Chatterleaf\\'s control'")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'cannot delete anything'")).firstMatch.exists)
