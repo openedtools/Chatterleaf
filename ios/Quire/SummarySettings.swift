@@ -18,7 +18,7 @@ struct SummaryChoices: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(standing).font(.subheadline.weight(.medium)).foregroundStyle(assistUnavailableReason() == nil ? Theme.sage : Theme.warning)
+            Text(standing.replacingOccurrences(of: " in Settings, Summaries.", with: " below.")).font(.subheadline.weight(.medium)).foregroundStyle(assistUnavailableReason() == nil ? Theme.sage : Theme.warning)
                 .fixedSize(horizontal: false, vertical: true)
             ChoiceCard(on: engine == appleEngine, title: here("Apple, on this iPhone"),
                        line: AppleModel.unavailableReason ?? here("Apple Intelligence. Free, and nothing is sent anywhere.")) { engine = appleEngine } detail: { EmptyView() }
