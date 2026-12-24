@@ -27,37 +27,43 @@ func tickLine(
     return after.map { note in noteParts(bodySections(note.body).notes ?? "").contains { if case let .box(b) = $0 { b.line == line && b.nth == nth && b.done == done } else { false } } } ?? false
 }
 
-/// The same for a meeting on screen, with a word about why when it could not be done
+/// The same for a meeting on screen. Returns why when it could not be done, to say beside the box.
 @MainActor
-func tickLine(_ box: NoteBox, _ done: Bool, in meeting: VaultMeeting, vault: VaultStore, housekeeper: Housekeeper) async {
+func tickLine(_ box: NoteBox, _ done: Bool, in meeting: VaultMeeting, vault: VaultStore, housekeeper: Housekeeper) async -> String? {
     guard !InProgress.contains(meeting.id) else {
-        housekeeper.notice = "This meeting is being recorded. Stop the recording first."
-        return
+        return "This meeting is being recorded. Stop the recording first."
     }
     let id = meeting.id
     // Notes that could not be saved before are put in by the draft that shows them again
     let kept = UnsavedNotes().text(id, now: bodySections(meeting.note.body).notes ?? "") != nil
     let held = kept ? OpenDrafts.shared.draft(id) { notesDraft(of: meeting, vault: vault, housekeeper: housekeeper) } : nil
     let before = housekeeper.notice
+    housekeeper.notice = nil
     let ok = await tickLine(box.line, box.nth, done, unsaved: { OpenDrafts.shared.unsettled(id) ?? held.flatMap { $0.settled ? nil : $0 } }) { change in
         await housekeeper.edit(id, vault: vault, change)
     }
-    if !ok, housekeeper.notice == before { housekeeper.notice = "That line of the notes has changed. Edit the notes to tick it there." }
+    let why = housekeeper.notice
+    if why == nil { housekeeper.notice = before }
+    return ok ? nil : why ?? "That line of the notes has changed. Edit the notes to tick it there."
 }
 
 struct NotesReading: View {
     let text: String
     /// Nil for another device's notes: they are changed there
-    var tick: ((NoteBox, Bool) async -> Void)?
+    var tick: ((NoteBox, Bool) async -> String?)?
     /// Ticked here and on the way to the file
     @State private var going: [NoteBox: Bool] = [:]
+    /// The one that could not be ticked, and why
+    @State private var refused: (box: NoteBox, why: String)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(noteParts(text).enumerated()), id: \.offset) { _, part in
                 switch part {
                 case let .text(text): MarkdownBlocks(text: text).padding(.vertical, 4)
-                case let .box(box): row(box)
+                case let .box(box):
+                    row(box)
+                    if let refused, refused.box == box { Text(refused.why).font(.footnote).foregroundStyle(Theme.warning) }
                 }
             }
         }
@@ -81,8 +87,10 @@ struct NotesReading: View {
                     guard going[box] == nil else { return }
                     going[box] = !done
                     Task {
-                        await tick(box, !done)
+                        let why = await tick(box, !done)
                         going[box] = nil
+                        refused = why.map { (box, $0) }
+                        if let why { AccessibilityNotification.Announcement(why).post() }
                     }
                 } label: { line }
                 .buttonStyle(.plain).hoverEffect()
