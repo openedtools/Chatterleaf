@@ -64,6 +64,9 @@ for sdk in "${slices[@]}"; do
   build="$work/$version-$sdk"
   system=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0)
   [[ $sdk == macosx ]] && system=(-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+  extras=()
+  # The simulator has no graphics processor llama.cpp can use; every Apple silicon Mac has these
+  [[ $sdk == iphonesimulator ]] && extras=(-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16)
   echo "Building llama.cpp $version for $sdk"
   # No processor extras beyond what every arm64 iPhone and iPad with iOS 26 has: the graphics
   # processor does the work, and an A12 stops an app that uses A13 instructions
@@ -72,7 +75,7 @@ for sdk in "${slices[@]}"; do
       -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_C_FLAGS="-fvisibility=hidden" -DCMAKE_CXX_FLAGS="-fvisibility=hidden" \
       -DGGML_NATIVE=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_METAL_USE_BF16=ON -DGGML_BLAS=OFF \
       -DGGML_ACCELERATE=ON -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF \
-      -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_OPENSSL=OFF
+      -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_OPENSSL=OFF ${extras[@]+"${extras[@]}"}
     nice cmake --build "$build" --target llama -j "$jobs"
   } > "$work/$sdk.log" 2>&1 || { grep -E "error" "$work/$sdk.log" | head -20 >&2; echo "The build failed; full log: $work/$sdk.log" >&2; exit 1; }
   mkdir -p "$build/one"

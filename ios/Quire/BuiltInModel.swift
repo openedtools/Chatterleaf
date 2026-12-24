@@ -149,7 +149,7 @@ final class BuiltInHost {
                 letGo = Task { [keepFor] in
                     // The next part of the same meeting follows at once; anything later loads again
                     try? await Task.sleep(for: keepFor)
-                    if !Task.isCancelled, !self.busy { await self.unload() }
+                    if !Task.isCancelled { await self.unloadIfIdle() }
                 }
                 return text
             } catch {
@@ -196,6 +196,14 @@ final class BuiltInHost {
         } onCancel: { flag.raise() }
     }
 
+    /// Between jobs. A job that comes meanwhile waits, so it never counts memory still being given back.
+    private func unloadIfIdle() async {
+        guard !busy else { return }
+        busy = true
+        await unload()
+        busy = false
+    }
+
     private func unload() async {
         await withCheckedContinuation { done in
             queue.async { [shelf] in
@@ -211,7 +219,7 @@ final class BuiltInHost {
             heldBy = .memory
             stop.raise()
         } else if isLoaded, !busy {
-            Task { if !self.busy { await self.unload() } }
+            Task { await self.unloadIfIdle() }
         }
     }
 
