@@ -136,4 +136,9 @@ describe('typed meetings', () => {
     const s = (key: string, person_id: string | null, name: string | null, lines: number) => ({ key, person_id, name, lines, voice: false });
     expect(whoWasThere([s('S1', 'a', 'Ada', 0), s('S2', null, null, 4), s('S3', 'a', 'Ada', 9)])).toEqual([{ key: 'S3', name: 'Ada', spoke: true }]);
   });
+
+  test('a box pasted with more room round it is a box here as in the core', () => {
+    expect(boxesIn('-  [ ] me: call\n[x]\tLou: ring\n- [ ]').map((b) => b.done)).toEqual([false, true]);
+    expect(tickBox('-  [ ] me: call', boxAt('-  [ ] me: call', 9)!)).toBe('-  [x] me: call');
+  });
 });

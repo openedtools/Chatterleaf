@@ -93,8 +93,8 @@ export function markLine(text: string, at: number, who: string | null, people: s
 
 // ===== Tick boxes on the notes page =====
 
-/** What stands for a box at a line's start, as the core reads it (`BOXES` in notes.rs) */
-const BOX = /^(\s*)((?:[-*+] )?\[([ xX]?)\] )/;
+/** What stands for a box at a line's start, as the core reads it (`boxed` in typed.rs) */
+const BOX = /^(\s*)((?:[-*+]\s+)?\[([ xX]?)\]\s)/;
 
 /** A line that has a box: where the line, its mark and its words begin, and where it ends */
 export type Box = { line: number; mark: number; words: number; end: number; done: boolean };
