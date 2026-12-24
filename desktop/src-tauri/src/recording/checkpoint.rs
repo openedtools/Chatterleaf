@@ -146,6 +146,14 @@ pub struct CheckpointWriter {
     dropped: u64,
 }
 
+/// A piece already there that holds no sound, emptied to be written again; None when it holds
+/// some, or cannot be opened
+fn empty_leftover(path: &Path) -> Option<File> {
+    let file = OpenOptions::new().read(true).write(true).open(path).ok()?;
+    let there = file.metadata().ok()?;
+    (there.is_file() && there.len() <= HEADER_BYTES && file.set_len(0).is_ok()).then_some(file)
+}
+
 impl CheckpointWriter {
     /// Starts writing into `dir` (made if missing), after any pieces already there (a recording
     /// that goes on after a pause, or continues one recovered)
@@ -212,7 +220,6 @@ impl CheckpointWriter {
 
     fn open_chunk(&mut self) -> Result<&mut File> {
         if self.file.is_none() {
-            let path = self.dir.join(chunk_name(self.index));
             let mut options = OpenOptions::new();
             options.read(true).write(true).create_new(true);
             #[cfg(unix)]
@@ -220,7 +227,19 @@ impl CheckpointWriter {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-            let mut file = options.open(&path).with_context(|| format!("open checkpoint {}", path.display()))?;
+            let (path, mut file) = loop {
+                let path = self.dir.join(chunk_name(self.index));
+                match options.open(&path) {
+                    Ok(file) => break (path, file),
+                    // Left by a try the disk refused part way: used again when it holds no sound,
+                    // and never written over when it does (the join passes over a missing number)
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match empty_leftover(&path) {
+                        Some(file) => break (path, file),
+                        None => self.index += 1,
+                    },
+                    Err(e) => return Err(e).with_context(|| format!("open checkpoint {}", path.display())),
+                }
+            };
             if let Err(e) = file.write_all(&header(self.rate, 0)) {
                 // A piece with no header is no piece: removed, and made again next time
                 drop(file);
