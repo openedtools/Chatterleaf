@@ -64,8 +64,11 @@ public func meetingLabel(_ title: String, at saved: Date?, timeZone: TimeZone = 
     return MeetingLabel(title: short.isEmpty ? title : short, when: saved, unnamed: false)
 }
 
+/// An unnamed meeting shows how its notes begin, as on the desktop.
 public func meetingLabel(_ note: Note) -> MeetingLabel {
-    meetingLabel(note.title, at: parseWhen(note.started ?? note.created))
+    let label = meetingLabel(note.title, at: parseWhen(note.started ?? note.created))
+    guard label.unnamed, !note.body.isEmpty, let words = bodySections(note.body).notes.flatMap(firstWords) else { return label }
+    return MeetingLabel(title: words, when: label.when, unnamed: true)
 }
 
 /// The time today, "Dec 16" this year, "12.16.25" before that. An unnamed meeting keeps its time

@@ -75,7 +75,7 @@ private func told(_ markdown: String) -> [Told] {
         want.replaceSubrange(first, with: "[x]")
         #expect(now == want)
     }
-    #expect(noted(now) { _ in true }.allSatisfy(\.done))
+    #expect(noted(now) { _ in true }.allSatisfy { $0.done })
     #expect(ticked(now, line: "me: under", nth: 0, done: false)?.contains("  - [ ] me: under") == true)
     #expect(ticked(now, line: "gone", nth: 0, done: true) == nil)
     #expect(ticked(#"- \[ \] me: call"#, line: "me: call", nth: 0, done: true) == #"- \[x\] me: call"#)
