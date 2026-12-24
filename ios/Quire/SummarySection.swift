@@ -40,6 +40,8 @@ struct SummarySection: View {
     @Environment(Assistant.self) private var assistant
     @State private var editing: Words?
     @State private var replacing = false
+    /// What "Copy for your AI" copied: pasted straight back, it is not an answer
+    @State private var copiedForAI: String?
 
     private struct Words: Identifiable {
         let id = UUID()
@@ -156,14 +158,22 @@ struct SummarySection: View {
     private var ownAI: some View {
         FlowRow(spacing: 10) {
             Button("Copy for your AI", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = textForAI(meeting, notes: unsavedNotes, vault: vault)
+                let text = textForAI(meeting, notes: unsavedNotes, vault: vault)
+                UIPasteboard.general.string = text
+                copiedForAI = text
                 housekeeper.copied = "Copied. Paste it into your AI, then come back with its answer."
             }
             .buttonStyle(.bordered).disabled(!hasContent)
             // Apple's own button, so iOS does not ask about the clipboard
             PasteButton(payloadType: String.self) { words in
                 guard let text = words.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return }
-                Task { @MainActor in editing = Words(text: text, pasted: true) }
+                Task { @MainActor in
+                    if text == copiedForAI {
+                        housekeeper.notice = "That is the meeting you copied, not an answer yet. Paste it into your AI first, then copy its answer."
+                    } else {
+                        editing = Words(text: text, pasted: true)
+                    }
+                }
             }
             .labelStyle(.titleAndIcon).buttonBorderShape(.capsule).tint(Theme.accentStrong)
             .accessibilityHint("Shows the answer so you can check it before it is saved")

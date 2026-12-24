@@ -71,7 +71,7 @@ struct SummaryChoices: View {
                 agreedNow.remove(provider)
                 engine = appleEngine
             }
-            .settingLink()
+            .settingLink(danger: true)
         }
     }
 

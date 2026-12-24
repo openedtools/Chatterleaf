@@ -128,7 +128,10 @@ extension View {
     }
 
     /// A word that does something, in terracotta
-    func settingLink() -> some View { buttonStyle(.borderless).tint(Theme.accentStrong).frame(minHeight: 44) }
+    @ViewBuilder func settingLink(danger: Bool = false) -> some View {
+        if danger { buttonStyle(.borderless).foregroundStyle(Theme.danger).frame(minHeight: 44) }
+        else { buttonStyle(.borderless).tint(Theme.accentStrong).frame(minHeight: 44) }
+    }
 }
 
 /// One of several things to choose from; what the chosen one still needs opens under it

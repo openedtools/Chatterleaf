@@ -36,8 +36,8 @@ final class CloudUITests: XCTestCase {
 
     @MainActor private func openSettings(_ app: XCUIApplication) {
         app.tabBars.buttons["Settings"].tap()
-        // Left inside a section: a second tap goes back to the list
-        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { app.tabBars.buttons["Settings"].tap() }
+        // Left inside a section: back to the list
+        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { app.navigationBars.buttons.firstMatch.tap() }
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
     }
 

@@ -70,7 +70,7 @@ struct SpeechChoices: View {
     }
 
     private var appleLine: String {
-        models.languages.isEmpty ? here("Not available on this iPhone.")
+        !models.appleChecked ? "Apple's own model. Checking whether it is here." : models.languages.isEmpty ? here("Not available on this iPhone.")
             : here("Apple's own model, on this iPhone. \(models.languages.count) languages and regions, one at a time. Kept by iOS, so it takes little or no room here.")
     }
 
@@ -115,7 +115,7 @@ struct SpeechChoices: View {
                 hasKey = false
             }
             Text(here("If the connection stops, this iPhone carries on. Recordings you import are transcribed on this iPhone.")).font(.footnote).foregroundStyle(Theme.inkMuted)
-            Button("Stop sending audio to Soniox", role: .destructive) { (agreed, engine) = (false, "") }.settingLink()
+            Button("Stop sending audio to Soniox", role: .destructive) { (agreed, engine) = (false, "") }.settingLink(danger: true)
         }
         Link("Soniox's privacy policy", destination: URL(string: "https://soniox.com/policies/privacy-policy")!).font(.footnote).tint(Theme.accentStrong)
     }
@@ -154,7 +154,7 @@ struct KeyField: View {
                 do { try save(text); (text, problem) = ("", nil) } catch { problem = error.localizedDescription }
             }
             .disabled(empty).settingLink()
-            if hasKey { Button("Remove key", role: .destructive, action: remove).settingLink() }
+            if hasKey { Button("Remove key", role: .destructive, action: remove).settingLink(danger: true) }
             else { Button("Get a key") { openURL(getKey) }.settingLink() }
         }
         if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.warning) }

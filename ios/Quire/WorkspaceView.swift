@@ -182,7 +182,7 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image("Mark").resizable().frame(width: 28, height: 28).accessibilityHidden(true)
-                Text("Chatterleaf").font(.serif(.title2)).foregroundStyle(Theme.ink)
+                Text("Chatterleaf").font(.serif(.title2)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer()
                 Button(action: toggle) { Image(systemName: "sidebar.left").frame(width: 44, height: 44) }
                     .tint(Theme.inkMuted).accessibilityLabel("Close the sidebar").hoverEffect()

@@ -140,6 +140,8 @@ final class QuireUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Garden Club"].waitForExistence(timeout: 5))
         app.buttons["Record"].tap()
         let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save in'")).firstMatch
+        XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 5))
+        for _ in 0..<5 where !(picker.exists && picker.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         XCTAssertEqual(picker.label, "Save in, Not in a folder", "unfiled unless a folder is chosen (PI14)")
         picker.tap()

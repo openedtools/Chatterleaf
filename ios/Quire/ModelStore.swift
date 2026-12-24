@@ -72,9 +72,12 @@ final class ModelStore {
     /// False where this device has no such model
     private(set) var appleExists = false
     private(set) var languages: [(id: String, name: String)] = []
+    /// Whether this device has been asked yet
+    private(set) var appleChecked = false
 
     func checkApple() async {
         if languages.isEmpty { languages = await AppleSpeech.languages() }
+        appleChecked = true
         // Asked for in a language it does not know, such as the device's own: the nearest it does
         if !languages.isEmpty, !languages.contains(where: { $0.id == language }) {
             let same = languages.first { $0.id.prefix(2) == language.prefix(2) } ?? languages.first { $0.id == "en-US" } ?? languages[0]

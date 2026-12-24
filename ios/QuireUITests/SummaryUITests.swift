@@ -91,9 +91,14 @@ final class SummaryUITests: XCTestCase {
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         scroll(to: copy, app)
         copy.tap()
-        // What was copied is what comes back here: it holds the transcript
         let paste = app.buttons["Paste"].firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        // Pasted straight back, it is noticed
+        paste.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'That is the meeting you copied'")).firstMatch.waitForExistence(timeout: 8))
+        for name in ["OK", "Dismiss", "Close"] where app.buttons[name].exists { app.buttons[name].firstMatch.tap(); break }
+        // The answer, as an AI gives it
+        UIPasteboard.general.string = "## Decided\nBuy two benches for the pond."
         paste.tap()
         let field = app.textViews["Summary"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))

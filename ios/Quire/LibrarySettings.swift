@@ -42,7 +42,7 @@ struct LibrarySettings: View {
                         if let url = vault.filesURL {
                             Button("Show in Files") { openURL(url) { if !$0 { cannotShow = true } } }.settingLink()
                         }
-                        Button("Stop using this folder", role: .destructive) { vault.forget() }.settingLink()
+                        Button("Stop using this folder", role: .destructive) { vault.forget() }.settingLink(danger: true)
                     }
                 }
             }
