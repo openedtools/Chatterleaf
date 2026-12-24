@@ -123,9 +123,16 @@ pub const IMPORT_RUNNING: &str = "An import is running: stop it to record.";
 
 /// Why a recording cannot start now. Never two models at once: an import going is stopped first,
 /// by the person.
-fn not_now(importing: bool, _installing: bool) -> Option<&'static str> {
-    importing.then_some(IMPORT_RUNNING)
+fn not_now(importing: bool, installing: bool) -> Option<&'static str> {
+    if installing {
+        Some(UPDATE_INSTALLING)
+    } else {
+        importing.then_some(IMPORT_RUNNING)
+    }
 }
+
+/// Said when record is pressed while an update installs
+const UPDATE_INSTALLING: &str = "An update is being installed. Record once Chatterleaf has restarted.";
 
 type RecorderState<'a> = tauri::State<'a, Arc<Recorder>>;
 

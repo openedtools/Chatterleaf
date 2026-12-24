@@ -163,8 +163,12 @@ pub fn import_status() -> Option<ImportEvent> {
 }
 
 /// Why an import cannot start now
-fn not_now(recording: bool, _installing: bool) -> Option<&'static str> {
-    recording.then_some("A recording is going. Import once it is saved.")
+fn not_now(recording: bool, installing: bool) -> Option<&'static str> {
+    if installing {
+        Some("An update is being installed. Import once Chatterleaf has restarted.")
+    } else {
+        recording.then_some("A recording is going. Import once it is saved.")
+    }
 }
 
 fn start(
