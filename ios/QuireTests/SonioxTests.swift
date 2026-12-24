@@ -82,7 +82,9 @@ private func quiet(_ seconds: Double) -> [Float] { [Float](repeating: 0.0005, co
             await until { r.lines.count == 2 }
             #expect(r.lines.map(\.text) == ["Two benches.", "Agreed."])
             #expect(r.lines.map(\.speaker) == [1, 2])
-            #expect(socket.sent.first?.contains("api_key") == true)
+            // Soniox refuses a key in the first message from 15 January 2027: it goes with the connection
+            #expect(socket.sent.first?.contains("stt-rt-v6") == true)
+            #expect(!socket.sent.contains { $0.contains("api_key") || $0.contains("made-up") })
             #expect(Array(socket.sent.dropFirst()).prefix(4) == ["audio", #"{"type":"finalize"}"#, "audio", #"{"type":"finalize"}"#])
             #expect(socket.samples <= sound.count && socket.samples > 5 * 16_000)
         }
