@@ -129,7 +129,7 @@ enum AppleSpeech {
                 await analyzer.cancelAndFinishNow()
                 throw error
             }
-            return try await text
+            return Heard(text: try await text)
         }
     }
 

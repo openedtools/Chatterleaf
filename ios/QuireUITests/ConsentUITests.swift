@@ -86,4 +86,23 @@ final class ConsentUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+    @MainActor func testALineTheModelWasUnsureOfSaysSo() {
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
+        app.launch()
+        app.buttons["Record"].tap()
+        app.buttons["Start recording"].tap()
+        XCTAssertTrue(app.buttons["Got it"].waitForExistence(timeout: 5))
+        app.buttons["Got it"].tap()
+        // The stand-in model is a little unsure of its second line and very unsure of its fourth
+        let marked = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'costs forty pounds to fix. The model was a little unsure of this line'")).firstMatch
+        XCTAssertTrue(marked.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'by Friday. The model was very unsure of this line'")).firstMatch.waitForExistence(timeout: 20))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "unsure-lines"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

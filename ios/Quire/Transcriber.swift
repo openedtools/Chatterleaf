@@ -18,8 +18,16 @@ func failureKind(_ error: Error) -> String {
     return "\(e.domain) \(e.code)"
 }
 
+/// What a speech model heard, and how sure it was of it from 0 to 1 when it says
+struct Heard: Sendable, ExpressibleByStringLiteral {
+    var text: String
+    var sure: Float?
+    init(text: String, sure: Float? = nil) { (self.text, self.sure) = (text, sure) }
+    init(stringLiteral text: String) { self.init(text: text) }
+}
+
 /// A loaded speech model: 16 kHz samples in, text out
-typealias SpeechModel = @Sendable ([Float]) async throws -> String
+typealias SpeechModel = @Sendable ([Float]) async throws -> Heard
 
 /// What a speech model runs on
 enum SpeechHardware: Sendable { case neuralEngine, processor }
@@ -134,7 +142,9 @@ actor Transcriber {
     }
 
     /// The text of one piece. Very short pieces are padded with silence to a full second.
-    func transcribe(_ samples: [Float]) async throws -> String {
+    func transcribe(_ samples: [Float]) async throws -> String { try await hear(samples).text }
+
+    func hear(_ samples: [Float]) async throws -> Heard {
         guard let model = full ?? quick else { return "" }
         var audio = lifted(samples)
         if audio.count < PauseSegmenter.sampleRate {
@@ -157,7 +167,8 @@ actor Transcriber {
         let manager = AsrManager(config: .default, models: models)
         return { audio in
             var state = TdtDecoderState.make()
-            return try await manager.transcribe(audio, decoderState: &state).text
+            let result = try await manager.transcribe(audio, decoderState: &state)
+            return Heard(text: result.text, sure: result.text.isEmpty ? nil : result.confidence)
         }
     }
 

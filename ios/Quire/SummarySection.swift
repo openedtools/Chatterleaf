@@ -38,6 +38,8 @@ struct SummarySection: View {
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(Assistant.self) private var assistant
+    @AppStorage(summaryLanguageKey) private var usualLanguage = ""
+    @State private var languages = SummaryLanguages.shared
     @State private var editing: Words?
     @State private var replacing: Replacing?
     @State private var drafts = SummaryDrafts.shared
@@ -147,7 +149,10 @@ struct SummarySection: View {
                 Text("Three ways to get one. You can change it afterwards.").font(.subheadline).foregroundStyle(Theme.inkMuted)
             }
             VStack(spacing: 0) {
-                way("sparkles", thoughts ? "Make it a prompt here" : "Summarize here", makerLine) { maker }
+                way("sparkles", thoughts ? "Make it a prompt here" : "Summarize here", makerLine) {
+                    maker
+                    languageChoice
+                }
                 Divider().overlay(Theme.line)
                 way("doc.on.clipboard", "Use your own AI", "Copy the meeting into Claude, ChatGPT or any other chat, then paste its answer back here.") { ownAI }
                 Divider().overlay(Theme.line)
@@ -161,6 +166,31 @@ struct SummarySection: View {
             FlowRow(spacing: 10) {
                 if assistUnavailableReason() == nil { maker }
                 ownAI
+            }
+            languageChoice
+        }
+    }
+
+    /// The language of this summary alone. A prompt made from thoughts keeps to the words spoken.
+    @ViewBuilder private var languageChoice: some View {
+        if !thoughts, assistUnavailableReason() == nil {
+            let own = languages.chosen[meeting.id] ?? ""
+            let usual = summaryLanguageName(usualLanguage)
+            let now = summaryLanguageName(own.isEmpty ? usualLanguage : own) ?? "Auto"
+            Menu {
+                Picker("Language of this summary", selection: Binding(get: { own }, set: { languages.choose($0, for: meeting.id) })) {
+                    Text(usual.map { "As in Settings: \($0)" } ?? "Auto: as the meeting").tag("")
+                    if usual != nil || own == SummaryLanguages.auto { Text("Auto: as the meeting").tag(SummaryLanguages.auto) }
+                    ForEach(summaryLanguages, id: \.code) { Text($0.name).tag($0.code) }
+                }
+            } label: {
+                Label("Language: \(now)", systemImage: "globe").font(.subheadline.weight(.medium)).foregroundStyle(Theme.accentStrong)
+                    .frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityLabel("Language of this summary").accessibilityValue(now)
+            .accessibilityHint(summary == nil ? "" : "Used the next time this summary is made")
+            if let problem = summaryLanguageProblem(languages.language(for: meeting.id), elsewhere: "in Settings") {
+                Text(problem).font(.footnote).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

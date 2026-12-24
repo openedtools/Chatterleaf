@@ -20,6 +20,14 @@ private func line(_ start: Double, _ end: Double) -> Segment { Segment(id: "s\(s
     #expect(bookmarkTimes(in: bodySections(session.body).notes) == [7, 3700])
 }
 
+@Test func twoTapsWithinASecondAreOneBookmark() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("marks-\(UUID().uuidString)")
+    var session = RecordingSession(folder: folder, title: "Pond", started: Date(), deviceID: "dev-7e570003", transcriptOnly: true)
+    // As while paused, when the time stands still
+    for time in [7.2, 7.2, 8.1, 8.3] { try session.bookmark(at: time) }
+    #expect(session.bookmarks == [7.2, 8.3])
+}
+
 @Test func aBookmarkStandsAtTheLineBeingSaid() {
     let lines = [line(2.4, 6), line(7.5, 12), line(20, 24)]
     // Before anybody spoke; in the second a line began; in a silence, after what was said last

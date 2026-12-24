@@ -182,7 +182,9 @@ final class Recorder {
     private var onDevice = ""
     private var soniox: SonioxStream?
     private let transcriber: Transcriber?
-    private let transcribe: @Sendable ([Float]) async throws -> String
+    private let transcribe: SpeechModel
+    /// How sure the model was of a line, by the line's id, for the mark beside it; not kept
+    private(set) var sure: [String: Float] = [:]
     private var session: RecordingSession?
     private var segmenter = PauseSegmenter()
     private var prepareFallback: () async -> Void = {}
@@ -233,7 +235,7 @@ final class Recorder {
             let lines = PretendTranscript()
             transcribe = { _ in await lines.next() }
         } else {
-            transcribe = { try await transcriber.transcribe($0) }
+            transcribe = { try await transcriber.hear($0) }
         }
     }
 
@@ -273,7 +275,7 @@ final class Recorder {
     init(testTranscribe: @escaping @Sendable ([Float]) async throws -> String, folder: URL, microphone: (() throws -> Void)? = nil) {
         transcriber = nil
         testMicrophone = microphone
-        transcribe = testTranscribe
+        transcribe = { Heard(text: try await testTranscribe($0)) }
         session = RecordingSession(folder: folder, title: "Test", started: Date(), deviceID: "dev-00000000", transcriptOnly: true)
         phase = .recording
     }
@@ -930,26 +932,31 @@ final class Recorder {
         let soniox = soniox
         let began = Date()
         Task {
-            var text: String?
+            var heard: Heard?
             var speaker: Int64?
             if let ticket = piece.ticket, let soniox, let line = try? await soniox.line(ticket) {
-                (text, speaker) = (line.text, line.speaker)
+                (heard, speaker) = (Heard(text: line.text, sure: line.sure), line.speaker)
             }
-            if text == nil {
+            if heard == nil {
                 await prepareFallback()
-                text = try? await transcribe(samples)
+                heard = try? await transcribe(samples)
             }
             // One retry: the Neural Engine can refuse a request while the phone is busy
-            if text == nil { text = try? await transcribe(samples) }
+            if heard == nil { heard = try? await transcribe(samples) }
             if !firstPieceLogged {
                 firstPieceLogged = true
                 let took = Date().timeIntervalSince(began)
-                transcriptionLog.info("first piece: \(piece.end - piece.start, format: .fixed(precision: 1)) s of speech took \(took, format: .fixed(precision: 1)) s, \(text == nil ? "failed" : "ok", privacy: .public)")
+                transcriptionLog.info("first piece: \(piece.end - piece.start, format: .fixed(precision: 1)) s of speech took \(took, format: .fixed(precision: 1)) s, \(heard == nil ? "failed" : "ok", privacy: .public)")
             }
-            if let text {
+            if let heard {
                 do {
-                    try session?.add(text: text, start: piece.start, end: piece.end, speaker: speaker)
-                    if let segs = session?.segments { lines = segs }
+                    let before = lines.count
+                    try session?.add(text: heard.text, start: piece.start, end: piece.end, speaker: speaker)
+                    if let segs = session?.segments {
+                        // Nothing is added for a piece without words
+                        if segs.count > before, let line = segs.last { sure[line.id] = heard.sure }
+                        lines = segs
+                    }
                 } catch {
                     interruptionNote = here("Chatterleaf could not save the latest line. Check that the iPhone has free space.")
                     report("line-not-saved", "at \(clock(piece.start))")
@@ -1200,9 +1207,10 @@ private actor PretendTranscript {
         "Sam will order the benches by Friday.",
         "The next meeting is on the first Tuesday of the month.",
     ]
-    func next() -> String {
+    func next() -> Heard {
         defer { at += 1 }
-        return lines[at % lines.count]
+        // The second line a little unsure, the fourth very
+        return Heard(text: lines[at % lines.count], sure: [0.95, 0.65, 0.95, 0.4, 0.95][at % lines.count])
     }
 }
 

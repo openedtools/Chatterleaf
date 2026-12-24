@@ -168,11 +168,11 @@ struct LivePage: View {
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         Group {
                             if index >= notesFrom {
-                                PaperNote(line: line, index: index, bookmarks: marks[index] ?? [])
+                                PaperNote(line: line, index: index, bookmarks: marks[index] ?? [], sure: recorder.sure[line.id])
                             } else {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("[\(clock(line.start))]").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                                    Text(line.text).foregroundStyle(Theme.inkMuted).lineSpacing(4)
+                                    LineWords(text: line.text, sure: recorder.sure[line.id]).foregroundStyle(Theme.inkMuted).lineSpacing(4)
                                     BookmarkMarks(times: marks[index] ?? [])
                                 }
                                 .accessibilityElement(children: .combine)
