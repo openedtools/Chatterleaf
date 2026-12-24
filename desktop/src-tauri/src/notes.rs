@@ -1035,6 +1035,11 @@ fn release(app: &tauri::AppHandle) {
     }
 }
 
+/// Whether an editor holds typing not saved yet (an update asks before it installs)
+pub fn unsaved() -> bool {
+    PENDING.load(Ordering::SeqCst)
+}
+
 /// The editor has typing not saved yet (true), or has saved it all (false)
 #[tauri::command]
 pub fn notes_pending(pending: bool) {
