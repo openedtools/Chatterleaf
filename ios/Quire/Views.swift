@@ -772,6 +772,7 @@ struct MeetingsView: View {
         .listStyle(.plain)
         .paperPage()
         .paperTitle("Meetings")
+        .noticeOnTop()
         .searchable(text: $query, prompt: "Search meetings")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -865,7 +866,28 @@ private struct FolderDeleting: ViewModifier {
     }
 }
 
+/// What could not be done, said on the page where it was tried. The iPad's workspace has its own place for it
+private struct NoticeOnTop: ViewModifier {
+    @Environment(Housekeeper.self) private var housekeeper
+    @Environment(\.horizontalSizeClass) private var width
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            if width == .compact, let notice = housekeeper.shownNotice {
+                HStack(alignment: .top) {
+                    Text(notice).font(.footnote).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, alignment: .leading)
+                    Button { housekeeper.dismissNotice() } label: { Image(systemName: "xmark") }.tint(Theme.ink).accessibilityLabel("Close this message")
+                }
+                .padding(.horizontal, 20).padding(.vertical, 10)
+                .background(Theme.warningTint)
+            }
+        }
+    }
+}
+
 extension View {
+    func noticeOnTop() -> some View { modifier(NoticeOnTop()) }
+
     func folderDeleting(_ folder: Binding<Folder?>) -> some View { modifier(FolderDeleting(folder: folder)) }
 
     func folderNaming(_ naming: Binding<String?>, name: Binding<String>) -> some View {
@@ -920,6 +942,7 @@ struct MeetingList: View {
         .listStyle(.plain)
         .paperPage()
         .paperTitle(title)
+        .noticeOnTop()
         .toolbar {
             if let folderID {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -1085,6 +1108,7 @@ struct MeetingView: View {
             }
         }
         .background(Theme.paper)
+        .noticeOnTop()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

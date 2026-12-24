@@ -42,6 +42,7 @@ struct SummarySection: View {
     @State private var replacing = false
     /// What "Copy for your AI" copied: pasted straight back, it is not an answer
     @State private var copiedForAI: String?
+    @State private var pastedItBack = false
 
     private struct Words: Identifiable {
         let id = UUID()
@@ -156,11 +157,23 @@ struct SummarySection: View {
     }
 
     private var ownAI: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ownAIButtons
+            // Beside the button, since on the iPhone the app's notices show on Home
+            if pastedItBack {
+                Text("That is the meeting you copied, not an answer yet. Paste it into your AI first, then copy its answer.")
+                    .font(.footnote).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var ownAIButtons: some View {
         FlowRow(spacing: 10) {
             Button("Copy for your AI", systemImage: "doc.on.doc") {
                 let text = textForAI(meeting, notes: unsavedNotes, vault: vault)
                 UIPasteboard.general.string = text
                 copiedForAI = text
+                pastedItBack = false
                 housekeeper.copied = "Copied. Paste it into your AI, then come back with its answer."
             }
             .buttonStyle(.bordered).disabled(!hasContent)
@@ -168,11 +181,8 @@ struct SummarySection: View {
             PasteButton(payloadType: String.self) { words in
                 guard let text = words.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return }
                 Task { @MainActor in
-                    if text == copiedForAI {
-                        housekeeper.notice = "That is the meeting you copied, not an answer yet. Paste it into your AI first, then copy its answer."
-                    } else {
-                        editing = Words(text: text, pasted: true)
-                    }
+                    pastedItBack = text == copiedForAI
+                    if !pastedItBack { editing = Words(text: text, pasted: true) }
                 }
             }
             .labelStyle(.titleAndIcon).buttonBorderShape(.capsule).tint(Theme.accentStrong)

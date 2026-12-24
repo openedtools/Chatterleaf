@@ -82,11 +82,25 @@ final class MeetingsUITests: XCTestCase {
         let new = app.buttons["New meeting in Garden Club"]
         XCTAssertTrue(new.waitForExistence(timeout: 5))
         new.tap()
-        // First run: the options open, with this folder chosen
+        // First run: the options open, with this folder chosen below the choice of a speech model
+        XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 5))
+        for _ in 0..<5 where !app.buttons["Save in, Garden Club"].exists { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(app.buttons["Save in, Garden Club"].waitForExistence(timeout: 5))
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "new-meeting-in-folder"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    /// What could not be done is said on the page where it was tried, not only on Home
+    @MainActor func testAProblemIsSaidWhereItHappens() {
+        let app = launch()
+        app.tabBars.buttons["Meetings"].tap()
+        app.buttons["New folder"].tap()
+        XCTAssertTrue(app.alerts["New folder"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Make folder"].tap()
+        XCTAssertTrue(app.staticTexts["A folder needs a name."].waitForExistence(timeout: 5))
+        app.buttons["Close this message"].tap()
+        XCTAssertTrue(app.staticTexts["A folder needs a name."].waitForNonExistence(timeout: 5))
     }
 }

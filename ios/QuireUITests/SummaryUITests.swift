@@ -96,16 +96,19 @@ final class SummaryUITests: XCTestCase {
         // Pasted straight back, it is noticed
         paste.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'That is the meeting you copied'")).firstMatch.waitForExistence(timeout: 8))
-        for name in ["OK", "Dismiss", "Close"] where app.buttons[name].exists { app.buttons[name].firstMatch.tap(); break }
         // The answer, as an AI gives it
         UIPasteboard.general.string = "## Decided\nBuy two benches for the pond."
         paste.tap()
         let field = app.textViews["Summary"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue((field.value as? String ?? "").contains("two benches for the pond"))
-        keep(app, "summary-pasted")
-        app.buttons["Save"].tap()
+        // iOS says for a few seconds where the words came from, and on an iPhone that covers Save
+        for _ in 0..<4 where app.buttons["Save"].exists {
+            app.buttons["Save"].tap()
+            if app.buttons["Edit summary"].waitForExistence(timeout: 3) { break }
+        }
         XCTAssertTrue(app.buttons["Edit summary"].waitForExistence(timeout: 10))
+        keep(app, "summary-pasted")
     }
 
     @MainActor func testConnectingAnAIOpensItsSetting() throws {
