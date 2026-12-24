@@ -179,10 +179,15 @@ where
     }
 }
 
-/// The stream is over and will not come back by itself: its device went, or its format changed
-/// (headphones switching to their call sound)
+/// The stream is over and will not come back by itself: its device went, its format changed
+/// (headphones switching to their call sound), or the system's sound service stopped. On Windows
+/// any error but the three named here ends the stream, whatever its kind, so an unknown one
+/// counts as the end: opening a stream once too often costs a moment, a silent one the meeting.
 fn ends_stream(kind: cpal::ErrorKind) -> bool {
-    matches!(kind, cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated)
+    !matches!(
+        kind,
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged
+    )
 }
 
 /// Opens a stream on the device and hands its tap to the recording
