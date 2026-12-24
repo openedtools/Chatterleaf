@@ -160,7 +160,8 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
   }, [meetingId]);
 
   const flush = useCallback(async () => {
-    if (saving.current) await saving.current;
+    // One at a time, also when two wait for the same save
+    while (saving.current) await saving.current;
     const p = save();
     saving.current = p;
     await p;
