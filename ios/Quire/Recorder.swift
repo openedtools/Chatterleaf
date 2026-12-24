@@ -1065,8 +1065,18 @@ final class Recorder {
         phase = .recording
     }
 
-    func bookmark() {
-        try? session?.bookmark(at: recordedSeconds)
+    /// The bookmarks made in this recording, on the meeting's own times, as its lines are
+    private(set) var bookmarks: [Double] = []
+
+    /// Where the bookmark is, or nil when there is no recording to put it in
+    @discardableResult func bookmark() -> Double? {
+        guard session != nil else { return nil }
+        // The recording keeps it even if this write fails, and writes it with its next line
+        do { try session?.bookmark(at: recordedSeconds) } catch {
+            interruptionNote = here("Chatterleaf could not save the bookmark yet. Check that the iPhone has free space.")
+        }
+        bookmarks = session?.bookmarks ?? []
+        return bookmarks.last
     }
 
     func stop(note: String? = nil) async {

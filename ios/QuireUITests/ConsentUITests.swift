@@ -67,4 +67,23 @@ final class ConsentUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+
+    /// A bookmark says it was made, on the recording screen
+    @MainActor func testABookmarkSaysItWasMade() {
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
+        app.launch()
+        app.buttons["Record"].tap()
+        app.buttons["Start recording"].tap()
+        XCTAssertTrue(app.buttons["Got it"].waitForExistence(timeout: 5))
+        app.buttons["Got it"].tap()
+        app.buttons["Bookmark this moment"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Bookmarked at'")).firstMatch.waitForExistence(timeout: 3))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "bookmark-made"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

@@ -106,6 +106,7 @@ struct LivePage: View {
                 .lineLimit(1)
                 if !short, recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
                 controls
+                BookmarksMade(times: recorder.bookmarks)
                 lines
                 messages
                 if !short { GrowingVine(seconds: recorder.elapsed).frame(maxWidth: 720) }
@@ -163,14 +164,16 @@ struct LivePage: View {
                     }
                     // The newest few lines on torn notes, older ones plain and quieter (plan PAD10)
                     let notesFrom = max(0, recorder.lines.count - 3)
+                    let marks = bookmarksByLine(recorder.bookmarks, in: recorder.lines)
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         Group {
                             if index >= notesFrom {
-                                PaperNote(line: line, index: index)
+                                PaperNote(line: line, index: index, bookmarks: marks[index] ?? [])
                             } else {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("[\(clock(line.start))]").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
                                     Text(line.text).foregroundStyle(Theme.inkMuted).lineSpacing(4)
+                                    BookmarkMarks(times: marks[index] ?? [])
                                 }
                                 .accessibilityElement(children: .combine)
                             }
@@ -225,9 +228,7 @@ struct LivePage: View {
     }
 
     private var bookmark: some View {
-        Button { recorder.bookmark() } label: { Image(systemName: "bookmark") }
-            .buttonStyle(PaperButtonStyle())
-            .accessibilityLabel("Bookmark this moment")
+        BookmarkButton(recorder: recorder)
     }
 }
 

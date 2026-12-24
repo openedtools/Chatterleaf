@@ -93,6 +93,7 @@ struct RecordingView: View {
                     .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
                 if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
                 controls
+                BookmarksMade(times: recorder.bookmarks)
                 transcript
                 if let id = recorder.meetingID {
                     AskPanel(meetingID: id, lines: recorder.lines, notes: recorder.notesText, backlog: recorder.backlogSeconds, heatHeld: recorder.heatHeld) { seconds in
@@ -194,11 +195,7 @@ struct RecordingView: View {
                 Label("Stop", systemImage: "stop.fill")
             }
             .buttonStyle(PaperButtonStyle(filled: true))
-            Button { recorder.bookmark() } label: {
-                Image(systemName: "bookmark")
-            }
-            .buttonStyle(PaperButtonStyle())
-            .accessibilityLabel("Bookmark this moment")
+            BookmarkButton(recorder: recorder)
         }
         .disabled(!going)
     }
@@ -218,14 +215,18 @@ struct RecordingView: View {
                     }
                     // The newest few lines sit on torn notes; older ones fade to plain text (plan PAD10)
                     let notesFrom = max(0, recorder.lines.count - 3)
+                    let marks = bookmarksByLine(recorder.bookmarks, in: recorder.lines)
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         Group {
                             if index >= notesFrom {
-                                PaperNote(line: line, index: index)
+                                PaperNote(line: line, index: index, bookmarks: marks[index] ?? [])
                             } else {
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(clock(line.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                                    Text(line.text).foregroundStyle(Theme.inkMuted)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(line.text).foregroundStyle(Theme.inkMuted)
+                                        BookmarkMarks(times: marks[index] ?? [])
+                                    }
                                 }
                             }
                         }

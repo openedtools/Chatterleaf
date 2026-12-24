@@ -246,6 +246,7 @@ private struct MeetingWorkspace: View {
         let segments = current.segments ?? []
         let parts = parts
         let groups = paragraphs(of: segments, breaks: parts.map(\.offset))
+        let marks = bookmarksByLine(bookmarkTimes(in: bodySections(current.note.body).notes), in: segments)
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
@@ -265,6 +266,7 @@ private struct MeetingWorkspace: View {
                             }
                             Text(group.count == 1 ? first.text : joinedText(group.map { segments[$0] }))
                                 .foregroundStyle(Theme.ink).lineSpacing(4).textSelection(.enabled)
+                            BookmarkMarks(times: group.flatMap { marks[$0] ?? [] })
                         }
                         .id(group[0])
                         .accessibilityElement(children: .combine)
