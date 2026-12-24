@@ -210,7 +210,36 @@ pub struct Metadata {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// How many times speech noted as not transcribed was tried again (this app's; the earlier app
+/// ignores it)
+const TRIES_KEY: &str = "untranscribed_tries";
+/// After this many tries at it, speech the model fails on is left alone; its audio stays
+const MOST_TRIES: u64 = 3;
+
 impl Metadata {
+    /// Some of the sound was never made into words
+    pub fn untranscribed(&self) -> bool {
+        self.losses.iter().any(|l| l.kind == LossKind::Untranscribed)
+    }
+
+    /// Whether speech not transcribed may be tried again
+    pub fn may_try_again(&self) -> bool {
+        self.tries() < MOST_TRIES
+    }
+
+    fn tries(&self) -> u64 {
+        self.extra.get(TRIES_KEY).and_then(serde_json::Value::as_u64).unwrap_or(0)
+    }
+
+    /// Counts one more try (written before it, so one that ends the app counts too)
+    pub fn count_try(&mut self) {
+        self.extra.insert(TRIES_KEY.into(), (self.tries() + 1).into());
+    }
+
+    pub fn forget_tries(&mut self) {
+        self.extra.remove(TRIES_KEY);
+    }
+
     pub fn read(folder: &Path) -> Option<Metadata> {
         let text = std::fs::read_to_string(folder.join(METADATA_FILE)).ok()?;
         serde_json::from_str(&text).ok()

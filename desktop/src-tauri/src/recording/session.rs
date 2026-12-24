@@ -1380,6 +1380,15 @@ impl Mixing {
         if let Ok(mut u) = self.untranscribed.lock() {
             self.losses.append(&mut u);
         }
+        // The model never loaded: nothing was made into words, so the whole of it waits for one
+        let no_model = self.checkpoints.is_some() && self.samples > 0 && self.snapshot.lock().is_ok_and(|s| s.model == "failed");
+        if no_model {
+            self.losses.push(Loss {
+                at: 0.0,
+                seconds: self.seconds(),
+                kind: LossKind::Untranscribed,
+            });
+        }
         self.losses.sort_by(|a, b| a.at.total_cmp(&b.at));
         // Something the next start must finish (the join); a notice alone leaves the meeting done
         let mut problem = None;
@@ -1415,6 +1424,9 @@ impl Mixing {
                 (gap as f64 / MIX_RATE as f64).ceil(),
                 if complete { " The transcript is complete." } else { "" }
             ));
+        }
+        if no_model {
+            notice = Some(notice.map_or(NO_MODEL.to_string(), |n| format!("{n} {NO_MODEL}")));
         }
         self.metadata.losses = self.losses.clone();
         if !self.losses.is_empty() {
@@ -1548,6 +1560,7 @@ const LINES_NOWHERE: &str = "New lines cannot be saved just now, not in the libr
 /// Said at the stop, when still neither does
 const LINES_HELD: &str = "Some lines are not saved: neither the library nor the recording's folder would take them. Free some space and leave Chatterleaf open. It keeps trying to save them, and they are lost if it closes first.";
 const LINES_SAVED: &str = "The lines that could not be saved are saved now.";
+const NO_MODEL: &str = "This recording was not transcribed because the speech model could not be loaded. Its audio is kept, and Chatterleaf transcribes it when it next opens with a model ready.";
 const SAVE_AGAIN_EVERY: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(10) };
 /// Longer than this between two looks at the devices, and the computer was asleep
 const ASLEEP_MS: u64 = 30_000;

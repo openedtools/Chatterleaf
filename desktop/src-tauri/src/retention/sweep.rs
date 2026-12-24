@@ -33,6 +33,7 @@ const LATE_AFTER_MINUTES: i64 = 10;
 /// Why "right after save" kept a recording's audio (the earlier app's words)
 pub const EMPTY_KEPT: &str = "The transcript is empty, so the audio was kept.";
 pub const DETECTION_KEPT: &str = "Speaker detection did not finish, so the audio was kept.";
+pub const UNTRANSCRIBED_KEPT: &str = "Some of this recording is not transcribed yet, so the audio was kept.";
 pub const ELSEWHERE_KEPT: &str = "The recording could not be deleted from where it is, so the audio was kept.";
 
 /// The retention setting as saved
@@ -311,6 +312,13 @@ impl Library {
         Ok(Some(!self.wants_detection_on_save(id).await? || self.speakers_reach_the_end(id).await?))
     }
 
+    /// True while the audio holds speech not transcribed yet (or its folder cannot be looked at in
+    /// time)
+    async fn words_wait(audio: &Audio) -> bool {
+        let Some(folder) = audio.folder.clone() else { return false };
+        on_disk(move || files::untranscribed(Path::new(&folder)), true).await
+    }
+
     /// Stamps one recording. `detection` says how speaker detection on save went: `None` when it
     /// was not asked for (with detection on save on, the audio is then kept, as in the earlier app), true
     /// when it finished (the audio may go), false when it did not (kept, and said why). Returns
@@ -366,6 +374,10 @@ impl Library {
         } else {
             audio.mode.clone()
         };
+        // Left unstamped while some of it is not transcribed: the sweep stamps it once it is
+        if setting.retention != Retention::Always && mode != "transcript_only" && Self::words_wait(audio).await {
+            return Ok((false, (setting.retention == Retention::AfterSave).then_some(UNTRANSCRIBED_KEPT)));
+        }
         let state = if has_audio && mode != "transcript_only" {
             "present"
         } else {
@@ -512,20 +524,23 @@ impl Library {
             if crate::who_spoke::commands::pending(&id) {
                 continue;
             }
+            let Some(audio) = Self::audio_of(pool, &id).await? else { continue };
+            // Not transcribed whole yet: it waits, and its speakers with it
+            if setting.retention != Retention::Always && Self::words_wait(&audio).await {
+                continue;
+            }
             let detection = self.detection_of(&id, setting).await?;
             if detection == Some(false) && guards.detect_again {
                 // AE6 package 5: the app quit while detecting; detection runs again first
                 report.detect_again.push(id);
                 continue;
             }
-            if let Some(audio) = Self::audio_of(pool, &id).await? {
-                let (stamped, kept) = Self::stamp_late(pool, &audio, setting, roots, now, detection).await?;
-                if stamped {
-                    report.stamped += 1;
-                }
-                if kept == Some(DETECTION_KEPT) {
-                    report.detection_kept += 1;
-                }
+            let (stamped, kept) = Self::stamp_late(pool, &audio, setting, roots, now, detection).await?;
+            if stamped {
+                report.stamped += 1;
+            }
+            if kept == Some(DETECTION_KEPT) {
+                report.detection_kept += 1;
             }
         }
 
@@ -536,10 +551,17 @@ impl Library {
 
         let all = Self::all_audio(pool).await?;
         let with_audio = all.iter().filter(|a| a.facts.state == "present").count();
-        let (yes, due): (Vec<&Audio>, Vec<&Audio>) = all
+        let (yes, past): (Vec<&Audio>, Vec<&Audio>) = all
             .iter()
             .filter(|a| policy::verdict(&a.facts, now) == Verdict::Due)
             .partition(|a| agreed.contains(&a.id));
+        // Audio with speech not transcribed yet waits, unless the person said yes to it
+        let mut due = Vec::new();
+        for a in past {
+            if !Self::words_wait(a).await {
+                due.push(a);
+            }
+        }
         let due = if policy::ask_first(due.len(), with_audio) {
             eprintln!("retention: {} recordings are due at once; waiting for a yes", due.len());
             report.held = due.iter().map(|a| a.id.clone()).collect();
@@ -595,6 +617,10 @@ impl Library {
         for a in &present {
             // A recording going, being saved or imported, or a part being added: left alone
             if self.busy_with(a).await? {
+                continue;
+            }
+            // Speech not transcribed yet: only a setting that keeps the audio is applied
+            if retention != Retention::Always && Self::words_wait(a).await {
                 continue;
             }
             if a.facts.retention == Some(Retention::Always) {

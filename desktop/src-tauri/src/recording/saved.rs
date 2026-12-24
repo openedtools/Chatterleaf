@@ -168,6 +168,34 @@ pub fn transcribe(
     Ok(cut.finish())
 }
 
+/// Transcribes only these stretches (start and end, in seconds) of a joined `audio` file, read
+/// once; the ones that failed again are given back
+pub fn transcribe_stretches(
+    audio: &Path,
+    stretches: &[(f64, f64)],
+    engine: &mut dyn Engine,
+    language: Option<&str>,
+    mut heard: impl FnMut(Heard),
+) -> Result<Vec<(f64, f64)>> {
+    let all = crate::speech::audio::read_file(audio)?;
+    let at = |seconds: f64| ((seconds.max(0.0) * SAMPLE_RATE as f64) as usize).min(all.len());
+    let mut failed = Vec::new();
+    for &(from, to) in stretches {
+        let mut cut = Cutter {
+            segmenter: PauseSegmenter::default(),
+            offset: from,
+            engine: &mut *engine,
+            language,
+            heard: &mut heard,
+            pieces: 0,
+            failed: Vec::new(),
+        };
+        cut.push(&all[at(from)..at(to).max(at(from))]);
+        failed.extend(cut.finish().failed);
+    }
+    Ok(failed)
+}
+
 fn read_ours<F: FnMut(Heard)>(pieces: &[PathBuf], from: f64, to: Option<f64>, cut: &mut Cutter<'_, F>) -> Result<()> {
     let first = (from * MIX_RATE as f64).round() as u64;
     let last = to.map(|t| (t * MIX_RATE as f64).round() as u64);
