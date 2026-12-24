@@ -105,5 +105,8 @@ private func loadFixture() -> [String: Any] {
     calendar.timeZone = TimeZone(identifier: "UTC")!
     let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 3, hour: 14, minute: 5)))
     #expect(defaultRecordingTitle(date, calendar: calendar) == "Recording, 3 Nov 2026 14:05")
+    // One that is only typed is no recording; the desktop knows this name too
+    #expect(defaultMeetingTitle(date, calendar: calendar) == "Meeting, 3 Nov 2026 14:05")
+    #expect(isDefaultTitle(defaultMeetingTitle(date, calendar: calendar)))
     #expect(isDefaultTitle(defaultRecordingTitle(Date())))
 }

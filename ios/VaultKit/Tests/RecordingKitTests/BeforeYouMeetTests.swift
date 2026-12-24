@@ -56,6 +56,8 @@ private func typed(_ title: String, _ there: [String], _ notes: String, summary:
     let before = BeforeYouMeet(["lou"], me: "me", people: people, notes: all, now: met.addingTimeInterval(10 * 86_400))
     #expect(before.theirs.map(\.item.task) == ["find the key", "buy seed", "mark the edges"], "the late one first, the ticked one gone, and a summary's repeat once")
     #expect(before.theirs.map(\.late) == [true, false, false])
+    // "Due tomorrow" says nothing weeks later: what is late has its day
+    #expect(before.theirs.map { $0.day.map { Calendar.current.component(.day, from: $0) } } == [25, nil, nil])
     #expect(before.yours.map(\.item.task) == ["clear the bed", "Order tea"])
     #expect(before.earlier.map(\.decisions) == [["plant in April"], ["Two benches"]])
     #expect(before.opening == ["Frost is late"])

@@ -371,8 +371,9 @@ extension IdeasUITests {
             sam.tap()
             reach(app, app.buttons["Show"].firstMatch, "Show")
             app.buttons["Show"].firstMatch.tap()
-            let late = app.buttons.matching(NSPredicate(format: "label CONTAINS 'order the compost' AND label CONTAINS 'Late, due tomorrow'")).firstMatch
+            let late = app.buttons.matching(NSPredicate(format: "label CONTAINS 'order the compost' AND label CONTAINS 'Late, due '")).firstMatch
             reach(app, late, "the late promise")
+            XCTAssertFalse(late.label.contains("tomorrow"), "the day itself, not a word that has gone stale")
             keep((large ? "large-" : dark ? "dark-" : "") + "typed-before")
             XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'ladder'")).firstMatch.exists, "a ticked one is done")
             reach(app, app.buttons.matching(NSPredicate(format: "label CONTAINS 'draw the beds'")).firstMatch, "yours, without saying who you are")
