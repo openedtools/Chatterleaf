@@ -42,18 +42,48 @@ func sha256(of url: URL) throws -> String {
 @Observable
 final class ModelStore {
     enum State: Equatable {
+        /// This device is still being asked
+        case checking
         case missing
         case downloading(Double)
         case ready
         case failed(String)
     }
 
-    /// How the speech model in use stands
-    var state: State { speech == .parakeet ? parakeet : apple }
-    /// What to load for the model in use
-    var directory: URL { speech == .parakeet ? parakeetFolder : AppleSpeech.place(language) }
+    /// What transcribes now. A model just chosen takes over once it is ready; until then the one
+    /// that is here goes on working, so choosing never leaves the app unable to record. Nil: none is here.
+    var inUse: Usable? { Self.usable(wanted: speech, language: language, parakeet: parakeet == .ready, apple: appleReady) }
 
-    /// The model that turns speech into text on this device, and the language Apple's listens for
+    enum Usable: Equatable {
+        case parakeet, apple(String)
+        var speech: LocalSpeech { self == .parakeet ? .parakeet : .apple }
+    }
+
+    static func usable(wanted: LocalSpeech, language: String, parakeet: Bool, apple: String?) -> Usable? {
+        if wanted == .apple, let apple, apple == language { return .apple(apple) }
+        if parakeet { return .parakeet }
+        return apple.map { .apple($0) }
+    }
+
+    /// Ready when something can transcribe; otherwise how the chosen model stands
+    var state: State { inUse != nil ? .ready : chosenState }
+    /// How the chosen model stands, which may still be on its way
+    var chosenState: State { speech == .parakeet ? parakeet : apple }
+    /// What to load for the model in use
+    var directory: URL {
+        switch inUse {
+        case let .apple(language): AppleSpeech.place(language)
+        case .parakeet: parakeetFolder
+        case nil: speech == .parakeet ? parakeetFolder : AppleSpeech.place(language)
+        }
+    }
+
+    /// Recordings from a file being transcribed now: one file keeps one model from start to end
+    private(set) var files = 0
+    func beginFile() { files += 1 }
+    func endFile() { files -= 1 }
+
+    /// The model chosen for this device, and the language Apple's listens for
     var speech = LocalSpeech.chosen {
         didSet {
             UserDefaults.standard.set(speech.rawValue, forKey: speechModelKey)
@@ -63,12 +93,20 @@ final class ModelStore {
     var language = AppleSpeech.chosenLanguage {
         didSet {
             UserDefaults.standard.set(language, forKey: appleSpeechLanguageKey)
-            apple = .missing
+            // A download for the language before is not this one's
+            appleTask?.cancel()
+            appleTask = nil
+            apple = .checking
             Task { await checkApple() }
         }
     }
     private(set) var parakeet: State = .missing
-    private(set) var apple: State = .missing
+    private(set) var apple: State = .checking
+    /// The language Apple's model is here for. Remembered, so it can be used at once when the app
+    /// opens: iOS takes a moment to answer, and a recording shared to the app comes in before that.
+    private var appleReady = UserDefaults.standard.string(forKey: appleReadyKey) {
+        didSet { UserDefaults.standard.set(appleReady, forKey: appleReadyKey) }
+    }
     /// False where this device has no such model
     private(set) var appleExists = false
     private(set) var languages: [(id: String, name: String)] = []
@@ -80,8 +118,8 @@ final class ModelStore {
         appleChecked = true
         // Asked for in a language it does not know, such as the device's own: the nearest it does
         if !languages.isEmpty, !languages.contains(where: { $0.id == language }) {
-            let same = languages.first { $0.id.prefix(2) == language.prefix(2) } ?? languages.first { $0.id == "en-US" } ?? languages[0]
-            language = same.id
+            let nearest = await AppleSpeech.nearest(language)
+            language = (languages.first { $0.id == nearest } ?? languages.first { $0.id == "en-US" } ?? languages[0]).id
             return
         }
         let asked = language
@@ -90,6 +128,13 @@ final class ModelStore {
         appleExists = now != .unavailable
         if case .downloading = apple { return }
         apple = now == .ready ? .ready : .missing
+        if now == .ready {
+            appleReady = asked
+        } else if let old = appleReady {
+            // Still here for the language before, or gone
+            let there = old == asked ? false : await AppleSpeech.readiness(old) == .ready
+            if !there, appleReady == old { appleReady = nil }
+        }
         // A choice that cannot work here must never leave the app unable to record
         if now == .unavailable, speech == .apple { speech = .parakeet }
     }
@@ -99,14 +144,17 @@ final class ModelStore {
         apple = .downloading(0)
         let asked = language
         appleTask = Task {
-            defer { appleTask = nil }
             do {
                 try await AppleSpeech.install(asked) { done in
-                    Task { @MainActor in if case let .downloading(shown) = self.apple, done > shown { self.apple = .downloading(done) } }
+                    Task { @MainActor in if asked == self.language, case let .downloading(shown) = self.apple, done > shown { self.apple = .downloading(done) } }
                 }
-                apple = .missing
+                guard asked == language, !Task.isCancelled else { return }
+                appleTask = nil
+                apple = .checking
                 await checkApple()
             } catch {
+                guard asked == language, !Task.isCancelled else { return }
+                appleTask = nil
                 apple = .failed("Apple's speech model could not be fetched. Check the internet connection and try again.")
             }
         }

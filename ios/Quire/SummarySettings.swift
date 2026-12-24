@@ -35,9 +35,10 @@ struct SummaryChoices: View {
         .alert("Send meetings to \(asking?.company ?? "")?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { provider in
             Button("Don't allow", role: .cancel) { if activeProvider() != provider { engine = appleEngine } }
             Button("Allow") {
+                turnCloudOn()
+                engine = provider.rawValue
                 setAgreed(true, to: provider)
-                agreedNow.insert(provider)
-                allowed = true
+                agreedNow = Set(CloudProvider.allCases.filter { agreed(to: $0) })
             }
         } message: { Text(providerConfirmation($0) + (allowed ? "" : " This also turns on cloud services under Privacy.")) }
     }
@@ -61,6 +62,7 @@ struct SummaryChoices: View {
         if !(allowed && agreedNow.contains(provider)) {
             Text(here("Until you allow it, nothing is sent to \(provider.company).")).font(.footnote).foregroundStyle(Theme.warning)
             Button("Allow sending to \(provider.company)") { asking = provider }.settingLink()
+            if SavedKeys.shared.has(provider) { RemoveKey { SavedKeys.shared.remove(provider) } }
         } else {
             KeyField(company: provider.company, hasKey: SavedKeys.shared.has(provider), getKey: provider.keyURL) {
                 try SavedKeys.shared.save($0, for: provider)

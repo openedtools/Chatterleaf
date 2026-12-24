@@ -43,8 +43,8 @@ actor Transcriber {
     /// Where the model in use came from, and the one being loaded
     private var place: URL?
     private var loading: URL?
-    /// Another one asked for while one was loading
-    private var next: URL?
+    /// The one asked for last: only that one may take over from one that works
+    private var wanted: URL?
     private var waiting: [CheckedContinuation<Void, Error>] = []
     private var began = Date()
     /// How long each took to be ready, for the recording report: numbers only
@@ -62,9 +62,10 @@ actor Transcriber {
     /// Returns once something can transcribe. Safe to call from several places at once: the work
     /// runs once and everyone waits for it; after a failure the next call tries again.
     func prepare(from directory: URL) async throws {
+        wanted = directory
         if isReady, place == directory { return }
         // The one in use goes on transcribing until the new one is ready, so no words are lost
-        if loading == nil { begin(directory) } else if loading != directory { next = directory }
+        if loading == nil { begin(directory) }
         try await withCheckedThrowingContinuation { waiting.append($0) }
     }
 
@@ -86,14 +87,16 @@ actor Transcriber {
                 // first run. A failure here still leaves the normal retry for real pieces.
                 _ = try? await model([Float](repeating: 0, count: PauseSegmenter.sampleRate))
                 await self.arrived(model, on: .neuralEngine, from: directory)
-                await self.ended(nil)
+                await self.ended(nil, from: directory)
             } catch {
-                await self.ended(error)
+                await self.ended(error, from: directory)
             }
         }
     }
 
     private func arrived(_ model: @escaping SpeechModel, on hardware: SpeechHardware, from directory: URL) {
+        // Another was asked for meanwhile, and something works until that one is here
+        guard directory == wanted || !isReady else { return }
         if place != directory { (full, quick, place) = (nil, nil, directory) }
         let name = hardware == .neuralEngine ? "neural-engine" : "processor"
         let took = "\(name)=\(String(format: "%.1f", Date().timeIntervalSince(began)))s"
@@ -107,22 +110,23 @@ actor Transcriber {
             quick = model
         }
         // Those who asked for another one meanwhile wait for that
-        guard next == nil else { return }
+        guard directory == wanted else { return }
+        letGo()
+    }
+
+    private func letGo() {
         for w in waiting { w.resume() }
         waiting = []
     }
 
     /// Loading is over. With an error and nothing to transcribe with, those waiting are told.
-    private func ended(_ error: Error?) {
+    private func ended(_ error: Error?, from directory: URL) {
         loading = nil
-        if let next {
-            self.next = nil
-            if next != place { return begin(next) }
-            for w in waiting { w.resume() }
-            waiting = []
-            return
+        if let wanted, wanted != directory {
+            if wanted != place { return begin(wanted) }
+            return letGo()
         }
-        guard let error else { return }
+        guard let error else { return letGo() }
         transcriptionLog.error("model not loaded (\(failureKind(error), privacy: .public))")
         if isReady { timings += " neural-engine=failed" }
         for w in waiting { w.resume(throwing: error) }

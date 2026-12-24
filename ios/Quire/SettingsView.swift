@@ -275,7 +275,7 @@ private struct PrivacySettings: View {
             SettingSwitch(id: "cloud", on: Binding(get: { allowed }, set: { on in if on { confirming = true } else { allowed = false } }))
                 .alert("Allow cloud services?", isPresented: $confirming) {
                     Button("Cancel", role: .cancel) {}
-                    Button("Allow") { allowed = true }
+                    Button("Allow") { turnCloudOn() }
                 } message: { Text(cloudConfirmation) }
         }
         SettingRow("retention", hint: (Retention(rawValue: retention) ?? .standard).explanation,

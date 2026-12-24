@@ -23,6 +23,8 @@ struct SpeechChoices: View {
             Label("In use: \(inUse)", systemImage: "checkmark.seal").font(.subheadline.weight(.medium)).foregroundStyle(Theme.sage)
                 .accessibilityIdentifier("speech-in-use")
             if recording { Text("You can change this when the recording ends.").font(.footnote).foregroundStyle(Theme.warning) }
+            else if models.files > 0 { Text("You can change this when the audio being transcribed now is done.").font(.footnote).foregroundStyle(Theme.warning) }
+            else if let waiting { Text(waiting).font(.footnote).foregroundStyle(Theme.warning).accessibilityIdentifier("speech-waiting") }
             Group {
                 ChoiceCard(on: !soniox && models.speech == .parakeet, title: "Parakeet v3",
                            line: here("By NVIDIA, on this iPhone. English and 24 other European languages, found by itself. \(models.sizeText).")) {
@@ -40,12 +42,15 @@ struct SpeechChoices: View {
                     if !(allowed && agreed) { asking = true }
                 } detail: { sonioxDetail }
             }
-            .disabled(recording)
+            .disabled(recording || models.files > 0)
         }
         .task { await models.checkApple() }
         .alert("Send audio to Soniox?", isPresented: $asking) {
             Button("Don't allow", role: .cancel) { if !(allowed && agreed) { engine = "" } }
-            Button("Allow") { (agreed, allowed) = (true, true) }
+            Button("Allow") {
+                turnCloudOn()
+                (engine, agreed) = (sonioxEngine, true)
+            }
         } message: { Text(sonioxConfirmation + (allowed ? "" : " This also turns on cloud services under Privacy.")) }
         .alert("Download the speech model?", isPresented: $askDownload) {
             Button("Cancel", role: .cancel) {}
@@ -66,7 +71,17 @@ struct SpeechChoices: View {
 
     private var inUse: String {
         if soniox, allowed, agreed, hasKey { return "Soniox, over the internet" }
-        return models.state == .ready ? here("\(models.speech.name), on this iPhone") : "nothing yet, \(models.speech.name) is not downloaded"
+        if let now = models.inUse { return speechHere(now.speech.name) }
+        return models.chosenState == .checking ? "checking what is here" : "nothing yet, \(models.speech.name) is not downloaded"
+    }
+
+    /// The model that works in the meantime, on this device
+    private var standIn: String { (models.inUse?.speech ?? models.speech).name }
+
+    /// The chosen model is not here yet, so another one goes on working
+    private var waiting: String? {
+        guard !soniox, models.inUse != nil, models.chosenState != .ready, models.chosenState != .checking else { return nil }
+        return "\(models.speech.name)" + (models.speech == .apple && models.inUse?.speech == .apple ? " in the new language" : "") + " takes over once it is downloaded."
     }
 
     private var appleLine: String {
@@ -90,6 +105,7 @@ struct SpeechChoices: View {
 
     @ViewBuilder private func status(_ state: ModelStore.State, ready: String, missing: String) -> some View {
         switch state {
+        case .checking: Text(here("Checking this iPhone")).font(.footnote).foregroundStyle(Theme.inkMuted)
         case .ready: Label(ready, systemImage: "checkmark").font(.footnote).foregroundStyle(Theme.sage)
         case let .downloading(done):
             ProgressView(value: done) { Text("Downloading, \(Int(done * 100))%. Keep Chatterleaf open.").font(.footnote) }.tint(Theme.accentStrong)
@@ -101,19 +117,22 @@ struct SpeechChoices: View {
         }
     }
 
+    private func forgetKey() {
+        Keychain.remove(account: sonioxAccount)
+        hasKey = false
+    }
+
     @ViewBuilder private var sonioxDetail: some View {
         if !(allowed && agreed) {
-            Text(here("Until you allow it, \(models.speech.name) on this iPhone transcribes.")).font(.footnote).foregroundStyle(Theme.warning)
+            Text(here("Until you allow it, \(standIn) on this iPhone transcribes.")).font(.footnote).foregroundStyle(Theme.warning)
             Button("Allow sending audio to Soniox") { asking = true }.settingLink()
+            if hasKey { RemoveKey { forgetKey() } }
         } else {
-            if !hasKey { Text(here("Add your Soniox key. Until then \(models.speech.name) on this iPhone transcribes.")).font(.footnote).foregroundStyle(Theme.warning) }
+            if !hasKey { Text(here("Add your Soniox key. Until then \(standIn) on this iPhone transcribes.")).font(.footnote).foregroundStyle(Theme.warning) }
             KeyField(company: "Soniox", hasKey: hasKey, getKey: URL(string: "https://console.soniox.com")!) {
                 try Keychain.save($0, account: sonioxAccount)
                 hasKey = true
-            } remove: {
-                Keychain.remove(account: sonioxAccount)
-                hasKey = false
-            }
+            } remove: { forgetKey() }
             Text(here("If the connection stops, this iPhone carries on. Recordings you import are transcribed on this iPhone.")).font(.footnote).foregroundStyle(Theme.inkMuted)
             Button("Stop sending audio to Soniox", role: .destructive) { (agreed, engine) = (false, "") }.settingLink(danger: true)
         }
@@ -126,6 +145,17 @@ struct SpeechModelPage: View {
     var body: some View {
         ScrollView { SpeechChoices().padding(20).frame(maxWidth: 700).frame(maxWidth: .infinity) }
             .background(Theme.paper).navigationTitle("Speech model").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A key saved earlier can go also while nothing may be sent
+struct RemoveKey: View {
+    let remove: () -> Void
+    var body: some View {
+        HStack {
+            Text(here("Your key is still saved on this iPhone.")).font(.footnote).foregroundStyle(Theme.inkMuted)
+            Button("Remove key", role: .destructive, action: remove).settingLink(danger: true)
+        }
     }
 }
 

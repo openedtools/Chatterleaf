@@ -34,6 +34,18 @@ func providerConfirmation(_ provider: CloudProvider) -> String {
         + "This includes summaries and names made when a recording ends. \(provider.company)'s own terms and privacy policy apply to what it receives. Audio is not sent to \(provider.company)." + passedOn
 }
 
+/// Turns cloud services on with nothing chosen and nothing agreed to: a company allowed some time
+/// ago, before they were turned off, is asked for again by name and never comes back by itself.
+func turnCloudOn() {
+    guard !cloudAllowed() else { return }
+    let defaults = UserDefaults.standard
+    for provider in CloudProvider.allCases { setAgreed(false, to: provider) }
+    defaults.set(false, forKey: sonioxAgreedKey)
+    if chosenProvider() != nil { defaults.set(appleEngine, forKey: summaryEngineKey) }
+    if defaults.string(forKey: transcriptionEngineKey) == sonioxEngine { defaults.set("", forKey: transcriptionEngineKey) }
+    defaults.set(true, forKey: cloudAllowedKey)
+}
+
 func cloudAllowed() -> Bool { UserDefaults.standard.bool(forKey: cloudAllowedKey) }
 
 /// The provider chosen for summaries and Ask, or nil for Apple's model.
