@@ -154,7 +154,7 @@ export function PrivacySection({
         </div>
       )}
 
-      <Setting id="retention" label="Keep recordings" wide hint="Only the audio is deleted. Transcripts, summaries and notes stay. For recordings made from now on.">
+      <Setting id="retention" label="Keep recordings" wide hint="Only the audio is deleted. Transcripts, summaries and notes stay. Audio not yet turned into text is kept until it is. For recordings made from now on.">
         <Choices name="retention" labelledBy="retention-label" value={retention?.setting ?? null} onChange={choose} options={RETENTION_CHOICES.map(({ value, label, hint }) => ({ value, label, hint, disabled: working }))} />
         {retention && <DeletingWords setting={retention.setting} />}
         {retention && (
