@@ -145,3 +145,14 @@ private func marked(_ text: String, _ at: Int, _ mark: LineMark, _ people: [Stri
     note.title = "Garden walk"
     #expect(meetingLabel(note).title == "Garden walk")
 }
+
+@Test func notesAreShownInOrderWithTheirBoxes() {
+    let notes = "# Garden\nRain  \n- [ ] me: **call**\n  - [x] me: call\r\n- [ ]\nLast"
+    #expect(noteParts(notes) == [
+        .text("# Garden\nRain  "), .box(NoteBox(words: "me: **call**", line: "me: call", nth: 0, done: false, depth: 0)),
+        .box(NoteBox(words: "me: call", line: "me: call", nth: 1, done: true, depth: 1)), .text("- [ ]\nLast"),
+    ])
+    #expect(noteParts("") == [])
+    // Every box shown is one a tick finds
+    for case let .box(box) in noteParts(notes) { #expect(ticked(notes, line: box.line, nth: box.nth, done: !box.done) != notes) }
+}

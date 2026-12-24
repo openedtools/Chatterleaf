@@ -36,6 +36,16 @@ import Testing
     await #expect(throws: TextModelError.unavailable("Cloud services are off.")) { _ = try await cloudSend(request) }
     setAgreed(true, to: .gemini)
     #expect(activeProvider() == .gemini)
+    // Work under way stops when another is chosen, though the person agreed to both
+    let otherBefore = agreed(to: .openrouter)
+    defer { setAgreed(otherBefore, to: .openrouter) }
+    setAgreed(true, to: .openrouter)
+    defaults.set(CloudProvider.openrouter.rawValue, forKey: summaryEngineKey)
+    await #expect(throws: TextModelError.unavailable("Another AI was chosen in Settings, so this stopped.")) { _ = try await cloudSend(request) }
+}
+
+@Test func theConsentNamesEverythingSentWithoutAsking() {
+    #expect(providerConfirmation(.gemini).contains("This includes summaries and names made when a recording ends."))
 }
 
 @Test func everyLicenceNamedInTheAppIsInTheApp() {

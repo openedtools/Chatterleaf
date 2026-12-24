@@ -214,3 +214,43 @@ private let type: @Sendable (inout Note) -> Void = { setNotes(&$0, text: "Ask Sa
     #expect(try notes(parseNote(Data(contentsOf: meeting))) == "Ask Sam.")
     #expect(recorder.notesText == "Ask Sam.")
 }
+
+// ===== Ticking a line of the notes =====
+
+@MainActor @Test func aTickIsSavedInTheMeetingAndChangesOnlyThatBox() async throws {
+    let local = try tempVault()
+    var note = typedMeeting(title: "Walk", now: Date(), deviceID: device)
+    note.body = "\n## Notes\n\n* [ ] me: call  \n* [ ] Lou: call\n"
+    try Data(renderNote(note).utf8).write(to: local.appendingPathComponent("\(note.id).md"))
+    let ok = await tickLine("Lou: call", 0, true, unsaved: { nil }) { change in
+        applyEdit(note.id, draft: nil, local: local, vaultRoot: nil, deviceID: device, basesFile: bases(), change).note
+    }
+    #expect(ok)
+    #expect(try VaultReader(root: local).read().meetings.first?.note.body == "\n## Notes\n\n* [ ] me: call  \n* [x] Lou: call\n")
+}
+
+@MainActor @Test func aTickNeverReplacesWordsStillBeingTyped() async {
+    var saved: [String] = []
+    let draft = NotesDraft(text: "- [ ] me: call", rev: 1, pause: .seconds(60)) { saved.append($0); return 2 }
+    draft.text = "- [ ] me: call\nand more"
+    let ok = await tickLine("me: call", 0, true, unsaved: { draft }) { _ in Issue.record("the file is older than what is typed"); return nil }
+    #expect(ok && draft.text == "- [x] me: call\nand more" && saved == [draft.text])
+    #expect(await !tickLine("gone", 0, true, unsaved: { draft }) { _ in nil })
+}
+
+@MainActor @Test func aTickThatCannotBeSavedSaysSo() async {
+    #expect(await !tickLine("me: call", 0, true, unsaved: { nil }) { _ in nil })
+    // Typing that began while the tick was being saved gets it too
+    let draft = NotesDraft(text: "- [ ] me: call", rev: 1, pause: .seconds(60)) { _ in 3 }
+    var typing: NotesDraft?
+    let ok = await tickLine("me: call", 0, true, unsaved: { typing }) { change in
+        var note = typedMeeting(title: "Walk", now: Date(), deviceID: device)
+        setNotes(&note, text: "- [ ] me: call", now: Date(), deviceID: device)
+        change(&note)
+        draft.text += " Lou"
+        draft.text = "- [ ] me: call\nnew"
+        typing = draft
+        return note
+    }
+    #expect(ok && draft.text == "- [x] me: call\nnew")
+}
