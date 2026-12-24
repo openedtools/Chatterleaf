@@ -180,8 +180,14 @@ extension IdeasUITests {
     /// Scrolls until `b` can be tapped, at the largest text size
     @MainActor private func reach(_ app: XCUIApplication, _ b: XCUIElement, _ what: String, _ line: UInt = #line) {
         _ = b.waitForExistence(timeout: 5)
-        for _ in 0..<10 where !(b.exists && b.isHittable) { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(b.exists && b.isHittable, what, line: line)
+        // Under the tab bar it counts as hittable, but a tap there lands on the bar
+        func clear() -> Bool {
+            guard b.exists, b.isHittable else { return false }
+            let bar = app.tabBars.firstMatch
+            return !bar.exists || b.frame.midY < bar.frame.minY
+        }
+        for _ in 0..<10 where !clear() { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(clear(), what, line: line)
     }
 
     /// Not under the sidebar and not past the window's edge
