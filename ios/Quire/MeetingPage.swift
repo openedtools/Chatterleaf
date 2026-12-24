@@ -394,10 +394,7 @@ private struct MeetingWorkspace: View {
     private var summary: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let text = bodySections(current.note.body).summary {
-                    HStack { Spacer(); CopyButton(text: text, what: isThoughts(current.note) ? "prompt" : "summary") }
-                }
-                SummarySection(meeting: current)
+                SummarySection(meeting: current, copies: true, unsavedNotes: draft?.text)
             }
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)

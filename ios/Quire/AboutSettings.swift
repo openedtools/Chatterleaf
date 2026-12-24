@@ -6,17 +6,6 @@ import SwiftUI
 let privacyPolicyURL = URL(string: "https://github.com/openedtools/Quire/blob/main/PRIVACY_POLICY.md")!
 let supportURL = URL(string: "https://github.com/openedtools/Quire/issues")!
 
-struct AboutSection: View {
-    var body: some View {
-        Section("About") {
-            NavigationLink("Your privacy") { PrivacyView() }
-            Link("Help and feedback", destination: supportURL)
-            NavigationLink("Licences") { LicencesView() }
-            LabeledContent("Version", value: appVersion)
-        }
-    }
-}
-
 struct PrivacyView: View {
     private let points: [(String, String)] = [
         ("No account, no tracking", "Chatterleaf has no sign-in, no ads and no usage statistics. Its makers never receive your recordings, transcripts or notes."),

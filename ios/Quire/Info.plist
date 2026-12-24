@@ -52,6 +52,8 @@
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Chatterleaf records your meetings and turns them into text.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Chatterleaf turns your meetings into text on this device.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIAppFonts</key>

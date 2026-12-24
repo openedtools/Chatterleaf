@@ -124,6 +124,7 @@ struct RootView: View {
     @Environment(ModelStore.self) private var models
     private enum PhoneTab { case home, meetings, people, settings }
     @State private var tab = PhoneTab.home
+    @AppStorage(appearanceKey) private var appearance = ""
     @State private var showStart = false
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(Assistant.self) private var assistant
@@ -176,7 +177,7 @@ struct RootView: View {
             await housekeeper.run(vault: vault)
             guard let id = recorder.meetingID, !recorder.lines.isEmpty else { return }
             await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
-            if autoSummaryOn() { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
+            if autoSummaryOn(), !hasOwnSummary(id, vault: vault) { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
         }
     }
 
@@ -326,7 +327,7 @@ struct RootView: View {
                 importNote = nil
                 await housekeeper.run(vault: vault)
                 await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
-                if autoSummaryOn() { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
+                if autoSummaryOn(), !hasOwnSummary(id, vault: vault) { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
             } catch {
                 importNote = "That recording could not be imported. Chatterleaf takes audio files such as call recordings and voice memos."
                 await housekeeper.run(vault: vault)
@@ -340,7 +341,7 @@ struct RootView: View {
 
     private var phone: some View {
         TabView(selection: $tab) {
-            Tab("Home", systemImage: "house", value: PhoneTab.home) { NavigationStack { HomeView(onSettings: { tab = .settings }, showStart: $showStart, importNote: importNote, onRecord: record, onThoughts: recordThoughts, latest: latestOwn, onContinue: continueMeeting) } }
+            Tab("Home", systemImage: "house", value: PhoneTab.home) { NavigationStack { HomeView(onSettings: { SettingsRequest.shared.open(.library, row: "sync") }, showStart: $showStart, importNote: importNote, onRecord: record, onThoughts: recordThoughts, latest: latestOwn, onContinue: continueMeeting) } }
             Tab("Meetings", systemImage: "folder", value: PhoneTab.meetings) { NavigationStack { MeetingsView() } }
             // People come from a computer's library; with none there is nothing to see
             if !vault.contents.people.isEmpty {
@@ -380,6 +381,11 @@ struct RootView: View {
         .tint(Theme.accentStrong)
         .environment(continueRequest)
         .environment(retranscriber)
+        .preferredColorScheme(chosenAppearance(appearance))
+        // A setting asked for from another page
+        .onChange(of: SettingsRequest.shared.asked) {
+            if wide { workspace.page = .settings } else { tab = .settings }
+        }
         .onChange(of: continueRequest.recordFolderID) { _, id in
             guard let id else { return }
             continueRequest.recordFolderID = nil
@@ -395,7 +401,7 @@ struct RootView: View {
         }
         // Prepare the speech model as soon as it is available, so the slow first run after an
         // update happens here and not at the start of a meeting
-        .task(id: models.state == .ready) {
+        .task(id: models.state == .ready ? models.directory : nil) {
             guard models.state == .ready else { return }
             try? await transcriber.prepare(from: models.directory)
         }
@@ -1208,251 +1214,6 @@ struct MeetingView: View {
         vault.speakerName(slot, in: current.note)
     }
 
-}
-
-/// A meeting's summary, shared by the iPhone's Summary tab and the iPad's Summary pane.
-struct SummarySection: View {
-    let meeting: VaultMeeting
-    // Observed so the model's name and reasons follow a change in Settings
-    @AppStorage(cloudAllowedKey) private var cloudOn = false
-    @AppStorage(summaryEngineKey) private var engine = appleEngine
-    @Environment(VaultStore.self) private var vault
-    @Environment(Housekeeper.self) private var housekeeper
-    @Environment(Assistant.self) private var assistant
-    private var current: VaultMeeting { meeting }
-    private var mine: Bool { housekeeper.isPhoneMeeting(meeting.note) }
-
-    /// The summary, and for the phone's own meetings the controls to make one (PI19, PI20)
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-        if let summary = bodySections(current.note.body).summary {
-            MarkdownBlocks(text: summary)
-        } else {
-            Text(isThoughts(current.note) ? "No prompt yet." : "No summary yet.").foregroundStyle(Theme.inkMuted)
-        }
-        if let meta = current.note.summary, meta.status == "done", bodySections(current.note.body).summary != nil {
-            // Only a summary this iPhone made says so; a desktop one names its model
-            Text(mine && meta.model == AppleModel().name ? here("AI generated on this iPhone.") : "AI generated" + (meta.model.map { " by \($0)." } ?? "."))
-                .font(.caption).foregroundStyle(Theme.inkMuted)
-        }
-        if mine {
-            switch assistant.work[current.id] {
-            case .summarizing?:
-                HStack {
-                    ProgressView()
-                    Text((isThoughts(current.note) ? "Making the prompt " : "Making the summary ")
-                         + (activeProvider().map { "with \($0.company)" } ?? here("on this iPhone"))).font(.footnote).foregroundStyle(Theme.inkMuted)
-                    Spacer()
-                    Button("Stop") { assistant.cancel(current.id) }
-                }
-            case .waitingToCool?:
-                HStack {
-                    Label(here(heatSummaryWait), systemImage: "thermometer.medium").font(.footnote).foregroundStyle(Theme.warning)
-                    Spacer()
-                    Button("Cancel") { assistant.cancel(current.id) }
-                }
-            case let .failed(message)?:
-                Text(message).font(.footnote).foregroundStyle(Theme.warning)
-                makeSummary
-            case nil:
-                makeSummary
-            }
-        }
-        }
-    }
-
-    private var summarizeButton: some View {
-        let none = bodySections(current.note.body).summary == nil
-        return Button(isThoughts(current.note) ? (none ? "Make it a prompt" : "Make the prompt again") : (none ? "Summarize" : "Summarize again")) {
-            assistant.summarize(current.id, vault: vault, housekeeper: housekeeper)
-        }
-        .buttonStyle(.bordered)
-        .disabled(current.segments?.isEmpty ?? true)
-    }
-
-    /// The button, or why there cannot be a summary now, said before it is tapped
-    @ViewBuilder private var makeSummary: some View {
-        if let reason = assistUnavailableReason() {
-            Text("\(reason) Your transcript works as usual.").font(.footnote).foregroundStyle(Theme.inkMuted)
-        } else {
-            summarizeButton
-        }
-    }
-}
-
-/// The desktop's groups of settings (spec-ipad.md): tabs on iPad, one list on iPhone.
-enum SettingsGroup: String, CaseIterable, Identifiable {
-    case general = "General", recordings = "Recordings", models = "Models", sync = "Sync", privacy = "Privacy"
-    var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .general: "slider.horizontal.3"
-        case .recordings: "mic"
-        case .models: "cylinder.split.1x2"
-        case .sync: "icloud"
-        case .privacy: "checkmark.shield"
-        }
-    }
-}
-
-struct SettingsView: View {
-    var body: some View {
-        NavigationStack {
-            SettingsForm()
-                .paperTitle("Settings")
-        }
-    }
-}
-
-/// Every setting, or one group of them.
-struct SettingsForm: View {
-    var group: SettingsGroup?
-    @Environment(VaultStore.self) private var vault
-    @AppStorage("audioRetention") private var retention = Retention.standard.rawValue
-    @AppStorage(autoNameKey) private var autoName = true
-    @AppStorage(titleFormatKey) private var nameFormat = defaultTitleFormat
-    @State private var showDisclosure = false
-    @State private var picking = false
-    @State private var askCellular = false
-    @State private var cannotShow = false
-    /// An empty folder just chosen, waiting for a yes to start a library in it
-    @State private var starting: URL?
-    @State private var cannotStart = false
-    @Environment(Housekeeper.self) private var housekeeper
-    @Environment(\.openURL) private var openURL
-
-    /// The one line that says how sync is doing, and what only this device has
-    private var syncLine: String {
-        if case let .failed(why) = vault.state { return why }
-        if vault.state == .loading { return "Reading your library." }
-        let (here, coming) = (vault.onlyHere.count, vault.contents.waitingForICloud)
-        if here > 0 { return Quire.here(here == 1 ? "1 meeting is only on this iPhone so far." : "\(here) meetings are only on this iPhone so far.") }
-        if coming > 0 { return "Waiting for \(coming) file\(coming == 1 ? "" : "s") to arrive." }
-        return "Up to date. \(vault.contents.meetings.count) meeting\(vault.contents.meetings.count == 1 ? "" : "s")."
-    }
-
-    var body: some View {
-        Form {
-            Group {
-                if shows(.sync) {
-                    Section {
-                        if vault.folderName != nil {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Folder")
-                                Text(vault.place ?? "").font(.footnote).foregroundStyle(Theme.inkMuted).textSelection(.enabled)
-                            }
-                            .accessibilityElement(children: .combine)
-                            if let url = vault.filesURL {
-                                Button("Show in Files") { openURL(url) { if !$0 { cannotShow = true } } }
-                            }
-                            Text(syncLine).font(.footnote).foregroundStyle(Theme.inkMuted).accessibilityIdentifier("sync-line")
-                            Button("Sync now") { Task { await housekeeper.run(vault: vault); vault.reload() } }
-                            Button("Stop using this folder", role: .destructive) { vault.forget() }
-                        } else {
-                            Button("Choose the folder") { showDisclosure = true }
-                        }
-                        MoreAbout("Every device shows every meeting. Move and rename a meeting anywhere. Its transcript, notes and summary are changed on the device that recorded it, so two devices never disagree. Audio stays where it was recorded.")
-                    } header: {
-                        Text("Sync your devices")
-                    } footer: {
-                        Text("Optional. Pick the folder Chatterleaf already uses on your other device, or an empty one to start with.")
-                    }
-                }
-                if shows(.recordings) {
-                    Section {
-                        Picker("Keep audio", selection: $retention) {
-                            ForEach(Retention.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
-                        }
-                        MoreAbout(here("Changes apply to new recordings. Audio stays on this iPhone and is never put in the Chatterleaf folder. Deleting removes it from this iPhone and from that folder, checked file by file. Deletion runs when Chatterleaf opens, when you return to it and when iOS allows a background check, so an iPhone that is not used cannot delete anything."))
-                    } header: {
-                        Text("Audio retention")
-                    } footer: {
-                        // What deletion cannot reach stays in view (Phase N review)
-                        Text((Retention(rawValue: retention) ?? .standard).explanation
-                            + " iCloud's Recently Deleted, backups and low-level storage recovery are outside Chatterleaf's control.")
-                    }
-                }
-                if shows(.models) {
-                    TranscriptionSection(askCellular: $askCellular)
-                }
-                if shows(.recordings) {
-                    Section("Recording") {
-                        NavigationLink("Telling people you're recording") { ConsentGuideView() }
-                        NavigationLink(here("Audio on this iPhone")) { SavedAudioView() }
-                        NavigationLink("Recording report") { RecordingReportView() }
-                    }
-                }
-                if shows(.privacy) {
-                    CloudSwitchSection()
-                }
-                if shows(.models) {
-                    SummaryModelSection()
-                }
-                if shows(.general) {
-                    Section {
-                        Toggle("Name meetings automatically", isOn: $autoName).tint(Theme.accentStrong)
-                        TextField("Name format", text: $nameFormat)
-                            .autocorrectionDisabled().textInputAutocapitalization(.never)
-                            .accessibilityLabel("Name format")
-                        Text("Example: " + formatTitle(nameFormat, TitleFields(
-                            start: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date()),
-                            topic: "Budget review", folder: "Garden Club")))
-                            .font(.footnote).foregroundStyle(Theme.ink)
-                        MoreAbout("In the format, {date} is the day (2026-11-03), {short date} a shorter one (11.03.26), {time} the start time (14.05), {topic} what the meeting was about and {folder} its folder. A name you typed is never replaced.")
-                    } header: {
-                        Text("Meeting names")
-                    } footer: {
-                        Text("The model chosen under Summaries and Ask names a recording when it ends.")
-                    }
-                }
-                if shows(.privacy) { AboutSection() }
-            }
-            // Plain rows on paper, no boxes (plan PAD5)
-            .paperRow()
-        }
-        .scrollDismissesKeyboard(.immediately)
-        // On the iPad the form sits under the Settings tabs, which carry the strip
-        .paperPage(strip: group == nil)
-        .alert("Use a Chatterleaf folder?", isPresented: $showDisclosure) {
-            Button("Cancel", role: .cancel) {}
-            Button("Choose the folder") { picking = true }
-        } message: {
-            Text(vaultDisclosure)
-        }
-        .alert("The Files app could not open this folder", isPresented: $cannotShow) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Open Files and go to: " + (vault.place ?? ""))
-        }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            if case let .success(url) = result {
-                use(url)
-            }
-        }
-        .alert("Start a new library here?", isPresented: Binding(get: { starting != nil }, set: { if !$0 { starting = nil } }), presenting: starting) { url in
-            Button("Cancel", role: .cancel) {}
-            Button("Start here") {
-                if VaultStore.startLibrary(in: url) { use(url) } else { cannotStart = true }
-            }
-        } message: { url in
-            Text("\u{201C}\(url.lastPathComponent)\u{201D} is empty. If you already use Chatterleaf with this folder on another device, cancel and let the folder finish syncing first.")
-        }
-        .alert("A library could not be started there", isPresented: $cannotStart) { Button("OK", role: .cancel) {} } message: {
-            Text("Choose another folder and try again.")
-        }
-    }
-
-    /// Opens a chosen folder, or offers to start a library in an empty one.
-    private func use(_ url: URL) {
-        guard !VaultStore.isEmptyFolder(url) else {
-            starting = url
-            return
-        }
-        vault.open(url)
-        Task { await housekeeper.run(vault: vault) }
-    }
-
-    private func shows(_ wanted: SettingsGroup) -> Bool { group == nil || group == wanted }
 }
 
 /// Continue recording (the owner's request, 2026-12-01): a meeting screen or Home asks for one of
