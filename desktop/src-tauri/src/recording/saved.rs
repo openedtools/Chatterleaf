@@ -52,12 +52,24 @@ pub fn transcribe_piece(engine: &mut dyn Engine, samples: &[f32], language: Opti
     Ok(hear_piece(engine, samples, language)?.text)
 }
 
+/// A faint voice made louder for the speech model, never beyond clipping. The recording itself is
+/// kept as it was heard. The iPhone does the same.
+fn lifted(samples: &[f32]) -> std::borrow::Cow<'_, [f32]> {
+    let peak = samples.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+    if peak <= 0.0005 || peak >= 0.3 {
+        return samples.into();
+    }
+    let gain = (0.3 / peak).min(20.0);
+    samples.iter().map(|s| s * gain).collect::<Vec<_>>().into()
+}
+
 /// The same, with all the engine said about it; the text is trimmed
 pub fn hear_piece(engine: &mut dyn Engine, samples: &[f32], language: Option<&str>) -> Result<Transcript> {
     let trimmed = |t: Transcript| Transcript {
         text: t.text.trim().to_string(),
         ..t
     };
+    let samples = &lifted(samples)[..];
     match engine.transcribe(samples, language) {
         Ok(t) => Ok(trimmed(t)),
         Err(first) => {
@@ -296,6 +308,14 @@ mod tests {
         }
         w.push(&up.push(&[0.0; 64])).unwrap();
         w.finish().unwrap();
+    }
+
+    #[test]
+    fn a_faint_voice_is_made_louder_and_a_loud_one_left_alone() {
+        assert!((lifted(&[0.03, -0.015])[0] - 0.3).abs() < 0.001);
+        assert!((lifted(&[0.002])[0] - 0.04).abs() < 0.001, "never more than twenty times");
+        assert_eq!(&lifted(&[0.5, -0.2])[..], &[0.5, -0.2]);
+        assert_eq!(&lifted(&[0.0001])[..], &[0.0001], "silence stays silence");
     }
 
     #[test]
