@@ -15,26 +15,33 @@ import { GrowingVine, LeafLine, PaperButton, PaperNote, RecordingHeading } from 
 import { MicrophoneChoice, RecordingNote } from '@/components/RecordingOptions';
 import { clock, readyNote, type Snapshot } from '@/lib/recording';
 import { AskBox } from '@/components/AskBox';
+import { BookmarkMarks } from '@/components/BookmarkMarks';
 import { ConsentReminder } from '@/components/ConsentReminder';
 import { copyForAI } from '@/components/Handoff';
 import { LiveLanguage } from '@/components/LiveLanguage';
 import { MyNotes } from '@/components/MyNotes';
 import { UnsureDot } from '@/components/UnsureDot';
+import { bookmarksByLine } from '@/lib/bookmarks';
 import { CONFIDENCE_KEY, readFlag } from '@/lib/settings';
 
 /** The lines so far: drawn again when one is added, not as the clock moves on */
-const Lines = memo(function Lines({ lines, dots }: { lines: Snapshot['lines']; dots: boolean }) {
+const Lines = memo(function Lines({ lines, dots, bookmarks }: { lines: Snapshot['lines']; dots: boolean; bookmarks: number[] }) {
+  const marks = bookmarksByLine(bookmarks, lines);
   const newest = Math.max(0, lines.length - 3);
   return lines.map((l, i) =>
     i >= newest ? (
       <PaperNote key={l.id} index={i}>
         <span className="line-time">{clock(l.start)}</span>
         <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
+        <BookmarkMarks times={marks.get(l.id)} />
       </PaperNote>
     ) : (
       <div key={l.id} className="older-line">
         <span className="line-time">{clock(l.start)}</span>
-        <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
+        <div>
+          <p>{l.text}{dots && <UnsureDot confidence={l.confidence} />}</p>
+          <BookmarkMarks times={marks.get(l.id)} />
+        </div>
       </div>
     ),
   );
@@ -175,7 +182,7 @@ export default function RecordPage() {
           }}
         >
           {lines.length === 0 && !note && <p className="rec-hint">Lines appear here a moment after someone speaks.</p>}
-          <Lines lines={lines} dots={dots} />
+          <Lines lines={lines} dots={dots} bookmarks={live.bookmarks} />
           {live.preview && (
             <div className="live-preview" data-live-preview aria-hidden="true">
               <span className="line-time">{clock(live.preview.start)}</span>

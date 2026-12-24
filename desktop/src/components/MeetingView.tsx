@@ -9,6 +9,8 @@ import { leafColour, useLibrary } from './Library';
 import { Menu } from './Menu';
 import { useSummaryWriter, type Writer } from './SummaryWriter';
 import { AskBox } from './AskBox';
+import { BookmarkIcon } from './BookmarkMarks';
+import { bookmarkTimes } from '@/lib/bookmarks';
 import { MyNotes } from './MyNotes';
 import { WhoWasThere } from './WhoWasThere';
 import { RenameField } from './MeetingActions';
@@ -320,12 +322,15 @@ function SpeakerNamer({
 /** Who spoke when, across the whole meeting; a click goes to that moment in the transcript */
 function Timeline({
   meeting,
+  notes,
   decisions,
   onPick,
   onNamed,
   onChanged,
 }: {
   meeting: Meeting;
+  /** They hold the bookmarks */
+  notes: string | null;
   decisions: DecisionTime[];
   onPick: (s: Segment) => void;
   onNamed: (key: string, name: string | null) => void;
@@ -336,6 +341,7 @@ function Timeline({
   const [naming, setNaming] = useState<string | null>(null);
   const total = meeting.length_s;
   const parts = useMemo(() => stretches(meeting.segments, total), [meeting.segments, total]);
+  const bookmarks = useMemo(() => bookmarkTimes(notes).filter((t) => t <= (total ?? 0)), [notes, total]);
   // Each speaker once, by their slot, with how they are called now
   const legend = useMemo(() => {
     const seen = new Map<string, { label: string; colour: number }>();
@@ -391,8 +397,24 @@ function Timeline({
       )}
       {open && (
         <>
-          {decisions.length > 0 && (
-            <div className="decision-marks" aria-label="Decisions">
+          {(decisions.length > 0 || bookmarks.length > 0) && (
+            <div className="decision-marks" aria-label={bookmarks.length === 0 ? 'Decisions' : decisions.length === 0 ? 'Bookmarks' : 'Decisions and bookmarks'}>
+              {bookmarks.map((at) => (
+                <button
+                  key={`bookmark-${at}`}
+                  type="button"
+                  className="decision-mark"
+                  style={{ left: `${(at / total) * 100}%` }}
+                  title={`Bookmark (${clock(at)})`}
+                  aria-label={`Bookmark at ${clock(at)}`}
+                  onClick={() => {
+                    const line = lineAt(meeting.segments, total, at / total);
+                    if (line) onPick(line);
+                  }}
+                >
+                  <BookmarkIcon size={14} />
+                </button>
+              ))}
               {decisions
                 .filter((d) => d.at <= total)
                 .map((d, i) => (
@@ -673,6 +695,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
       </header>
       <Timeline
         meeting={meeting}
+        notes={notes}
         decisions={writer.decisionTimes}
         onPick={pick}
         onNamed={(key, name) => setSegments((all) => all.map((s) => (s.speaker_key === key ? { ...s, speaker_name: name } : s)))}
@@ -705,7 +728,7 @@ export function MeetingView({ meeting: loaded, at, totalLines, parts = [], audio
           </div>
           {!hidden && !reading && <SplitBar share={split.share} onMove={split.set} columns={columns} />}
           {(!hidden || reading) && (
-            <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} parts={parts} createdAt={meeting.created_at} more={loading} />
+            <Transcript meetingId={meeting.id} segments={segments} lit={lit} locked={meeting.elsewhere} onChange={setSegments} parts={parts} createdAt={meeting.created_at} notes={notes} more={loading} />
           )}
         </div>
       )}

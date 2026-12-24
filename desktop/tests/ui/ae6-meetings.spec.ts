@@ -315,6 +315,21 @@ test('lines read as paragraphs, each line still editable, and a continued part h
   }
 });
 
+test('a bookmark in the notes stands beside the words it was made at', async ({ page }) => {
+  await open(page, '/meeting/?id=meeting-pond-committee', { paragraphs: true, pondNotes: '- Ask about the frogs\n- Bookmark at 15:42' });
+  // In the paragraph that begins at 15:03, and nowhere else
+  await expect(transcript(page).locator('#line-line-05')).toContainText('Bookmark 15:42');
+  await expect(transcript(page).locator('.bookmark-mark')).toHaveCount(1);
+  // And on the timeline, where a click goes to those words
+  await page.getByRole('region', { name: 'Who spoke when' }).getByRole('button', { name: 'Bookmark at 15:42' }).click();
+  await expect(transcript(page).locator('.line[data-lit="true"]')).toContainText('Bookmark 15:42');
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    if (SHOTS) await transcript(page).locator('.bookmark-mark').scrollIntoViewIfNeeded();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/bookmark-page-${scheme}.png` });
+  }
+});
+
 test('a long transcript loads in pages, and a fast switch never mixes meetings', async ({ page }) => {
   await open(page, '/meeting/?id=meeting-long', { long: 2500, pageDelay: 300 });
   await expect(page.getByRole('heading', { level: 1, name: 'Long allotment meeting' })).toBeVisible();
