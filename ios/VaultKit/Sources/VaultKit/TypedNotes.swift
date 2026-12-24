@@ -364,3 +364,46 @@ public func markLine(_ text: String, at: Int, as mark: LineMark, people: [String
         return (range, "\(space)- \(box) \(who.map { "\($0): " } ?? "")\(words)")
     }
 }
+
+// ===== For showing =====
+
+/// A line of the notes with a box
+public struct NoteBox: Hashable, Sendable {
+    /// Its words as written, marks and all
+    public let words: String
+    /// What `ticked` finds it by
+    public let line: String
+    public let nth: Int
+    public let done: Bool
+    /// How far in it stands under other lines
+    public let depth: Int
+}
+
+/// The notes in order: text as written, and each line with a box
+public enum NotePart: Hashable, Sendable {
+    case text(String)
+    case box(NoteBox)
+}
+
+public func noteParts(_ markdown: String) -> [NotePart] {
+    var out: [NotePart] = []
+    var text: [String] = []
+    var seen: [String: Int] = [:]
+    func flush() {
+        if text.contains(where: { !trimmed($0).isEmpty }) { out.append(.text(text.joined(separator: "\n"))) }
+        text = []
+    }
+    for line in lines(markdown) {
+        guard let box = boxed(line), says(box.words) else {
+            text.append(String(line.unicodeScalars.last == "\r" ? Substring(line.unicodeScalars.dropLast()) : line))
+            continue
+        }
+        flush()
+        let key = wordsOf(box.words)
+        let space = line.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+        out.append(.box(NoteBox(words: box.words, line: key, nth: seen[key, default: 0], done: box.done, depth: min(space / 2, 4))))
+        seen[key, default: 0] += 1
+    }
+    flush()
+    return out
+}

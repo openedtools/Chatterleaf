@@ -404,8 +404,8 @@ final class Housekeeper {
     }
 
     /// Says who a speaker is, or (no `slot`) who else was there (plan PY5). A name not known yet is
-    /// added to People first.
-    func name(_ meeting: VaultMeeting, slot: Int64?, as typed: String, vault: VaultStore) async {
+    /// added to People first. `unwritten` is a new meeting that has no file yet.
+    func name(_ meeting: VaultMeeting, slot: Int64?, as typed: String, unwritten: VaultMeeting? = nil, vault: VaultStore) async {
         guard let name = personName(typed), hasItsVoices(meeting) else { return }
         var person = vault.web.people.first { $0.person.name.lowercased() == name.lowercased() }?.person
         if person == nil {
@@ -414,7 +414,7 @@ final class Housekeeper {
         }
         guard let person else { return }
         let (known, segments, same) = ((id: person.id, name: person.name), meeting.segments ?? [], samePeople(vault.people))
-        await nameEdit(meeting, vault: vault) { namePerson(&$0, slot: slot, person: known, segments: segments, same: same, now: Date(), deviceID: phoneDeviceID()) }
+        await nameEdit(meeting, unwritten: vault.meeting(meeting.id) == nil ? unwritten : nil, vault: vault) { namePerson(&$0, slot: slot, person: known, segments: segments, same: same, now: Date(), deviceID: phoneDeviceID()) }
     }
 
     func unname(_ meeting: VaultMeeting, slot: Int64, vault: VaultStore) async {
@@ -431,12 +431,12 @@ final class Housekeeper {
         return false
     }
 
-    private func nameEdit(_ meeting: VaultMeeting, vault: VaultStore, _ change: @escaping @Sendable (inout Note) -> Void) async {
+    private func nameEdit(_ meeting: VaultMeeting, unwritten: VaultMeeting? = nil, vault: VaultStore, _ change: @escaping @Sendable (inout Note) -> Void) async {
         guard !InProgress.contains(meeting.id) else {
             notice = "This meeting is being recorded. Stop the recording first."
             return
         }
-        _ = await edit(meeting.id, vault: vault, change)
+        _ = await edit(meeting.id, draft: unwritten?.note, folderID: unwritten?.folderID, vault: vault, change)
     }
 
     func renamePerson(_ id: String, to name: String, vault: VaultStore) async {

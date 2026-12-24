@@ -60,6 +60,8 @@ private struct MeetingWorkspace: View {
     let recording: Bool
     @State private var pane: Pane
     @State private var draft: NotesDraft?
+    /// The notes with boxes to tick, not the editor
+    @State private var reading: Bool
     @State private var jump: Int?
     @State private var starting = false
     @State private var deleting: VaultMeeting?
@@ -70,7 +72,9 @@ private struct MeetingWorkspace: View {
         self.current = current
         self.workspace = workspace
         self.recording = recording
-        _pane = State(initialValue: bodySections(current.note.body).summary == nil ? .notes : .summary)
+        let (summary, notes) = bodySections(current.note.body)
+        _pane = State(initialValue: summary == nil ? .notes : .summary)
+        _reading = State(initialValue: hasBoxes(notes ?? ""))
     }
 
     private var mine: Bool { housekeeper.isPhoneMeeting(current.note) }
@@ -94,6 +98,8 @@ private struct MeetingWorkspace: View {
         }
         .onAppear { if draft == nil, mine { draft = OpenDrafts.shared.draft(current.id, make: makeDraft) } }
         .onChange(of: current.note.rev) { _, rev in draft?.take(notes, rev: rev) }
+        // Someone added before anything was typed makes it a file too
+        .onChange(of: vault.meeting(current.id) != nil) { _, there in if there, workspace.draft?.id == current.id { workspace.draft = nil } }
         .onChange(of: scenePhase) { _, phase in if phase != .active { saveBeforeSleep() } }
         .onDisappear(perform: leave)
         // Here, not on the transcript: that goes when the window gets narrow
@@ -375,7 +381,7 @@ private struct MeetingWorkspace: View {
                 Text(current.note.title).font(.serif(.title2)).foregroundStyle(Theme.ink).lineLimit(2).accessibilityAddTraits(.isHeader)
             }
             Text([subtitle(current.note), folderName].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.inkMuted)
-            if vault.meeting(current.id) != nil { WhoWasThere(meeting: current, mine: mine && !opening && !recording) }
+            WhoWasThere(meeting: current, mine: mine && !opening && !recording, unwritten: workspace.draft.flatMap { $0.id == current.id ? $0 : nil })
             if !mine {
                 Label(editThere(vault.recordedOn(current.note) ?? "another device"), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
             }
@@ -401,11 +407,31 @@ private struct MeetingWorkspace: View {
 
     @ViewBuilder private var notesPane: some View {
         if let draft {
-            NotesEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved).disabled(opening)
+            let boxes = hasBoxes(draft.text)
+            if reading, boxes {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Button("Edit notes", systemImage: "square.and.pencil") { reading = false }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                            Spacer()
+                            CopyButton(text: draft.text, what: "notes")
+                        }
+                        NotesReading(text: draft.text) { box, done in await tickLine(box, done, in: current, vault: vault, housekeeper: housekeeper) }
+                    }
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24).padding(.bottom, 24)
+                }
+                .disabled(opening)
+            } else {
+                NotesEditor(
+                    text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved, people: vault.peopleThere(current.note),
+                    read: boxes ? { reading = true } : nil).disabled(opening)
+            }
         } else {
             ScrollView {
                 Group {
-                    if notes.isEmpty { Text("No notes.").foregroundStyle(Theme.inkMuted) } else { MarkdownBlocks(text: notes) }
+                    if notes.isEmpty { Text("No notes.").foregroundStyle(Theme.inkMuted) } else { NotesReading(text: notes) }
                 }
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -531,7 +557,28 @@ private struct CopyAll: View {
 struct NotesEditor: View {
     @Binding var text: String
     var problem = false
+    /// Who was there, to name in a promise
+    var people: [String] = []
+    /// Back to the notes as they read, with their boxes
+    var read: (() -> Void)?
+    @State private var selection: TextSelection?
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.pageIsShort) private var short
+
+    /// Marks the line the cursor is on, or the last one before anything was typed here
+    private func mark(_ mark: LineMark) {
+        var at = (text as NSString).length
+        if case let .selection(range)? = selection?.indices, range.lowerBound <= text.endIndex { at = range.lowerBound.utf16Offset(in: text) }
+        let change = markLine(text, at: at, as: mark, people: people)
+        let new = (text as NSString).replacingCharacters(in: change.range, with: change.text)
+        guard new != text else { return }
+        // Let go of first: a place in the old text means nothing in the new
+        selection = nil
+        text = new
+        let end = String.Index(utf16Offset: change.range.location + (change.text as NSString).length, in: new)
+        selection = TextSelection(insertionPoint: end)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !short || problem { HStack {
@@ -540,7 +587,13 @@ struct NotesEditor: View {
                 Spacer()
                 CopyButton(text: text, what: "notes")
             } }
-            TextEditor(text: $text)
+            if enabled {
+                HStack(spacing: 10) {
+                    MarkButtons(people: people, mark: mark)
+                    if let read { Button("Done", action: read).font(.subheadline.weight(.medium)).frame(minWidth: 44, minHeight: 44).accessibilityHint("Shows the notes with boxes to tick") }
+                }
+            }
+            TextEditor(text: $text, selection: $selection)
                 .scrollContentBackground(.hidden).foregroundStyle(Theme.ink).lineSpacing(4).tint(Theme.accentStrong)
                 .accessibilityLabel("My notes")
                 // A tap in the empty space under the notes can leave the cursor before the first

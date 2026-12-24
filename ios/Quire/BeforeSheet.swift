@@ -1,5 +1,5 @@
 // Before you meet (a prototype), on the iPhone and iPad: choose who, and one sheet says where you
-// left off. It is read from the summaries on this device; no AI is asked and nothing is sent.
+// left off. It is read from the summaries and typed notes on this device; no AI is asked and nothing is sent.
 
 import RecordingKit
 import SwiftUI
@@ -79,7 +79,7 @@ private struct BeforeSheet: View {
                     } else {
                         ProgressView().frame(maxWidth: .infinity)
                     }
-                    Text(here("Read from the summaries on this iPhone. Nothing is sent.")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                    Text(here("Read from the summaries and notes on this iPhone. Nothing is sent.")).font(.footnote).foregroundStyle(Theme.inkMuted)
                 }
                 .padding(20).frame(maxWidth: 760).frame(maxWidth: .infinity)
             }
@@ -139,7 +139,18 @@ private struct BeforeSheet: View {
             }
             .font(.footnote)
         } else {
-            whoAreYou(web)
+            // A line written for "me" is known without asking
+            if !b.yours.isEmpty { Promises(title: "You agreed to", promises: b.yours, showOwner: false, few: Self.few, open: open) }
+            whoAreYou(web, more: !b.yours.isEmpty)
+        }
+        if !b.opening.isEmpty {
+            Card {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("From your last notes").font(.headline).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                    ForEach(Array(b.opening.enumerated()), id: \.offset) { _, line in Text(line).foregroundStyle(Theme.ink) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         if !b.earlier.isEmpty {
             Card {
@@ -167,11 +178,11 @@ private struct BeforeSheet: View {
     private func open(_ id: String) { if let m = vault.meeting(id) { openMeeting(m) } }
 
     /// Asked once, for "You agreed to"
-    private func whoAreYou(_ web: PeopleWeb) -> some View {
+    private func whoAreYou(_ web: PeopleWeb, more: Bool) -> some View {
         Card {
             VStack(alignment: .leading, spacing: 8) {
-                Text("You agreed to").font(.headline).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                Text("Say which name is yours to see your side.").font(.subheadline).foregroundStyle(Theme.inkMuted)
+                Text(more ? "Your name in summaries" : "You agreed to").font(.headline).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                Text(more ? "Say which name is yours to see what they say you agreed to too." : "Say which name is yours to see your side.").font(.subheadline).foregroundStyle(Theme.inkMuted)
                 Menu("Which one is you?") {
                     ForEach(web.sorted(.most).filter { !chosen.contains($0.id) }.prefix(30)) { p in Button(p.person.name) { me = p.id } }
                 }
@@ -193,13 +204,13 @@ private struct Promises: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title).font(.headline).foregroundStyle(Theme.ink).padding(16).accessibilityAddTraits(.isHeader)
-            if promises.isEmpty { Text("Nothing in the summaries.").foregroundStyle(Theme.inkMuted).padding([.horizontal, .bottom], 16) }
+            if promises.isEmpty { Text("Nothing in the summaries or notes.").foregroundStyle(Theme.inkMuted).padding([.horizontal, .bottom], 16) }
             ForEach(all ? promises : Array(promises.prefix(few))) { p in
                 Rectangle().fill(Theme.line).frame(height: 1)
                 Button { open(p.meeting) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.item.task).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
-                        Text(about(p)).font(.footnote).foregroundStyle(Theme.inkMuted).multilineTextAlignment(.leading)
+                        Text(about(p)).font(.footnote).foregroundStyle(p.late ? Theme.accentStrong : Theme.inkMuted).multilineTextAlignment(.leading)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(.rect)
                 }
@@ -215,7 +226,7 @@ private struct Promises: View {
 
     private func about(_ p: Promised) -> String {
         let meeting = vault.meeting(p.meeting).map { m in "\(meetingLabel(m.note).title), \(shortDate(meetingLabel(m.note)))" }
-        return [showOwner ? p.item.owner : nil, p.item.due.map { "Due \($0)" }, meeting].compactMap(\.self).joined(separator: " · ")
+        return [showOwner ? p.item.owner : nil, p.item.due.map { p.late ? "Late, due \($0)" : "Due \($0)" }, meeting].compactMap(\.self).joined(separator: " · ")
     }
 }
 

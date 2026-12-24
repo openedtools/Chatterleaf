@@ -352,8 +352,11 @@ struct PersonDetail: View {
     @State private var preparing = false
     @State private var agreed: [Agreed] = []
 
-    private struct Agreed: Sendable { let meeting: VaultMeeting; let item: ActionItem }
-    private struct AgreedKey: Equatable { let id: String; let names: [String]; let meetings: [String] }
+    /// Whose device this is, for what their notes say "me" took on
+    @AppStorage(mePersonKey) private var me = ""
+
+    private struct Agreed: Sendable { let meeting: VaultMeeting; let item: ActionItem; let late: Bool }
+    private struct AgreedKey: Equatable { let id: String; let me: String; let people: [String]; let meetings: [String] }
 
     var body: some View {
         let web = vault.web, id = samePeople(vault.people)[id] ?? id
@@ -411,12 +414,13 @@ struct PersonDetail: View {
             }
             .beforeYouMeet($preparing, with: id, openMeeting: openMeeting)
             // Every summary in the library is read, so away from the screen's own work
-            .task(id: AgreedKey(id: id, names: web.people.map(\.person.name), meetings: vault.allMeetings.map { "\($0.id) \($0.note.rev)" })) {
-                let (name, names, all) = (p.person.name, web.people.map(\.person.name), vault.allMeetings)
+            .task(id: AgreedKey(id: id, me: me, people: vault.people.map { "\($0.id) \($0.rev)" }, meetings: vault.allMeetings.map { "\($0.id) \($0.note.rev)" })) {
+                let (me, people, all) = (me.isEmpty ? nil : me, vault.people, vault.allMeetings)
                 let found = await Task.detached {
-                    Array(newestFirst(all).flatMap { m in
-                        actionItems(bodySections(m.note.body).summary ?? "").filter { owns($0.owner, name, among: names) }.map { Agreed(meeting: m, item: $0) }
-                    }.prefix(20))
+                    let names = NamesKnown(people)
+                    let there = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                    let theirs = newestFirst(all).flatMap { VaultKit.promised(in: $0.note, me: me, names: names).filter { !$0.done && $0.by.contains(id) } }
+                    return lateFirst(theirs).prefix(20).compactMap { p in there[p.meeting].map { Agreed(meeting: $0, item: p.item, late: p.late) } }
                 }.value
                 if !Task.isCancelled { agreed = found }
             }
@@ -430,7 +434,7 @@ struct PersonDetail: View {
         }
     }
 
-    /// What they agreed to do, from every summary, the newest meeting first
+    /// What they agreed to do, from every summary and the typed notes, late ones first, then the newest meeting
     @ViewBuilder private var promised: some View {
         if !agreed.isEmpty {
             group("Agreed to do") {
@@ -438,7 +442,7 @@ struct PersonDetail: View {
                     line { openMeeting(i.meeting) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(i.item.task).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
-                            Text([i.item.due.map { "Due \($0)" }, i.meeting.note.title].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                            Text([i.item.due.map { i.late ? "Late, due \($0)" : "Due \($0)" }, i.meeting.note.title].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
                         }
                         Spacer(minLength: 0)
                     }
@@ -535,6 +539,8 @@ struct WhoWasThere: View {
     @Environment(VaultStore.self) private var vault
     let meeting: VaultMeeting
     let mine: Bool
+    /// The meeting when it is new and has no file yet
+    var unwritten: VaultMeeting?
     @State private var naming = false
 
     var body: some View {
@@ -547,7 +553,7 @@ struct WhoWasThere: View {
             }
             .font(.subheadline).foregroundStyle(Theme.accentStrong).frame(minHeight: 32)
             .accessibilityHint("Say who was in this meeting")
-            .sheet(isPresented: $naming) { NamePeople(meeting: meeting) }
+            .sheet(isPresented: $naming) { NamePeople(meeting: meeting, unwritten: unwritten) }
         } else if !names.isEmpty {
             Label(names.joined(separator: ", "), systemImage: "person.2").font(.subheadline).foregroundStyle(Theme.inkMuted).lineLimit(2)
         }
@@ -559,6 +565,7 @@ private struct NamePeople: View {
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(\.dismiss) private var dismiss
     let meeting: VaultMeeting
+    let unwritten: VaultMeeting?
     private enum Choice: Hashable { case voice(Int64), someone }
     @State private var choosing: Choice?
 
@@ -613,7 +620,7 @@ private struct NamePeople: View {
             .navigationDestination(item: $choosing) { choice in
                 let slot: Int64? = if case let .voice(s) = choice { s } else { nil }
                 ChoosePerson(meeting: current, title: slot == nil ? "Add someone" : "Who is this?") { name in
-                    Task { await housekeeper.name(current, slot: slot, as: name, vault: vault) }
+                    Task { await housekeeper.name(current, slot: slot, as: name, unwritten: unwritten, vault: vault) }
                 }
             }
         }

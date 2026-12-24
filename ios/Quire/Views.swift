@@ -472,6 +472,8 @@ struct HomeView: View {
     var onContinue: (String) -> Void = { _ in }
     /// How far the page has scrolled, up to the point where the title has shrunk (PAD8)
     @State private var scrolled: CGFloat = 0
+    /// A new meeting being typed
+    @State private var written: VaultMeeting?
 
     var body: some View {
         ScrollView {
@@ -496,6 +498,11 @@ struct HomeView: View {
                     AnyLayout(textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 28))) {
                         Button("Recording options") { showStart = true }
                         Button("Record my thoughts", action: onThoughts)
+                    }
+                    .font(.subheadline).underline().foregroundStyle(Theme.ink)
+                    // The iPad's New meeting: notes, and who was there, with nothing recorded
+                    Button("Write without recording") {
+                        written = VaultMeeting(note: typedMeeting(title: defaultRecordingTitle(Date()), now: Date(), deviceID: phoneDeviceID()), folderID: nil, segments: [])
                     }
                     .font(.subheadline).underline().foregroundStyle(Theme.ink)
                     if let latest {
@@ -558,6 +565,9 @@ struct HomeView: View {
         .scrollEdgeEffectHidden(true, for: .top)
         // Home has no bar of its own; an empty one would still draw its glass above the header
         .toolbarVisibility(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: Binding(get: { written != nil }, set: { if !$0 { written = nil } })) {
+            if let written { MeetingView(meeting: written, isNew: true) }
+        }
         .overlay(alignment: .top) { HomeHeader(shrink: scrolled / 60).arrives(0) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Every pixel is the page: without this, Home could come up narrower than the screen (PAD1).
@@ -932,6 +942,9 @@ func subtitle(_ note: Note) -> String {
     return "\(date) · \(clock(Double(d)))"
 }
 
+/// Typed with no recording, so far
+func isTyped(_ meeting: VaultMeeting) -> Bool { meeting.note.source == "typed" && (meeting.segments ?? []).isEmpty }
+
 struct MeetingView: View {
     @State private var deleting: VaultMeeting?
     @Environment(\.dismiss) private var dismiss
@@ -949,11 +962,19 @@ struct MeetingView: View {
     /// The meeting this page was opened for. State, so it stays that one when the row or link
     /// that opened it comes to show another (Home's latest recording)
     @State private var meeting: VaultMeeting
-    init(meeting: VaultMeeting) { _meeting = State(initialValue: meeting) }
-    @State private var tab = 0
+    /// A new one with no file yet, opened to type in
+    private let isNew: Bool
+    init(meeting: VaultMeeting, isNew: Bool = false) {
+        _meeting = State(initialValue: meeting)
+        self.isNew = isNew
+        // One that was only typed has no transcript to begin with
+        _tab = State(initialValue: isTyped(meeting) ? 2 : 0)
+        _writing = State(initialValue: isNew)
+    }
+    @State private var tab: Int
     @State private var jump: Int?
     @State private var asking = false
-    @State private var writing = false
+    @State private var writing: Bool
     @State private var correcting = false
     @State private var suggested: String?
     @State private var suggesting = false
@@ -965,6 +986,7 @@ struct MeetingView: View {
     }
 
     private var mine: Bool { housekeeper.isPhoneMeeting(current.note) }
+    private var unwritten: VaultMeeting? { isNew && vault.meeting(meeting.id) == nil ? meeting : nil }
 
     private func move(to folderID: String?) {
         let id = current.id
@@ -1017,9 +1039,9 @@ struct MeetingView: View {
                                 Text(subtitle(current.note)).font(.subheadline).foregroundStyle(Theme.inkMuted)
                             }
                         }
-                        WhoWasThere(meeting: current, mine: mine)
+                        WhoWasThere(meeting: current, mine: mine, unwritten: unwritten)
                     }
-                    AudioSection(meeting: current)
+                    if !isTyped(current) { AudioSection(meeting: current) }
                     SectionTabs(selection: $tab, titles: ["Transcript", isThoughts(current.note) ? "Prompt" : "Summary", "Notes"])
                     HStack {
                         Spacer()
@@ -1034,11 +1056,15 @@ struct MeetingView: View {
                     case 1: SummarySection(meeting: current)
                     default:
                         let notes = bodySections(current.note.body).notes
-                        section(notes, empty: mine ? "Add what you want to remember. The summary builds on your notes." : "No notes.")
+                        if let notes {
+                            NotesReading(text: notes, tick: mine ? { box, done in await tickLine(box, done, in: current, vault: vault, housekeeper: housekeeper) } : nil)
+                        } else {
+                            Text(mine ? "Add what you want to remember. The summary builds on your notes." : "No notes.").foregroundStyle(Theme.inkMuted)
+                        }
                         if mine { Button(notes == nil ? "Write notes" : "Edit notes", systemImage: "square.and.pencil") { writing = true }.buttonStyle(.bordered) }
                     }
                     if mine {
-                        Label(here("Recorded on this iPhone."), systemImage: deviceName == "iPad" ? "ipad" : "iphone").font(.footnote).foregroundStyle(Theme.sage)
+                        Label(here(isTyped(current) ? "Written on this iPhone." : "Recorded on this iPhone."), systemImage: deviceName == "iPad" ? "ipad" : "iphone").font(.footnote).foregroundStyle(Theme.sage)
                     } else {
                         Label(editThere(vault.recordedOn(current.note) ?? "another device"), systemImage: "lock")
                             .font(.footnote).foregroundStyle(Theme.sage)
@@ -1060,7 +1086,7 @@ struct MeetingView: View {
                     .accessibilityLabel("Ask about this meeting")
             }
             // Any meeting can be renamed and moved (F-SYNC-5); only this phone's own are continued
-            if mine || vault.rootURL != nil {
+            if unwritten == nil, mine || vault.rootURL != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         // Record more onto this meeting (2026-12-01)
@@ -1103,7 +1129,7 @@ struct MeetingView: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { if let name = newName { rename(name) } }
         }
-        .sheet(isPresented: $writing) { PhoneNotesEditor(meeting: current) }
+        .sheet(isPresented: $writing) { PhoneNotesEditor(meeting: current, unwritten: unwritten) }
         .sheet(isPresented: $correcting) { TranscriptEditor(meeting: current) }
         .sheet(isPresented: $asking) {
             NavigationStack {
@@ -1182,13 +1208,6 @@ struct MeetingView: View {
         vault.speakerName(slot, in: current.note)
     }
 
-    @ViewBuilder private func section(_ text: String?, empty: String) -> some View {
-        if let text {
-            MarkdownBlocks(text: text)
-        } else {
-            Text(empty).foregroundStyle(Theme.inkMuted)
-        }
-    }
 }
 
 /// A meeting's summary, shared by the iPhone's Summary tab and the iPad's Summary pane.

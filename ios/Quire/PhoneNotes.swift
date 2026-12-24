@@ -7,7 +7,12 @@ import VaultKit
 struct PhoneNotesEditor: View {
     /// Stays the meeting it was opened for, like the page behind it
     @State private var meeting: VaultMeeting
-    init(meeting: VaultMeeting) { _meeting = State(initialValue: meeting) }
+    /// The meeting when it is new and has no file yet
+    private let unwritten: VaultMeeting?
+    init(meeting: VaultMeeting, unwritten: VaultMeeting? = nil) {
+        _meeting = State(initialValue: meeting)
+        self.unwritten = unwritten
+    }
     @Environment(VaultStore.self) private var vault
     @Environment(Housekeeper.self) private var housekeeper
     @Environment(\.dismiss) private var dismiss
@@ -17,7 +22,7 @@ struct PhoneNotesEditor: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let draft { NotesEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved) }
+                if let draft { NotesEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved, people: vault.peopleThere(vault.meeting(meeting.id)?.note ?? meeting.note)) }
             }
             .padding(.top, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -26,7 +31,7 @@ struct PhoneNotesEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .onAppear { if draft == nil { draft = OpenDrafts.shared.draft(meeting.id) { notesDraft(of: meeting, vault: vault, housekeeper: housekeeper) } } }
+        .onAppear { if draft == nil { draft = OpenDrafts.shared.draft(meeting.id) { notesDraft(of: meeting, unwritten: unwritten, vault: vault, housekeeper: housekeeper) } } }
         .onChange(of: vault.meeting(meeting.id)?.note.rev) { _, rev in
             if let rev, let note = vault.meeting(meeting.id)?.note { draft?.take(bodySections(note.body).notes ?? "", rev: rev) }
         }
