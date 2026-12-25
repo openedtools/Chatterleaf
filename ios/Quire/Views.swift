@@ -1020,7 +1020,7 @@ func listSubtitle(_ note: Note) -> String {
 func subtitle(_ note: Note) -> String {
     let date = displayDate(note.created)
     guard let d = note.durationS else { return date }
-    return "\(date) · \(clock(Double(d)))"
+    return "\(date) · \(howLong(Double(d)))"
 }
 
 /// Typed with no recording, so far
