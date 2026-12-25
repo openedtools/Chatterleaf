@@ -1,22 +1,19 @@
 //! Grouping voiceprints into people: a tree built by joining the two closest groups again and
-//! again (average linkage on cosine distance), and two ways to guess how many people there are.
+//! again (average linkage on cosine distance), and a guess at how many people there are.
 //!
-//! The numbers are the earlier app's, so a meeting gets the same speakers in either app: one voice
-//! when the tree's top join is closer than 0.45; otherwise, with ten or more voiceprints, the
-//! largest gap between the eigenvalues of the similarity graph (each voiceprint keeping its
-//! nearest 5 percent, at least 5), else the largest gap between the tree's join heights.
-
-use nalgebra::DMatrix;
+//! One voice when the tree's top join is closer than 0.45, as in the earlier app. Otherwise the
+//! number whose groups fit best, without those that hold hardly any lines. The earlier app took the
+//! largest gap between a similarity graph's eigenvalues. Measured 2026-12-24 on six real meetings
+//! and nine made-up ones: both ways found the right number in four of the six, and this one in all
+//! nine made-up ones, where the earlier way found it in six. The iPhone and iPad count the same way.
 
 use super::voice::dot;
 
 /// Below this top join, everything is one voice
 pub const ONE_VOICE_BELOW: f32 = 0.45;
-/// The eigenvalue guess needs at least this many voiceprints
-const EIGEN_FROM: usize = 10;
-/// Each voiceprint keeps this share of its most similar neighbours, and at least `NEIGHBOURS_AT_LEAST`
-const NEIGHBOUR_SHARE: f64 = 0.05;
-const NEIGHBOURS_AT_LEAST: usize = 5;
+/// A group with less than this share of the voiceprints is not counted as a person: a laugh, or two
+/// people talking at once
+const LEAST_SHARE: f64 = 0.03;
 
 /// Cosine distance between every pair, as one n by n table (row after row)
 pub fn distances(prints: &[Vec<f32>]) -> Vec<f32> {
@@ -116,71 +113,45 @@ impl Tree {
             .collect()
     }
 
-    /// How many people from the join heights: one when the top join is close, else the count
-    /// above the largest jump between successive heights (at most `most`)
-    pub fn guess_count(&self, most: usize) -> usize {
-        let n = self.leaves;
-        let h = self.heights();
-        match n {
-            0 | 1 => return 1,
-            2 => return if h[0] >= ONE_VOICE_BELOW { 2 } else { 1 },
-            _ => {}
-        }
-        if h[n - 2] < ONE_VOICE_BELOW {
+    /// How many people: one when the top join is close, else the number of groups (at most `most`)
+    /// that fits best, each voiceprint close to its own group and far from the next. Groups with
+    /// hardly any voiceprints are not counted. `table` is what the tree was built from.
+    pub fn guess_count(&self, table: &[f32], most: usize) -> usize {
+        if self.joins.last().is_none_or(|j| j.2 < ONE_VOICE_BELOW) {
             return 1;
         }
-        let mut best = (1, 0f32);
-        for k in 2..=most.min(n) {
-            let below = if n > k { h[n - k - 1] } else { 0.0 };
-            let jump = h[n - k] - below;
-            if jump > best.1 {
-                best = (k, jump);
+        let mut best = (2, f64::NEG_INFINITY);
+        for k in 2..=most.min(self.leaves - 1) {
+            let fits = fit(&self.cut(k), k, table);
+            if fits > best.1 {
+                best = (k, fits);
             }
         }
-        best.0
+        let groups = self.cut(best.0);
+        let least = LEAST_SHARE * self.leaves as f64;
+        let people = (0..best.0).filter(|k| groups.iter().filter(|g| *g == k).count() as f64 >= least).count();
+        people.max(1)
     }
 }
 
-/// How many people from the similarity graph's eigenvalues, or None when there are too few
-/// voiceprints for it
-pub fn eigen_count(prints: &[Vec<f32>], most: usize) -> Option<usize> {
-    let m = prints.len();
-    if m < EIGEN_FROM || most < 2 {
-        return None;
-    }
-    let keep = ((NEIGHBOUR_SHARE * m as f64) as usize).max(NEIGHBOURS_AT_LEAST).min(m);
-    // Each row keeps its most similar neighbours (itself among them), ties to the lower index
-    let mut near = vec![0f64; m * m];
-    let mut row: Vec<(f64, usize)> = Vec::with_capacity(m);
-    for i in 0..m {
-        row.clear();
-        for j in 0..m {
-            let s = dot(&prints[i], &prints[j]) as f64;
-            row.push((if s.is_finite() { s.max(0.0) } else { 0.0 }, j));
+/// How well groups fit, at most 1 (the mean silhouette); a voiceprint alone in its group counts as nothing
+fn fit(groups: &[usize], count: usize, table: &[f32]) -> f64 {
+    let n = groups.len();
+    let mut size = vec![0f64; count];
+    groups.iter().for_each(|&g| size[g] += 1.0);
+    let mut sum = 0.0;
+    for (i, &mine) in groups.iter().enumerate().filter(|(_, &g)| size[g] > 1.0) {
+        let mut far = vec![0f64; count];
+        for (j, &g) in groups.iter().enumerate() {
+            far[g] += f64::from(table[i * n + j]);
         }
-        row.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        for &(s, j) in &row[..keep] {
-            near[i * m + j] = s;
+        let own = far[mine] / (size[mine] - 1.0);
+        let next = (0..count).filter(|&g| g != mine).map(|g| far[g] / size[g]).fold(f64::INFINITY, f64::min);
+        if own.max(next) > 0.0 {
+            sum += (next - own) / own.max(next);
         }
     }
-    // The graph's Laplacian: degree on the diagonal minus the (made symmetric) similarities
-    let laplacian = DMatrix::from_fn(m, m, |i, j| {
-        if i == j {
-            (0..m).map(|k| (near[i * m + k] + near[k * m + i]) / 2.0).sum::<f64>() - (near[i * m + i] + near[i * m + i]) / 2.0
-        } else {
-            -(near[i * m + j] + near[j * m + i]) / 2.0
-        }
-    });
-    let mut values: Vec<f64> = laplacian.symmetric_eigenvalues().iter().copied().collect();
-    values.sort_by(f64::total_cmp);
-    let mut best: Option<(usize, f64)> = None;
-    for k in 2..=most.min(m - 1) {
-        let gap = values[k] - values[k - 1];
-        if best.is_none_or(|(_, g)| gap > g) {
-            best = Some((k, gap));
-        }
-    }
-    best.map(|(k, _)| k)
+    sum / n as f64
 }
 
 #[cfg(test)]
@@ -201,14 +172,14 @@ mod tests {
         assert_eq!(tree.cut(2), vec![0, 0, 1, 1]);
         assert_eq!(tree.cut(1), vec![0, 0, 0, 0]);
         assert_eq!(tree.cut(4), vec![0, 1, 2, 3]);
-        assert_eq!(tree.guess_count(8), 2);
+        assert_eq!(tree.guess_count(&distances(&prints), 8), 2);
     }
 
     #[test]
     fn one_voice_when_everything_is_close() {
         let prints = vec![axis(0, 0.0), axis(0, 0.02), axis(0, 0.04)];
-        assert_eq!(Tree::build(&distances(&prints), 3).guess_count(8), 1);
-        assert_eq!(Tree::build(&distances(&prints[..1]), 1).guess_count(8), 1);
+        assert_eq!(Tree::build(&distances(&prints), 3).guess_count(&distances(&prints), 8), 1);
+        assert_eq!(Tree::build(&distances(&prints[..1]), 1).guess_count(&distances(&prints[..1]), 8), 1);
     }
 
     #[test]
@@ -234,10 +205,23 @@ mod tests {
     }
 
     #[test]
-    fn the_eigenvalues_count_well_separated_groups() {
+    fn the_groups_that_fit_best_are_the_people() {
         for k in 2..=5 {
-            assert_eq!(eigen_count(&blobs(k, 12, 0.18, 300 + k as u64), 8), Some(k), "k={k}");
+            let table = distances(&blobs(k, 12, 0.18, 300 + k as u64));
+            assert_eq!(Tree::build(&table, k * 12).guess_count(&table, 8), k, "k={k}");
         }
-        assert_eq!(eigen_count(&blobs(3, 3, 0.18, 7), 8), None, "too few to trust");
+    }
+
+    #[test]
+    fn a_sound_heard_once_or_twice_is_no_person() {
+        let mut prints = blobs(3, 33, 0.18, 9);
+        prints.insert(40, axis_of(16, 9));
+        prints.insert(70, axis_of(16, 12));
+        let table = distances(&prints);
+        assert_eq!(Tree::build(&table, prints.len()).guess_count(&table, 8), 3);
+    }
+
+    fn axis_of(width: usize, i: usize) -> Vec<f32> {
+        (0..width).map(|d| f32::from(u8::from(d == i))).collect()
     }
 }

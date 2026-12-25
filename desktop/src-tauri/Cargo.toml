@@ -91,7 +91,6 @@ trash = "5"
 libc = "0.2"
 # AE6 package 5, speakers from saved audio: the voice model's sound features and the grouping
 realfft = "3.5"
-nalgebra = { version = "0.34", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
