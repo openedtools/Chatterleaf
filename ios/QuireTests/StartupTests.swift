@@ -2,7 +2,9 @@
 // prepared once (loaded, then warmed up) before the microphone starts; speech that waits shows a
 // quiet line; a failed start names its step and a short error label, never any meeting text.
 
+import AVFoundation
 import Foundation
+import RecordingKit
 import Testing
 @testable import Quire
 
@@ -255,4 +257,55 @@ private let nowhere = URL(fileURLWithPath: "/nowhere")
     await first
     #expect(recorder.language == "fr-FR")
     #expect(try await transcriber.transcribe([0]) == "fr-FR")
+}
+
+@Test @MainActor func wordsSaidBeforeAChangeOfLanguageKeepTheirOwn() async throws {
+    let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in
+        { _ in
+            try await Task.sleep(for: .milliseconds(60))
+            return Heard(text: AppleSpeech.language(of: place) ?? "none")
+        }
+    })
+    try await transcriber.prepare(from: AppleSpeech.place("en-US"))
+    let recorder = Recorder(testTranscriber: transcriber, language: "en-US", folder: .temporaryDirectory)
+    func piece(_ at: Double) -> AudioPiece { AudioPiece(start: at, samples: [Float](repeating: 0.1, count: 16_000)) }
+    // Three pieces are waiting when the language changes, and one comes after it
+    recorder.testArrive([piece(0), piece(1), piece(2)])
+    await recorder.listen(for: "de-DE")
+    recorder.testArrive([piece(3)])
+    for _ in 0..<200 where recorder.lines.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(recorder.lines.map(\.text) == ["en-US", "en-US", "en-US", "de-DE"])
+}
+
+@Test @MainActor func aModelThatDoesNotLoadAfterStopStillEndsTheSaving() async throws {
+    let recorder = Recorder(testTranscribe: { _ in "words" }, folder: .temporaryDirectory)
+    recorder.testModelLoads()
+    recorder.testArrive([AudioPiece(start: 0, samples: [Float](repeating: 0.1, count: 16_000))])
+    await recorder.stop()
+    #expect(recorder.phase == .finishing, "it waits for the model")
+    recorder.testModelFails()
+    #expect(recorder.phase == .done, "and does not wait for ever")
+    #expect(recorder.interruptionNote?.contains("could not be loaded") == true)
+}
+
+@Test func theMicrophoneWaitsForTheModelWhereNoSoundWouldBeLeft() {
+    #expect(Recorder.keepsSound(transcriptOnly: false, retention: .d7, resume: nil))
+    #expect(!Recorder.keepsSound(transcriptOnly: true, retention: .d7, resume: nil))
+    #expect(!Recorder.keepsSound(transcriptOnly: false, retention: .off, resume: nil))
+}
+
+@Test func withoutAModelALineIsAProblemAndNotSilence() async {
+    let transcriber = Transcriber(roomForTwo: { false }, open: { _, _ in throw URLError(.cannotOpenFile) })
+    await #expect(throws: (any Error).self) { try await transcriber.hear([0]) }
+}
+
+@Test @MainActor func nothingIsPlayedOverARecording() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("over-\(UUID().uuidString).aac")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try RecordingAudio.writeSilence(2, to: try RecordingAudio.makeFile(at: url))
+    let playback = AudioPlayback(url: url)
+    let recorder = Recorder(testTranscribe: { _ in "" }, folder: .temporaryDirectory)
+    recorder.testIsCurrent()
+    playback.toggle()
+    #expect(!playback.playing && playback.refused)
 }

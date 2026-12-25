@@ -1,65 +1,8 @@
-// From who was heard when to who said each line ("Detect speakers", as on the desktop). The speech
-// model writes the lines and a second model says which voice spoke from when to when; here the two
-// are put together, and names already given stay with the voices they were given to.
+// The meeting's people after "Detect speakers" (who said which line is VoiceGroups.swift): names
+// already given stay with the voices they were given to.
 
 import Foundation
 import VaultKit
-
-/// One voice speaking, from the speaker model
-public struct VoiceTurn: Equatable, Sendable {
-    public let voice: String
-    public let start, end: Double
-    public init(voice: String, start: Double, end: Double) { (self.voice, self.start, self.end) = (voice, start, end) }
-}
-
-/// A line this short can fall between two turns; it then goes with the line before it
-private let shortLine = 2.0
-
-/// The speaker of each line by line ID, numbered from 1 in the order they first speak. A line goes
-/// to whoever speaks longest in it. A longer line in which no voice was heard has no speaker.
-public func whoSaid(_ lines: [Segment], turns: [VoiceTurn]) -> [String: Int64] {
-    let lines = lines.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
-    let turns = turns.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
-    // How far any turn up to here reaches, so the search can start at the first that may matter
-    var reach: [Double] = []
-    for turn in turns { reach.append(max(reach.last ?? 0, turn.end)) }
-    var voices: [String?] = lines.map { line in
-        var spoke: [(voice: String, seconds: Double)] = []
-        var i = reach.firstIndexSorted { $0 > line.start }
-        while i < turns.count, turns[i].start < line.end {
-            let shared = min(line.end, turns[i].end) - max(line.start, turns[i].start)
-            if shared > 0 {
-                if let k = spoke.firstIndex(where: { $0.voice == turns[i].voice }) { spoke[k].seconds += shared } else { spoke.append((turns[i].voice, shared)) }
-            }
-            i += 1
-        }
-        // On a tie, the first to speak
-        return spoke.reduce(nil as (voice: String, seconds: Double)?) { best, one in best.map { $0.seconds >= one.seconds ? $0 : one } ?? one }?.voice
-    }
-    let heard = voices
-    for i in voices.indices where voices[i] == nil && lines[i].end - lines[i].start < shortLine {
-        voices[i] = heard[..<i].last { $0 != nil } ?? heard[i...].first { $0 != nil } ?? nil
-    }
-    var (numbers, said): ([String: Int64], [String: Int64]) = ([:], [:])
-    for (line, voice) in zip(lines, voices) {
-        guard let voice else { continue }
-        if numbers[voice] == nil { numbers[voice] = Int64(numbers.count + 1) }
-        said[line.id] = numbers[voice]
-    }
-    return said
-}
-
-private extension Array where Element == Double {
-    /// The first index `holds` is true for, in a list where it stays true from there on
-    func firstIndexSorted(_ holds: (Double) -> Bool) -> Int {
-        var (low, high) = (0, count)
-        while low < high {
-            let middle = (low + high) / 2
-            if holds(self[middle]) { high = middle } else { low = middle + 1 }
-        }
-        return low
-    }
-}
 
 /// The meeting's people after its lines got new speakers. A new speaker takes the name of an old one
 /// when at least half of the time they speak was that old one's; a name goes to one speaker. Nobody

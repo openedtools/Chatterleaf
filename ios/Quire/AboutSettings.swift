@@ -45,7 +45,7 @@ struct LicencesView: View {
 
     private let items = [
         Item(name: "Parakeet TDT 0.6B v3", by: "Speech model by NVIDIA, under the Creative Commons Attribution 4.0 licence (creativecommons.org/licenses/by/4.0). Converted to Core ML by FluidInference.", file: nil),
-        Item(name: "Speaker model", by: "Community-1 by pyannote, with voice prints by WeSpeaker and voice grouping by BUT Speech@FIT, under the Creative Commons Attribution 4.0 licence (creativecommons.org/licenses/by/4.0). Changed: converted to Core ML by FluidInference.", file: nil),
+        Item(name: "Speaker model", by: "From Community-1 by pyannote, with voice prints by WeSpeaker, under the Creative Commons Attribution 4.0 licence (creativecommons.org/licenses/by/4.0). Changed: converted to Core ML by FluidInference.", file: nil),
         Item(name: "FluidAudio", by: "Runs the speech and speaker models. By FluidInference, Apache License 2.0.", file: "Apache-2.0"),
         Item(name: "fastcluster", by: "Part of FluidAudio. By Daniel Müllner and Google Inc., BSD licence.", file: "fastcluster"),
         Item(name: "NeMo text processing", by: "Part of FluidAudio. Apache License 2.0, with the works it lists.", file: "NemoTextProcessing"),

@@ -11,12 +11,13 @@ import SwiftUI
 import VaultKit
 
 let detectOnSaveKey = "detectSpeakersOnSave"
-let mostSpeakers = 8
+let mostSpeakers = mostVoices
 
-/// Finds who speaks when: the audio, how many people if known, and how far it is from 0 to 1
-typealias VoiceFinder = @Sendable (URL, Int?, @escaping @Sendable (Double) -> Void) async throws -> [VoiceTurn]
+/// Finds who said each line, by its ID: the audio, the lines, how many people if known, and how far
+/// it is from 0 to 1. Empty when no voice could be measured.
+typealias VoiceFinder = @Sendable (URL, [Segment], Int?, @escaping @Sendable (Double) -> Void) async throws -> [String: Int64]
 
-enum SpeakerProblem: Error { case unreadable, modelMissing }
+enum SpeakerProblem: Error { case unreadable }
 
 /// A recording as the speaker model reads it: 16 kHz, one channel, kept in a file rather than in
 /// memory, as an hour is 115 MB. The file has no name from the moment it is written, so nothing of
@@ -56,14 +57,17 @@ final class SpokenSound: AudioSampleSource, @unchecked Sendable {
             count += small.count
         }
         try out.close()
-        guard count > 0 else { throw SpeakerProblem.unreadable }
+        // Sound that stops being readable part way would leave the rest of the meeting without speakers
+        guard count > 0, Double(count) / 16_000 > audioLength(url) - 2 else { throw SpeakerProblem.unreadable }
         // Mapped, then its name taken away: the sound can still be read, and goes with this object
         data = try Data(contentsOf: plain, options: .alwaysMapped)
         sampleCount = count
     }
 
+    /// What there is, also when more is asked for than is left
     func copySamples(into destination: UnsafeMutablePointer<Float>, offset: Int, count: Int) throws {
-        guard offset >= 0, count >= 0, offset + count <= sampleCount else { throw SpeakerProblem.unreadable }
+        guard offset >= 0, offset < sampleCount, count > 0 else { return }
+        let count = min(count, sampleCount - offset)
         data.withUnsafeBytes { raw in
             let samples = raw.bindMemory(to: Int16.self)
             for i in 0..<count { destination[i] = Float(samples[offset + i]) / 32_767 }
@@ -80,43 +84,43 @@ final class SpokenSound: AudioSampleSource, @unchecked Sendable {
 }
 
 /// The real model, from the checked files only. Loaded here and not by the package, which would
-/// download a file it misses.
+/// download a file it misses. One voiceprint is made for each line and those are compared, as on the
+/// desktop: tried on made-up meetings, that put clearly more lines with the right person than the
+/// package's own way of finding turns.
 func findVoices(models folder: URL) -> VoiceFinder {
-    { audio, people, progress in
+    { audio, lines, people, progress in
         func model(_ name: String, _ units: MLComputeUnits) throws -> MLModel {
             let configuration = MLModelConfiguration()
             configuration.computeUnits = units
             return try MLModel(contentsOf: folder.appendingPathComponent("\(name).mlmodelc"), configuration: configuration)
         }
         // Not the graphics processor: iOS stops an app that uses it from the background
-        let began = Date()
-        let models = OfflineDiarizerModels(
-            segmentationModel: try model("Segmentation", .cpuAndNeuralEngine), fbankModel: try model("FBank", .cpuOnly),
-            embeddingModel: try model("Embedding", .cpuAndNeuralEngine), pldaRhoModel: try model("PldaRho", .cpuAndNeuralEngine),
-            pldaPsi: try pldaScales(folder.appendingPathComponent("plda-parameters.json")), compilationDuration: Date().timeIntervalSince(began))
+        let voice = try model("Embedding", .cpuAndNeuralEngine)
+        // Its models for finding turns are not used here, so they are neither downloaded nor loaded
+        let models = OfflineDiarizerModels(segmentationModel: voice, fbankModel: try model("FBank", .cpuOnly), embeddingModel: voice,
+                                           pldaRhoModel: voice, pldaPsi: [], compilationDuration: 0)
         var config = OfflineDiarizerConfig.default
-        if let people { config.clustering.numSpeakers = people } else { config.clustering.maxSpeakers = mostSpeakers }
+        config.embedding.batchSize = 8
         let manager = OfflineDiarizerManager(config: config)
         manager.initialize(models: models)
         let sound = try SpokenSound(reading: audio)
-        let found = try await manager.process(audioSource: sound, audioLoadingSeconds: 0) { done, total in
-            progress(total > 0 ? Double(done) / Double(total) : 0)
+        let length = Double(sound.sampleCount) / 16_000
+        let lines = lines.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+        let spans = lines.map { line -> Range<Double>? in
+            let (start, end) = (max(0, line.start), min(line.end, line.start + voiceMeasuredAtMost, length))
+            return end - start >= shortestVoice ? start..<end : nil
         }
-        return found.segments.map { VoiceTurn(voice: $0.speakerId, start: Double($0.startTimeSeconds), end: Double($0.endTimeSeconds)) }
+        let long = spans.indices.filter { spans[$0] != nil }
+        var prints = [[Float]?](repeating: nil, count: lines.count)
+        for at in stride(from: 0, to: long.count, by: 16) {
+            try Task.checkCancellation()
+            let some = long[at..<min(at + 16, long.count)]
+            for (i, print) in zip(some, try await manager.embedSpans(audioSource: sound, spans: some.map { spans[$0]! })) { prints[i] = print }
+            progress(Double(at + some.count) / Double(long.count))
+        }
+        let who = groupVoices(zip(lines, prints).map { MeasuredLine(seconds: $0.end - $0.start, print: $1) }, people: people)
+        return Dictionary(zip(lines.map(\.id), who), uniquingKeysWith: { a, _ in a })
     }
-}
-
-/// The scales the model compares voices with, from its own file
-func pldaScales(_ file: URL) throws -> [Double] {
-    struct Parameters: Decodable {
-        struct Tensor: Decodable { let data_base64: String? }
-        let tensors: [String: Tensor]
-    }
-    let read = try JSONDecoder().decode(Parameters.self, from: Data(contentsOf: file))
-    guard let text = read.tensors["psi"]?.data_base64, let data = Data(base64Encoded: text, options: .ignoreUnknownCharacters), data.count >= 4 else {
-        throw SpeakerProblem.modelMissing
-    }
-    return data.withUnsafeBytes { raw in (0..<data.count / 4).map { Double(raw.loadUnaligned(fromByteOffset: $0 * 4, as: Float.self)) } }
 }
 
 /// "Found 2 speakers across 14 lines."
@@ -139,8 +143,10 @@ final class SpeakerFinder {
     /// How it ended, for each meeting
     private(set) var outcome: [String: String] = [:]
     let manifest = ModelManifest.speakers
-    private var work: Task<[VoiceTurn], Error>?
+    private var work: Task<[String: Int64], Error>?
     private var download: Task<Void, Never>?
+    /// The meeting whose sheet is open
+    var shown: String?
     /// Why it was stopped, when it was
     private var stopped: String?
     private let find: VoiceFinder?
@@ -159,15 +165,14 @@ final class SpeakerFinder {
     /// UI tests: two voices taking turns, without the model
     private static let pretend: VoiceFinder? = ProcessInfo.processInfo.environment["QUIRE_PRETEND_SPEAKERS"] == nil ? nil : pretendToFind
 
-    @Sendable private nonisolated static func pretendToFind(_ audio: URL, people: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [VoiceTurn] {
+    @Sendable private nonisolated static func pretendToFind(
+        _ audio: URL, _ lines: [Segment], people: Int?, progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [String: Int64] {
         for step in 1...4 {
             try await Task.sleep(for: .milliseconds(700))
             progress(Double(step) / 4)
         }
-        return (0..<400).map { i in
-            let start = Double(i) * 3
-            return VoiceTurn(voice: people == 1 || i % 2 == 0 ? "A" : "B", start: start, end: start + 3)
-        }
+        return Dictionary(uniqueKeysWithValues: lines.enumerated().map { ($1.id, people == 1 ? 1 : Int64($0 % 2 + 1)) })
     }
     #else
     private static let pretend: VoiceFinder? = nil
@@ -224,11 +229,11 @@ final class SpeakerFinder {
         guard running == nil else { return }
         guard !recording else { return outcome[id] = "Stop the recording first." }
         guard model == .ready else { return outcome[id] = "Download the speaker model first." }
-        guard let end = meeting.segments?.map(\.end).max() else { return outcome[id] = "This meeting has no transcript to work with." }
+        guard let lines = meeting.segments, let end = lines.map(\.end).max() else { return outcome[id] = "This meeting has no transcript to work with." }
         // Audio that stops well before the transcript does is not all there
-        guard audio.seconds > end - 5 else { return outcome[id] = "Part of this meeting's audio is no longer here, so speakers cannot be told apart." }
+        guard audio.seconds > end - 2 else { return outcome[id] = "Part of this meeting's audio is no longer here, so speakers cannot be told apart." }
         (running, progress, stopped, outcome[id]) = (id, 0, nil, nil)
-        UIApplication.shared.isIdleTimerDisabled = true
+        KeepAwake.begin()
         var time = UIBackgroundTaskIdentifier.invalid
         func giveBack() {
             guard time != .invalid else { return }
@@ -238,25 +243,34 @@ final class SpeakerFinder {
         time = UIApplication.shared.beginBackgroundTask(withName: "Detect speakers") { MainActor.assumeIsolated { giveBack() } }
         defer {
             (running, work) = (nil, nil)
-            UIApplication.shared.isIdleTimerDisabled = recording
+            KeepAwake.end()
             giveBack()
         }
         let (find, url) = (find ?? findVoices(models: folder), audio.url)
         let task = Task.detached(priority: .userInitiated) {
-            try await find(url, people) { done in
+            try await find(url, lines, people) { done in
                 Task { @MainActor in
-                    // A live recording needs this device's whole attention
-                    if self.recording { self.stop(because: "Stopped, because a recording began. Nothing was changed.") }
                     if done > self.progress { self.progress = min(1, done) }
                 }
             }
         }
         work = task
+        // A live recording needs this device's whole attention
+        let watch = Task {
+            while !Task.isCancelled {
+                if recording { stop(because: "Stopped, because a recording began. Nothing was changed.") }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        defer {
+            watch.cancel()
+            if shown == id, let said = outcome[id] { AccessibilityNotification.Announcement(said).post() }
+        }
         do {
-            let turns = try await task.value
+            let said = try await task.value
             if let stopped { return outcome[id] = stopped }
-            guard !turns.isEmpty else { return outcome[id] = "No voices could be told apart in this audio. Nothing was changed." }
-            let result = await housekeeper.setSpeakers(id, turns: turns, vault: vault)
+            guard !said.isEmpty else { return outcome[id] = "No voices could be told apart in this audio. Nothing was changed." }
+            let result = await housekeeper.setSpeakers(id, said: said, vault: vault)
             outcome[id] = result.problem ?? foundText(result.segments ?? meeting.segments ?? [])
         } catch {
             transcriptionLog.error("speakers not found (\(failureKind(error), privacy: .public))")
@@ -272,7 +286,7 @@ final class SpeakerFinder {
         guard let audio = await Task.detached(operation: { savedAudio(in: localVaultFolder()).first { $0.meetingID == id && !$0.isPart } }).value else { return }
         await detect(meeting, audio: audio, people: nil, vault: vault, housekeeper: housekeeper)
         // Said on the meeting only when the person asked for it there
-        forget(id)
+        if shown != id { forget(id) }
     }
 }
 
@@ -360,7 +374,11 @@ private struct DetectSpeakers: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .tint(Theme.accentStrong)
-        .onDisappear { if !running { speakers.forget(meeting.id) } }
+        .onAppear { speakers.shown = meeting.id }
+        .onDisappear {
+            speakers.shown = nil
+            if !running { speakers.forget(meeting.id) }
+        }
     }
 
     @ViewBuilder private var choices: some View {
@@ -373,7 +391,7 @@ private struct DetectSpeakers: View {
             }
             .pickerStyle(.menu).tint(Theme.ink).settingBox()
         }
-        Text("If you know the number, choose it: that is more accurate. Similar voices can be taken for one person, and a line where two people talk goes to whoever talks longest.")
+        Text("If you know the number, choose it: that is more accurate. Similar voices can be taken for one person, a line where two people talk goes to one of them, and a short \"Yes\" can go to the wrong one.")
             .font(.footnote).foregroundStyle(Theme.inkMuted)
         if hasSpeakers(current) {
             Text("This replaces the speakers this meeting has now. Names you gave stay with the voices that still match.").font(.footnote).foregroundStyle(Theme.inkMuted)

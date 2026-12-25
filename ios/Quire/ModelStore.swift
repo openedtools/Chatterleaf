@@ -41,6 +41,14 @@ func sha256(of url: URL) throws -> String {
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
 }
 
+/// Keeps the screen on while any long job runs: the first to end must not let the others be stopped
+@MainActor
+enum KeepAwake {
+    private static var jobs = 0 { didSet { UIApplication.shared.isIdleTimerDisabled = jobs > 0 } }
+    static func begin() { jobs += 1 }
+    static func end() { jobs -= 1 }
+}
+
 @MainActor
 @Observable
 final class ModelStore {
@@ -218,7 +226,7 @@ final class ModelStore {
         }
         parakeet = .downloading(0)
         // A locked phone would stop the download
-        UIApplication.shared.isIdleTimerDisabled = true
+        KeepAwake.begin()
         let manifest = manifest
         task = Task {
             do {
@@ -230,7 +238,7 @@ final class ModelStore {
             } catch {
                 parakeet = Task.isCancelled ? .missing : .failed(Self.problem(error))
             }
-            UIApplication.shared.isIdleTimerDisabled = false
+            KeepAwake.end()
             task = nil
         }
     }
