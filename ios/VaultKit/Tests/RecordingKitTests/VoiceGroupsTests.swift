@@ -46,3 +46,19 @@ private func say(_ voice: Int) -> MeasuredLine {
     let lines = (0..<100).map { say($0 == 40 ? 5 : $0 == 70 ? 6 : $0 % 3) }
     #expect(Set(groupVoices(lines, people: nil)).count == 3)
 }
+
+/// Three people, two of them a little alike, and a sound or two like nobody: the sound takes nobody's
+/// place, so the two stay two
+@Test(arguments: [([40], 0), ([40, 70], 1), ([5, 90], 2)]) func aLaughTakesNobodysPlace(odd: [Int], turn: Int) {
+    let who = (0..<100).map { odd.contains($0) ? 5 + $0 % 4 : [0, 1, 0, 2, 0][($0 + turn) % 5] }
+    let lines = who.map { v in
+        let line = say(v)
+        guard v == 1 || v == 2, var print = line.print else { return line }
+        print[1] += 0.8
+        return MeasuredLine(seconds: line.seconds, print: print)
+    }
+    let found = groupVoices(lines, people: nil)
+    let speakers = (0..<3).map { person in Set(who.indices.filter { who[$0] == person }.map { found[$0] }) }
+    #expect(speakers.allSatisfy { $0.count == 1 }, "one speaker for one person")
+    #expect(speakers.reduce(into: Set()) { $0.formUnion($1) }.count == 3, "and a different one for each")
+}
