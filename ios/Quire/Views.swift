@@ -373,7 +373,7 @@ struct RootView: View {
                 WorkspaceView(
                     workspace: workspace, live: recording, importNote: importNote, latest: latestOwn,
                     onRecord: record, onOptions: { showStart = true }, onThoughts: recordThoughts,
-                    onImport: { if models.state == .ready { importing = true } else { showStart = true } }, onCloseFailed: closeFailed)
+                    onImport: { if recording != nil { importNote = "Stop the recording first, then import." } else if models.state == .ready { importing = true } else { showStart = true } }, onCloseFailed: closeFailed)
             } else {
                 phone
             }
