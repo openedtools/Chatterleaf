@@ -10,9 +10,11 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { splitSpeaker } from '@/lib/speakers';
+import { BookmarkMarks } from './BookmarkMarks';
 import { PaperScrap } from './PaperScrap';
 import { cancelCheck, checkTranscript, editLine, fixLine, getMeeting, inApp, lineSpeaker, onCheck, replaceEverywhere, replaceInLines, restoreLines, undoLine } from '@/lib/api';
 import { clock, speakerLabel } from '@/lib/format';
+import { bookmarksByLine, bookmarkTimes } from '@/lib/bookmarks';
 import type { LineChange, Part, Segment, Suggestion } from '@/lib/types';
 import { continuedLabel, holdsWords, readingParagraphs } from '@/lib/meetings';
 
@@ -27,6 +29,8 @@ type Props = {
   parts?: Part[];
   /** AE6: when the meeting began, so a part on the same day says only its time */
   createdAt?: string | null;
+  /** The meeting's notes, which hold its bookmarks */
+  notes?: string | null;
   /** AE6: lines still being read in pages */
   more?: number;
 };
@@ -128,7 +132,7 @@ function Finding({
 }
 
 /** Drawn again only when its own lines change: not for each word of a summary arriving beside it */
-export const Transcript = memo(function Transcript({ meetingId, segments, lit, locked, onChange, parts = [], createdAt = null, more = 0 }: Props) {
+export const Transcript = memo(function Transcript({ meetingId, segments, lit, locked, onChange, parts = [], createdAt = null, notes = null, more = 0 }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [moving, setMoving] = useState<string | null>(null);
@@ -199,6 +203,12 @@ export const Transcript = memo(function Transcript({ meetingId, segments, lit, l
 
   // AE6: lines of one speaker with short pauses read as one paragraph
   const paragraphs = useMemo(() => readingParagraphs(segments, parts), [segments, parts]);
+
+  // While pages are still being read, one past the last line may belong to a line not here yet
+  const marks = useMemo(() => {
+    const last = segments[segments.length - 1]?.start ?? 0;
+    return bookmarksByLine(bookmarkTimes(notes).filter((t) => more === 0 || t < last), segments);
+  }, [notes, segments, more]);
 
   /** AE6: a paragraph's speaker changed: every line in it goes to the new speaker */
   const moveParagraph = async (lines: Segment[], key: string) => {
@@ -511,6 +521,7 @@ export const Transcript = memo(function Transcript({ meetingId, segments, lit, l
                       )}
                     </span>
                   ))}
+                  <BookmarkMarks times={p.lines.flatMap((l) => marks.get(l.id) ?? [])} />
                 </span>
               </li>,
             ];

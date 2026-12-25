@@ -24,6 +24,12 @@ export default function FloatingRecorder() {
   const r = useRecorder();
   const [open, setOpen] = useState(false);
   const closing = useRef<number | null>(null);
+  const [marked, setMarked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!marked) return;
+    const t = window.setTimeout(() => setMarked(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [marked]);
   const live = r.live;
   useEffect(() => {
     void resize(open).catch(() => {});
@@ -63,14 +69,14 @@ export default function FloatingRecorder() {
               Pause
             </PaperButton>
           )}
-          <PaperButton small seed={3} onClick={() => void r.bookmark()} disabled={!live || saving}>
+          <PaperButton small seed={3} onClick={() => void r.bookmark().then((at) => at !== null && setMarked(`Bookmark at ${clock(at)}`))} disabled={!live || saving}>
             Bookmark
           </PaperButton>
           <PaperButton small tone="stop" seed={5} onClick={() => void r.stop()} disabled={!live || saving}>
             Stop
           </PaperButton>
-          <p className="float-last" title={last}>
-            {last ?? (live?.model === 'loading' ? 'Getting ready\u2026' : 'Listening\u2026')}
+          <p className="float-last" title={marked ?? last} role="status" aria-live={marked ? 'polite' : 'off'}>
+            {marked ?? last ?? (live?.model === 'loading' ? 'Getting ready\u2026' : 'Listening\u2026')}
           </p>
           <button type="button" className="float-hide" aria-label="Hide the floating recorder" onClick={() => void r.setFloat(false)}>
             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">

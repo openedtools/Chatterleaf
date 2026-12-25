@@ -73,6 +73,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Bookmark' }).click();
       // The time the core wrote down, not the page's own clock
       await expect(page.getByRole('status').filter({ hasText: 'Bookmark at 01:05' })).toBeVisible();
+      // And beside the words being said then
+      await expect(page.locator('.bookmark-mark')).toHaveText('Bookmark 1:05');
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/bookmark-live-${scheme}.png` });
 
       await page.getByRole('button', { name: 'Pause' }).click();
       await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
@@ -140,6 +143,12 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByText('Kim offered to run a plant sale')).toBeVisible();
     await expect.poll(async () => (await calls(page)).some((c) => c.cmd === 'plugin:window|set_size')).toBe(true);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/new-desktop-ae4-float-open-${scheme}.png` });
+
+    // It says it worked, then the last line is back
+    await page.getByRole('button', { name: 'Bookmark' }).click();
+    await expect(page.getByText('Bookmark at 01:05')).toBeVisible();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/bookmark-float-${scheme}.png` });
+    await expect(page.getByText('Kim offered to run a plant sale')).toBeVisible();
 
     await page.getByRole('button', { name: 'Pause' }).click();
     await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();

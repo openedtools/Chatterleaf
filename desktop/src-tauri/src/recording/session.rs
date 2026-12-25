@@ -1329,8 +1329,11 @@ impl Mixing {
         }
     }
 
+    /// A second press within a second, or while paused, is the same bookmark
     fn bookmark(&mut self, at: f64) {
-        self.metadata.bookmarks.push(at);
+        if !self.metadata.bookmarks.iter().any(|m| (m - at).abs() < 1.0) {
+            self.metadata.bookmarks.push(at);
+        }
         if let Err(e) = self.metadata.write(&self.folder) {
             eprintln!("recording: bookmark not written to metadata.json: {e:#}");
         }

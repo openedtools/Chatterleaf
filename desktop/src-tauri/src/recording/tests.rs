@@ -1009,6 +1009,8 @@ async fn a_bookmark_made_after_typing_in_my_notes_goes_after_the_typing() {
     let stopped = tokio::task::spawn_blocking(move || {
         let (session, feed, _events) = start(lib.clone(), &root, false, counting());
         talk(&feed, Source::Microphone, &[(1.0, true), (0.5, false)]);
+        // Pressed twice, it is one bookmark
+        session.bookmark().unwrap();
         session.bookmark().unwrap();
         // The person types while recording; the editor started from the first bookmark
         let id = session.meeting_id.clone();

@@ -16,6 +16,8 @@ export type Ae6Options = {
   long?: number;
   /** Lines of one speaker close together, to read as a paragraph */
   paragraphs?: boolean;
+  /** The pond meeting's notes */
+  pondNotes?: string;
   /** How Delete answers: gone, or waiting while a file is in use */
   deleteAnswer?: 'gone' | 'waiting' | { kept: string[] };
   /** What Delete audio now finds */
@@ -91,6 +93,7 @@ export async function mockAe6(page: Page, options: Ae6Options = {}) {
       const out = structuredClone(m);
       if (renamed.has(id)) out.title = renamed.get(id)!;
       if (summaries.has(id)) out.summary_markdown = summaries.get(id)!;
+      if (o.pondNotes && id === 'meeting-pond-committee') out.notes_markdown = o.pondNotes;
       if (o.paragraphs && id === 'meeting-pond-committee') {
         // Sam goes on: three lines close together (after "could you arrange the repair?")
         const at = out.segments.findIndex((l) => l.id === 'line-05');
