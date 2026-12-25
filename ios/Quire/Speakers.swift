@@ -172,7 +172,10 @@ final class SpeakerFinder {
             try await Task.sleep(for: .milliseconds(700))
             progress(Double(step) / 4)
         }
-        return Dictionary(uniqueKeysWithValues: lines.enumerated().map { ($1.id, people == 1 ? 1 : Int64($0 % 2 + 1)) })
+        // Whoever was the first voice is one, everybody else the other
+        return Dictionary(uniqueKeysWithValues: lines.enumerated().map { i, line in
+            (line.id, people == 1 || (line.speaker ?? Int64(i % 2 + 1)) == 1 ? 1 : 2)
+        })
     }
     #else
     private static let pretend: VoiceFinder? = nil
