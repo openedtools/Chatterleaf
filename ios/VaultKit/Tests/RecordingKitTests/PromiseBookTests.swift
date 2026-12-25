@@ -1,0 +1,67 @@
+import Foundation
+import Testing
+@testable import RecordingKit
+@testable import VaultKit
+
+private let device = "dev-0a1b2c3d"
+private func person(_ id: String, _ name: String) -> Person {
+    Person(id: id, name: name, aliases: [], created: "a", updated: "a", updatedBy: device, rev: 1, mergedInto: nil, extra: [], body: "")
+}
+private let met = Date(timeIntervalSince1970: 1_790_000_000) // Monday 21 September 2026
+private func meeting(_ id: String, _ notes: String, summary: String = "", at: Date = met) -> Note {
+    var n = typedMeeting(title: id, now: at, deviceID: device)
+    n.id = id
+    n.body = (summary.isEmpty ? "" : "\n## Summary\n\n\(summary)\n") + "\n## Notes\n\n\(notes)\n"
+    return n
+}
+private let people = [person("lou", "Lou Marsh"), person("me", "Sam Lee"), person("priya", "Priya Shah")]
+
+@Test func everythingAnyoneTookOnUnderWhoTookItOn() {
+    let book = PromiseBook(me: nil, people: people, notes: [
+        meeting("walk", "- [ ] Send the map by Friday\n- [ ] Lou: Book the shed\n- [x] Lou: Find the key\n- [ ] Dana: Bring seeds\n- [ ] Lou and Priya: Mark the edges",
+            summary: "| Owner | Task |\n| --- | --- |\n| Lou Marsh | Book the shed |\n| Lou | Paint the gate |\n| Rosa | Order the soil |\n| TBD | Fix the tap |"),
+    ], now: met)
+    let open = book.groups(names: ["lou": "Lou Marsh", "priya": "Priya Shah"]) { !$0.done }
+    #expect(open.map(\.name) == ["You", "Lou Marsh", "Lou Marsh and Priya Shah", "Rosa", "No one named"])
+    #expect(open.map { $0.promises.map(\.item.task) } == [
+        ["Send the map"], ["Book the shed", "Paint the gate"], ["Mark the edges"], ["Order the soil"], ["Dana: Bring seeds", "Fix the tap"],
+    ], "what the summary says again stands once, and nothing is left out")
+    #expect(open.map(\.person) == [nil, "lou", nil, nil, nil])
+    #expect(book.groups { _ in true }.flatMap(\.promises).count == 8)
+}
+
+@Test func yoursIsOneGroupOnceYouSaidWhoYouAre() {
+    let book = PromiseBook(me: "me", people: people, notes: [
+        meeting("walk", "- [ ] Send the map\n- [ ] Sam: Call the plumber", summary: "| Owner | Task |\n| --- | --- |\n| Sam Lee | Order the benches |"),
+    ], now: met)
+    #expect(book.groups { _ in true }.map(\.name) == ["You"])
+    #expect(book.all.count == 3)
+}
+
+@Test func lateFirstAndOldOnesApart() {
+    let old = met.addingTimeInterval(-200 * 86_400)
+    let book = PromiseBook(me: nil, people: people, notes: [
+        meeting("new", "- [ ] Water the beds\n- [ ] Send the map by Friday"), meeting("old", "- [ ] Rake the path", at: old),
+    ], now: met.addingTimeInterval(10 * 86_400))
+    #expect(book.groups(since: met.addingTimeInterval(-90 * 86_400)) { _ in true }.first?.promises.map(\.item.task) == ["Send the map", "Water the beds"])
+    #expect(book.groups { _ in true }.first?.promises.count == 3)
+}
+
+@Test func aTickIsKnownByItsWordsAndWhoTheyAreFor() {
+    let book = PromiseBook(me: nil, people: people, notes: [
+        meeting("a", "- [ ] Rake\n- [ ] Rake", summary: "| Owner | Task |\n| --- | --- |\n| Lou | Paint |\n| Priya | Paint |"),
+    ], now: met)
+    #expect(Set(book.all.map(PromiseBook.key)).count == 4, "two lines alike, and one task for two people, are each their own")
+    #expect(book.all.map(\.line) == ["Rake", "Rake", nil, nil] || book.all.prefix(2).allSatisfy { $0.line != nil })
+    #expect(book.all.prefix(2).map(\.nth) == [0, 1])
+}
+
+@Test func whatASummaryAsksOfNobodyIsNotLost() {
+    let book = PromiseBook(me: nil, people: people, notes: [
+        meeting("walk", "x", summary: "## Action items\n- **Lou**: Book the shed [7:10]\n- Priya to write the plan by Friday\n- Measure the pond\n- None noted\n\n## Topics\n- The hall"),
+    ], now: met)
+    #expect(book.groups(names: ["lou": "Lou Marsh", "priya": "Priya Shah"]) { _ in true }.map { [$0.name] + $0.promises.map(\.item.task) } == [
+        ["Lou Marsh", "Book the shed"], ["Priya Shah", "write the plan"], ["No one named", "Measure the pond"],
+    ])
+    #expect(book.all.first { $0.by == ["priya"] }?.item.due == "Friday")
+}

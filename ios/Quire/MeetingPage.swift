@@ -415,7 +415,7 @@ private struct MeetingWorkspace: View {
                             Spacer()
                             CopyButton(text: draft.text, what: "notes")
                         }
-                        NotesReading(text: draft.text) { box, done in await tickLine(box, done, in: current, vault: vault, housekeeper: housekeeper) }
+                        NotesReading(text: draft.text) { box, done in await tickLine(box.line, box.nth, done, in: current, vault: vault, housekeeper: housekeeper) }
                     }
                     .frame(maxWidth: 760, alignment: .leading)
                     .frame(maxWidth: .infinity)

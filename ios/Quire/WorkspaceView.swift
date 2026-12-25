@@ -6,7 +6,7 @@ import SwiftUI
 import VaultKit
 
 enum Page: Hashable {
-    case home, meeting(String), live, people(String?), settings, about
+    case home, meeting(String), live, people(String?), promises, settings, about
 }
 
 /// What the workspace shows. Held by the root view, so a window made narrow and wide again comes
@@ -105,6 +105,7 @@ struct WorkspaceView: View {
         case let .meeting(id):
             MeetingPage(id: id, workspace: workspace, recording: live != nil).id(id)
         case let .people(person): PeoplePage(selected: person, width: layout.contentWidth) { workspace.page = $0 }
+        case .promises: PromisesPage(openMeeting: { workspace.page = .meeting($0.id) }, openPerson: { workspace.page = .people($0) }, titled: true)
         case .settings: SettingsView()
         case .about: AboutPage()
         case .home, .live:
@@ -150,6 +151,7 @@ struct WorkspaceView: View {
                     RailButton(name: "Open the sidebar", symbol: "sidebar.left", action: toggle)
                     RailButton(name: "Home", symbol: "house", selected: workspace.page == .home) { workspace.page = .home }
                     RailButton(name: "People", symbol: "person.2", selected: isPeople) { workspace.page = .people(nil) }
+                    RailButton(name: "Promises", symbol: "checkmark.square", selected: workspace.page == .promises) { workspace.page = .promises }
                     RailButton(name: "New meeting", symbol: "square.and.pencil", fill: Theme.accentStrong) { workspace.newMeeting() }
                     if let live {
                         RailButton(name: "Go to the recording", symbol: live.recorder.phase == .paused ? "pause.fill" : "waveform", fill: Theme.danger) { workspace.page = .live }
@@ -221,6 +223,7 @@ struct WorkspaceView: View {
             VStack(spacing: 2) {
                 SideRow(name: "Home", symbol: "house", selected: workspace.page == .home) { workspace.page = .home }
                 SideRow(name: "People", symbol: "person.2", selected: isPeople) { workspace.page = .people(nil) }
+                SideRow(name: "Promises", symbol: "checkmark.square", selected: workspace.page == .promises) { workspace.page = .promises }
             }
             .padding(.horizontal, 8).padding(.top, 10)
             MeetingTreeView(workspace: workspace, liveID: liveID) { id, name in

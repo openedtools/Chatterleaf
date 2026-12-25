@@ -204,6 +204,28 @@ private func cells(_ line: Substring) -> [String] {
     }
 }
 
+/// Without the times it cites
+private func uncited(_ text: some StringProtocol) -> String {
+    String(text).replacing(/\s*[\[(][0-9]{1,2}:[0-9]{2}(:[0-9]{2})?[\])]/, with: "").trimmingCharacters(in: .whitespaces)
+}
+
+/// An item under a heading about actions that names nobody
+private func unlisted(_ line: Substring) -> ActionItem? {
+    guard let m = line.trimmingCharacters(in: .whitespaces).wholeMatch(of: /[-*+]\s+(?:\[[ xX]\]\s*)?(.+)/) else { return nil }
+    var (task, due) = dueIn(uncited(m.1.replacing(/[*`]/, with: "")))
+    // "**Unassigned**: book the room"
+    if let colon = task.firstIndex(of: ":"), nobody.contains(task[..<colon].trimmingCharacters(in: .whitespaces).lowercased()) {
+        task = task[task.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+    }
+    let words = task.lowercased().trimmingCharacters(in: .init(charactersIn: "."))
+    // "None identified", "No action items were noted", but not "None of the benches fit, so..."
+    let nothing = nobody.contains(words) || words == "nothing"
+        || (["none ", "no action", "no task", "no next step", "no follow"].contains(where: words.hasPrefix)
+            && (words.split(whereSeparator: \.isWhitespace).count <= 3
+                || ["noted", "identified", "recorded", "mentioned", "assigned", "discussed", "found", "agreed"].contains(where: words.hasSuffix)))
+    return nothing || !task.contains { $0.isLetter || $0.isNumber } ? nil : ActionItem(owner: "", task: task, due: due)
+}
+
 /// "- **Sam**: Order benches (due Friday) [7:10]", the way the desktop's summaries write an action
 private func listed(_ line: Substring) -> ActionItem? {
     guard let m = line.trimmingCharacters(in: .whitespaces).wholeMatch(of: /[-*+]\s*(?:\[[ xX]\]\s*)?\*\*([^*]+?)(?::\s*\*\*|\*\*\s*:)\s*(.+)/) else { return nil }
@@ -215,7 +237,10 @@ private func listed(_ line: Substring) -> ActionItem? {
 
 /// Rows of every table in a summary that has an Owner column (the desktop's network.rs, PG6), and
 /// the items under a heading about actions that begin with a name in bold.
-public func actionItems(_ markdown: String) -> [ActionItem] {
+public func actionItems(_ markdown: String) -> [ActionItem] { everyTask(markdown).filter { !$0.owner.isEmpty } }
+
+/// The same with what has no owner this app can read, so nothing goes missing without a word
+public func everyTask(_ markdown: String) -> [ActionItem] {
     let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
     func isRow(_ i: Int) -> Bool { i < lines.count && lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") }
     func isRule(_ i: Int) -> Bool { isRow(i) && cells(lines[i]).allSatisfy { !$0.isEmpty && $0.allSatisfy { "-: ".contains($0) } } }
@@ -229,7 +254,7 @@ public func actionItems(_ markdown: String) -> [ActionItem] {
             let line = lines[i].trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#") || line.wholeMatch(of: /\*\*[^*]+\*\*:?/) != nil {
                 actions = ["action", "next step", "follow-up", "follow up", "to do", "commitment"].contains { line.lowercased().contains($0) }
-            } else if actions, let item = listed(lines[i]) {
+            } else if actions, let item = listed(lines[i]) ?? unlisted(lines[i]) {
                 out.append(item)
             }
             i += 1
@@ -243,7 +268,7 @@ public func actionItems(_ markdown: String) -> [ActionItem] {
         while isRow(i) {
             let row = cells(lines[i])
             func get(_ c: Int?) -> String? { c.flatMap { $0 < row.count && !row[$0].isEmpty && !nothing(row[$0]) ? row[$0] : nil } }
-            if let who = get(owner), let what = get(task) { out.append(ActionItem(owner: who, task: what, due: get(due))) }
+            if owner != nil, let what = get(task) { out.append(ActionItem(owner: get(owner) ?? "", task: uncited(what), due: get(due))) }
             i += 1
         }
     }

@@ -29,7 +29,7 @@ func tickLine(
 
 /// The same for a meeting on screen. Returns why when it could not be done, to say beside the box.
 @MainActor
-func tickLine(_ box: NoteBox, _ done: Bool, in meeting: VaultMeeting, vault: VaultStore, housekeeper: Housekeeper) async -> String? {
+func tickLine(_ line: String, _ nth: Int, _ done: Bool, in meeting: VaultMeeting, vault: VaultStore, housekeeper: Housekeeper) async -> String? {
     guard !InProgress.contains(meeting.id) else {
         return "This meeting is being recorded. Stop the recording first."
     }
@@ -39,7 +39,7 @@ func tickLine(_ box: NoteBox, _ done: Bool, in meeting: VaultMeeting, vault: Vau
     let held = kept ? OpenDrafts.shared.draft(id) { notesDraft(of: meeting, vault: vault, housekeeper: housekeeper) } : nil
     let before = housekeeper.notice
     housekeeper.notice = nil
-    let ok = await tickLine(box.line, box.nth, done, unsaved: { OpenDrafts.shared.unsettled(id) ?? held.flatMap { $0.settled ? nil : $0 } }) { change in
+    let ok = await tickLine(line, nth, done, unsaved: { OpenDrafts.shared.unsettled(id) ?? held.flatMap { $0.settled ? nil : $0 } }) { change in
         await housekeeper.edit(id, vault: vault, change)
     }
     let why = housekeeper.notice

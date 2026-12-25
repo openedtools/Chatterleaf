@@ -551,7 +551,11 @@ struct HomeView: View {
                             HomeRow(title: here("On this iPhone"), detail: "\(vault.local.meetings.count) meeting\(vault.local.meetings.count == 1 ? "" : "s")")
                         }
                     }
-                    if latest != nil || !vault.local.meetings.isEmpty { Divider().overlay(Theme.line) }
+                    if !vault.allMeetings.isEmpty {
+                        Divider().overlay(Theme.line)
+                        NavigationLink { PhonePromises() } label: { PromisesRow() }
+                    }
+                    if latest != nil || !vault.allMeetings.isEmpty { Divider().overlay(Theme.line) }
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 26)
@@ -658,7 +662,7 @@ private struct LatestRow: View {
 }
 
 /// A plain line on Home: a name, maybe a second line, and a quiet detail on the right
-private struct HomeRow: View {
+struct HomeRow: View {
     let title: String
     var subtitle: String? = nil
     var detail: String? = nil
@@ -1099,7 +1103,7 @@ struct MeetingView: View {
                     default:
                         let notes = bodySections(current.note.body).notes
                         if let notes {
-                            NotesReading(text: notes, tick: mine ? { box, done in await tickLine(box, done, in: current, vault: vault, housekeeper: housekeeper) } : nil)
+                            NotesReading(text: notes, tick: mine ? { box, done in await tickLine(box.line, box.nth, done, in: current, vault: vault, housekeeper: housekeeper) } : nil)
                         } else {
                             Text(mine ? "Add what you want to remember. The summary builds on your notes." : "No notes.").foregroundStyle(Theme.inkMuted)
                         }

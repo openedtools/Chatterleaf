@@ -10,6 +10,12 @@ public struct Promised: Equatable, Sendable, Identifiable {
     public let meeting: String
     /// The people who took it on, by ID, and `you`
     public let by: Set<String>
+    /// Everyone it was written for, also those the library does not know
+    public let owners: [PromiseOwner]
+    /// The line of the typed notes it stands on, and how many before it say the same; nil when a
+    /// summary says it
+    public let line: String?
+    public let nth: Int
     /// Ticked in the notes
     public let done: Bool
     /// Its day is certain and has passed
@@ -18,6 +24,13 @@ public struct Promised: Equatable, Sendable, Identifiable {
     public let day: Date?
     /// Stands for the person whose device this is when they have not said which name is theirs
     public static let you = "you"
+}
+
+/// Whoever a promise was written for: the person it means, or only the words when nobody (or two
+/// people) fit
+public struct PromiseOwner: Hashable, Sendable {
+    public let id: String?
+    public let name: String
 }
 
 public struct Earlier: Equatable, Sendable, Identifiable {
@@ -77,38 +90,70 @@ private func sameWords(_ text: String) -> String {
     text.lowercased().split { !($0.isLetter || $0.isNumber) }.joined(separator: " ")
 }
 
+/// "Priya to write the plan" and "Sam will test it" as theirs, when the library knows that name
+private func owned(_ item: ActionItem, _ known: (String) -> Bool) -> ActionItem {
+    guard item.owner.isEmpty else { return item }
+    for joint in [" to ", " will ", " needs to ", " should ", ": "] {
+        guard let at = item.task.range(of: joint) else { continue }
+        let who = owners(String(item.task[..<at.lowerBound])), rest = item.task[at.upperBound...].trimmingCharacters(in: .whitespaces)
+        if !who.isEmpty, !rest.isEmpty, who.allSatisfy(known) {
+            let (task, due) = byWhen(rest)
+            return ActionItem(owner: who.joined(separator: ", "), task: task, due: item.due ?? due)
+        }
+    }
+    return item
+}
+
 /// Everything a meeting says somebody the library has took on: its notes first, then what only the
 /// summary has. `me` is whoever this device belongs to, if they said.
 public func promised(in note: Note, me: String?, names: NamesKnown, now: Date = Date()) -> [Promised] {
+    everyPromise(in: note, me: me, names: names, now: now).filter { !$0.by.isEmpty }
+}
+
+/// The same, with what somebody the library does not know took on, and what nobody was named for
+public func everyPromise(in note: Note, me: String?, names: NamesKnown, now: Date = Date()) -> [Promised] {
     let (summary, notes) = bodySections(note.body)
     let met = parseWhen(note.started ?? note.created)
-    let mine = names.file(me) ?? Promised.you
-    func promise(_ id: String, _ item: ActionItem, _ by: Set<String>, done: Bool) -> Promised {
+    let mine = PromiseOwner(id: names.file(me) ?? Promised.you, name: "You")
+    func promise(_ id: String, _ item: ActionItem, _ owners: [PromiseOwner], line: String? = nil, nth: Int = 0, done: Bool = false) -> Promised {
         let late = !done && isOverdue(item.due, met: met, now: now)
-        return Promised(id: "\(note.id)-\(id)", item: item, meeting: note.id, by: by, done: done, late: late, day: late ? dueDay(item.due, met: met) : nil)
+        return Promised(
+            id: "\(note.id)-\(id)", item: item, meeting: note.id, by: Set(owners.compactMap(\.id)), owners: owners, line: line, nth: nth,
+            done: done, late: late, day: late ? dueDay(item.due, met: met) : nil)
     }
-    func ids(_ written: [String]) -> Set<String> { Set(written.compactMap { isMe($0) ? mine : names.who($0, in: note) }) }
+    func people(_ written: [String]) -> [PromiseOwner] {
+        var out: [PromiseOwner] = []
+        for name in written {
+            let one = isMe(name) ? mine : names.who(name, in: note).map { $0 == mine.id ? mine : PromiseOwner(id: $0, name: name) } ?? PromiseOwner(id: nil, name: name)
+            // "Sam, Sam B." can be one person
+            if !out.contains(where: { $0.id == nil ? $0.name.lowercased() == one.name.lowercased() : $0.id == one.id }) { out.append(one) }
+        }
+        return out
+    }
     let typed = notes.map { noted($0) { !names.could($0, in: note).isEmpty } } ?? []
     var out: [Promised] = []
     var said: [String: (by: Set<String>, unsure: Bool)] = [:]
     for (n, t) in typed.enumerated() {
-        let (by, owner): (Set<String>, String) = switch t.whose {
+        let (who, owner): ([PromiseOwner], String) = switch t.whose {
         case .mine: ([mine], "You")
-        case let .theirs(who): (ids(who), who.joined(separator: ", "))
+        case let .theirs(who): (people(who), who.joined(separator: ", "))
         case .unsure: ([], "")
         }
+        let p = promise("n\(n)", ActionItem(owner: owner, task: t.task, due: t.due), who, line: t.line, nth: t.nth, done: t.done)
         let words = sameWords(t.task)
-        said[words] = (by.union(said[words]?.by ?? []), by.isEmpty || said[words]?.unsure == true)
-        if !by.isEmpty { out.append(promise("n\(n)", ActionItem(owner: owner, task: t.task, due: t.due), by, done: t.done)) }
+        said[words] = (p.by.union(said[words]?.by ?? []), p.by.isEmpty || said[words]?.unsure == true)
+        out.append(p)
     }
-    for (n, item) in actionItems(summary ?? "").enumerated() {
-        var by = ids(owners(item.owner))
+    for (n, item) in everyTask(summary ?? "").enumerated() {
+        let item = owned(item) { names.who($0, in: note) != nil }
+        var who = people(owners(item.owner))
         // A summary that tidied the notes says the same again: the note's own line stands
         if let had = said[sameWords(item.task)] {
             if had.unsure { continue }
-            by.subtract(had.by)
+            who.removeAll { $0.id.map(had.by.contains) ?? false }
+            if who.isEmpty { continue }
         }
-        if !by.isEmpty { out.append(promise("\(n)", item, by, done: false)) }
+        out.append(promise("\(n)", item, who))
     }
     return out
 }
