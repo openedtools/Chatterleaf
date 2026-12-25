@@ -40,3 +40,9 @@ private func say(_ voice: Int) -> MeasuredLine {
     #expect(Set(groupVoices(lines, people: nil)).count == 4)
     print("VOICES 1700 lines \(Date().timeIntervalSince(began)) s")
 }
+
+/// A laugh, or two people at once, sounds like nobody else
+@Test func aSoundHeardOnceOrTwiceIsNoPerson() {
+    let lines = (0..<100).map { say($0 == 40 ? 5 : $0 == 70 ? 6 : $0 % 3) }
+    #expect(Set(groupVoices(lines, people: nil)).count == 3)
+}
