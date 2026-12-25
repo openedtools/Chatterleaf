@@ -35,11 +35,20 @@ func safeMarkdown(_ text: String) -> AttributedString {
 struct MarkdownBlocks: View {
     let text: String
 
+    @Environment(\.sought) private var sought
+
     private enum Block: Hashable {
         case heading(String, Int)
         case bullet(String)
         case row([String])
         case paragraph(String)
+
+        var text: String {
+            switch self {
+            case let .heading(text, _), let .bullet(text), let .paragraph(text): text
+            case let .row(cells): cells.joined(separator: " ")
+            }
+        }
     }
 
     private var blocks: [Block] {
@@ -75,27 +84,31 @@ struct MarkdownBlocks: View {
     }
 
     var body: some View {
+        let blocks = blocks
+        let marked = sought.flatMap { s in blocks.firstIndex { s.isIn($0.text) } }
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                switch block {
-                case let .heading(title, level):
-                    Text(safeMarkdown(title)).font(level <= 1 ? .title3.weight(.semibold) : .headline).padding(.top, 4)
-                        .accessibilityAddTraits(.isHeader)
-                case let .bullet(item):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•").accessibilityHidden(true)
-                        Text(safeMarkdown(item))
-                    }
-                case let .row(cells):
-                    Text(safeMarkdown(cells.joined(separator: " · "))).font(.subheadline)
-                case let .paragraph(body):
-                    Text(safeMarkdown(body))
-                }
-            }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in view(block).sought(i == marked) }
         }
         .foregroundStyle(Theme.ink)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func view(_ block: Block) -> some View {
+        switch block {
+        case let .heading(title, level):
+            Text(safeMarkdown(title)).font(level <= 1 ? .title3.weight(.semibold) : .headline).padding(.top, 4)
+                .accessibilityAddTraits(.isHeader)
+        case let .bullet(item):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("•").accessibilityHidden(true)
+                Text(safeMarkdown(item))
+            }
+        case let .row(cells):
+            Text(safeMarkdown(cells.joined(separator: " · "))).font(.subheadline)
+        case let .paragraph(body):
+            Text(safeMarkdown(body))
+        }
     }
 }
 
@@ -783,7 +796,7 @@ struct MeetingsView: View {
                     Section("Not in a folder") { ForEach(unfiled) { MeetingRow(meeting: $0) } }
                 }
             } else {
-                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet, found: true) } }
+                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet, sought: $0.sought, found: true) } }
             }
         }
         .listStyle(.plain)
@@ -921,18 +934,19 @@ struct MeetingRow: View {
     let meeting: VaultMeeting
     /// The line a search found
     var snippet: String? = nil
+    var sought: Sought? = nil
     var found = false
     @Environment(Housekeeper.self) private var housekeeper
     @State private var deleting: VaultMeeting?
     var body: some View {
-        NavigationLink { MeetingView(meeting: meeting) } label: {
+        NavigationLink { MeetingView(meeting: meeting, sought: sought) } label: {
             HStack(spacing: 12) {
                 MeetingLeaf(meeting: meeting)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meetingLabel(meeting.note).title).foregroundStyle(Theme.ink)
                     if let snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3) }
                     // A search finds meetings in every folder, so it names the folder
-                    Text([listSubtitle(meeting.note), found ? vault.folderName(vault.home(of: meeting)) : nil, vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                    Text([sought?.whereText, listSubtitle(meeting.note), found ? vault.folderName(vault.home(of: meeting)) : nil, vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
                 }
             }
         }
@@ -1010,15 +1024,20 @@ struct MeetingView: View {
     @State private var meeting: VaultMeeting
     /// A new one with no file yet, opened to type in
     private let isNew: Bool
-    init(meeting: VaultMeeting, isNew: Bool = false) {
+    init(meeting: VaultMeeting, isNew: Bool = false, sought: Sought? = nil) {
         _meeting = State(initialValue: meeting)
         self.isNew = isNew
         // One that was only typed has no transcript to begin with
-        _tab = State(initialValue: isTyped(meeting) ? 2 : 0)
+        let tab = switch sought?.place { case .notes: 2; case .summary: 1; case .transcript: 0; case nil: isTyped(meeting) ? 2 : 0 }
+        _tab = State(initialValue: tab)
+        _sought = State(initialValue: sought)
         _writing = State(initialValue: isNew)
     }
     @State private var tab: Int
     @State private var jump: Int?
+    /// The words a search opened this for, tinted for a moment
+    @State private var sought: Sought?
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var asking = false
     @State private var writing: Bool
     @State private var correcting = false
@@ -1117,6 +1136,15 @@ struct MeetingView: View {
                     }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 12)
+            }
+            .environment(\.sought, sought)
+            .task {
+                guard sought != nil else { return }
+                // The page has to be laid out, and slid in, before it can scroll
+                try? await Task.sleep(for: .milliseconds(450))
+                withAnimation(still ? nil : .default) { proxy.scrollTo(Sought.mark, anchor: .center) }
+                try? await Task.sleep(for: Sought.shownFor)
+                withAnimation(still ? nil : .easeOut(duration: 0.6)) { sought = nil }
             }
             .onChange(of: jump) { _, index in
                 guard let index else { return }
@@ -1244,6 +1272,7 @@ struct MeetingView: View {
                         BookmarkMarks(times: group.flatMap { marks[$0] ?? [] })
                     }
                 }
+                .sought(isSought(group))
                 .padding(.vertical, 6)
                 .id(group[0])
                 .accessibilityElement(children: .combine)
@@ -1252,6 +1281,8 @@ struct MeetingView: View {
             Text("The transcript is still syncing from iCloud.").foregroundStyle(Theme.inkMuted)
         }
     }
+
+    private func isSought(_ group: [Int]) -> Bool { if case let .transcript(line) = sought?.place { group.contains(line) } else { false } }
 
     /// Positions of the lines in each paragraph shown (same rules as the desktop)
     private func transcriptGroups(_ segments: [Segment], parts: [(offset: Double, started: String)]) -> [[Int]] {

@@ -23,6 +23,8 @@ final class Workspace {
     var openOver = false
     var openFolders: Set<String> = []
     var query = ""
+    /// The words a search result was opened for, until its page has shown them
+    var sought: Sought?
     /// A new meeting that holds nothing yet, so it is not a file (F-PAD-8)
     var draft: VaultMeeting?
     var reminderShown = false
@@ -430,11 +432,14 @@ private struct MeetingTreeView: View {
 
     @ViewBuilder private var found: some View {
         ForEach(hits) { hit in
-            Button { workspace.page = .meeting(hit.id) } label: {
+            Button {
+                workspace.sought = hit.sought
+                workspace.page = .meeting(hit.id)
+            } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meetingLabel(hit.meeting.note).title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2)
                     if let snippet = hit.snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.inkMuted).lineLimit(3) }
-                    Text([shortDate(meetingLabel(hit.meeting.note)), vault.folderName(vault.home(of: hit.meeting))].compactMap(\.self).joined(separator: " · ")).font(.caption).foregroundStyle(Theme.inkMuted)
+                    Text([hit.sought?.whereText, shortDate(meetingLabel(hit.meeting.note)), vault.folderName(vault.home(of: hit.meeting))].compactMap(\.self).joined(separator: " · ")).font(.caption).foregroundStyle(Theme.inkMuted)
                 }
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 8).padding(.vertical, 8)

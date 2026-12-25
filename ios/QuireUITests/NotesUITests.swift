@@ -239,4 +239,45 @@ final class NotesUITests: XCTestCase {
         }
         XCUIDevice.shared.appearance = .light
     }
+
+    // ===== Search =====
+
+    /// A result opens at its words: in the transcript far down the page, and in the notes
+    @MainActor func testSearchOpensAtTheWords() throws {
+        let start = Date().addingTimeInterval(-86_400)
+        var session = RecordingSession(folder: vault, title: "Pond committee", started: start, deviceID: device, transcriptOnly: true, retention: .keep)
+        for i in 0..<60 {
+            try session.add(text: i == 44 ? "The heron took another goldfish on Tuesday." : "Line \(i) is about the paths, the benches and the budget for the year.", start: Double(i * 20), end: Double(i * 20 + 9), speaker: Int64(i % 2 + 1))
+        }
+        try session.finish(at: start.addingTimeInterval(1200), duration: 1200)
+        var note = try parseNote(Data(contentsOf: session.noteURL))
+        note.body = "\n## Notes\n\n" + (0..<40).map { "Point \($0) of the plan\n\n" }.joined() + "Ask about the lighthouse\n"
+        try Data(renderNote(note).utf8).write(to: session.noteURL)
+        let app = try launch()
+        app.tabBars.buttons["Meetings"].tap()
+        for (words, line, place) in [("goldfish", "The heron took another goldfish", "In the transcript"), ("lighthouse", "Ask about the lighthouse", "In the notes")] {
+            let field = app.searchFields.firstMatch
+            for _ in 0..<3 where !field.exists || !field.isHittable { app.swipeDown() }
+            field.tap()
+            if app.buttons["Clear text"].exists { app.buttons["Clear text"].tap() }
+            field.typeText(words)
+            let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", line, place)).firstMatch
+            XCTAssertTrue(hit.waitForExistence(timeout: 10), "\(words) with \(place)")
+            keep("search-\(words)")
+            hit.tap()
+            XCTAssertTrue(app.buttons["Notes"].waitForExistence(timeout: 10))
+            let there = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", line))
+            var seen = false
+            for _ in 0..<20 where !seen {
+                seen = there.allElementsBoundByIndex.contains { $0.isHittable && app.frame.insetBy(dx: 0, dy: 90).contains($0.frame) }
+                if !seen { Thread.sleep(forTimeInterval: 0.2) }
+            }
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "iphone-search-\(words)-opened"
+            shot.lifetime = .keepAlways
+            add(shot)
+            XCTAssertTrue(seen, "\(line) is on the screen")
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+    }
 }

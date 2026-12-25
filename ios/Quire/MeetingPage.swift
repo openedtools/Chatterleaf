@@ -67,6 +67,11 @@ private struct MeetingWorkspace: View {
     @State private var deleting: VaultMeeting?
     @State private var newName: String?
     @State private var suggesting = false
+    /// The words a search opened this for, tinted for a moment
+    @State private var sought: Sought?
+    /// Notes without boxes stay as text after that, until "Edit notes"
+    @State private var opened = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     init(current: VaultMeeting, workspace: Workspace, recording: Bool) {
         self.current = current
@@ -95,6 +100,12 @@ private struct MeetingWorkspace: View {
                 }
             }
             .onChange(of: split, initial: true) { _, split in if split, pane == .transcript { pane = .notes } }
+            .onChange(of: workspace.sought, initial: true) { _, words in if let words { show(words, split: split) } }
+        }
+        .task(id: sought) {
+            guard sought != nil else { return }
+            try? await Task.sleep(for: Sought.shownFor)
+            if !Task.isCancelled { withAnimation(still ? nil : .easeOut(duration: 0.6)) { sought = nil } }
         }
         .onAppear { if draft == nil, mine { draft = OpenDrafts.shared.draft(current.id, make: makeDraft) } }
         .onChange(of: current.note.rev) { _, rev in draft?.take(notes, rev: rev) }
@@ -108,6 +119,22 @@ private struct MeetingWorkspace: View {
             TextField("Name", text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
             Button("Cancel", role: .cancel) {}
             Button("Save") { if let name = newName { rename(name) } }
+        }
+    }
+
+    /// Opened from a search: the side that has the words, scrolled to them
+    private func show(_ words: Sought, split: Bool) {
+        workspace.sought = nil
+        sought = words
+        switch words.place {
+        case .notes:
+            pane = .notes
+            // Read, not edited: only there can the line be shown
+            (reading, opened) = (true, true)
+        case .summary: pane = .summary
+        case let .transcript(line):
+            if split { transcriptHidden = false } else { pane = .transcript }
+            jump = line
         }
     }
 
@@ -268,6 +295,7 @@ private struct MeetingWorkspace: View {
                                 .foregroundStyle(Theme.ink).lineSpacing(4).textSelection(.enabled)
                             BookmarkMarks(times: group.flatMap { marks[$0] ?? [] })
                         }
+                        .sought(isSought(group))
                         .id(group[0])
                         .accessibilityElement(children: .combine)
                     }
@@ -393,8 +421,10 @@ private struct MeetingWorkspace: View {
         .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 10)
     }
 
+    private func isSought(_ group: [Int]) -> Bool { if case let .transcript(line) = sought?.place { group.contains(line) } else { false } }
+
     private var summary: some View {
-        ScrollView {
+        SoughtScroll(sought: sought, place: .summary) {
             VStack(alignment: .leading, spacing: 12) {
                 SummarySection(meeting: current, copies: true, unsavedNotes: draft?.text)
             }
@@ -407,11 +437,11 @@ private struct MeetingWorkspace: View {
     @ViewBuilder private var notesPane: some View {
         if let draft {
             let boxes = hasBoxes(draft.text)
-            if reading, boxes {
-                ScrollView {
+            if reading, boxes || opened {
+                SoughtScroll(sought: sought, place: .notes) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Button("Edit notes", systemImage: "square.and.pencil") { reading = false }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                            Button("Edit notes", systemImage: "square.and.pencil") { (reading, opened) = (false, false) }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
                             Spacer()
                             CopyButton(text: draft.text, what: "notes")
                         }
@@ -428,7 +458,7 @@ private struct MeetingWorkspace: View {
                     read: boxes ? { reading = true } : nil).disabled(opening)
             }
         } else {
-            ScrollView {
+            SoughtScroll(sought: sought, place: .notes) {
                 Group {
                     if notes.isEmpty { Text("No notes.").foregroundStyle(Theme.inkMuted) } else { NotesReading(text: notes) }
                 }
