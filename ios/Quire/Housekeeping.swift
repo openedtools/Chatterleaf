@@ -386,7 +386,19 @@ final class Housekeeper {
 
     /// Corrects lines of this device's transcript, by line ID. Returns what went wrong, or nil.
     func correct(_ id: String, lines: [String: String], vault: VaultStore) async -> String? {
+        await changeTranscript(id, vault: vault) { applyCorrection(id, lines: lines, local: $0, vaultRoot: $1, deviceID: $2) }.problem
+    }
+
+    /// Writes who said each line of this device's transcript
+    func setSpeakers(_ id: String, turns: [VoiceTurn], vault: VaultStore) async -> (segments: [Segment]?, problem: String?) {
+        await changeTranscript(id, vault: vault) { applySpeakers(id, turns: turns, local: $0, vaultRoot: $1, deviceID: $2) }
+    }
+
+    private func changeTranscript(
+        _ id: String, vault: VaultStore, _ write: @escaping @Sendable (URL, URL?, String) -> (note: Note?, segments: [Segment]?, problem: String?)
+    ) async -> (segments: [Segment]?, problem: String?) {
         var problem: String?
+        var segments: [Segment]?
         await serially {
             guard !self.deleted.contains(id) else {
                 problem = "This meeting was deleted."
@@ -397,11 +409,11 @@ final class Housekeeper {
                 return
             }
             let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
-            let result = await Task.detached { applyCorrection(id, lines: lines, local: local, vaultRoot: root, deviceID: device) }.value
-            problem = result.problem
+            let result = await Task.detached { write(local, root, device) }.value
+            (problem, segments) = (result.problem, result.segments)
             if let note = result.note { vault.show(note, isNew: false, segments: result.segments) }
         }
-        return problem
+        return (segments, problem)
     }
 
     /// Says who a speaker is, or (no `slot`) who else was there (plan PY5). A name not known yet is

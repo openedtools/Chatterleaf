@@ -140,6 +140,7 @@ struct RootView: View {
     /// Kept as state, so a redraw never makes a second one with a model of its own to load
     @State private var transcriber: Transcriber
     @State private var retranscriber: Retranscriber
+    @State private var speakers = SpeakerFinder()
 
     init() {
         let transcriber = Transcriber()
@@ -178,6 +179,7 @@ struct RootView: View {
             guard let id = recorder.meetingID, !recorder.lines.isEmpty else { return }
             await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
             if autoSummaryOn(), !hasOwnSummary(id, vault: vault) { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
+            await speakers.afterRecording(id, vault: vault, housekeeper: housekeeper)
         }
     }
 
@@ -339,6 +341,8 @@ struct RootView: View {
                 await housekeeper.run(vault: vault)
                 await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
                 if autoSummaryOn(), !hasOwnSummary(id, vault: vault) { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
+                // Not waited for: the next shared recording can be transcribed meanwhile
+                Task { await speakers.afterRecording(id, vault: vault, housekeeper: housekeeper) }
             } catch {
                 importNote = "That recording could not be imported. Chatterleaf takes audio files such as call recordings and voice memos."
                 await housekeeper.run(vault: vault)
@@ -392,6 +396,7 @@ struct RootView: View {
         .tint(Theme.accentStrong)
         .environment(continueRequest)
         .environment(retranscriber)
+        .environment(speakers)
         .preferredColorScheme(chosenAppearance(appearance))
         // A setting asked for from another page
         .onChange(of: SettingsRequest.shared.asked) {

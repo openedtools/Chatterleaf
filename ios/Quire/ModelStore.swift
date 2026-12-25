@@ -19,10 +19,13 @@ struct ModelManifest: Decodable, Sendable {
     let revision: String
     let files: [ModelFile]
 
-    static let parakeet: ModelManifest = {
-        let url = Bundle.main.url(forResource: "ParakeetModel", withExtension: "json")!
+    static let parakeet = named("ParakeetModel")
+    static let speakers = named("SpeakerModel")
+
+    private static func named(_ name: String) -> ModelManifest {
+        let url = Bundle.main.url(forResource: name, withExtension: "json")!
         return try! JSONDecoder().decode(ModelManifest.self, from: Data(contentsOf: url))
-    }()
+    }
 
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 }
