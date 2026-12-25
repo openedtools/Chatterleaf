@@ -65,3 +65,21 @@ private let people = [person("lou", "Lou Marsh"), person("me", "Sam Lee"), perso
     ])
     #expect(book.all.first { $0.by == ["priya"] }?.item.due == "Friday")
 }
+
+@Test func returnGoesOnWithAList() {
+    /// The notes after Return was pressed where "|" stands
+    func typed(_ text: String) -> String {
+        let at = (text as NSString).range(of: "|").location + 1
+        let after = text.replacingOccurrences(of: "|", with: "\n")
+        guard let more = afterReturn(after, at: at) else { return after }
+        return (after as NSString).replacingCharacters(in: more.range, with: more.text)
+    }
+    #expect(typed("- [ ] Send the map|") == "- [ ] Send the map\n- [ ] ")
+    #expect(typed("Hello\n- [x] Sam: Done it|\nMore") == "Hello\n- [x] Sam: Done it\n- [ ] \nMore", "the next box is empty")
+    #expect(typed("  * One|") == "  * One\n  * ")
+    #expect(typed("- [ ] One\n- [ ] |") == "- [ ] One\n", "an empty item ends the list")
+    #expect(typed("- One\n- |\nMore") == "- One\n\nMore")
+    #expect(typed("Plain words|") == "Plain words\n")
+    #expect(typed("- [ ] One\n|") == "- [ ] One\n\n", "an empty line is no list")
+    #expect(typed("- [ ] 🌱 Seeds| for all") == "- [ ] 🌱 Seeds\n- [ ]  for all")
+}

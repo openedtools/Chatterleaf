@@ -968,6 +968,8 @@ struct MeetingList: View {
     /// A folder of the vault or of this iPhone: a button starts a new meeting filed in it
     var folderID: String? = nil
     @Environment(ContinueRequest.self) private var request
+    /// A new meeting being typed, in this folder
+    @State private var written: VaultMeeting?
     var body: some View {
         List(meetings) { MeetingRow(meeting: $0) }
         .listStyle(.plain)
@@ -981,9 +983,17 @@ struct MeetingList: View {
                         .accessibilityLabel("New meeting in \(title)")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu { GiveToAIMenu(meetings: meetings, folder: title) } label: { Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                    Menu {
+                        Button("Write without recording", systemImage: "square.and.pencil") {
+                            written = VaultMeeting(note: typedMeeting(title: defaultMeetingTitle(Date()), now: Date(), deviceID: phoneDeviceID()), folderID: folderID, segments: [])
+                        }
+                        GiveToAIMenu(meetings: meetings, folder: title)
+                    } label: { Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
                 }
             }
+        }
+        .navigationDestination(isPresented: Binding(get: { written != nil }, set: { if !$0 { written = nil } })) {
+            if let written { MeetingView(meeting: written, isNew: true) }
         }
         .overlay {
             if meetings.isEmpty { EmptyPage(title: "No meetings", detail: "Meetings moved into this folder appear here.") }

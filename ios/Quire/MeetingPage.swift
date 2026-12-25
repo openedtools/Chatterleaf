@@ -583,6 +583,9 @@ private struct CopyAll: View {
 }
 
 /// My notes: plain Markdown text, saved as it is typed
+/// How long the text was before a key was pressed. Not state: nothing is drawn from it
+private final class TypedLength { var length = 0 }
+
 struct NotesEditor: View {
     @Binding var text: String
     var problem = false
@@ -591,6 +594,7 @@ struct NotesEditor: View {
     /// Back to the notes as they read, with their boxes
     var read: (() -> Void)?
     @State private var selection: TextSelection?
+    @State private var typed = TypedLength()
     @Environment(\.isEnabled) private var enabled
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.pageIsShort) private var short
@@ -631,10 +635,23 @@ struct NotesEditor: View {
                 // word; typing then goes on at the end, where the person tapped
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
                     guard let view = note.object as? UITextView else { return }
+                    typed.length = view.textStorage.length
                     Task {
                         try? await Task.sleep(for: .milliseconds(60))
                         if view.selectedRange == NSRange(location: 0, length: 0) { view.selectedRange = NSRange(location: view.textStorage.length, length: 0) }
                     }
+                }
+                // Return goes on with a list; as typing, so undo takes it back
+                .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { note in
+                    guard let view = note.object as? UITextView, view.markedTextRange == nil else { return }
+                    let (length, before) = (view.textStorage.length, typed.length)
+                    typed.length = length
+                    // One letter more, in these notes and not in Ask's field beside them
+                    guard length == before + 1, abs((text as NSString).length - length) <= 1, view.accessibilityLabel == nil || view.accessibilityLabel == "My notes" else { return }
+                    guard let more = afterReturn(view.text, at: view.selectedRange.location),
+                          let from = view.position(from: view.beginningOfDocument, offset: more.range.location),
+                          let to = view.position(from: from, offset: more.range.length), let range = view.textRange(from: from, to: to) else { return }
+                    view.replace(range, withText: more.text)
                 }
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {

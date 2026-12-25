@@ -79,6 +79,7 @@ final class NotesUITests: XCTestCase {
         editor.typeText("the hall")
         XCTAssertEqual(editor.value as? String, "Ask about the hall")
         XCTAssertTrue(app.buttons["Stop"].firstMatch.isHittable, "Stop stays in reach")
+        XCTAssertGreaterThan(app.buttons["Stop"].firstMatch.frame.width, 95, "with its whole word")
         keep("recording-writing")
         app.buttons["Hide keyboard"].tap()
         XCTAssertTrue(app.buttons["Bookmark this moment"].waitForExistence(timeout: 5))
@@ -279,5 +280,30 @@ final class NotesUITests: XCTestCase {
             XCTAssertTrue(seen, "\(line) is on the screen")
             app.navigationBars.buttons.firstMatch.tap()
         }
+    }
+
+    /// In a folder, with a list that Return goes on with
+    @MainActor func testATypedMeetingInAFolderWithAList() throws {
+        try FileManager.default.createDirectory(at: vault.appendingPathComponent("Garden"), withIntermediateDirectories: true)
+        let now = timestampString(Date())
+        try Data(renderFolder(Folder(id: newULID(at: Date()), name: "Garden", created: now, updated: now, updatedBy: device)).utf8).write(to: vault.appendingPathComponent("Garden/_folder.json"))
+        let app = try launch()
+        app.tabBars.buttons["Meetings"].tap()
+        let folder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Garden'")).firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 10))
+        folder.tap()
+        app.buttons["More"].firstMatch.tap()
+        app.buttons["Write without recording"].tap()
+        let editor = app.textViews["My notes"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        editor.typeText("- [ ] Rake\n")
+        editor.typeText("Sweep\n\nPlain\n")
+        XCTAssertEqual(editor.value as? String, "- [ ] Rake\n- [ ] Sweep\nPlain\n")
+        keep("list")
+        app.buttons["Done"].firstMatch.tap()
+        let file = { FileManager.default.enumerator(at: self.vault.appendingPathComponent("Garden"), includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.first { $0.pathExtension == "md" } }
+        for _ in 0..<40 where file() == nil { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertTrue(try String(contentsOf: XCTUnwrap(file(), "saved in the folder"), encoding: .utf8).contains("- [ ] Sweep"))
     }
 }

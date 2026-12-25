@@ -153,7 +153,8 @@ struct RecordingView: View {
         }
     }
 
-    private var notes: some View { LiveNotes(recorder: recorder) }
+    /// While writing, the line about saving steps aside, as on a short iPad page
+    private var notes: some View { LiveNotes(recorder: recorder).environment(\.pageIsShort, writing) }
 
     /// While the keyboard is up: that it still records, for how long, and the way to stop or go back
     private var writingBar: some View {
@@ -170,6 +171,8 @@ struct RecordingView: View {
                 .labelStyle(.iconOnly).frame(width: 44, height: 44).tint(Theme.ink)
                 Button { Task { await recorder.stop() } } label: { Label("Stop", systemImage: "stop.fill") }
                     .buttonStyle(PaperButtonStyle(filled: true)).disabled(!going)
+                    // Whole, whatever else has to give
+                    .fixedSize().layoutPriority(1)
             }
             .lineLimit(1)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
