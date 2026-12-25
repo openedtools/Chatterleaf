@@ -17,6 +17,8 @@ import {
   markdownTurnOff,
   markdownTurnOn,
   onSynced,
+  folderName,
+  isAppFolder,
   syncLine,
   syncNow,
   syncAnyway,
@@ -123,7 +125,9 @@ function SyncSettings() {
 
       {asked && (
         <div className="connection-confirm" role="dialog" aria-label="Turn sync on" data-testid="sync-confirm" ref={syncAsk}>
-          <p className="connection-folder">{asked.folder}</p>
+          <p className="connection-folder" title={asked.folder}>
+            {folderName(asked.folder)}
+          </p>
           {asked.preview.found ? (
             <p>
               A Chatterleaf library is already here. Joining it adds {plural(asked.preview.to_add, 'meeting')} from your other devices, shares{' '}
@@ -136,14 +140,19 @@ function SyncSettings() {
           ) : (
             <p>
               This folder is not a Chatterleaf library yet. Start a new library here, with {plural(asked.preview.to_share, 'meeting')} from this computer? If
-              your other devices already sync, choose the folder they use instead.
+              your other devices already sync, choose the folder they use instead. On an iPhone or iPad, turn on Sync with iCloud first, and a Mac finds it by itself.
             </p>
           )}
           <p className="setting-hint">
             Everything in this folder is copied to Apple&rsquo;s iCloud when it is in iCloud Drive: transcripts, summaries, notes and names. Apple keeps it encrypted,
             and fully end to end with Advanced Data Protection on.
           </p>
-          {asked.preview.leaves_current && <p className="setting-hint">Your other devices keep following the folder used now until you choose this one on them too.</p>}
+          {asked.preview.leaves_current && (
+            <p className="setting-hint">
+              The folder used now stays as it is, and devices that use it keep following it until you change them too.
+            </p>
+          )}
+          {isAppFolder(asked.folder) && <p className="setting-hint">API keys do not come along to a computer: paste each one here once, where you choose the service.</p>}
           <div className="connection-buttons">
             {!asked.preview.downloading && (
               <button
@@ -175,7 +184,7 @@ function SyncSettings() {
       {status?.folder && !asked && (
         <Setting id="sync-folder" label="Shared folder" hint={status.long_path ? 'This path is long: Windows may refuse some files in it. A shorter folder is safer.' : 'Changing it means your other devices stop following until you choose the new folder on them too.'}>
           <span className="path" title={status.folder}>
-            {status.folder}
+            {folderName(status.folder)}
           </span>
           <button type="button" className="quiet-button" disabled={busy} onClick={() => void choose()}>
             Change folder&hellip;
@@ -190,6 +199,14 @@ function SyncSettings() {
               Sync anyway
             </button>
           )}
+        </Setting>
+      )}
+
+      {status?.icloud_folder && !asked && (
+        <Setting id="sync-icloud" label="Your iPhone or iPad uses iCloud" hint="It keeps its library in Chatterleaf's own folder in iCloud Drive. Until this Mac uses that folder too, new meetings do not go between them.">
+          <button type="button" className="settings-button" disabled={busy} onClick={() => void pick(status.icloud_folder)}>
+            Use it on this Mac&hellip;
+          </button>
         </Setting>
       )}
 

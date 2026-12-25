@@ -46,28 +46,28 @@ pub struct ReadReport {
 }
 
 /// A readable note, where it lies and what that place says about its folder
-struct SeenNote {
-    note: Note,
-    dir: String,
+pub(super) struct SeenNote {
+    pub(super) note: Note,
+    pub(super) dir: String,
     /// The vault ID of the folder its directory belongs to
     folder: Option<String>,
     /// It lies in a directory whose folder file is missing (on its way, or deleted)
     folder_unknown: bool,
-    sha: String,
+    pub(super) sha: String,
 }
 
 /// What the library folder holds at one moment, every file checked
 #[derive(Default)]
-struct Snapshot {
+pub(super) struct Snapshot {
     /// Each folder file and the directory it was found in
-    folders: Vec<(String, Folder)>,
-    notes: HashMap<String, SeenNote>,
+    pub(super) folders: Vec<(String, Folder)>,
+    pub(super) notes: HashMap<String, SeenNote>,
     /// Each person file and the hash of its bytes
-    people: Vec<(Person, String)>,
-    filings: HashMap<String, Filing>,
+    pub(super) people: Vec<(Person, String)>,
+    pub(super) filings: HashMap<String, Filing>,
     devices: Vec<Device>,
     /// Deletion marks: what was deleted, and by which device
-    deleted_by: HashMap<String, String>,
+    pub(super) deleted_by: HashMap<String, String>,
     unreadable: usize,
 }
 
@@ -981,7 +981,7 @@ pub struct Preview {
     pub downloading: bool,
 }
 
-async fn snapshot(root: &Path) -> Snapshot {
+pub(super) async fn snapshot(root: &Path) -> Snapshot {
     let root = root.to_path_buf();
     // Reading may wait while a cloud drive downloads a file
     tokio::task::spawn_blocking(move || Snapshot::take(&root)).await.unwrap_or_default()

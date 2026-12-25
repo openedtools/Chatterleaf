@@ -11,6 +11,8 @@ See the same meetings and folders on your Mac, PC, iPhone and iPad. Chatterleaf 
 1. Open the same page. Chatterleaf says **Found your Chatterleaf library** and how many meetings will be added and shared.
 2. Click **Join**. Chatterleaf makes a safety copy of that computer's meetings first.
 
+On a Mac, Chatterleaf also finds the library of an iPhone or iPad that has **Sync with iCloud** on, and suggests it first. If the Mac already uses another folder, it offers to change over: your meetings, deletions and new names go along, and the old folder stays as it is. API keys do not come to a computer: enter them there once.
+
 **On an iPhone or iPad**
 1. Open Chatterleaf, then **Settings**, then **Choose the folder**.
 2. Pick the folder your computer uses. Its name is in Settings, Sync on the computer.

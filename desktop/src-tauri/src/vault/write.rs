@@ -24,6 +24,8 @@ pub const MARKER: &str = "quire-format.json";
 /// What iCloud Drive leaves in place of the marker until it downloads it
 pub const MARKER_STUB: &str = ".quire-format.json.icloud";
 pub const STILL_DOWNLOADING: &str = "The library in that folder has not finished downloading from iCloud yet. Nothing was written; sync tries again in a minute.";
+pub const NEWER_LIBRARY: &str = "This library was made by a newer Chatterleaf. Update the app to write to it.";
+pub const MARKER_UNREADABLE: &str = "That folder's quire-format.json cannot be read yet. Try again in a moment.";
 pub const NOT_A_LIBRARY: &str = "The library folder has no quire-format.json: is its drive connected, and iCloud Drive signed in? Nothing was written. To start a new library there, turn sync off and on again.";
 
 /// Makes `root` a new, empty library, when the person asked for one there
@@ -508,13 +510,13 @@ pub async fn write_vault_with(pool: &SqlitePool, folder: &str, busy: Busy<'_>) -
                 return Err("That folder holds a quire-format.json that is not a Chatterleaf library. Choose another folder.".into());
             };
             if marker.min_reader > text::LEVEL {
-                return Err("This library was made by a newer Chatterleaf. Update the app to write to it.".into());
+                return Err(NEWER_LIBRARY.into());
             }
             if settings.vault_id.as_ref() != Some(&marker.vault_id) {
                 db::set_vault_id(pool, &marker.vault_id).await.map_err(db_err)?;
             }
         }
-        None if disk::exists(&root, MARKER) => return Err("That folder's quire-format.json cannot be read yet. Try again in a moment.".into()),
+        None if disk::exists(&root, MARKER) => return Err(MARKER_UNREADABLE.into()),
         // Never made here on its own: an empty folder may be a drive not connected, or iCloud
         // Drive not downloaded yet (section 5: a library is made only when the person asks)
         None if disk::exists(&root, MARKER_STUB) => return Err(STILL_DOWNLOADING.into()),

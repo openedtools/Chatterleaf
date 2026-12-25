@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { filled, levelWords, looksLikePicture, MOST_BYTES, offered, offerWords, pictureLines, refusal, withLine, withoutLine, withoutPictures } from '../../src/lib/parity-recording';
 import { bundle } from '../../src/lib/copying';
-import type { SyncStatus } from '../../src/lib/connections';
+import { folderName, type SyncStatus } from '../../src/lib/connections';
 
 describe('the library offer on Home', () => {
   const found = { enabled: false, folder: null, suggested_folder: '/made/up/Chatterleaf' } as SyncStatus;
@@ -13,6 +13,20 @@ describe('the library offer on Home', () => {
     expect(offered({ ...found, folder: '/made/up/Chatterleaf' }, null)).toBeNull();
     expect(offered({ ...found, suggested_folder: null }, null)).toBeNull();
     expect(offered(null, null)).toBeNull();
+  });
+  test('is made again when the iPhone has moved its library to iCloud', () => {
+    const own = '/made/up/Library/Mobile Documents/iCloud~com~openedtools~notes/Documents';
+    const moved = { ...found, enabled: true, folder: '/made/up/Chatterleaf', suggested_folder: own, icloud_folder: own } as SyncStatus;
+    expect(offered(moved, null)).toBe(own);
+    expect(offered(moved, '/made/up/Chatterleaf')).toBe(own);
+    expect(offered(moved, own)).toBeNull();
+    // Turned off by the person: Settings still says it, Home does not ask
+    expect(offered({ ...moved, enabled: false }, null)).toBeNull();
+  });
+  test('names folders in iCloud Drive as Finder does', () => {
+    expect(folderName('/made/up/Library/Mobile Documents/com~apple~CloudDocs/Chatterleaf')).toBe('iCloud Drive/Chatterleaf');
+    expect(folderName('/made/up/Library/Mobile Documents/iCloud~com~openedtools~notes/Documents')).toContain('Chatterleaf\u2019s own folder');
+    expect(folderName('/made/up/Shared/Chatterleaf')).toBe('/made/up/Shared/Chatterleaf');
   });
   test('says what joining does first', () => {
     const p = { found: true, to_add: 4, to_share: 1, to_combine: 0, leaves_current: false, downloading: false };

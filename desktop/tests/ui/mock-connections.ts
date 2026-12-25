@@ -9,6 +9,8 @@ export type ConnectionsMock = {
   elsewhere?: Record<string, string>;
   /** Sync already on, as after a few runs */
   syncOn?: boolean;
+  /** The iPhone keeps its library in Chatterleaf's own folder in iCloud Drive */
+  phoneInICloud?: boolean;
   /** Markdown files changed in another app */
   changed?: boolean;
   /** The earlier app's state cannot be told */
@@ -29,12 +31,14 @@ export async function mockConnections(page: Page, options: ConnectionsMock = {})
     w.__connections = { calls };
     const ran = new Date(Date.now() - 2 * 60_000).toISOString();
     const report = { written: 3, unchanged: 2, changed_in_vault: 0, moved: 0, deleted: 0, failed: 0, notes: 5, people: 2, folders: 2, verified: true };
+    const own = '/made/up/Library/Mobile Documents/iCloud~com~openedtools~notes/Documents';
     const sync = {
+      icloud_folder: o.syncOn && o.phoneInICloud ? own : null,
       enabled: !!o.syncOn,
       folder: o.syncOn ? '/made/up/iCloud Drive/Chatterleaf' : null,
       last_run_at: o.syncOn ? ran : null,
       last_report: o.syncOn ? report : null,
-      suggested_folder: '/made/up/iCloud Drive/Chatterleaf',
+      suggested_folder: o.phoneInICloud ? own : '/made/up/iCloud Drive/Chatterleaf',
       last_read: o.syncOn ? { added: 2, updated: 0, removed: 0, filed: 1, waiting: 0, skipped: 0, folders_changed: false } : null,
       last_error: o.cannotTell ? 'Paused: this app could not tell whether the earlier Chatterleaf app is open (the running programs could not be listed). If it is closed, choose Sync anyway.' : null,
       may_sync_anyway: !!o.cannotTell,
@@ -68,9 +72,9 @@ export async function mockConnections(page: Page, options: ConnectionsMock = {})
         case 'sync_status':
           return structuredClone(sync);
         case 'sync_preview':
-          return o.notLibrary ? { found: false, to_add: 0, to_share: 6, to_combine: 0, leaves_current: false, downloading: false } : { found: true, to_add: 4, to_share: 6, to_combine: 1, leaves_current: false, downloading: false };
+          return o.notLibrary ? { found: false, to_add: 0, to_share: 6, to_combine: 0, leaves_current: false, downloading: false } : { found: true, to_add: 4, to_share: 6, to_combine: 1, leaves_current: !!o.syncOn && args.folder !== sync.folder, downloading: false };
         case 'sync_turn_on':
-          Object.assign(sync, { enabled: true, folder: args.folder, last_run_at: new Date().toISOString(), last_report: report, devices: ['iPhone'] });
+          Object.assign(sync, { enabled: true, icloud_folder: null, folder: args.folder, last_run_at: new Date().toISOString(), last_report: report, devices: ['iPhone'] });
           return structuredClone(sync);
         case 'sync_turn_off':
           sync.enabled = false;

@@ -68,6 +68,19 @@ test('a library in iCloud Drive is offered with what joining does, and joined on
   expect((await asked())[0].args).toMatchObject({ folder: '/made/up/iCloud Drive/Chatterleaf', startNew: false });
 });
 
+test('a Mac on another folder is offered the library the iPhone moved to iCloud', async ({ page }) => {
+  await mockCore(page);
+  await mockMore(page);
+  await mockConnections(page, { syncOn: true, phoneInICloud: true });
+  await page.goto('/');
+  const offer = page.getByRole('region', { name: 'Your library in iCloud Drive' });
+  await expect(offer).toContainText('Your iPhone or iPad now syncs with iCloud, and this computer still uses another folder.');
+  await expect(offer).toContainText('the folder used until now stays as it is');
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/desktop-icloud-home.png` });
+  await offer.getByRole('button', { name: 'Join this library' }).click();
+  await expect(page.getByText('Joined. The meetings from your other devices')).toBeVisible();
+});
+
 test('"Not now" is remembered', async ({ page }) => {
   await mockCore(page);
   await mockMore(page);

@@ -13,10 +13,12 @@ export const latestRecording = () => invoke<Latest | null>('latest_recording');
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-/** A folder worth offering on Home: one found in iCloud Drive, while sync was never set up */
+/** A folder worth offering on Home: one found in iCloud Drive while sync was never set up, or the
+ *  iPhone's library in iCloud while this computer syncs with another folder */
 export function offered(s: SyncStatus | null, declined: string | null): string | null {
-  if (!s || s.enabled || s.folder || !s.suggested_folder) return null;
-  return s.suggested_folder === declined ? null : s.suggested_folder;
+  if (!s) return null;
+  const folder = s.enabled ? s.icloud_folder : s.folder ? null : s.suggested_folder;
+  return folder && folder !== declined ? folder : null;
 }
 
 /** What joining would do, said before anything changes (F-SYNC-11) */

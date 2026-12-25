@@ -15,6 +15,8 @@ export type SyncStatus = {
   last_run_at: string | null;
   last_report: SyncWrite | null;
   suggested_folder: string | null;
+  /** The iPhone's or iPad's library in iCloud, while this Mac syncs with another folder */
+  icloud_folder: string | null;
   last_read: SyncRead | null;
   last_error: string | null;
   /** The other devices, by their general names ("iPhone") */
@@ -69,6 +71,16 @@ export const connectorRemove = () => invoke<ConnectorStatus>('connector_remove')
 export const connectorTest = () => invoke<ConnectorTest>('connector_test');
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Chatterleaf's own folder in iCloud Drive, where the iPhone and iPad keep their library */
+export const isAppFolder = (path: string) => /iCloud~com~openedtools~notes\/Documents\/?$/.test(path);
+
+/** A folder's path as the person knows it: Finder never shows the names iCloud uses on disk */
+export function folderName(path: string): string {
+  if (isAppFolder(path)) return 'iCloud Drive, in Chatterleaf\u2019s own folder (the one your iPhone and iPad use)';
+  const inDrive = path.split('/Library/Mobile Documents/com~apple~CloudDocs/')[1];
+  return inDrive ? `iCloud Drive/${inDrive}` : path;
+}
 
 /** One plain line on how sync is doing */
 export function syncLine(s: SyncStatus, now = Date.now()): string {

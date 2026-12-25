@@ -132,6 +132,7 @@ Priority: M = must for this spec, S = should (deferrable at the gate), C = could
 9. **F-SYNC-9 (M)** Turning sync off stops watching and writing and leaves the files in place. A separate, confirmed action removes the app's files from the vault.
 10. **F-SYNC-10 (M)** Voiceprints, keys, models and settings never enter the vault.
 11. **F-SYNC-11 (M)** Setting up another device is one offer. Quire finds a library already in iCloud Drive, says how many meetings will be added and shared and how many folders combined before anything changes, and then shows one line saying how sync is doing. Changing the folder says that other devices stop following.
+12. **F-SYNC-12 (M)** A Mac finds the library an iPhone or iPad keeps in Chatterleaf's own folder in iCloud Drive ("Sync with iCloud", F-IOS-VAULT-6) and offers it before any other folder, with no folder to look for. A Mac that already syncs with another folder is offered the change on Home and in Settings. Changing over takes along what was deleted or renamed on this computer, never lets an older copy count as newer, and leaves the old folder as it was. The computer never starts a library in that folder itself. API keys do not come along to a computer: they are entered there once.
 
 ### 2.9 Housekeeping (F-HK)
 1. **F-HK-1 (M)** Remove Pro scaffolding: the `licensing` table (new migration that drops it), the profile commands and `license_key` structures, and the profile calls to the local app server on port 5167. Applied migrations are not edited. The two backend-connection test commands, the `localhost:5167` CSP entry and the sidebar's server address, which only served the archived backend, go too.
@@ -450,6 +451,7 @@ All checks are run in Stage 4 and their output is pasted into the pull request. 
 | AC-MOD-8 | Graphics card on Windows | Tests and a check on a real PC | The graphics-card engine is chosen until it fails, then the processor engine; the Windows installer contains both; on a PC the card is used and summaries are faster, and on a PC without a Vulkan driver summaries still work |
 | AC-SYNC-8 | Sync screen | UI and filesystem tests | No file is written before the folder is chosen and confirmed; the disclosure shows before the first write; audio sync is off by default; Off and transcript-only recordings are never uploaded with audio sync on; turning sync off leaves files and stops writes; removing the app's vault files needs a separate confirmation |
 | AC-SYNC-10 | Joining | Rust and UI tests | The preview counts match what joining does and it writes nothing; an existing library is offered without being looked for; changing the folder warns about the other devices |
+| AC-SYNC-11 | The iPhone's library on a Mac | Rust and UI tests; owner check on a real Mac and iPhone | The iPhone's library is suggested first; nothing is started in its folder while it is arriving; after changing over, a meeting or folder deleted here is deleted there, a title given here is kept unless a later one is there, a revision never goes back, and the old folder is unchanged |
 | AC-SYNC-9 | Never synced | Test over an exported vault | No voiceprint, key, model file or setting appears in any file |
 | AC-HK-5 | Dead code and updater | `rg` and build | Listed dead files are gone and the build passes; the upstream updater plugin, key, dialog and endpoint are removed (Phase U later adds Quire's own updater, AC-UP-1); no call to the upstream project's endpoint |
 | AC-UP-1 | Built-in updater (F-UP-1) | Unit and UI tests with a mocked updater; network inventory | No update request is made unless the person presses Check for updates or turned on the automatic check (off by default; at most once a day); the only endpoint is this repository's latest release; a newer version shows its notes with Install and restart and Not now; installing is blocked during a recording; every update is checked against the public key built into the app |
@@ -556,6 +558,7 @@ Every requirement maps to at least one criterion. `scripts/check-traceability.mj
 | F-SYNC-8 | AC-RET-2, AC-SYNC-4 |
 | F-SYNC-10 | AC-SYNC-9 |
 | F-SYNC-11 | AC-SYNC-10 |
+| F-SYNC-12 | AC-SYNC-11 |
 | F-HK-1 | AC-ID-5 |
 | F-HK-2 | AC-HK-1 |
 | F-HK-3, F-HK-4 | AC-HK-5 |
