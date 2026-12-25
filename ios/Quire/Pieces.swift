@@ -105,6 +105,9 @@ struct SectionTabs: View {
         }
         .padding(4)
         .background(Theme.surface, in: Capsule())
+        // Like the system's own bars, they stop growing before a word would break
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .lineLimit(1).minimumScaleFactor(0.7)
     }
 }
 

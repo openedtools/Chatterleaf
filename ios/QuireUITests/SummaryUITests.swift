@@ -164,4 +164,23 @@ final class SummaryUITests: XCTestCase {
         XCTAssertTrue(app.secureTextFields["Anthropic API key"].waitForExistence(timeout: 5))
         keep(app, "connect-claude")
     }
+
+    @MainActor func testTheBuiltInModelAsksBeforeItsDownload() throws {
+        let app = try launch()
+        let connect = app.buttons["Connect an AI"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 8))
+        scroll(to: connect, app)
+        connect.tap()
+        let builtIn = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Built-in, on this '")).firstMatch
+        XCTAssertTrue(builtIn.waitForExistence(timeout: 8))
+        builtIn.tap()
+        let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Download ('")).firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 5))
+        keep(app, "built-in")
+        scroll(to: download, app)
+        download.tap()
+        XCTAssertTrue(app.alerts["Download the built-in model?"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(download.waitForExistence(timeout: 5), "nothing is downloaded")
+    }
 }

@@ -40,12 +40,15 @@ private func folder(_ id: String, _ name: String) -> Folder {
     let hits = searchMeetings("goldfish", in: [pond, meeting("Choir", day: 3)]) { _ in nil }
     #expect(hits.map(\.meeting.note.title) == ["Committee"])
     #expect(hits.first?.snippet == "The heron took another goldfish on Tuesday.")
+    #expect(hits.first?.sought == Sought(word: "goldfish", place: .transcript(1)))
 }
 
 @Test func searchFindsNotesAndSummaries() {
     let m = meeting("Walk", day: 2, body: "\n## Summary\n\nBuy one bench.\n\n## Notes\n\nAsk Sam about the gate.\n")
     #expect(searchMeetings("gate", in: [m]) { _ in nil }.first?.snippet == "Ask Sam about the gate.")
     #expect(searchMeetings("bench", in: [m]) { _ in nil }.first?.snippet == "Buy one bench.")
+    #expect(searchMeetings("gate", in: [m]) { _ in nil }.first?.sought == Sought(word: "gate", place: .notes))
+    #expect(searchMeetings("walk bench", in: [m]) { _ in nil }.first?.sought == Sought(word: "bench", place: .summary), "the word the name does not have")
 }
 
 @Test func aTitleMatchComesBeforeAMatchInTheTranscriptAndNeedsNoSnippet() {
@@ -53,7 +56,7 @@ private func folder(_ id: String, _ name: String) -> Folder {
     let named = meeting("Budget review", day: 1)
     let hits = searchMeetings("budget", in: [said, named]) { _ in nil }
     #expect(hits.map(\.meeting.note.title) == ["Budget review", "Committee"])
-    #expect(hits[0].snippet == nil)
+    #expect(hits[0].snippet == nil && hits[0].sought == nil)
 }
 
 @Test func everyWordHasToBeSomewhereInTheMeeting() {

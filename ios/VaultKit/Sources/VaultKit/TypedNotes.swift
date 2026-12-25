@@ -407,3 +407,24 @@ public func noteParts(_ markdown: String) -> [NotePart] {
     flush()
     return out
 }
+
+/// What Return adds to a list: the next line begins the way this one does, with an empty box when it
+/// had one. On an item with no words yet, Return ends the list instead, and before an item's words it
+/// moves the item down whole, tick and all. `at` is the cursor, just
+/// after the new line, as a text field counts (UTF-16); nil when the line above is no list.
+public func afterReturn(_ text: String, at: Int) -> (range: NSRange, text: String)? {
+    let all = text as NSString
+    guard at > 0, at <= all.length, all.substring(with: NSRange(location: at - 1, length: 1)) == "\n" else { return nil }
+    let before = all.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: at - 1))
+    let from = before.location == NSNotFound ? 0 : before.location + 1
+    let line = all.substring(with: NSRange(location: from, length: at - 1 - from))
+    guard let m = line.prefixMatch(of: /([ \t]*[-*+] )(\[[ xX]?\] ?)?/) else { return nil }
+    if !line[m.range.upperBound...].contains(where: { !$0.isWhitespace }) {
+        let rest = all.range(of: "\n", range: NSRange(location: at, length: all.length - at)).location
+        let after = all.substring(with: NSRange(location: at, length: (rest == NSNotFound ? all.length : rest) - at))
+        let above = NSRange(location: from, length: at - from)
+        if after.allSatisfy(\.isWhitespace) { return (above, "") }
+        return (above, m.1 + (m.2 == nil ? "" : "[ ] ") + "\n" + line)
+    }
+    return (NSRange(location: at, length: 0), m.1 + (m.2 == nil ? "" : "[ ] "))
+}

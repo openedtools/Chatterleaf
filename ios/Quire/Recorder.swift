@@ -108,6 +108,8 @@ final class Recorder {
     }
     /// The recording going on, for the Lock Screen card's button
     private(set) static weak var current: Recorder?
+    /// The microphone is in use, or will be again after a pause
+    static var busy: Bool { current.map { $0.phase == .recording || $0.phase == .paused } ?? false }
     /// Told at every change and every half minute (RecordingCard); tests listen instead
     var showCard: (CardState) -> Void = { _ in }
     /// The recording ended by itself: the phone says so with a sound
@@ -180,9 +182,18 @@ final class Recorder {
     /// What turns this recording into text, by name
     private(set) var transcribedBy = ""
     private var onDevice = ""
+    /// The language Apple's model listens for in this recording; nil where the model finds it itself
+    private(set) var language: String?
+    /// The last language that is known to work, to go back to
+    private var workingLanguage: String?
+    /// Changes of language going on: nothing is written down until they are done
+    private var switching = 0
+    private(set) var languageNote: String?
     private var soniox: SonioxStream?
     private let transcriber: Transcriber?
-    private let transcribe: @Sendable ([Float]) async throws -> String
+    private let transcribe: SpeechModel
+    /// How sure the model was of a line, by the line's id, for the mark beside it; not kept
+    private(set) var sure: [String: Float] = [:]
     private var session: RecordingSession?
     private var segmenter = PauseSegmenter()
     private var prepareFallback: () async -> Void = {}
@@ -233,7 +244,7 @@ final class Recorder {
             let lines = PretendTranscript()
             transcribe = { _ in await lines.next() }
         } else {
-            transcribe = { try await transcriber.transcribe($0) }
+            transcribe = { try await transcriber.hear($0) }
         }
     }
 
@@ -273,8 +284,17 @@ final class Recorder {
     init(testTranscribe: @escaping @Sendable ([Float]) async throws -> String, folder: URL, microphone: (() throws -> Void)? = nil) {
         transcriber = nil
         testMicrophone = microphone
-        transcribe = testTranscribe
+        transcribe = { Heard(text: try await testTranscribe($0)) }
         session = RecordingSession(folder: folder, title: "Test", started: Date(), deviceID: "dev-00000000", transcriptOnly: true)
+        phase = .recording
+    }
+
+    /// Tests: a recording going on with Apple's model in a language, which `transcriber` stands in for
+    init(testTranscriber: Transcriber, language: String, folder: URL) {
+        transcriber = testTranscriber
+        transcribe = { try await testTranscriber.hear($0) }
+        session = RecordingSession(folder: folder, title: "Test", started: Date(), deviceID: "dev-00000000", transcriptOnly: true)
+        (self.language, workingLanguage) = (language, language)
         phase = .recording
     }
 
@@ -286,9 +306,17 @@ final class Recorder {
         afterArrival()
     }
 
+    /// Tests: the speech model still loading, and then not loading at all
+    func testModelLoads() { preparingModel = true }
+    func testModelFails() {
+        preparingModel = false
+        modelFailed(URLError(.cannotOpenFile))
+    }
+    func testIsCurrent() { Recorder.current = self }
+
     /// Tests: pieces of speech arriving, as from the microphone
     func testArrive(_ pieces: [AudioPiece]) {
-        queue += pieces.map(HeldPiece.init)
+        queue += pieces.map(held)
         afterArrival()
     }
     #endif
@@ -311,6 +339,13 @@ final class Recorder {
         cancelled = true
         // At once, not when the speech model is ready: it may be continued again before that
         if session == nil { release() }
+    }
+
+    /// Whether a recording's sound is still there once it has ended, to be transcribed later.
+    /// A meeting being continued goes on as it began.
+    nonisolated static func keepsSound(transcriptOnly: Bool, retention: Retention, resume: Note?) -> Bool {
+        if let resume, resume.source != "typed" { return resume.mode == "audio" && resume.audio.retention != Retention.off.rawValue }
+        return !transcriptOnly && retention != .off
     }
 
     private func release() {
@@ -340,6 +375,8 @@ final class Recorder {
             step = "speech model"
             onDevice = speechHere(AppleSpeech.language(of: modelDirectory) == nil ? LocalSpeech.parakeet.name : LocalSpeech.apple.name)
             transcribedBy = onDevice
+            language = AppleSpeech.language(of: modelDirectory)
+            workingLanguage = language
             // With Soniox, the recording starts at once; the model gets ready meanwhile, in case
             if let key = activeSonioxKey(), let transcriber, !Recorder.pretends {
                 Task { try? await transcriber.prepare(from: modelDirectory) }
@@ -349,8 +386,14 @@ final class Recorder {
                 // The first time after an update the model can take a few seconds to prepare. The
                 // microphone no longer waits for it: speech is kept as it comes, and the first lines
                 // are written once the model is ready (plan PAD10). A model that cannot be loaded
-                // ends the recording as before, with a note.
-                if !(await transcriber.isReady) {
+                // ends the recording as before, with a note. Where no sound would be left to
+                // transcribe later, the microphone waits as it used to: a model that cannot be
+                // loaded must not cost what was said meanwhile.
+                if !(await transcriber.isReady), !Recorder.keepsSound(transcriptOnly: transcriptOnly, retention: retention, resume: resume?.note) {
+                    preparingModel = true
+                    defer { preparingModel = false }
+                    try await transcriber.prepare(from: modelDirectory)
+                } else if !(await transcriber.isReady) {
                     preparingModel = true
                     Task { [weak self] in
                         do {
@@ -370,6 +413,7 @@ final class Recorder {
             guard !cancelled else { return }
             let audioSession = AVAudioSession.sharedInstance()
             if !Recorder.pretends {
+                VoicePanel.close()
                 // Headsets at full quality where they can (plan PAD12)
                 try Microphone.configure(audioSession)
                 // The microphone chosen last, or a headset for your thoughts; otherwise iOS chooses
@@ -544,6 +588,39 @@ final class Recorder {
         backlogSeconds >= 20 ? "Catching up: \(Int(backlogSeconds.rounded())) s of speech waiting to be transcribed." : nil
     }
 
+    /// Whether the person can say which language is spoken: Apple's model listens for one at a time
+    var choosesLanguage: Bool { language != nil && transcribedBy == onDevice }
+
+    /// Another language from the next words on, for this recording only. The language before goes on
+    /// until the new one is ready, and comes back when that one does not work. What was said before
+    /// is written in the language it was said in, also when it is still waiting.
+    func listen(for next: String) async {
+        guard phase == .recording || phase == .paused, language != nil, next != language else { return }
+        (language, languageNote) = (next, nil)
+        guard let transcriber, !Recorder.pretends else { return }
+        let place = AppleSpeech.place(next)
+        switching += 1
+        defer {
+            switching -= 1
+            drain()
+        }
+        // The piece being written down now is finished with its own language
+        while working { try? await Task.sleep(for: .milliseconds(20)) }
+        do {
+            try await transcriber.prepare(from: place)
+            if language == next {
+                if let rest = segmenter.flush() { queue.append(held(rest)) }
+                workingLanguage = next
+            }
+        } catch {
+            // Another one was asked for meanwhile: that one is what counts
+            guard language == next, let before = workingLanguage else { return }
+            language = before
+            languageNote = "That language could not be used, so the recording goes on in the one before."
+            try? await transcriber.prepare(from: AppleSpeech.place(before))
+        }
+    }
+
     private func use(_ stream: SonioxStream) {
         soniox = stream
         cloudNote = "Sending audio to Soniox"
@@ -560,6 +637,7 @@ final class Recorder {
     private func held(_ piece: AudioPiece) -> HeldPiece {
         var held = HeldPiece(piece)
         held.ticket = soniox?.close(piece)
+        held.language = workingLanguage
         return held
     }
 
@@ -584,7 +662,7 @@ final class Recorder {
             + "engine=\(engine.isRunning ? "running" : "stopped") input=\(currentInput()) waiting=\(Int(backlogSeconds))s"
     }
 
-    nonisolated private static func usable(_ format: AVAudioFormat) -> Bool { format.sampleRate > 0 && format.channelCount > 0 }
+    nonisolated static func usable(_ format: AVAudioFormat) -> Bool { format.sampleRate > 0 && format.channelCount > 0 }
 
     /// No format is named: one that has just changed would stop the app, and the converter follows
     /// whatever arrives
@@ -606,6 +684,8 @@ final class Recorder {
         tapInstalled = false
         do {
             let audio = AVAudioSession.sharedInstance()
+            // Something played meanwhile may have left the session without a microphone
+            if audio.category != .playAndRecord { try Microphone.configure(audio) }
             // A headset or car that connects nearby must not move the recording away from the people
             // in the room. When the first microphone is gone, iOS chooses
             // One the person picked in the microphone menu is theirs to keep (plan PAD12): the app
@@ -773,7 +853,11 @@ final class Recorder {
             // Paused, resumed, stopped or taken by a call meanwhile: that has set things right itself
             guard micGeneration == mine, phase == .recording else { return }
             // Holding on to the first microphone may be what does not work
-            if attempt >= 3 { startedInput = nil }
+            if attempt >= 3 {
+                startedInput = nil
+                // Or the one asked for before would be read back as the person's choice
+                try? AVAudioSession.sharedInstance().setPreferredInput(nil)
+            }
             firstSoundAt = nil
             microphoneLost = true
             do {
@@ -909,14 +993,21 @@ final class Recorder {
     }
 
     /// Whether pieces may be transcribed now: always when cool; while finishing also at "serious"
-    private var mayTranscribe: Bool { !preparingModel && ((queue.first?.ticket != nil && soniox?.stopped == false) || heat == .normal || (heat == .hold && phase == .finishing)) }
+    private var mayTranscribe: Bool { !preparingModel && switching == 0 && ((queue.first?.ticket != nil && soniox?.stopped == false) || heat == .normal || (heat == .hold && phase == .finishing)) }
 
     /// The speech model could not be prepared after the microphone started: the recording ends,
     /// its audio kept, and says why, as a failed start did before (plan PAD10)
     private func modelFailed(_ error: Error) {
         report("model-failed", "speech model \(failureKind(error))")
         queue.removeAll()
-        Task { await stop(note: Recorder.startFailureMessage(step: "speech model", error: error)) }
+        let note = "The speech model could not be loaded, so no transcript was written. The sound is saved. Close Chatterleaf, open it again, and use Transcribe again in the meeting. If it keeps happening, report this: \(failureKind(error))."
+        // Stopped while the model was still loading: nothing else would end the saving
+        if phase == .finishing {
+            interruptionNote = note
+            finishSave()
+            return
+        }
+        Task { await stop(note: note) }
     }
 
     private func drain() {
@@ -929,26 +1020,33 @@ final class Recorder {
         let soniox = soniox
         let began = Date()
         Task {
-            var text: String?
+            var heard: Heard?
             var speaker: Int64?
             if let ticket = piece.ticket, let soniox, let line = try? await soniox.line(ticket) {
-                (text, speaker) = (line.text, line.speaker)
+                (heard, speaker) = (Heard(text: line.text, sure: line.sure), line.speaker)
             }
-            if text == nil {
-                await prepareFallback()
-                text = try? await transcribe(samples)
+            if heard == nil {
+                if let language = piece.language, let transcriber, !Recorder.pretends {
+                    try? await transcriber.prepare(from: AppleSpeech.place(language))
+                } else { await prepareFallback() }
+                heard = try? await transcribe(samples)
             }
             // One retry: the Neural Engine can refuse a request while the phone is busy
-            if text == nil { text = try? await transcribe(samples) }
+            if heard == nil { heard = try? await transcribe(samples) }
             if !firstPieceLogged {
                 firstPieceLogged = true
                 let took = Date().timeIntervalSince(began)
-                transcriptionLog.info("first piece: \(piece.end - piece.start, format: .fixed(precision: 1)) s of speech took \(took, format: .fixed(precision: 1)) s, \(text == nil ? "failed" : "ok", privacy: .public)")
+                transcriptionLog.info("first piece: \(piece.end - piece.start, format: .fixed(precision: 1)) s of speech took \(took, format: .fixed(precision: 1)) s, \(heard == nil ? "failed" : "ok", privacy: .public)")
             }
-            if let text {
+            if let heard {
                 do {
-                    try session?.add(text: text, start: piece.start, end: piece.end, speaker: speaker)
-                    if let segs = session?.segments { lines = segs }
+                    let before = lines.count
+                    try session?.add(text: heard.text, start: piece.start, end: piece.end, speaker: speaker)
+                    if let segs = session?.segments {
+                        // Nothing is added for a piece without words
+                        if segs.count > before, let line = segs.last { sure[line.id] = heard.sure }
+                        lines = segs
+                    }
                 } catch {
                     interruptionNote = here("Chatterleaf could not save the latest line. Check that the iPhone has free space.")
                     report("line-not-saved", "at \(clock(piece.start))")
@@ -1064,8 +1162,18 @@ final class Recorder {
         phase = .recording
     }
 
-    func bookmark() {
-        try? session?.bookmark(at: recordedSeconds)
+    /// The bookmarks made in this recording, on the meeting's own times, as its lines are
+    private(set) var bookmarks: [Double] = []
+
+    /// Where the bookmark is, or nil when there is no recording to put it in
+    @discardableResult func bookmark() -> Double? {
+        guard session != nil else { return nil }
+        // The recording keeps it even if this write fails, and writes it with its next line
+        do { try session?.bookmark(at: recordedSeconds) } catch {
+            interruptionNote = here("Chatterleaf could not save the bookmark yet. Check that the iPhone has free space.")
+        }
+        bookmarks = session?.bookmarks ?? []
+        return bookmarks.last
     }
 
     func stop(note: String? = nil) async {
@@ -1100,6 +1208,8 @@ final class Recorder {
     }
 
     private func finishSave() {
+        // Once: the last piece can end while Stop is still on its way here
+        guard phase == .finishing else { return }
         soniox?.finish()
         soniox = nil
         hearing = ""
@@ -1189,9 +1299,10 @@ private actor PretendTranscript {
         "Sam will order the benches by Friday.",
         "The next meeting is on the first Tuesday of the month.",
     ]
-    func next() -> String {
+    func next() -> Heard {
         defer { at += 1 }
-        return lines[at % lines.count]
+        // The second line a little unsure, the fourth very
+        return Heard(text: lines[at % lines.count], sure: [0.95, 0.65, 0.95, 0.4, 0.95][at % lines.count])
     }
 }
 

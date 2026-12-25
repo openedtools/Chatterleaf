@@ -37,12 +37,24 @@ public enum Retention: String, CaseIterable, Sendable {
         }
     }
 
-    /// The plain-language line under each choice, as on the desktop
+    /// The choices as the desktop lists them, the longest first
+    public static let choices: [Retention] = [.keep, .d30, .d14, .d7, .h24, .off]
+
+    /// The choice in words, as on the desktop
+    public var choice: String {
+        switch self {
+        case .off: "Only until the transcript is saved"
+        case .keep: "Until I delete it"
+        default: "For \(label)"
+        }
+    }
+
+    /// The plain line under each choice, as on the desktop
     public var explanation: String {
         switch self {
-        case .off: "Audio is deleted as soon as the transcript is safely saved."
-        case .keep: "Audio is kept until you delete it."
-        default: "Audio is deleted \(label) after the recording ends. The transcript stays."
+        case .off: "Then the audio is deleted."
+        case .keep: "Nothing is deleted for you."
+        default: "Then the audio is deleted; the transcript stays."
         }
     }
 }

@@ -35,6 +35,7 @@ enum InProgress {
     static func add(_ id: String) { ids.withLock { _ = $0.insert(id) } }
     static func remove(_ id: String) { ids.withLock { _ = $0.remove(id) } }
     static func contains(_ id: String) -> Bool { ids.withLock { $0.contains(id) } }
+    static var any: Bool { ids.withLock { !$0.isEmpty } }
 }
 
 /// Recordings begun and not yet finished, kept across launches. After the app is ended in the
@@ -99,7 +100,9 @@ func baseStoreURL() -> URL {
 
 struct HousekeepingResult: Sendable {
     var report = SweepReport()
-    var moved = 0
+    /// The meetings that went into the vault, and the folder each is in there, if any
+    var movedTo: [String: String?] = [:]
+    var moved: Int { movedTo.count }
     var problem: String?
     var phoneIDs: Set<String> = []
 }
@@ -196,11 +199,12 @@ func housekeep(
                     _ = try writer.moveIn(note: url, folderID: folderID) { try bases.set($0) }
                 } catch VaultWriteError.noSuchFolder {
                     // The folder was removed on the desktop: unfiled instead
+                    folderID = nil
                     _ = try writer.moveIn(note: url, folderID: nil) { try bases.set($0) }
                 }
                 if let before, let now = bases.records[note.id] { writer.removeOldCopy(before, now: now) }
                 folders.set(note.id, nil)
-                result.moved += 1
+                result.movedTo.updateValue(folderID, forKey: note.id)
             } catch {
                 result.problem = result.problem ?? moveProblem(error)
             }
@@ -343,7 +347,7 @@ final class Housekeeper {
         } else {
             notice = result.problem
         }
-        if result.moved > 0 || !result.report.deleted.isEmpty { vault.readAfterMove() } else { vault.reloadLocal() }
+        if result.moved > 0 || !result.report.deleted.isEmpty { vault.readAfterMove(result.movedTo) } else { vault.reloadLocal() }
     }
 
     /// "Keep this one" or "Delete audio now" on one of the phone's meetings, wherever it is now.
@@ -385,7 +389,19 @@ final class Housekeeper {
 
     /// Corrects lines of this device's transcript, by line ID. Returns what went wrong, or nil.
     func correct(_ id: String, lines: [String: String], vault: VaultStore) async -> String? {
+        await changeTranscript(id, vault: vault) { applyCorrection(id, lines: lines, local: $0, vaultRoot: $1, deviceID: $2) }.problem
+    }
+
+    /// Writes who said each line of this device's transcript
+    func setSpeakers(_ id: String, said: [String: Int64], vault: VaultStore) async -> (segments: [Segment]?, problem: String?) {
+        await changeTranscript(id, vault: vault) { applySpeakers(id, said: said, local: $0, vaultRoot: $1, deviceID: $2) }
+    }
+
+    private func changeTranscript(
+        _ id: String, vault: VaultStore, _ write: @escaping @Sendable (URL, URL?, String) -> (note: Note?, segments: [Segment]?, problem: String?)
+    ) async -> (segments: [Segment]?, problem: String?) {
         var problem: String?
+        var segments: [Segment]?
         await serially {
             guard !self.deleted.contains(id) else {
                 problem = "This meeting was deleted."
@@ -396,16 +412,17 @@ final class Housekeeper {
                 return
             }
             let (local, root, device) = (localVaultFolder(), vault.rootURL, phoneDeviceID())
-            let result = await Task.detached { applyCorrection(id, lines: lines, local: local, vaultRoot: root, deviceID: device) }.value
-            problem = result.problem
+            let result = await Task.detached { write(local, root, device) }.value
+            (problem, segments) = (result.problem, result.segments)
             if let note = result.note { vault.show(note, isNew: false, segments: result.segments) }
         }
-        return problem
+        return (segments, problem)
     }
 
     /// Says who a speaker is, or (no `slot`) who else was there (plan PY5). A name not known yet is
-    /// added to People first. `unwritten` is a new meeting that has no file yet.
-    func name(_ meeting: VaultMeeting, slot: Int64?, as typed: String, unwritten: VaultMeeting? = nil, vault: VaultStore) async {
+    /// added to People first. `unwritten` is a new meeting that has no file yet. `heardIn` is the
+    /// transcript the voice was chosen in: speakers detected since may have other numbers.
+    func name(_ meeting: VaultMeeting, slot: Int64?, heardIn: String? = nil, as typed: String, unwritten: VaultMeeting? = nil, vault: VaultStore) async {
         guard let name = personName(typed), hasItsVoices(meeting) else { return }
         var person = vault.web.people.first { $0.person.name.lowercased() == name.lowercased() }?.person
         if person == nil {
@@ -413,8 +430,15 @@ final class Housekeeper {
             person = await peopleWork(vault: vault) { try $0.createPerson(named: name, deviceID: device, now: Date()) }
         }
         guard let person else { return }
+        if slot != nil, let heardIn, vault.meeting(meeting.id)?.note.transcript?.sha256 != heardIn {
+            notice = "The speakers changed while you were choosing. Choose the voice again."
+            return
+        }
         let (known, segments, same) = ((id: person.id, name: person.name), meeting.segments ?? [], samePeople(vault.people))
-        await nameEdit(meeting, unwritten: vault.meeting(meeting.id) == nil ? unwritten : nil, vault: vault) { namePerson(&$0, slot: slot, person: known, segments: segments, same: same, now: Date(), deviceID: phoneDeviceID()) }
+        await nameEdit(meeting, unwritten: vault.meeting(meeting.id) == nil ? unwritten : nil, vault: vault) {
+            guard slot == nil || heardIn == nil || $0.transcript?.sha256 == heardIn else { return }
+            namePerson(&$0, slot: slot, person: known, segments: segments, same: same, now: Date(), deviceID: phoneDeviceID())
+        }
     }
 
     func unname(_ meeting: VaultMeeting, slot: Int64, vault: VaultStore) async {

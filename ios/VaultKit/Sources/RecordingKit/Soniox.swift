@@ -7,7 +7,9 @@ public struct SonioxLine: Equatable, Sendable {
     public let text: String
     /// Soniox's own speaker number, from 1, or nil
     public let speaker: Int64?
-    public init(text: String, speaker: Int64?) { self.text = text; self.speaker = speaker }
+    /// How sure Soniox was of the words, 0 to 1, when it says
+    public let sure: Float?
+    public init(text: String, speaker: Int64?, sure: Float? = nil) { (self.text, self.speaker, self.sure) = (text, speaker, sure) }
 }
 
 public struct SonioxReply: Decodable, Sendable {
@@ -15,6 +17,7 @@ public struct SonioxReply: Decodable, Sendable {
         public let text: String
         public let is_final: Bool?
         public let speaker: String?
+        public let confidence: Float?
     }
     public let tokens: [Token]?
     public let error_code: Int?
@@ -59,7 +62,9 @@ public struct SonioxTokens: Sendable {
         var most: (speaker: String, count: Int)?
         for s in said where s.count > (most?.count ?? -1) { most = s }
         let number = most.flatMap { Int64($0.speaker) }.flatMap { $0 >= 1 ? $0 : nil }
-        return SonioxLine(text: tokens.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines), speaker: number)
+        let sure = tokens.compactMap(\.confidence)
+        return SonioxLine(text: tokens.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines), speaker: number,
+                          sure: sure.isEmpty ? nil : sure.reduce(0, +) / Float(sure.count))
     }
 }
 

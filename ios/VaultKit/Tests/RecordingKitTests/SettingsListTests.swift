@@ -11,6 +11,10 @@ import Testing
     #expect(searchSettings("micro").first?.id == "microphone")
     #expect(searchSettings("NOISE").map(\.id) == ["voice-isolation"])
     #expect(searchSettings("keep au").first?.id == "retention")
+    #expect(searchSettings("german").map(\.id) == ["summary-language"])
+    #expect(Set(searchSettings("detect speakers").map(\.id)) == ["speaker-model", "detect-on-save"])
+    #expect(searchSettings("remind").first?.id == "reminder")
+    #expect(Set(Retention.choices) == Set(Retention.allCases), "every choice is offered")
     #expect(searchSettings("  ").isEmpty && searchSettings("zebra").isEmpty)
 }
 

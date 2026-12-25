@@ -11,6 +11,8 @@ configFiles:
   Release: Shared.xcconfig
 settings:
   base:
+    # The built-in summary model's engine is made for Apple silicon only
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
     # The app and its Lock Screen card must carry the same version and build
     CURRENT_PROJECT_VERSION: "1"
     MARKETING_VERSION: "1.0.1"
@@ -36,6 +38,9 @@ targets:
       - package: VaultKit
         product: RecordingKit
       - package: FluidAudio
+      # The built-in summary model's engine, built from source: run scripts/build-llama.sh first
+      - framework: Frameworks/llama.xcframework
+        embed: false
       - target: QuireCard
     info:
       path: Quire/Info.plist

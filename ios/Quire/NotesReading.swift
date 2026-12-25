@@ -29,7 +29,7 @@ func tickLine(
 
 /// The same for a meeting on screen. Returns why when it could not be done, to say beside the box.
 @MainActor
-func tickLine(_ box: NoteBox, _ done: Bool, in meeting: VaultMeeting, vault: VaultStore, housekeeper: Housekeeper) async -> String? {
+func tickLine(_ line: String, _ nth: Int, _ done: Bool, in meeting: VaultMeeting, vault: VaultStore, housekeeper: Housekeeper) async -> String? {
     guard !InProgress.contains(meeting.id) else {
         return "This meeting is being recorded. Stop the recording first."
     }
@@ -39,7 +39,7 @@ func tickLine(_ box: NoteBox, _ done: Bool, in meeting: VaultMeeting, vault: Vau
     let held = kept ? OpenDrafts.shared.draft(id) { notesDraft(of: meeting, vault: vault, housekeeper: housekeeper) } : nil
     let before = housekeeper.notice
     housekeeper.notice = nil
-    let ok = await tickLine(box.line, box.nth, done, unsaved: { OpenDrafts.shared.unsettled(id) ?? held.flatMap { $0.settled ? nil : $0 } }) { change in
+    let ok = await tickLine(line, nth, done, unsaved: { OpenDrafts.shared.unsettled(id) ?? held.flatMap { $0.settled ? nil : $0 } }) { change in
         await housekeeper.edit(id, vault: vault, change)
     }
     let why = housekeeper.notice
@@ -55,14 +55,18 @@ struct NotesReading: View {
     @State private var going: [NoteBox: Bool] = [:]
     /// The one that could not be ticked, and why
     @State private var refused: (box: NoteBox, why: String)?
+    @Environment(\.sought) private var sought
 
     var body: some View {
+        let parts = noteParts(text)
+        // One line only is tinted, the first with the words
+        let marked = sought.flatMap { s in parts.firstIndex { part in switch part { case let .text(t): s.isIn(t); case let .box(b): s.isIn(b.words) } } }
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(noteParts(text).enumerated()), id: \.offset) { _, part in
+            ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
                 switch part {
-                case let .text(text): MarkdownBlocks(text: text).padding(.vertical, 4)
+                case let .text(text): MarkdownBlocks(text: text).environment(\.sought, i == marked ? sought : nil).padding(.vertical, 4)
                 case let .box(box):
-                    row(box)
+                    row(box).sought(i == marked)
                     if let refused, refused.box == box { Text(refused.why).font(.footnote).foregroundStyle(Theme.warning) }
                 }
             }

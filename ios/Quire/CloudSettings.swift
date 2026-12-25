@@ -89,13 +89,13 @@ final class SavedKeys {
 
 /// The model for summaries, Ask, names and prompts now.
 func currentModel() -> any TextModel {
-    guard let provider = activeProvider(), let key = Keychain.read(provider) else { return AppleModel() }
+    guard let provider = activeProvider(), let key = Keychain.read(provider) else { return localModel() }
     return CloudModel(provider: provider, model: chosenModel(provider), key: key, send: cloudSend)
 }
 
 /// Why summaries and Ask cannot run now, in plain words, or nil when they can.
 @MainActor func assistUnavailableReason() -> String? {
-    guard let provider = activeProvider() else { return AppleModel.unavailableReason }
+    guard let provider = activeProvider() else { return localUnavailableReason() }
     if !SavedKeys.shared.has(provider) { return "Add your \(provider.company) key in Settings, Summaries." }
     if chosenModel(provider).isEmpty { return "Choose a \(provider.company) model in Settings, Summaries." }
     return nil
@@ -150,6 +150,8 @@ private func stubAnswer(_ request: URLRequest) -> (Data, Int) {
         ? "1 | pond | Pond | a name\\n2 | tap | trap | misheard word\\n3 | benches | beeches | misheard word\\n4 | benches | beeches | misheard word"
         : sent.contains("meeting_content")
         ? "The water tap costs forty pounds to fix [00:20]."
+        : sent.contains("Write in German,")
+        ? "# Teich\\n\\n## Summary\\nDer Ausschuss kauft zwei Teichbaenke."
         : "# Pond benches\\n\\n## Summary\\nThe committee agreed to buy two benches.\\n\\n## Action Items\\n- Sam orders the benches by Friday."
     let body = request.url?.host == CloudProvider.claude.endpoint.host
         ? #"{"content":[{"type":"text","text":"\#(text)"}],"stop_reason":"end_turn"}"#

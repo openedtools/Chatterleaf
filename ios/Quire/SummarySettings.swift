@@ -1,4 +1,4 @@
-// Who writes summaries and names and answers Ask: Apple's model on this device, or one of the
+// Who writes summaries and names and answers Ask: Apple's or Chatterleaf's own model on this device, or one of the
 // services with the person's own key. Choosing one asks once, by name, before anything can go there.
 
 import RecordingKit
@@ -22,6 +22,7 @@ struct SummaryChoices: View {
                 .fixedSize(horizontal: false, vertical: true)
             ChoiceCard(on: engine == appleEngine, title: here("Apple, on this iPhone"),
                        line: AppleModel.unavailableReason ?? here("Apple Intelligence. Free, and nothing is sent anywhere.")) { engine = appleEngine } detail: { EmptyView() }
+            BuiltInChoice(engine: $engine)
             ForEach(Self.order) { provider in
                 ChoiceCard(on: engine == provider.rawValue, title: provider.label, line: line(provider)) {
                     engine = provider.rawValue
@@ -55,6 +56,7 @@ struct SummaryChoices: View {
         _ = (allowed, engine, agreedNow, modelChoice)
         if let reason = assistUnavailableReason() { return reason }
         if let provider = activeProvider() { return "Each summary, answer and name sends the transcript and your notes to \(provider.company)." }
+        if localModel() is BuiltInModel { return here("Made by the built-in model on this iPhone; nothing is sent anywhere.") }
         return here("Made by Apple's model on this iPhone; nothing is sent anywhere.")
     }
 

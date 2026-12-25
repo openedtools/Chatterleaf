@@ -179,9 +179,17 @@ final class VaultStore {
     }
 
     /// Meetings went from the app's own folder into the vault: until the vault is read again, its
-    /// older copies show what the app's own folder had. Then both are read again.
-    func readAfterMove() {
-        contents.meetings = withNewer(contents.meetings, from: local.meetings)
+    /// older copies show what the app's own folder had, and those it does not know yet are in it
+    /// already, so none leaves its folder's list for a moment. Then both are read again.
+    func readAfterMove(_ movedTo: [String: String?]) {
+        let known = Set(contents.meetings.map(\.id))
+        let new = local.meetings.compactMap { meeting -> VaultMeeting? in
+            guard let folder = movedTo[meeting.id], !known.contains(meeting.id) else { return nil }
+            var meeting = meeting
+            meeting.folderID = folder
+            return meeting
+        }
+        contents.meetings = newestFirst(withNewer(contents.meetings, from: local.meetings) + new)
         reloadLocal()
         reload()
     }
@@ -230,7 +238,11 @@ final class VaultStore {
                 return filed == folderID
             }
         }
-        return contents.meetings.filter { $0.folderID == folderID }
+        let there = contents.meetings.filter { $0.folderID == folderID }
+        guard let folderID else { return there }
+        // Made here for this folder and not in it yet: listed at once, not after the next sync
+        let filedIn = PendingFolders().all
+        return newestFirst(there + onlyHere.filter { filedIn[$0.id] == folderID })
     }
 }
 

@@ -67,6 +67,11 @@ private struct MeetingWorkspace: View {
     @State private var deleting: VaultMeeting?
     @State private var newName: String?
     @State private var suggesting = false
+    /// The words a search opened this for, tinted for a moment
+    @State private var sought: Sought?
+    /// Notes without boxes stay as text after that, until "Edit notes"
+    @State private var opened = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     init(current: VaultMeeting, workspace: Workspace, recording: Bool) {
         self.current = current
@@ -95,6 +100,12 @@ private struct MeetingWorkspace: View {
                 }
             }
             .onChange(of: split, initial: true) { _, split in if split, pane == .transcript { pane = .notes } }
+            .onChange(of: workspace.sought, initial: true) { _, found in if let found, found.meeting == current.id { show(found.words, split: split) } }
+        }
+        .task(id: sought) {
+            guard sought != nil else { return }
+            try? await Task.sleep(for: Sought.shownFor)
+            if !Task.isCancelled { withAnimation(still ? nil : .easeOut(duration: 0.6)) { sought = nil } }
         }
         .onAppear { if draft == nil, mine { draft = OpenDrafts.shared.draft(current.id, make: makeDraft) } }
         .onChange(of: current.note.rev) { _, rev in draft?.take(notes, rev: rev) }
@@ -108,6 +119,22 @@ private struct MeetingWorkspace: View {
             TextField("Name", text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
             Button("Cancel", role: .cancel) {}
             Button("Save") { if let name = newName { rename(name) } }
+        }
+    }
+
+    /// Opened from a search: the side that has the words, scrolled to them
+    private func show(_ words: Sought, split: Bool) {
+        workspace.sought = nil
+        sought = words
+        switch words.place {
+        case .notes:
+            pane = .notes
+            // Read, not edited: only there can the line be shown
+            (reading, opened) = (true, true)
+        case .summary: pane = .summary
+        case let .transcript(line):
+            if split { transcriptHidden = false } else { pane = .transcript }
+            jump = line
         }
     }
 
@@ -246,6 +273,7 @@ private struct MeetingWorkspace: View {
         let segments = current.segments ?? []
         let parts = parts
         let groups = paragraphs(of: segments, breaks: parts.map(\.offset))
+        let marks = bookmarksByLine(bookmarkTimes(in: bodySections(current.note.body).notes), in: segments)
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
@@ -265,7 +293,9 @@ private struct MeetingWorkspace: View {
                             }
                             Text(group.count == 1 ? first.text : joinedText(group.map { segments[$0] }))
                                 .foregroundStyle(Theme.ink).lineSpacing(4).textSelection(.enabled)
+                            BookmarkMarks(times: group.flatMap { marks[$0] ?? [] })
                         }
+                        .sought(isSought(group))
                         .id(group[0])
                         .accessibilityElement(children: .combine)
                     }
@@ -391,8 +421,10 @@ private struct MeetingWorkspace: View {
         .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 10)
     }
 
+    private func isSought(_ group: [Int]) -> Bool { if case let .transcript(line) = sought?.place { group.contains(line) } else { false } }
+
     private var summary: some View {
-        ScrollView {
+        SoughtScroll(sought: sought, place: .summary) {
             VStack(alignment: .leading, spacing: 12) {
                 SummarySection(meeting: current, copies: true, unsavedNotes: draft?.text)
             }
@@ -405,15 +437,15 @@ private struct MeetingWorkspace: View {
     @ViewBuilder private var notesPane: some View {
         if let draft {
             let boxes = hasBoxes(draft.text)
-            if reading, boxes {
-                ScrollView {
+            if reading, boxes || opened {
+                SoughtScroll(sought: sought, place: .notes) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Button("Edit notes", systemImage: "square.and.pencil") { reading = false }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                            Button("Edit notes", systemImage: "square.and.pencil") { (reading, opened) = (false, false) }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
                             Spacer()
                             CopyButton(text: draft.text, what: "notes")
                         }
-                        NotesReading(text: draft.text) { box, done in await tickLine(box, done, in: current, vault: vault, housekeeper: housekeeper) }
+                        NotesReading(text: draft.text) { box, done in await tickLine(box.line, box.nth, done, in: current, vault: vault, housekeeper: housekeeper) }
                     }
                     .frame(maxWidth: 760, alignment: .leading)
                     .frame(maxWidth: .infinity)
@@ -426,7 +458,7 @@ private struct MeetingWorkspace: View {
                     read: boxes ? { reading = true } : nil).disabled(opening)
             }
         } else {
-            ScrollView {
+            SoughtScroll(sought: sought, place: .notes) {
                 Group {
                     if notes.isEmpty { Text("No notes.").foregroundStyle(Theme.inkMuted) } else { NotesReading(text: notes) }
                 }
@@ -551,6 +583,9 @@ private struct CopyAll: View {
 }
 
 /// My notes: plain Markdown text, saved as it is typed
+/// How long the text was before a key was pressed. Not state: nothing is drawn from it
+private final class TypedLength { var length = 0 }
+
 struct NotesEditor: View {
     @Binding var text: String
     var problem = false
@@ -559,6 +594,7 @@ struct NotesEditor: View {
     /// Back to the notes as they read, with their boxes
     var read: (() -> Void)?
     @State private var selection: TextSelection?
+    @State private var typed = TypedLength()
     @Environment(\.isEnabled) private var enabled
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.pageIsShort) private var short
@@ -573,6 +609,7 @@ struct NotesEditor: View {
         // Let go of first: a place in the old text means nothing in the new
         selection = nil
         text = new
+        typed.length = (new as NSString).length
         let end = String.Index(utf16Offset: change.range.location + (change.text as NSString).length, in: new)
         selection = TextSelection(insertionPoint: end)
     }
@@ -599,11 +636,29 @@ struct NotesEditor: View {
                 // word; typing then goes on at the end, where the person tapped
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
                     guard let view = note.object as? UITextView else { return }
+                    typed.length = view.textStorage.length
                     Task {
                         try? await Task.sleep(for: .milliseconds(60))
                         if view.selectedRange == NSRange(location: 0, length: 0) { view.selectedRange = NSRange(location: view.textStorage.length, length: 0) }
                     }
                 }
+                // Return goes on with a list; as typing, so undo takes it back
+                .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { note in
+                    guard let view = note.object as? UITextView, view.accessibilityLabel == nil || view.accessibilityLabel == "My notes" else { return }
+                    let (length, before) = (view.textStorage.length, typed.length)
+                    typed.length = length
+                    // Not while a word is being composed, and not for what Undo puts back
+                    guard view.markedTextRange == nil, view.undoManager?.isUndoing != true, view.undoManager?.isRedoing != true else { return }
+                    // One letter more, in these notes and not in Ask's field beside them
+                    guard length == before + 1, abs((text as NSString).length - length) <= 1 else { return }
+                    guard let more = afterReturn(view.text, at: view.selectedRange.location),
+                          let from = view.position(from: view.beginningOfDocument, offset: more.range.location),
+                          let to = view.position(from: from, offset: more.range.length), let range = view.textRange(from: from, to: to) else { return }
+                    view.replace(range, withText: more.text)
+                }
+                // Words that came another way (a sync, an answer added) count too, once the key just
+                // pressed has been seen to
+                .onChange(of: text) { Task { typed.length = (text as NSString).length } }
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text("Write your notes...").italic().foregroundStyle(Theme.inkMuted).padding(.leading, 5).padding(.top, 8)

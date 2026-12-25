@@ -21,6 +21,40 @@ let titleFormatKey = "meetingNameFormat"
 /// Whether a recording is named when it ends (Settings, on unless turned off, plan PL1).
 func autoNameOn() -> Bool { UserDefaults.standard.object(forKey: autoNameKey) as? Bool ?? true }
 
+let summaryLanguageKey = "summaryLanguageDefault"
+
+/// The language summaries are written in, from Settings; nil for the meeting's own.
+func summaryLanguage() -> String? { UserDefaults.standard.string(forKey: summaryLanguageKey).flatMap { $0.isEmpty ? nil : $0 } }
+
+/// The language chosen for one meeting's summary, on this device, as the desktop keeps it: a code,
+/// `auto` for the meeting's own language, or nothing for what Settings says
+@MainActor @Observable final class SummaryLanguages {
+    static let shared = SummaryLanguages()
+    static let auto = "auto"
+    private static let key = "summaryLanguageByMeeting"
+    private(set) var chosen = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+
+    /// An empty `code` goes back to what Settings says
+    func choose(_ code: String, for id: String) {
+        chosen[id] = code.isEmpty ? nil : code
+        UserDefaults.standard.set(chosen, forKey: Self.key)
+    }
+
+    /// What this meeting's summary is asked for in; nil for the meeting's own language
+    func language(for id: String) -> String? {
+        guard let own = chosen[id] else { return summaryLanguage() }
+        return own == Self.auto ? nil : own
+    }
+}
+
+func summaryLanguageName(_ code: String?) -> String? { summaryLanguages.first { $0.code == code }?.name }
+
+/// Said beside a language the chosen model cannot write: Apple's knows fewer than are listed
+@MainActor func summaryLanguageProblem(_ code: String?, elsewhere: String) -> String? {
+    guard let code, let name = summaryLanguageName(code), currentModel() is AppleModel, AppleModel.unavailableReason == nil, !AppleModel.writes(code) else { return nil }
+    return "Apple's model does not write \(name). Choose another model \(elsewhere), or summaries will fail."
+}
+
 /// The name format from Settings (plan PL2).
 func titleFormat() -> String {
     let saved = UserDefaults.standard.string(forKey: titleFormatKey)?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -68,6 +102,8 @@ final class Assistant {
     private var tasks: [String: Task<Void, Never>] = [:]
     /// Ask history, by meeting, for this session only (F-QA-6)
     var turns: [String: [AskTurn]] = [:]
+    /// Questions begun and not asked yet, for a panel that was put away
+    @ObservationIgnored var unasked: [String: String] = [:]
     /// The question being answered, by meeting; kept here so Stop survives leaving the screen
     var asking: [String: Task<Void, Never>] = [:]
 
@@ -81,7 +117,7 @@ final class Assistant {
         let model = currentModel()
         // A warm phone makes no summary on the device until it cools (PI22); it starts by itself
         // then. A cloud summary does not warm the phone.
-        if model is AppleModel, heatAction(ProcessInfo.processInfo.thermalState) != .normal {
+        if worksOnDevice(model), heatAction(ProcessInfo.processInfo.thermalState) != .normal {
             work[id] = .waitingToCool
             waiting[id] = { [weak self] in self?.summarize(id, replacingOwn: replacingOwn, vault: vault, housekeeper: housekeeper) }
             return
@@ -112,7 +148,7 @@ final class Assistant {
                 // Thoughts become one clear prompt instead of meeting notes (PN4)
                 let markdown = isThoughts(meeting.note)
                     ? try await makePrompt(segments: meeting.segments ?? [], model: model)
-                    : try await Summarizer(model: model).summarize(
+                    : try await Summarizer(model: model, language: SummaryLanguages.shared.language(for: id)).summarize(
                         segments: meeting.segments ?? [], speakers: speakers, notes: bodySections(meeting.note.body).notes)
                 try Task.checkCancellation()
                 let modelName = model.name
@@ -142,7 +178,7 @@ final class Assistant {
     /// missing model leaves the default name.
     func nameAfterRecording(_ id: String, vault: VaultStore, housekeeper: Housekeeper) async {
         guard autoNameOn(), assistUnavailableReason() == nil,
-              !(currentModel() is AppleModel) || heatAction(ProcessInfo.processInfo.thermalState) == .normal,
+              !worksOnDevice(currentModel()) || heatAction(ProcessInfo.processInfo.thermalState) == .normal,
               let meeting = await loadMeeting(id, vaultRoot: vault.rootURL), isDefaultTitle(meeting.note.title) else { return }
         let folder = vault.folders.first { $0.id == vault.folderID(of: meeting) }?.name ?? ""
         guard let name = try? await suggestName(meeting, folder: folder) else { return }
@@ -155,6 +191,7 @@ final class Assistant {
         asking.removeValue(forKey: id)?.cancel()
         turns[id] = nil
         work[id] = nil
+        SummaryLanguages.shared.choose("", for: id)
     }
 
     func cancel(_ id: String) {
@@ -199,6 +236,15 @@ struct AskPanel: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        content
+            .onAppear {
+                guard question.isEmpty, let begun = assistant.unasked[meetingID], !begun.isEmpty else { return }
+                (question, open) = (begun, true)
+            }
+            .onChange(of: question) { _, now in assistant.unasked[meetingID] = now.isEmpty ? nil : now }
+    }
+
+    @ViewBuilder private var content: some View {
         // In the meeting's Ask sheet the panel is simply there; on the recording screen it folds away
         if startsOpen {
             panel

@@ -28,6 +28,13 @@ struct AppleModel: TextModel {
         }
     }
 
+    /// Whether it can write this language (a code from Settings)
+    static func writes(_ code: String) -> Bool {
+        // Norwegian is listed under its written form
+        let code = code == "no" ? "nb" : code
+        return SystemLanguageModel.default.supportedLanguages.contains { $0.languageCode?.identifier == code }
+    }
+
     func respond(instructions: String, prompt: String) async throws -> String {
         if let reason = Self.unavailableReason { throw TextModelError.unavailable(reason) }
         // A fresh session for every call: no history carries over between meetings or questions
@@ -50,7 +57,7 @@ struct AppleModel: TextModel {
 func assistProblem(_ error: Error) -> String {
     switch error as? TextModelError {
     case let .unavailable(reason)?: reason
-    case .unsupportedLanguage?: "Summaries and Ask are not available in this meeting's language yet."
+    case .unsupportedLanguage?: "This model does not know the meeting's language, or the one chosen for summaries in Settings."
     case .refused?: "The summary could not be made: the model declined this content. The transcript is unaffected."
     case .nothingToSummarize?: "There is no transcript to work from yet."
     case .tooLong?, .emptyAnswer?: "The model could not finish. Try again."

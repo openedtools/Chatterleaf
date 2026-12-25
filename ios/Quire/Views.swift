@@ -35,11 +35,20 @@ func safeMarkdown(_ text: String) -> AttributedString {
 struct MarkdownBlocks: View {
     let text: String
 
+    @Environment(\.sought) private var sought
+
     private enum Block: Hashable {
         case heading(String, Int)
         case bullet(String)
         case row([String])
         case paragraph(String)
+
+        var text: String {
+            switch self {
+            case let .heading(text, _), let .bullet(text), let .paragraph(text): text
+            case let .row(cells): cells.joined(separator: " ")
+            }
+        }
     }
 
     private var blocks: [Block] {
@@ -75,27 +84,31 @@ struct MarkdownBlocks: View {
     }
 
     var body: some View {
+        let blocks = blocks
+        let marked = sought.flatMap { s in blocks.firstIndex { s.isIn($0.text) } }
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                switch block {
-                case let .heading(title, level):
-                    Text(safeMarkdown(title)).font(level <= 1 ? .title3.weight(.semibold) : .headline).padding(.top, 4)
-                        .accessibilityAddTraits(.isHeader)
-                case let .bullet(item):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•").accessibilityHidden(true)
-                        Text(safeMarkdown(item))
-                    }
-                case let .row(cells):
-                    Text(safeMarkdown(cells.joined(separator: " · "))).font(.subheadline)
-                case let .paragraph(body):
-                    Text(safeMarkdown(body))
-                }
-            }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in view(block).sought(i == marked) }
         }
         .foregroundStyle(Theme.ink)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func view(_ block: Block) -> some View {
+        switch block {
+        case let .heading(title, level):
+            Text(safeMarkdown(title)).font(level <= 1 ? .title3.weight(.semibold) : .headline).padding(.top, 4)
+                .accessibilityAddTraits(.isHeader)
+        case let .bullet(item):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("•").accessibilityHidden(true)
+                Text(safeMarkdown(item))
+            }
+        case let .row(cells):
+            Text(safeMarkdown(cells.joined(separator: " · "))).font(.subheadline)
+        case let .paragraph(body):
+            Text(safeMarkdown(body))
+        }
     }
 }
 
@@ -140,6 +153,7 @@ struct RootView: View {
     /// Kept as state, so a redraw never makes a second one with a model of its own to load
     @State private var transcriber: Transcriber
     @State private var retranscriber: Retranscriber
+    @State private var speakers = SpeakerFinder()
 
     init() {
         let transcriber = Transcriber()
@@ -178,6 +192,7 @@ struct RootView: View {
             guard let id = recorder.meetingID, !recorder.lines.isEmpty else { return }
             await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
             if autoSummaryOn(), !hasOwnSummary(id, vault: vault) { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
+            await speakers.afterRecording(id, vault: vault, housekeeper: housekeeper)
         }
     }
 
@@ -232,7 +247,7 @@ struct RootView: View {
     /// Continues one of the phone's own meetings: the recording screen resumes it.
     private func continueMeeting(_ id: String) {
         guard models.state == .ready else {
-            if wide { recordInto = id }
+            recordInto = id
             showStart = true
             return
         }
@@ -339,6 +354,8 @@ struct RootView: View {
                 await housekeeper.run(vault: vault)
                 await assistant.nameAfterRecording(id, vault: vault, housekeeper: housekeeper)
                 if autoSummaryOn(), !hasOwnSummary(id, vault: vault) { assistant.summarize(id, vault: vault, housekeeper: housekeeper) }
+                // Not waited for: the next shared recording can be transcribed meanwhile
+                Task { await speakers.afterRecording(id, vault: vault, housekeeper: housekeeper) }
             } catch {
                 importNote = "That recording could not be imported. Chatterleaf takes audio files such as call recordings and voice memos."
                 await housekeeper.run(vault: vault)
@@ -354,8 +371,8 @@ struct RootView: View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: PhoneTab.home) { NavigationStack { HomeView(onSettings: { SettingsRequest.shared.open(.library, row: "sync") }, showStart: $showStart, importNote: importNote, onRecord: record, onThoughts: recordThoughts, latest: latestOwn, onContinue: continueMeeting) } }
             Tab("Meetings", systemImage: "folder", value: PhoneTab.meetings) { NavigationStack { MeetingsView() } }
-            // People come from a computer's library; with none there is nothing to see
-            if !vault.contents.people.isEmpty {
+            // From a computer's library or added here; with none there is nothing to see
+            if !vault.people.isEmpty {
                 Tab("People", systemImage: "person.2", value: PhoneTab.people) { NavigationStack { PeopleView() } }
             }
             // A tab, so it is in the same place on every screen
@@ -369,7 +386,7 @@ struct RootView: View {
                 WorkspaceView(
                     workspace: workspace, live: recording, importNote: importNote, latest: latestOwn,
                     onRecord: record, onOptions: { showStart = true }, onThoughts: recordThoughts,
-                    onImport: { if models.state == .ready { importing = true } else { showStart = true } }, onCloseFailed: closeFailed)
+                    onImport: { if recording != nil { importNote = "Stop the recording first, then import." } else if models.state == .ready { importing = true } else { showStart = true } }, onCloseFailed: closeFailed)
             } else {
                 phone
             }
@@ -392,6 +409,7 @@ struct RootView: View {
         .tint(Theme.accentStrong)
         .environment(continueRequest)
         .environment(retranscriber)
+        .environment(speakers)
         .preferredColorScheme(chosenAppearance(appearance))
         // A setting asked for from another page
         .onChange(of: SettingsRequest.shared.asked) {
@@ -546,7 +564,11 @@ struct HomeView: View {
                             HomeRow(title: here("On this iPhone"), detail: "\(vault.local.meetings.count) meeting\(vault.local.meetings.count == 1 ? "" : "s")")
                         }
                     }
-                    if latest != nil || !vault.local.meetings.isEmpty { Divider().overlay(Theme.line) }
+                    if !vault.allMeetings.isEmpty {
+                        Divider().overlay(Theme.line)
+                        NavigationLink { PhonePromises() } label: { PromisesRow() }
+                    }
+                    if latest != nil || !vault.allMeetings.isEmpty { Divider().overlay(Theme.line) }
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 26)
@@ -653,10 +675,12 @@ private struct LatestRow: View {
 }
 
 /// A plain line on Home: a name, maybe a second line, and a quiet detail on the right
-private struct HomeRow: View {
+struct HomeRow: View {
     let title: String
     var subtitle: String? = nil
     var detail: String? = nil
+    /// Drawn with the arrow the folder rows have
+    var opens = false
     @Environment(\.dynamicTypeSize) private var textSize
     var body: some View {
         let stacked = textSize.isAccessibilitySize
@@ -668,6 +692,7 @@ private struct HomeRow: View {
             }
             Spacer(minLength: 8)
             if !stacked, let detail { Text(detail).font(.footnote).foregroundStyle(Theme.inkMuted).lineLimit(1) }
+            if opens { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true) }
         }
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -774,7 +799,7 @@ struct MeetingsView: View {
                     Section("Not in a folder") { ForEach(unfiled) { MeetingRow(meeting: $0) } }
                 }
             } else {
-                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet, found: true) } }
+                Section { ForEach(hits) { MeetingRow(meeting: $0.meeting, snippet: $0.snippet, sought: $0.sought, found: true) } }
             }
         }
         .listStyle(.plain)
@@ -912,18 +937,19 @@ struct MeetingRow: View {
     let meeting: VaultMeeting
     /// The line a search found
     var snippet: String? = nil
+    var sought: Sought? = nil
     var found = false
     @Environment(Housekeeper.self) private var housekeeper
     @State private var deleting: VaultMeeting?
     var body: some View {
-        NavigationLink { MeetingView(meeting: meeting) } label: {
+        NavigationLink { MeetingView(meeting: meeting, sought: sought) } label: {
             HStack(spacing: 12) {
                 MeetingLeaf(meeting: meeting)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meetingLabel(meeting.note).title).foregroundStyle(Theme.ink)
                     if let snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3) }
                     // A search finds meetings in every folder, so it names the folder
-                    Text([listSubtitle(meeting.note), found ? vault.folderName(vault.home(of: meeting)) : nil, vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
+                    Text([sought?.whereText, listSubtitle(meeting.note), found ? vault.folderName(vault.home(of: meeting)) : nil, vault.recordedOn(meeting.note)].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.inkMuted)
                 }
             }
         }
@@ -945,6 +971,8 @@ struct MeetingList: View {
     /// A folder of the vault or of this iPhone: a button starts a new meeting filed in it
     var folderID: String? = nil
     @Environment(ContinueRequest.self) private var request
+    /// A new meeting being typed, in this folder
+    @State private var written: VaultMeeting?
     var body: some View {
         List(meetings) { MeetingRow(meeting: $0) }
         .listStyle(.plain)
@@ -958,9 +986,17 @@ struct MeetingList: View {
                         .accessibilityLabel("New meeting in \(title)")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu { GiveToAIMenu(meetings: meetings, folder: title) } label: { Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                    Menu {
+                        Button("Write without recording", systemImage: "square.and.pencil") {
+                            written = VaultMeeting(note: typedMeeting(title: defaultMeetingTitle(Date()), now: Date(), deviceID: phoneDeviceID()), folderID: folderID, segments: [])
+                        }
+                        GiveToAIMenu(meetings: meetings, folder: title)
+                    } label: { Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
                 }
             }
+        }
+        .navigationDestination(isPresented: Binding(get: { written != nil }, set: { if !$0 { written = nil } })) {
+            if let written { MeetingView(meeting: written, isNew: true) }
         }
         .overlay {
             if meetings.isEmpty { EmptyPage(title: "No meetings", detail: "Meetings moved into this folder appear here.") }
@@ -968,15 +1004,23 @@ struct MeetingList: View {
     }
 }
 
+/// A length in words: "20:00" beside a date reads as a time of day
+func howLong(_ seconds: Double) -> String {
+    let minutes = Int((seconds / 60).rounded())
+    if minutes < 1 { return "\(max(Int(seconds), 0)) sec" }
+    if minutes < 60 { return "\(minutes) min" }
+    return minutes % 60 == 0 ? "\(minutes / 60) hr" : "\(minutes / 60) hr \(minutes % 60) min"
+}
+
 /// Beside a name in a list: the short date, then how long
 func listSubtitle(_ note: Note) -> String {
-    [shortDate(meetingLabel(note)), note.durationS.map { clock(Double($0)) }].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
+    [shortDate(meetingLabel(note)), note.durationS.map { howLong(Double($0)) }].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
 func subtitle(_ note: Note) -> String {
     let date = displayDate(note.created)
     guard let d = note.durationS else { return date }
-    return "\(date) · \(clock(Double(d)))"
+    return "\(date) · \(howLong(Double(d)))"
 }
 
 /// Typed with no recording, so far
@@ -1001,15 +1045,20 @@ struct MeetingView: View {
     @State private var meeting: VaultMeeting
     /// A new one with no file yet, opened to type in
     private let isNew: Bool
-    init(meeting: VaultMeeting, isNew: Bool = false) {
+    init(meeting: VaultMeeting, isNew: Bool = false, sought: Sought? = nil) {
         _meeting = State(initialValue: meeting)
         self.isNew = isNew
         // One that was only typed has no transcript to begin with
-        _tab = State(initialValue: isTyped(meeting) ? 2 : 0)
+        let tab = switch sought?.place { case .notes: 2; case .summary: 1; case .transcript: 0; case nil: isTyped(meeting) ? 2 : 0 }
+        _tab = State(initialValue: tab)
+        _sought = State(initialValue: sought)
         _writing = State(initialValue: isNew)
     }
     @State private var tab: Int
     @State private var jump: Int?
+    /// The words a search opened this for, tinted for a moment
+    @State private var sought: Sought?
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var asking = false
     @State private var writing: Bool
     @State private var correcting = false
@@ -1094,7 +1143,7 @@ struct MeetingView: View {
                     default:
                         let notes = bodySections(current.note.body).notes
                         if let notes {
-                            NotesReading(text: notes, tick: mine ? { box, done in await tickLine(box, done, in: current, vault: vault, housekeeper: housekeeper) } : nil)
+                            NotesReading(text: notes, tick: mine ? { box, done in await tickLine(box.line, box.nth, done, in: current, vault: vault, housekeeper: housekeeper) } : nil)
                         } else {
                             Text(mine ? "Add what you want to remember. The summary builds on your notes." : "No notes.").foregroundStyle(Theme.inkMuted)
                         }
@@ -1108,6 +1157,15 @@ struct MeetingView: View {
                     }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 12)
+            }
+            .environment(\.sought, sought)
+            .task {
+                guard sought != nil else { return }
+                // The page has to be laid out, and slid in, before it can scroll
+                try? await Task.sleep(for: .milliseconds(450))
+                withAnimation(still ? nil : .default) { proxy.scrollTo(Sought.mark, anchor: .center) }
+                try? await Task.sleep(for: Sought.shownFor)
+                withAnimation(still ? nil : .easeOut(duration: 0.6)) { sought = nil }
             }
             .onChange(of: jump) { _, index in
                 guard let index else { return }
@@ -1130,6 +1188,8 @@ struct MeetingView: View {
                         // Record more onto this meeting (2026-12-01)
                         if mine, current.note.source == "recorded" {
                             Button("Continue recording", systemImage: "mic") { continueRequest.meetingID = current.id }
+                        } else if mine, isTyped(current) {
+                            Button("Record into this meeting", systemImage: "mic") { continueRequest.meetingID = current.id }
                         }
                         ShareLink(item: shareText(
                             current.note, date: subtitle(current.note),
@@ -1201,9 +1261,18 @@ struct MeetingView: View {
     @ViewBuilder private var transcript: some View {
         if let segments = current.segments {
             if segments.isEmpty {
-                Text("No transcript.").foregroundStyle(Theme.inkMuted)
+                if mine, unwritten == nil, isTyped(current) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("No recording yet").font(.serif(.title3)).foregroundStyle(Theme.ink)
+                        Text("Record to see the transcript here, with your notes.").foregroundStyle(Theme.inkMuted)
+                        Button("Record", systemImage: "mic") { continueRequest.meetingID = current.id }.buttonStyle(PaperButtonStyle(filled: true))
+                    }
+                } else {
+                    Text("No transcript.").foregroundStyle(Theme.inkMuted)
+                }
             }
             let parts = RecordingSession.continuedParts(of: current.note)
+            let marks = bookmarksByLine(bookmarkTimes(in: bodySections(current.note.body).notes), in: segments)
             ForEach(transcriptGroups(segments, parts: parts), id: \.first) { group in
                 let first = segments[group[0]]
                 // Recordings from this iPhone have no speakers yet
@@ -1221,8 +1290,10 @@ struct MeetingView: View {
                             Text(clock(first.start)).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.inkMuted)
                         }
                         Text(group.count == 1 ? first.text : joinedText(group.map { segments[$0] })).foregroundStyle(Theme.ink).lineSpacing(3).textSelection(.enabled)
+                        BookmarkMarks(times: group.flatMap { marks[$0] ?? [] })
                     }
                 }
+                .sought(isSought(group))
                 .padding(.vertical, 6)
                 .id(group[0])
                 .accessibilityElement(children: .combine)
@@ -1231,6 +1302,8 @@ struct MeetingView: View {
             Text("The transcript is still syncing from iCloud.").foregroundStyle(Theme.inkMuted)
         }
     }
+
+    private func isSought(_ group: [Int]) -> Bool { if case let .transcript(line) = sought?.place { group.contains(line) } else { false } }
 
     /// Positions of the lines in each paragraph shown (same rules as the desktop)
     private func transcriptGroups(_ segments: [Segment], parts: [(offset: Double, started: String)]) -> [[Int]] {

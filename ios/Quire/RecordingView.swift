@@ -13,7 +13,7 @@ Rules about recording and transcribing conversations differ by place, and some c
 A good habit: tell everyone, get a clear yes, and follow your organization's policy. This is general guidance, not legal advice.
 """
 
-private let reminderKey = "show_recording_notification"
+let reminderKey = "show_recording_notification"
 
 func reminderEnabled() -> Bool { UserDefaults.standard.object(forKey: reminderKey) as? Bool ?? true }
 
@@ -81,39 +81,19 @@ struct RecordingView: View {
     /// The large time, growing with the person's text size
     @ScaledMetric(relativeTo: .largeTitle) private var timeSize: CGFloat = 50
 
+    private enum Pane: Hashable { case transcript, notes }
+    @State private var pane = Pane.transcript
+    /// The keyboard is up for the notes: the words being written get the room
+    @State private var typing = false
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
-        VStack(spacing: 0) {
-            // The paper scene, moving with the voice (plan PAD10)
-            LeafLine(voice: recorder.voice, moving: live)
-                .frame(height: 118)
-                .overlay(alignment: .topLeading) { closeButton.padding(.leading, 14) }
-            VStack(spacing: 14) {
-                heading
-                Text(clock(recorder.elapsed)).font(.system(size: timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
-                    .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
-                if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
-                controls
-                transcript
-                if let id = recorder.meetingID {
-                    AskPanel(meetingID: id, lines: recorder.lines, notes: recorder.notesText, backlog: recorder.backlogSeconds, heatHeld: recorder.heatHeld) { seconds in
-                        jump = recorder.lines.lastIndex { $0.start <= seconds + 0.5 }
-                    }
-                }
-                if let note = recorder.cloudNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.inkMuted) }
-                if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
-                if going, let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
-                    Label(behind, systemImage: "waveform").font(.footnote).foregroundStyle(Theme.inkMuted)
-                }
-                if let heat = recorder.heatNote {
-                    Label(recorder.phase == .finishing && recorder.minutesLeft > 0 ? here("\(heat) About \(recorder.minutesLeft) min left.") : here(heat), systemImage: "thermometer.medium")
-                        .font(.footnote).foregroundStyle(Theme.warning)
-                }
-                // The meeting's vine, a leaf a minute
-                GrowingVine(seconds: recorder.elapsed)
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
+        Group {
+            // At the largest sizes the page scrolls, so every button can be reached
+            if textSize.isAccessibilitySize { ScrollView { page(scrolls: true) } } else { page(scrolls: false) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         .background { PaperGrain().opacity(0.45).ignoresSafeArea() }
         .background(Theme.paper.ignoresSafeArea())
         .overlay(alignment: .bottom) {
@@ -126,6 +106,102 @@ struct RecordingView: View {
                 modelDirectory: models.directory, retention: currentRetention(), folderID: folderID, kind: thoughts ? thoughtsKind : nil, resume: resume)
         }
         .onDisappear { if !stillLive() { recorder.cancel() } }
+    }
+
+    private var writing: Bool { typing && pane == .notes }
+
+    /// The editor stays the same one while the page around it makes room: a new one would lose the cursor
+    private func page(scrolls: Bool) -> some View {
+        VStack(spacing: 0) {
+            if !writing {
+                // The paper scene, moving with the voice (plan PAD10)
+                LeafLine(voice: recorder.voice, moving: live)
+                    .frame(height: 118)
+                    .overlay(alignment: .topLeading) { closeButton.padding(.leading, 14) }
+            }
+            VStack(spacing: 14) {
+                if writing {
+                    writingBar.padding(.top, 8)
+                } else {
+                    heading
+                    time
+                    if going { RecordingWith(recorder: recorder) }
+                    controls
+                    BookmarksMade(times: recorder.bookmarks)
+                    PillTabs(selection: $pane, tabs: [(.transcript, "Transcript"), (.notes, "My notes")])
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if pane == .notes {
+                    // The editor has its own margins
+                    notes.frame(height: scrolls ? 420 : nil).padding(.horizontal, -20)
+                } else {
+                    transcript.frame(height: scrolls ? 420 : nil)
+                    if let id = recorder.meetingID {
+                        AskPanel(meetingID: id, lines: recorder.lines, notes: recorder.notesText, backlog: recorder.backlogSeconds, heatHeld: recorder.heatHeld) { seconds in
+                            jump = recorder.lines.lastIndex { $0.start <= seconds + 0.5 }
+                        }
+                    }
+                }
+                if !writing {
+                    messages
+                    // The meeting's vine, a leaf a minute
+                    GrowingVine(seconds: recorder.elapsed)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// While writing, the line about saving steps aside, as on a short iPad page
+    private var notes: some View { LiveNotes(recorder: recorder).environment(\.pageIsShort, writing) }
+
+    /// While the keyboard is up: that it still records, for how long, and the way to stop or go back
+    private var writingBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Circle().fill(live ? Theme.accent : Theme.sage).frame(width: 9, height: 9).accessibilityHidden(true)
+                // At the largest sizes there is room for one of the two: the time while it records, and
+                // that it is paused or saving when it does not
+                let one = textSize.isAccessibilitySize
+                if !one || !live { Text(state).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.6) }
+                if !one || live {
+                    Text(clock(recorder.elapsed)).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.inkMuted).lineLimit(1).minimumScaleFactor(0.6)
+                        .accessibilityLabel(one ? "\(state), \(clock(recorder.elapsed))" : "Recorded \(clock(recorder.elapsed))")
+                }
+                Spacer(minLength: 0)
+                Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+                .labelStyle(.iconOnly).frame(width: 44, height: 44).tint(Theme.ink)
+                Button { Task { await recorder.stop() } } label: { Label("Stop", systemImage: "stop.fill") }
+                    .buttonStyle(PaperButtonStyle(filled: true)).disabled(!going)
+                    // Whole, whatever else has to give
+                    .fixedSize().layoutPriority(1)
+            }
+            .lineLimit(1)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            // What must not be missed while the page is out of sight
+            if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning).lineLimit(2) }
+        }
+    }
+
+    private var time: some View {
+        Text(clock(recorder.elapsed)).font(.system(size: timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
+            .lineLimit(1).minimumScaleFactor(0.5)
+            .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
+    }
+
+    @ViewBuilder private var messages: some View {
+        if let note = recorder.cloudNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.inkMuted) }
+        if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
+        if going, let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
+            Label(behind, systemImage: "waveform").font(.footnote).foregroundStyle(Theme.inkMuted)
+        }
+        if let heat = recorder.heatNote {
+            Label(recorder.phase == .finishing && recorder.minutesLeft > 0 ? here("\(heat) About \(recorder.minutesLeft) min left.") : here(heat), systemImage: "thermometer.medium")
+                .font(.footnote).foregroundStyle(Theme.warning)
+        }
     }
 
     private var closeButton: some View {
@@ -181,26 +257,35 @@ struct RecordingView: View {
 
     /// Quiet paper buttons (plan PAD10)
     private var controls: some View {
-        HStack(spacing: 12) {
-            Button {
-                recorder.phase == .paused ? recorder.resume() : recorder.pause()
-            } label: {
-                Label(recorder.phase == .paused ? "Resume" : "Pause", systemImage: recorder.phase == .paused ? "play.fill" : "pause.fill")
+        // As on the iPad: Stop gets a line of its own when the three do not fit on one
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { pause; stop; BookmarkButton(recorder: recorder) }
+            VStack(spacing: 10) {
+                stop
+                HStack(spacing: 12) { pause; BookmarkButton(recorder: recorder) }
             }
-            .buttonStyle(PaperButtonStyle())
-            Button {
-                Task { await recorder.stop() }
-            } label: {
-                Label("Stop", systemImage: "stop.fill")
-            }
-            .buttonStyle(PaperButtonStyle(filled: true))
-            Button { recorder.bookmark() } label: {
-                Image(systemName: "bookmark")
-            }
-            .buttonStyle(PaperButtonStyle())
-            .accessibilityLabel("Bookmark this moment")
+            VStack(spacing: 10) { stop; pause; BookmarkButton(recorder: recorder) }
         }
+        .lineLimit(1)
         .disabled(!going)
+    }
+
+    private var pause: some View {
+        Button {
+            recorder.phase == .paused ? recorder.resume() : recorder.pause()
+        } label: {
+            Label(recorder.phase == .paused ? "Resume" : "Pause", systemImage: recorder.phase == .paused ? "play.fill" : "pause.fill")
+        }
+        .buttonStyle(PaperButtonStyle())
+    }
+
+    private var stop: some View {
+        Button {
+            Task { await recorder.stop() }
+        } label: {
+            Label("Stop", systemImage: "stop.fill")
+        }
+        .buttonStyle(PaperButtonStyle(filled: true))
     }
 
     private var transcript: some View {
@@ -218,15 +303,20 @@ struct RecordingView: View {
                     }
                     // The newest few lines sit on torn notes; older ones fade to plain text (plan PAD10)
                     let notesFrom = max(0, recorder.lines.count - 3)
+                    let marks = bookmarksByLine(recorder.bookmarks, in: recorder.lines)
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         Group {
                             if index >= notesFrom {
-                                PaperNote(line: line, index: index)
+                                PaperNote(line: line, index: index, bookmarks: marks[index] ?? [], sure: recorder.sure[line.id])
                             } else {
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(clock(line.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                                    Text(line.text).foregroundStyle(Theme.inkMuted)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        LineWords(text: line.text, sure: recorder.sure[line.id]).foregroundStyle(Theme.inkMuted)
+                                        BookmarkMarks(times: marks[index] ?? [])
+                                    }
                                 }
+                                .accessibilityElement(children: .combine)
                             }
                         }
                         .id(index)
@@ -237,7 +327,7 @@ struct RecordingView: View {
                 .padding(.vertical, 4).padding(.horizontal, 2)
             }
             .scrollIndicators(.hidden)
-            .onChange(of: recorder.lines.count) { _, count in proxy.scrollTo(count - 1, anchor: .bottom) }
+            .onChange(of: recorder.lines.count, initial: true) { _, count in if count > 0 { proxy.scrollTo(count - 1, anchor: .bottom) } }
             .onChange(of: jump) { _, index in
                 guard let index else { return }
                 withAnimation { proxy.scrollTo(index, anchor: .center) }
@@ -298,7 +388,7 @@ struct RecordStartView: View {
                         MicrophoneChoice()
                         LabeledContent("Voice Isolation") { VoiceIsolation() }
                     } footer: {
-                        Text("Voice Isolation is Apple's setting that lifts voices out of the room; only you can turn it on. AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
+                        Text("Voice Isolation is Apple's setting that lifts voices out of the room; only you can turn it on. Choose it here and not in the microphone menu, where it does not always stay. AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
                     }
                     Section {
                         Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)

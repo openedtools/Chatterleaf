@@ -49,6 +49,7 @@ fi
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 rm -rf "$work" && mkdir -p "$work"
 
+"$here/scripts/build-llama.sh" --if-needed
 (cd "$here" && xcodegen -q)
 echo "Archiving build $build"
 xcodebuild archive -project "$here/Quire.xcodeproj" -scheme Quire -configuration Release \
