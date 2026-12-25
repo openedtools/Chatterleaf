@@ -55,6 +55,8 @@ final class AudioPlayback {
     }
 
     var available: Bool { player != nil }
+    /// Play was tapped during a recording
+    var refused = false
 
     func toggle() {
         guard let player else { return }
@@ -63,9 +65,15 @@ final class AudioPlayback {
             playing = false
             timer?.cancel()
         } else {
+            // Playing takes the microphone from a recording going on
+            guard !Recorder.busy else {
+                refused = true
+                return
+            }
             if short { stayInMoments() }
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             try? AVAudioSession.sharedInstance().setActive(true)
+            refused = false
             player.rate = rate
             player.play()
             playing = true
@@ -151,6 +159,10 @@ struct AudioSection: View {
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    @ViewBuilder private func waits(_ playback: AudioPlayback) -> some View {
+        if playback.refused { Text("Playing waits until the recording is over.").font(.footnote).foregroundStyle(Theme.inkMuted) }
+    }
+
     var body: some View {
         let status = audioStatus(note.audio, ended: note.ended, now: Date())
         let mine = housekeeper.isPhoneMeeting(note)
@@ -173,12 +185,14 @@ struct AudioSection: View {
                     if textSize.isAccessibilitySize { player(playback) } else { line(playback) }
                     jumps(playback)
                     shortVersion(playback)
+                    waits(playback)
                 }
             } else if case let .kept(until) = status, mine {
                 if let playback, playback.available {
                     player(playback)
                     jumps(playback)
                     shortVersion(playback)
+                    waits(playback)
                 }
                 HStack(spacing: 12) {
                     if until != nil {

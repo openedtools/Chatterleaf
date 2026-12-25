@@ -145,7 +145,8 @@ actor Transcriber {
     func transcribe(_ samples: [Float]) async throws -> String { try await hear(samples).text }
 
     func hear(_ samples: [Float]) async throws -> Heard {
-        guard let model = full ?? quick else { return "" }
+        // Not an empty line: that would count as heard, and nobody would be told
+        guard let model = full ?? quick else { throw NSError(domain: "Transcriber", code: 1) }
         var audio = lifted(samples)
         if audio.count < PauseSegmenter.sampleRate {
             audio += [Float](repeating: 0, count: PauseSegmenter.sampleRate - audio.count)

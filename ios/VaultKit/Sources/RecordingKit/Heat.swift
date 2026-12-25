@@ -33,6 +33,8 @@ public struct HeldPiece: Sendable {
     public let pcm: [Int16]
     /// The line's number in a Soniox stream, when its sound was sent there
     public var ticket: Int?
+    /// The language it was said in, where the model has to be told
+    public var language: String?
     public var end: Double { start + Double(pcm.count) / Double(PauseSegmenter.sampleRate) }
 
     public init(_ piece: AudioPiece) {
