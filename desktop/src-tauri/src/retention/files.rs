@@ -59,6 +59,12 @@ pub fn still_recording(folder: &Path) -> bool {
         || folder.join(crate::recording::saved::PROGRESS_FILE).exists()
 }
 
+/// The folder notes speech its audio holds and the transcript does not: Chatterleaf tries it again
+/// when it can, so the sweep must not take the audio. What the person deletes still goes.
+pub fn untranscribed(folder: &Path) -> bool {
+    crate::recording::files::Metadata::read(folder).is_some_and(|m| m.untranscribed()) && !audio_files(folder).is_empty()
+}
+
 /// A link, or on Windows a reparse point that is not a cloud placeholder
 pub fn is_link(path: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {

@@ -36,6 +36,7 @@ pub const KNOWN: &[(i64, &str)] = &[
     (20261215000000, "add_synced_meetings"),
     (20261217000000, "add_speaker_by_hand"),
     (20261218000000, "shorter_meeting_names"),
+    (20261223000000, "add_earlier_names"),
 ];
 
 /// Why a library cannot be opened, in words for the person

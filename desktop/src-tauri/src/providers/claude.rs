@@ -4,6 +4,8 @@
 //! errors can arrive inside the stream as an `error` event. Current models refuse `temperature`
 //! and `top_p`, so none are sent. Facts from Anthropic's documentation, December 2026.
 
+use std::sync::Arc;
+
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -41,6 +43,8 @@ pub struct ClaudeConnection {
     key: String,
     pub model: String,
     pub timeouts: Timeouts,
+    /// See `Leave`
+    pub leave: Option<Arc<super::Leave>>,
     client: reqwest::Client,
 }
 
@@ -56,6 +60,7 @@ impl ClaudeConnection {
             key: key.trim().to_string(),
             model: if model.is_empty() { DEFAULT_MODEL.to_string() } else { model.to_string() },
             timeouts,
+            leave: None,
             client,
         })
     }

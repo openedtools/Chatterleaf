@@ -76,7 +76,7 @@ Ollama and LM Studio work too. If you would rather use a cloud service, turn it 
 
 With cloud services off, your recordings, transcripts and notes go nowhere unless you choose a synced folder or connect an assistant. Chatterleaf goes online only for things you start, such as downloading a model or checking for updates.
 
-If you turn cloud services on, you use your own key. Summaries and questions send the transcript and your notes to the provider you pick: OpenAI, Claude, Gemini, Groq or OpenRouter. Sound is sent only if you choose Soniox for live transcription. Keys are kept in the Mac Keychain or Windows Credential Manager. The [privacy policy](PRIVACY_POLICY.md) lists every case.
+If you turn cloud services on, you use your own key. Summaries, names (also automatic ones), topics, transcript checks and questions send the transcript and your notes to the provider you pick: OpenAI, Claude, Gemini, Groq or OpenRouter. Sound is sent only if you choose Soniox for live transcription. Keys are kept in the Mac Keychain or Windows Credential Manager. The [privacy policy](PRIVACY_POLICY.md) lists every case.
 
 ## How it is built
 

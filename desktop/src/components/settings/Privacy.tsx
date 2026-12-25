@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { aiSetCloud, retentionApply, retentionConfirm, retentionKeepHeld, retentionPreview, retentionTrustClock, setRetention } from '@/lib/api';
 import { size } from '@/lib/format';
 import { FIRST_RUN_NOTICE } from '@/lib/onboarding';
-import { privacySentence, RETENTION_CHOICES } from '@/lib/settings';
+import { CLOUD_ASK, privacySentence, RETENTION_CHOICES } from '@/lib/settings';
 import { sendsSound } from '@/lib/speechPrices';
 import type { AiView, ApplyPreview, RetentionChoice, RetentionView, SpeechServiceView } from '@/lib/types';
 import { DeletingWords, StorageSettings } from './Storage';
@@ -39,6 +39,7 @@ export function PrivacySentence({
     allowCloud: ai?.allow_cloud ?? false,
     retention: retention?.setting ?? null,
     endpoint,
+    modelInCloud: ai?.model_in_cloud ?? false,
     loaded: !unread && !!ai && !!retention,
     soundTo: sendsSound(service && ai ? { ...service, allow_cloud: ai.allow_cloud } : null) ? 'Soniox' : null,
   });
@@ -132,10 +133,9 @@ export function PrivacySection({
       </Setting>
       {asking && (
         <div className="settings-ask" role="group" aria-label="Allow cloud services?">
-          <p>
-            When you ask for a summary, a name or an answer with a cloud model, the meeting&apos;s transcript and your notes go to that company. Nothing is sent until you
-            choose one and ask. If you choose Soniox under Transcription, the sound of your live recordings goes there too.
-          </p>
+          {CLOUD_ASK.map((said) => (
+            <p key={said}>{said}</p>
+          ))}
           <div className="buttons">
             <button
               type="button"
@@ -154,7 +154,7 @@ export function PrivacySection({
         </div>
       )}
 
-      <Setting id="retention" label="Keep recordings" wide hint="Only the audio is deleted. Transcripts, summaries and notes stay. For recordings made from now on.">
+      <Setting id="retention" label="Keep recordings" wide hint="Only the audio is deleted. Transcripts, summaries and notes stay. Audio not yet turned into text is kept until it is. For recordings made from now on.">
         <Choices name="retention" labelledBy="retention-label" value={retention?.setting ?? null} onChange={choose} options={RETENTION_CHOICES.map(({ value, label, hint }) => ({ value, label, hint, disabled: working }))} />
         {retention && <DeletingWords setting={retention.setting} />}
         {retention && (

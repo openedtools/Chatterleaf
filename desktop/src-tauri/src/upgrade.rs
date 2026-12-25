@@ -120,6 +120,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     (20261215000000, "add_synced_meetings", include_str!("../migrations/20261215000000_add_synced_meetings.sql")),
     (20261217000000, "add_speaker_by_hand", include_str!("../migrations/20261217000000_add_speaker_by_hand.sql")),
     (20261218000000, "shorter_meeting_names", include_str!("../migrations/20261218000000_shorter_meeting_names.sql")),
+    (20261223000000, "add_earlier_names", include_str!("../migrations/20261223000000_add_earlier_names.sql")),
 ];
 
 /// How many copies made before a schema change are kept (the earlier app's number)
@@ -432,7 +433,7 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
     }
 
-    const ALL: usize = 30;
+    const ALL: usize = 31;
 
     /// A library as the earlier app leaves it with its first `n` changes: its foundation, then the
     /// rest through its own database library (sqlx), which also checks what is recorded already
@@ -533,6 +534,7 @@ mod tests {
         (20261215000000, "23e1d2d2e9c4794df1d3aad5bc3b4fa55e5c407ee976166a82d6a855f8a5e3c526eec090ec3ff9f5a0c41333c9a3262e"),
         (20261217000000, "acda3adad290318c531abaef3c69a7be0fb3dd9cdc453d6be669d4987f4b8484ca4c7053690c1147e20f19df8378cfc8"),
         (20261218000000, "1b6d61afdd1779617f5653f291f40c978837064e294d4e214fe9dfa4f7eb932b6943a2be108422f8aa78ea8050a65e11"),
+        (20261223000000, "5652b171a87dd2faccf0ea6a8a7b275ffe0a34e0b2039435446feb797e69b9c8942b5e17d9cf69fff7c5bb3e12b73c7b"),
     ];
 
     #[test]

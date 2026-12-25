@@ -16,8 +16,9 @@ use crate::library::Library;
 use crate::providers::builtin::{self, BuiltInConnection, Helper};
 use crate::providers::claude::{self, ClaudeConnection};
 use crate::providers::keys::{self, KeyStore};
+use crate::providers::ollama;
 use crate::providers::openai::{OpenAiConnection, Tuning};
-use crate::providers::{self, AiError, Connection, Kind, Timeouts};
+use crate::providers::{self, AiError, Connection, Kind, Leave, ProviderInfo, Timeouts, Withdrawn};
 use crate::speech::store::ModelState;
 use crate::writes::{AiChoice, CustomServer};
 
@@ -35,6 +36,29 @@ pub struct Ai {
     /// The built-in models' files and downloads
     pub built_in: Arc<super::models::SummaryModels>,
     jobs: Mutex<HashMap<String, CancellationToken>>,
+    /// The leave that connections to models elsewhere are given now
+    leave: Mutex<Arc<Leave>>,
+    /// One change of the cloud switch or the model at a time, so the leave follows what is saved
+    changing: tokio::sync::Mutex<()>,
+}
+
+/// Where the chosen model runs
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Runs {
+    Here,
+    /// On other computers, a company's or the person's own; named as a refusal names it
+    Elsewhere(String),
+    /// Asked for through this computer's Ollama, which passes it on to its own servers
+    OllamaCloud(String),
+}
+
+/// How long the Ollama on this computer has to say what a model is: before work, and for Settings
+const ASK_BEFORE_WORK: Duration = Duration::from_secs(5);
+const ASK_FOR_SETTINGS: Duration = Duration::from_secs(2);
+
+/// True when a server of one's own is most likely Ollama, by its usual port
+fn ollama_port(address: &str) -> bool {
+    reqwest::Url::parse(address.trim()).is_ok_and(|u| u.port() == Some(11434))
 }
 
 impl Ai {
@@ -47,6 +71,8 @@ impl Ai {
             keys,
             helper,
             jobs: Mutex::new(HashMap::new()),
+            leave: Mutex::default(),
+            changing: tokio::sync::Mutex::default(),
         }
     }
 
@@ -69,6 +95,45 @@ impl Ai {
         self.key(provider).await.map(|k| k.is_some()).map_err(|e| e.to_string())
     }
 
+    /// Where a choice's model runs. The one place that decides it, for refusing it while cloud
+    /// services are off and for what Settings says.
+    pub(super) async fn runs(&self, choice: &AiChoice, wait: Duration) -> Runs {
+        let Some(info) = choice.provider.as_deref().and_then(providers::provider) else {
+            return Runs::Here;
+        };
+        if info.cloud {
+            return Runs::Elsewhere(info.label.into());
+        }
+        let (address, model, account, elsewhere, ask) = match (info.id, &choice.custom) {
+            ("ollama", _) => {
+                let address = choice.ollama_endpoint.as_deref().unwrap_or(providers::OLLAMA_DEFAULT);
+                (address, &choice.model, "ollama", "Ollama on another computer", true)
+            }
+            ("custom-openai", Some(c)) if !c.endpoint.trim().is_empty() => {
+                let model = if c.model.trim().is_empty() { &choice.model } else { &c.model };
+                (c.endpoint.as_str(), model, "custom-openai", "A server on another computer", ollama_port(&c.endpoint))
+            }
+            _ => return Runs::Here,
+        };
+        if !providers::is_local_address(address) {
+            return Runs::Elsewhere(elsewhere.into());
+        }
+        let named = ollama::runs_elsewhere(model, None);
+        let passed_on = named || (ask && !model.trim().is_empty() && {
+            // A key that cannot be read stops the work itself, with its own words
+            let key = self.key(account).await.ok().flatten();
+            match ollama::Ollama::new(address, key, Timeouts::default()) {
+                Ok(here) => here.elsewhere(model, wait).await,
+                Err(_) => false,
+            }
+        });
+        if passed_on {
+            Runs::OllamaCloud(format!("The Ollama model {}", model.trim()))
+        } else {
+            Runs::Here
+        }
+    }
+
     /// The chosen model, ready to answer, or why it cannot be used
     pub async fn connect(&self, choice: &AiChoice) -> Result<Connection, AiError> {
         let Some(id) = choice.provider.as_deref() else {
@@ -76,9 +141,21 @@ impl Ai {
         };
         let info = providers::provider(id)
             .ok_or_else(|| AiError::Other("The saved summary model is not one this app knows. Choose one in Settings, Summaries.".into()))?;
-        if info.cloud && !choice.allow_cloud {
-            return Err(AiError::CloudOff(info.label.into()));
+        // Taken first: a switch turned off from here on is noticed, however far this has come
+        let leave = self.leave.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let away = match self.runs(choice, ASK_BEFORE_WORK).await {
+            Runs::Here => false,
+            Runs::Elsewhere(who) | Runs::OllamaCloud(who) if !choice.allow_cloud => return Err(AiError::CloudOff(who)),
+            Runs::Elsewhere(_) | Runs::OllamaCloud(_) => true,
+        };
+        let mut connection = self.connection(choice, info).await?;
+        if away {
+            connection.needs(leave);
         }
+        Ok(connection)
+    }
+
+    async fn connection(&self, choice: &AiChoice, info: &'static ProviderInfo) -> Result<Connection, AiError> {
         let timeouts = Timeouts::default();
         match info.id {
             "builtin-ai" => {
@@ -93,9 +170,6 @@ impl Ai {
             }
             "ollama" => {
                 let endpoint = choice.ollama_endpoint.clone().unwrap_or_else(|| providers::OLLAMA_DEFAULT.into());
-                if !providers::is_local_address(&endpoint) && !choice.allow_cloud {
-                    return Err(AiError::CloudOff("Ollama on another computer".into()));
-                }
                 let trimmed = endpoint.trim().trim_end_matches('/');
                 let base = if trimmed.ends_with("/v1") {
                     trimmed.to_string()
@@ -113,9 +187,6 @@ impl Ai {
                     .clone()
                     .filter(|c| !c.endpoint.trim().is_empty())
                     .ok_or_else(|| AiError::Other("Enter the server's address in Settings, Summaries.".into()))?;
-                if !providers::is_local_address(&custom.endpoint) && !choice.allow_cloud {
-                    return Err(AiError::CloudOff("A server on another computer".into()));
-                }
                 let model = if custom.model.trim().is_empty() {
                     choice.model.clone()
                 } else {
@@ -209,6 +280,8 @@ pub struct AiView {
     pub ollama_endpoint: String,
     pub custom: Option<CustomServer>,
     pub allow_cloud: bool,
+    /// The chosen Ollama model is one Ollama runs on its own servers, not on this computer
+    pub model_in_cloud: bool,
     pub providers: Vec<ProviderRow>,
     pub built_in: Vec<BuiltInRow>,
     /// The built-in model's helper program is present
@@ -296,6 +369,7 @@ pub(super) async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
             has_key,
         });
     }
+    let model_in_cloud = matches!(ai.runs(&choice, ASK_FOR_SETTINGS).await, Runs::OllamaCloud(_));
     let suggested = super::machine::summary_model(&super::machine::this_machine());
     Ok(AiView {
         provider: choice.provider.as_deref().and_then(providers::provider).map(|p| p.id.to_string()),
@@ -306,6 +380,7 @@ pub(super) async fn view(library: &Library, ai: &Ai) -> Result<AiView, String> {
         ollama_endpoint: choice.ollama_endpoint.unwrap_or_else(|| providers::OLLAMA_DEFAULT.into()),
         custom: choice.custom,
         allow_cloud: choice.allow_cloud,
+        model_in_cloud,
         providers: rows,
         built_in: builtin::MODELS
             .iter()
@@ -390,8 +465,7 @@ pub async fn ai_choose(state: tauri::State<'_, crate::State>, ai: tauri::State<'
         }
         _ => (None, None),
     };
-    library
-        .save_ai_choice(info.id, &model, ollama.as_deref(), custom.as_ref())
+    ai.choose(library, info.id, &model, ollama.as_deref(), custom.as_ref())
         .await
         .map_err(write_failed)?;
     view(library, &ai).await
@@ -415,10 +489,55 @@ pub async fn ai_set_key(
     view(library(&state)?, &ai).await
 }
 
+impl Ai {
+    /// Turns cloud services on or off. Off stops all work that sends to a model elsewhere, at once;
+    /// what was stopped does not go on when they are turned on again.
+    pub(crate) async fn allow_cloud(&self, library: &Library, allow: bool) -> anyhow::Result<()> {
+        let _one = self.changing.lock().await;
+        library.set_allow_cloud(allow).await?;
+        let mut leave = self.leave.lock().unwrap_or_else(|e| e.into_inner());
+        if !allow {
+            leave.take_back(Withdrawn::CloudOff);
+        } else if leave.taken_back().is_some() {
+            *leave = Arc::default();
+        }
+        Ok(())
+    }
+
+    /// Saves which model is used. When the work would now go somewhere else, what is still being
+    /// sent to the model chosen before stops; a model on this computer finishes what it is doing.
+    async fn choose(&self, library: &Library, provider: &str, model: &str, ollama: Option<&str>, custom: Option<&CustomServer>) -> anyhow::Result<()> {
+        let _one = self.changing.lock().await;
+        let before = place(&library.ai_choice().await?);
+        library.save_ai_choice(provider, model, ollama, custom).await?;
+        if place(&library.ai_choice().await?) != before {
+            let mut leave = self.leave.lock().unwrap_or_else(|e| e.into_inner());
+            // Taken back already: cloud services are off, and stay so
+            if leave.taken_back().is_none() {
+                leave.take_back(Withdrawn::OtherModel);
+                *leave = Arc::default();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where a choice sends the work: the provider, and for a server its address and model too (one
+/// Ollama has models here and in its cloud)
+fn place(choice: &AiChoice) -> (Option<&'static str>, String, String) {
+    let id = choice.provider.as_deref().and_then(providers::provider).map(|p| p.id);
+    let (address, model) = match (id, &choice.custom) {
+        (Some("ollama"), _) => (choice.ollama_endpoint.as_deref().unwrap_or(providers::OLLAMA_DEFAULT), choice.model.as_str()),
+        (Some("custom-openai"), Some(c)) => (c.endpoint.as_str(), c.model.as_str()),
+        _ => ("", ""),
+    };
+    (id, address.trim_end_matches('/').to_string(), model.to_string())
+}
+
 #[tauri::command]
 pub async fn ai_set_cloud(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, allow: bool) -> Result<AiView, String> {
     let library = library(&state)?;
-    library.set_allow_cloud(allow).await.map_err(write_failed)?;
+    ai.allow_cloud(library, allow).await.map_err(write_failed)?;
     view(library, &ai).await
 }
 
@@ -449,14 +568,8 @@ pub async fn ai_models(
     }
     let connection = ai.connect(&choice).await.map_err(|e| e.to_string())?;
     let cancel = CancellationToken::new();
-    let listed = tokio::time::timeout(Duration::from_secs(20), async {
-        match &connection {
-            Connection::OpenAi(c) => c.models(&cancel).await,
-            Connection::Claude(c) => c.models(&cancel).await,
-            Connection::BuiltIn(_) => Ok(Vec::new()),
-        }
-    })
-    .await
+    let listed = tokio::time::timeout(Duration::from_secs(20), connection.models(&cancel))
+        .await
     .map_err(|_| format!("{} took too long to list its models.", connection.label()))?;
     listed.map_err(|e| e.to_string())
 }
@@ -1046,6 +1159,202 @@ mod tests {
             panic!()
         };
         assert_eq!(c.model, "claude-sonnet-5-6");
+    }
+
+    /// A choice of a model in the Ollama at `address`
+    fn in_ollama(address: &str, model: &str, cloud: bool) -> AiChoice {
+        AiChoice {
+            ollama_endpoint: Some(address.into()),
+            ..choice("ollama", model, cloud)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ollama_model_named_for_its_cloud_needs_cloud_services() {
+        let server = MockServer::start(vec![Reply::json(404, r#"{"error":"not found"}"#)]).await;
+        let a = ai(MemoryKeys::default());
+        for name in ["gemma4:cloud", "gpt-oss:120b-cloud", " Garden/Tiny:Cloud "] {
+            let e = a.connect(&in_ollama(server.address(), name, false)).await.err().expect(name);
+            assert!(matches!(&e, AiError::CloudOff(who) if who.contains(name.trim())), "{e}");
+            assert!(e.to_string().contains("runs on a company's servers"), "{e}");
+            assert!(a.connect(&in_ollama(server.address(), name, true)).await.is_ok(), "{name} with cloud services on");
+
+            // The same model through Ollama's OpenAI address, set up as a server of one's own
+            let mut c = choice("custom-openai", "", false);
+            c.custom = Some(CustomServer { endpoint: format!("{}/v1", server.address()), model: name.into(), ..Default::default() });
+            assert!(matches!(a.connect(&c).await.err().expect(name), AiError::CloudOff(_)));
+        }
+        // Ordinary names, also when Ollama cannot say more about them
+        for name in ["llama3.2", "cloud", "cloudy:7b", "garden/cloud-notes:latest", "garden:7b-cloudy", "localhost:5000/x-cloud"] {
+            assert!(a.connect(&in_ollama(server.address(), name, false)).await.is_ok(), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ollama_model_that_only_passes_on_to_its_cloud_is_found_out() {
+        let shown = r#"{"remote_host":"https://ollama.com:443","remote_model":"gpt-oss:120b","details":{}}"#;
+        let server = MockServer::start(vec![Reply::json(200, shown)]).await;
+        let a = ai(MemoryKeys::default());
+        let e = a.connect(&in_ollama(server.address(), "my-notes-helper", false)).await.err().unwrap();
+        assert!(matches!(e, AiError::CloudOff(_)), "{e}");
+        let sent = server.requests().await;
+        assert_eq!((sent.len(), sent[0].path.as_str(), sent[0].body.as_str()), (1, "/api/show", r#"{"model":"my-notes-helper"}"#));
+
+        // A model that is here says so, and an Ollama that is closed proves nothing
+        let here = MockServer::start(vec![Reply::json(200, r#"{"details":{"family":"llama"},"remote_host":""}"#)]).await;
+        assert!(a.connect(&in_ollama(here.address(), "llama3.2", false)).await.is_ok());
+        assert!(a.connect(&in_ollama("http://127.0.0.1:9", "llama3.2", false)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn settings_never_say_a_cloud_model_runs_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::data_dir::DATABASE_FILE);
+        crate::sample::create(&path).await.unwrap();
+        let library = Library::open(&path).await.unwrap();
+        let a = ai(MemoryKeys::default());
+        let server = MockServer::start(vec![Reply::json(404, "{}")]).await;
+        library.save_ai_choice("ollama", "gemma4:cloud", Some(server.address()), None).await.unwrap();
+        assert!(view(&library, &a).await.unwrap().model_in_cloud);
+        library.save_ai_choice("ollama", "llama3.2", Some(server.address()), None).await.unwrap();
+        assert!(!view(&library, &a).await.unwrap().model_in_cloud);
+        library.close().await;
+    }
+
+    /// The start of an answer that never ends
+    fn unfinished() -> Reply {
+        let piece = format!("data: {}\n\n", serde_json::json!({"choices":[{"delta":{"content":"## Summary"}}]}));
+        Reply::events(200, vec![piece]).then_wait(Duration::from_secs(30))
+    }
+
+    fn finished(text: &str) -> Reply {
+        let piece = format!("data: {}\n\n", serde_json::json!({"choices":[{"delta":{"content":text}}]}));
+        Reply::events(200, vec![piece, "data: [DONE]\n\n".into()])
+    }
+
+    async fn sample_library() -> (tempfile::TempDir, Library) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::data_dir::DATABASE_FILE);
+        crate::sample::create(&path).await.unwrap();
+        let library = Library::open(&path).await.unwrap();
+        library.set_allow_cloud(true).await.unwrap();
+        (dir, library)
+    }
+
+    /// Writes the pond meeting's summary with `connection`, and calls `meanwhile` once it streams
+    async fn summarise(library: &Library, connection: &Connection, meanwhile: impl std::future::Future<Output = ()>) -> Vec<SummaryEvent> {
+        let id = crate::sample::POND_MEETING;
+        let meeting = library.meeting(id).await.unwrap().unwrap();
+        let started = library.summary_begin(id).await.unwrap();
+        let template = templates::get(None, templates::DEFAULT_ID).unwrap();
+        let origin = Origin { template_id: templates::DEFAULT_ID.into(), provider: "ollama".into(), model: "m".into(), language: None };
+        let events = Mutex::new(Vec::new());
+        let streaming = tokio::sync::Notify::new();
+        let emit = |e: SummaryEvent| {
+            if e.state == "text" {
+                streaming.notify_one();
+            }
+            events.lock().unwrap().push(e);
+        };
+        let cancel = CancellationToken::new();
+        let work = async {
+            tokio::join!(super::super::run(library, connection, &meeting, &template, &origin, &started, &cancel, &emit), async {
+                streaming.notified().await;
+                meanwhile.await;
+            });
+        };
+        tokio::time::timeout(Duration::from_secs(10), work).await.expect("the summary went on");
+        events.into_inner().unwrap()
+    }
+
+    #[tokio::test]
+    async fn turning_cloud_services_off_stops_a_summary_being_written_and_keeps_the_earlier_one() {
+        let (_dir, library) = sample_library().await;
+        let before = library.meeting(crate::sample::POND_MEETING).await.unwrap().unwrap().summary_markdown;
+        assert!(before.is_some());
+        let server = MockServer::start(vec![unfinished()]).await;
+        let a = ai(MemoryKeys::default());
+        let connection = a.connect(&in_ollama(server.address(), "gemma4:cloud", true)).await.unwrap();
+        let events = summarise(&library, &connection, async { a.allow_cloud(&library, false).await.unwrap() }).await;
+        let last = events.last().unwrap();
+        assert_eq!(last.state, "failed");
+        let why = last.message.as_deref().unwrap();
+        assert!(why.contains("Cloud services were switched off") && why.contains("kept"), "{why}");
+        let now = library.meeting(crate::sample::POND_MEETING).await.unwrap().unwrap();
+        assert_eq!((now.summary_status.as_deref(), now.summary_markdown), (Some("failed"), before));
+
+        // The same connection sends nothing more, for a name, a check or anything else
+        let request = Request { system: "s".into(), user: "u".into(), max_tokens: 10 };
+        let e = connection.complete(&request, &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+        assert!(e.to_string().contains("switched off"), "{e}");
+        assert_eq!(server.requests().await.len(), 1);
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn work_that_had_not_sent_anything_yet_sends_nothing_once_cloud_services_are_off() {
+        let (_dir, library) = sample_library().await;
+        let server = MockServer::start(vec![finished("Benches")]).await;
+        let a = ai(MemoryKeys::default());
+        let c = in_ollama(server.address(), "gemma4:cloud", true);
+        let before = a.connect(&c).await.unwrap();
+        a.allow_cloud(&library, false).await.unwrap();
+        // One that read the settings just before the switch, too
+        let late = a.connect(&c).await.unwrap();
+        let request = Request { system: "s".into(), user: "u".into(), max_tokens: 10 };
+        for connection in [&before, &late] {
+            assert!(connection.complete(&request, &CancellationToken::new(), &mut |_| {}).await.is_err());
+        }
+        assert!(server.requests().await.is_empty());
+
+        // On again: new work may go, what was stopped stays stopped
+        a.allow_cloud(&library, true).await.unwrap();
+        assert!(before.complete(&request, &CancellationToken::new(), &mut |_| {}).await.is_err());
+        let again = a.connect(&c).await.unwrap();
+        assert_eq!(again.complete(&request, &CancellationToken::new(), &mut |_| {}).await.unwrap(), "Benches");
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_model_on_this_computer_goes_on_when_cloud_services_are_turned_off() {
+        let (_dir, library) = sample_library().await;
+        let slow = |text: &str| {
+            let piece = |t: &str| format!("data: {}\n\n", serde_json::json!({"choices":[{"delta":{"content":t}}]}));
+            let mut pieces = vec![piece(text)];
+            pieces.extend((0..40).map(|_| piece(" more")));
+            pieces.push("data: [DONE]\n\n".into());
+            Reply::events(200, pieces)
+        };
+        // Asked what the model is, then for the summary
+        let server = MockServer::start(vec![Reply::json(200, "{}"), slow("## Summary\nBenches.")]).await;
+        let a = ai(MemoryKeys::default());
+        let connection = a.connect(&in_ollama(server.address(), "llama3.2", true)).await.unwrap();
+        let events = summarise(&library, &connection, async { a.allow_cloud(&library, false).await.unwrap() }).await;
+        assert!(events.iter().any(|e| e.state == "done"), "{events:?}");
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn choosing_another_model_stops_what_a_cloud_one_was_doing() {
+        let (_dir, library) = sample_library().await;
+        let server = MockServer::start(vec![unfinished()]).await;
+        let a = ai(MemoryKeys::default());
+        let c = in_ollama(server.address(), "gemma4:cloud", true);
+        library.save_ai_choice("ollama", &c.model, c.ollama_endpoint.as_deref(), None).await.unwrap();
+        let connection = a.connect(&c).await.unwrap();
+        let events = summarise(&library, &connection, async {
+            // Saved again as it was: nothing changed, nothing stops
+            a.choose(&library, "ollama", "gemma4:cloud", Some(server.address()), None).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(connection.may_send());
+            a.choose(&library, "builtin-ai", "gemma3:1b", None, None).await.unwrap();
+        })
+        .await;
+        let why = events.last().unwrap().message.clone().unwrap();
+        assert!(why.contains("Another model was chosen"), "{why}");
+        // Cloud services are still on, so the newly chosen model may be a cloud one
+        assert!(a.connect(&c).await.unwrap().may_send());
+        library.close().await;
     }
 
     #[test]

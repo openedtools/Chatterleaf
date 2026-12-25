@@ -217,7 +217,7 @@ function modelWords(ai: AiView | null): { name: string; away: boolean } | null {
       elsewhere = true;
     }
   }
-  return { name: ai.model && row.id !== 'builtin-ai' ? `${row.label} (${ai.model})` : row.label, away: row.cloud || elsewhere };
+  return { name: ai.model && row.id !== 'builtin-ai' ? `${row.label} (${ai.model})` : row.label, away: row.cloud || elsewhere || !!ai.model_in_cloud };
 }
 
 export function TopicsView({ filters, first }: { filters: Filters; first: string | null }) {

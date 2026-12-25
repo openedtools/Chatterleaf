@@ -162,6 +162,15 @@ pub fn import_status() -> Option<ImportEvent> {
     job().as_ref().map(|r| r.last.clone())
 }
 
+/// Why an import cannot start now
+fn not_now(recording: bool, installing: bool) -> Option<&'static str> {
+    if installing {
+        Some("An update is being installed. Import once Chatterleaf has restarted.")
+    } else {
+        recording.then_some("A recording is going. Import once it is saved.")
+    }
+}
+
 fn start(
     app: tauri::AppHandle,
     recorder: &Arc<Recorder>,
@@ -173,9 +182,8 @@ fn start(
     if !READY.load(Ordering::SeqCst) {
         return Err(NOT_READY.into());
     }
-    const RECORDING: &str = "A recording is going. Import once it is saved.";
-    if recorder.is_recording() {
-        return Err(RECORDING.into());
+    if let Some(why) = not_now(recorder.is_recording(), crate::updates::installing()) {
+        return Err(why.into());
     }
     let spec = speech.settings().ready_model(speech.store())?;
     let id = uuid::Uuid::new_v4().simple().to_string();
@@ -198,9 +206,9 @@ fn start(
     }
     // Checked again once the job is marked, so a recording starting at the same moment and this
     // import never both go on (the recording checks for an import once it is marked starting)
-    if recorder.is_recording() {
+    if let Some(why) = not_now(recorder.is_recording(), crate::updates::installing()) {
         *job() = None;
-        return Err(RECORDING.into());
+        return Err(why.into());
     }
     let root = recorder.recordings_root();
     let speech = speech.clone();
@@ -339,4 +347,16 @@ fn busy_in(running: &Option<Running>) -> bool {
     running
         .as_ref()
         .is_some_and(|r| matches!(r.last, ImportEvent::Reading { .. } | ImportEvent::Transcribing { .. }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_import_is_refused_while_an_update_installs() {
+        assert_eq!(not_now(false, false), None);
+        assert!(not_now(true, false).is_some_and(|why| why.contains("recording")));
+        assert!(not_now(false, true).is_some_and(|why| why.contains("update")));
+    }
 }
