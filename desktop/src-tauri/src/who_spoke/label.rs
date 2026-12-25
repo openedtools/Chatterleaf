@@ -155,10 +155,13 @@ pub fn find_speakers(lines: &[Measured], people: Option<usize>) -> Speakers {
             Tree::build(&table, raw.len()).guess_count(&table, MOST_PEOPLE).min(anchors.len())
         }
     };
-    let groups = tree.cut(k);
-    let k = groups.iter().max().map_or(1, |m| m + 1);
+    let groups = match people {
+        Some(_) => tree.cut(k).into_iter().map(Some).collect(),
+        None => tree.cut_to_people(k),
+    };
+    let k = groups.iter().flatten().max().map_or(1, |m| m + 1);
     let first: Vec<Vec<f32>> = (0..k)
-        .map(|g| mean_unit(anchor_prints.iter().zip(&groups).filter(|(_, &x)| x == g).map(|(p, _)| p), width))
+        .map(|g| mean_unit(anchor_prints.iter().zip(&groups).filter(|(_, &x)| x == Some(g)).map(|(p, _)| p), width))
         .collect();
     let secs: Vec<f64> = measured.iter().map(|&i| lines[i].secs).collect();
     let centres = settle(&centred, &secs, first.clone());
@@ -173,7 +176,7 @@ pub fn find_speakers(lines: &[Measured], people: Option<usize>) -> Speakers {
             who[i] = Some(closest(&centred[k_index], &first));
         }
         for (&k_index, &g) in anchors.iter().zip(&groups) {
-            who[measured[k_index]] = Some(g);
+            who[measured[k_index]] = g;
         }
     }
     for i in 0..who.len() {
@@ -265,6 +268,29 @@ mod tests {
         let expected: Vec<usize> = who.iter().map(|&p| usize::from(p == 0)).collect();
         assert_eq!(found.of_line, expected);
         assert!(found.voices.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_laugh_takes_nobodys_place() {
+        // Three people, the second and third a little alike, and two sounds like nobody
+        for (odd, seed) in [(vec![40], 0), (vec![40, 70], 1), (vec![5, 90], 2)] {
+            let who: Vec<usize> = (0..100).map(|i| if odd.contains(&i) { 9 + i % 4 } else { [0, 1, 0, 2, 0][(i + seed) % 5] }).collect();
+            let mut lines = meeting(&who, 0.25, |_| 3.0);
+            for (line, _) in lines.iter_mut().zip(&who).filter(|(_, &p)| p == 1 || p == 2) {
+                let print = line.print.as_mut().unwrap();
+                print[3] += 0.8;
+                *print = unit(print.clone());
+            }
+            let found = find_speakers(&lines, None);
+            assert_eq!(found.count, 3);
+            let real: Vec<(usize, usize)> = (0..100).filter(|i| !odd.contains(i)).map(|i| (who[i], found.of_line[i])).collect();
+            for person in 0..3 {
+                let mut theirs: Vec<usize> = real.iter().filter(|r| r.0 == person).map(|r| r.1).collect();
+                theirs.dedup();
+                assert_eq!(theirs.len(), 1, "one speaker for one person");
+            }
+            assert_ne!(real.iter().find(|r| r.0 == 1).unwrap().1, real.iter().find(|r| r.0 == 2).unwrap().1);
+        }
     }
 
     #[test]

@@ -127,10 +127,31 @@ impl Tree {
                 best = (k, fits);
             }
         }
-        let groups = self.cut(best.0);
+        self.solid(&self.cut(best.0)).len().max(1)
+    }
+
+    /// The groups that hold enough to be a person, the largest first
+    fn solid(&self, groups: &[usize]) -> Vec<usize> {
+        let mut size = vec![0usize; groups.iter().max().map_or(0, |m| m + 1)];
+        groups.iter().for_each(|&g| size[g] += 1);
         let least = LEAST_SHARE * self.leaves as f64;
-        let people = (0..best.0).filter(|k| groups.iter().filter(|g| *g == k).count() as f64 >= least).count();
-        people.max(1)
+        let mut solid: Vec<usize> = (0..size.len()).filter(|&g| size[g] as f64 >= least).collect();
+        solid.sort_by_key(|&g| std::cmp::Reverse(size[g]));
+        solid
+    }
+
+    /// `k` groups that are each a person, for a guessed `k`: cut until so many hold enough, so that
+    /// a laugh standing apart does not push two people into one group. What is in none of them is
+    /// None. When no cut has so many, the plain cut.
+    pub fn cut_to_people(&self, k: usize) -> Vec<Option<usize>> {
+        for more in k..=self.leaves {
+            let groups = self.cut(more);
+            let solid = self.solid(&groups);
+            if solid.len() >= k {
+                return groups.iter().map(|g| solid[..k].iter().position(|s| s == g)).collect();
+            }
+        }
+        self.cut(k).into_iter().map(Some).collect()
     }
 }
 
