@@ -234,7 +234,7 @@ struct RootView: View {
     /// Continues one of the phone's own meetings: the recording screen resumes it.
     private func continueMeeting(_ id: String) {
         guard models.state == .ready else {
-            if wide { recordInto = id }
+            recordInto = id
             showStart = true
             return
         }
@@ -358,8 +358,8 @@ struct RootView: View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: PhoneTab.home) { NavigationStack { HomeView(onSettings: { SettingsRequest.shared.open(.library, row: "sync") }, showStart: $showStart, importNote: importNote, onRecord: record, onThoughts: recordThoughts, latest: latestOwn, onContinue: continueMeeting) } }
             Tab("Meetings", systemImage: "folder", value: PhoneTab.meetings) { NavigationStack { MeetingsView() } }
-            // People come from a computer's library; with none there is nothing to see
-            if !vault.contents.people.isEmpty {
+            // From a computer's library or added here; with none there is nothing to see
+            if !vault.people.isEmpty {
                 Tab("People", systemImage: "person.2", value: PhoneTab.people) { NavigationStack { PeopleView() } }
             }
             // A tab, so it is in the same place on every screen
@@ -1135,6 +1135,8 @@ struct MeetingView: View {
                         // Record more onto this meeting (2026-12-01)
                         if mine, current.note.source == "recorded" {
                             Button("Continue recording", systemImage: "mic") { continueRequest.meetingID = current.id }
+                        } else if mine, isTyped(current) {
+                            Button("Record into this meeting", systemImage: "mic") { continueRequest.meetingID = current.id }
                         }
                         ShareLink(item: shareText(
                             current.note, date: subtitle(current.note),
@@ -1206,7 +1208,15 @@ struct MeetingView: View {
     @ViewBuilder private var transcript: some View {
         if let segments = current.segments {
             if segments.isEmpty {
-                Text("No transcript.").foregroundStyle(Theme.inkMuted)
+                if mine, unwritten == nil, isTyped(current) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("No recording yet").font(.serif(.title3)).foregroundStyle(Theme.ink)
+                        Text("Record to see the transcript here, with your notes.").foregroundStyle(Theme.inkMuted)
+                        Button("Record", systemImage: "mic") { continueRequest.meetingID = current.id }.buttonStyle(PaperButtonStyle(filled: true))
+                    }
+                } else {
+                    Text("No transcript.").foregroundStyle(Theme.inkMuted)
+                }
             }
             let parts = RecordingSession.continuedParts(of: current.note)
             let marks = bookmarksByLine(bookmarkTimes(in: bodySections(current.note.body).notes), in: segments)
