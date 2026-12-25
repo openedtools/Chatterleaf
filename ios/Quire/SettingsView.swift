@@ -227,10 +227,16 @@ private struct RecordingSettings: View {
 
 private struct TranscriptionSettings: View {
     @AppStorage(showUnsureKey) private var showUnsure = true
+    @AppStorage(detectOnSaveKey) private var detectOnSave = false
+    @Environment(SpeakerFinder.self) private var speakers
     var body: some View {
         SettingRow("speech-model", hint: "What turns speech into text. The ones on this iPhone send your recordings nowhere.") { EmptyView() } below: { SpeechChoices() }
         SettingRow("confidence-dots", more: "The mark is the model's own estimate: outlined when it was a little unsure of a line, filled when it was very unsure. Apple's model does not say. A line with no mark can still be wrong, so check names and numbers.", small: true) {
             SettingSwitch(id: "confidence-dots", on: $showUnsure)
+        }
+        SettingRow("speaker-model", more: "Detect speakers is on every meeting whose audio is still here. It compares the voices in the recording, on this iPhone. It does not remember a voice from one meeting to the next, so you name the speakers in each.") { SpeakerModelStatus() }
+        SettingRow("detect-on-save", hint: speakers.model == .ready ? nil : "Needs the speaker model above, and a recording that keeps its audio.", small: true) {
+            SettingSwitch(id: "detect-on-save", on: $detectOnSave).disabled(speakers.model != .ready)
         }
     }
 }

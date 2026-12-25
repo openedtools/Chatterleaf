@@ -203,6 +203,9 @@ struct AudioSection: View {
                 .buttonStyle(.bordered)
                 .font(.subheadline)
             }
+            if mine, let saved, !isThoughts(note), !(meeting.segments ?? []).isEmpty {
+                DetectSpeakersButton(meeting: meeting, audio: saved).font(.subheadline).tint(Theme.accentStrong)
+            }
             if mine, let saved { TranscribeAgainButton(audio: saved, meeting: vault.meeting(note.id)).font(.subheadline).tint(Theme.accentStrong) }
         }
         .onAppear {

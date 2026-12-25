@@ -69,18 +69,20 @@ public func applyLineTexts(_ texts: [String: String], to segments: inout [Segmen
 }
 
 private func changedTranscript(
-    _ note: Note, sidecar: Data?, now: Date, deviceID: String, change: (inout [Segment]) -> Void
+    _ note: Note, sidecar: Data?, now: Date, deviceID: String, change: (inout [Segment]) -> Void, people: (inout [Speaker], [Segment]) -> Void
 ) throws -> (note: Note, name: String, data: Data, segments: [Segment])? {
     guard let ref = note.transcript, let sidecar, sha256Hex(sidecar) == ref.sha256 else { throw VaultWriteError.sidecarMissing }
     var segments = try parseSidecar(sidecar).1
     let before = segments
     change(&segments)
-    guard segments != before else { return nil }
+    var note = note
+    let named = note.speakers
+    people(&note.speakers, segments)
+    guard segments != before || note.speakers != named else { return nil }
     let data = Data(renderSidecar(noteID: note.id, segments: segments).utf8)
     // Past this every device would refuse to read it
     guard data.count <= maxSidecarBytes else { throw VaultWriteError.transcriptTooLong }
     let sha = sha256Hex(data)
-    var note = note
     note.transcript = TranscriptRef(file: sidecarName(noteID: note.id, sha256: sha), sha256: sha, segments: Int64(segments.count))
     touch(&note, now: now, deviceID: deviceID)
     return (note, sidecarName(noteID: note.id, sha256: sha), data, segments)
@@ -92,12 +94,15 @@ private func isOwnSidecar(_ name: String, of id: String) -> Bool {
 }
 
 /// Corrects the transcript of a meeting still in the app's own folder. Nil when nothing changed.
-public func updateLocalTranscript(note url: URL, now: Date, deviceID: String, change: (inout [Segment]) -> Void) throws -> (note: Note, segments: [Segment])? {
+/// `people` may change the meeting's speakers with it, once the lines are as they will be.
+public func updateLocalTranscript(
+    note url: URL, now: Date, deviceID: String, change: (inout [Segment]) -> Void, people: (inout [Speaker], [Segment]) -> Void = { _, _ in }
+) throws -> (note: Note, segments: [Segment])? {
     let note = try parseNote(Data(contentsOf: url))
     let dir = url.deletingLastPathComponent()
     let old = note.transcript?.file
     let sidecar = old.flatMap { isOwnSidecar($0, of: note.id) ? try? Data(contentsOf: dir.appendingPathComponent($0)) : nil }
-    guard let new = try changedTranscript(note, sidecar: sidecar, now: now, deviceID: deviceID, change: change) else { return nil }
+    guard let new = try changedTranscript(note, sidecar: sidecar, now: now, deviceID: deviceID, change: change, people: people) else { return nil }
     let file = dir.appendingPathComponent(new.name)
     try new.data.write(to: file, options: .atomic)
     guard (try? Data(contentsOf: file)) == new.data else { throw VaultWriteError.readBackFailed }
@@ -112,7 +117,8 @@ extension VaultWriter {
     /// before the note is written and again after. `old` is the file no longer used, to be taken
     /// away later (`removeUnused`).
     public func updateTranscript(
-        _ base: BaseRecord, now: Date, deviceID: String, record: (BaseRecord) throws -> Void = { _ in }, change: (inout [Segment]) -> Void
+        _ base: BaseRecord, now: Date, deviceID: String, record: (BaseRecord) throws -> Void = { _ in }, change: (inout [Segment]) -> Void,
+        people: (inout [Speaker], [Segment]) -> Void = { _, _ in }
     ) throws -> (base: BaseRecord, note: Note, segments: [Segment], old: String?)? {
         try checkMarker()
         let url = root.appendingPathComponent(base.path)
@@ -122,7 +128,7 @@ extension VaultWriter {
         let note = try parseNote(data)
         let old = note.transcript?.file
         let sidecar = old.flatMap { isOwnSidecar($0, of: note.id) ? try? coordinatedRead(dir.appendingPathComponent($0)) : nil }
-        guard let new = try changedTranscript(note, sidecar: sidecar, now: now, deviceID: deviceID, change: change) else { return nil }
+        guard let new = try changedTranscript(note, sidecar: sidecar, now: now, deviceID: deviceID, change: change, people: people) else { return nil }
         let file = dir.appendingPathComponent(new.name)
         try coordinatedWrite(new.data, to: file)
         guard (try? coordinatedRead(file)) == new.data else { throw VaultWriteError.readBackFailed }

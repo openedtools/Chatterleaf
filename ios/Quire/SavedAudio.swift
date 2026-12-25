@@ -174,7 +174,7 @@ final class Retranscriber {
         let title = meeting.map { "\($0.note.title) (transcribed again)" } ?? defaultRecordingTitle(audio.began)
         let folderID = meeting.flatMap { vault.home(of: $0) }
         let (transcriber, directory, local, device) = (transcriber, models.directory, localVaultFolder(), phoneDeviceID())
-        UIApplication.shared.isIdleTimerDisabled = true
+        KeepAwake.begin()
         var time = UIBackgroundTaskIdentifier.invalid
         func giveBack() {
             guard time != .invalid else { return }
@@ -188,7 +188,7 @@ final class Retranscriber {
                 running = nil
                 models.endFile()
                 waitingFor = nil
-                UIApplication.shared.isIdleTimerDisabled = false
+                KeepAwake.end()
                 giveBack()
             }
             do {
