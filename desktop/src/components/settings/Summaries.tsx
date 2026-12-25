@@ -5,7 +5,7 @@
 // cloud models can be chosen only while cloud services are allowed (Privacy). Keys go in and
 // never come back out: the page only learns whether one is saved.
 
-import { unencrypted } from '@/lib/settings';
+import { isLoopback, unencrypted } from '@/lib/settings';
 import { useEffect, useState } from 'react';
 import { aiChoose, aiModels, aiSetKey } from '@/lib/api';
 import type { AiView, ProviderRow } from '@/lib/types';
@@ -16,9 +16,13 @@ import { NameFormatSetting, SummaryHabits } from './SummaryHabits';
 /** The order people look for them in: this computer first, then the best-known services */
 const ORDER = ['builtin-ai', 'claude', 'openai', 'gemini', 'ollama', 'custom-openai', 'groq', 'openrouter'];
 
-function note(p: ProviderRow): string {
+function note(p: ProviderRow, view: AiView): string {
   if (p.kind === 'built_in') return 'Runs on this computer. Nothing leaves it.';
-  if (p.id === 'ollama') return 'Runs on this computer through Ollama.';
+  if (p.id === 'ollama') {
+    if (!isLoopback(view.ollama_endpoint)) return 'Runs on another computer through Ollama, so the transcript and notes go there.';
+    if (view.provider === p.id && view.model_in_cloud) return 'The model chosen runs in Ollama\u2019s cloud, so the transcript and notes go there.';
+    return 'Runs on this computer through Ollama, except its cloud models.';
+  }
   if (p.id === 'custom-openai') return 'LM Studio, or another server that speaks the OpenAI format.';
   return `Sends the transcript and notes to ${p.label}, also for automatic names and summaries.`;
 }
@@ -84,7 +88,7 @@ export function ModelChoice({ view, act, goTo }: { view: AiView; act: Act; goTo:
           options={providers.map((p) => {
             const blocked = p.cloud && !view.allow_cloud;
             const status = p.needs_key && !p.has_key ? ' Needs an API key.' : '';
-            return { value: p.id, label: p.label, hint: blocked ? 'Needs cloud services allowed.' : note(p) + (view.provider === p.id ? status : ''), disabled: blocked && view.provider !== p.id };
+            return { value: p.id, label: p.label, hint: blocked ? 'Needs cloud services allowed.' : note(p, view) + (view.provider === p.id ? status : ''), disabled: blocked && view.provider !== p.id };
           })}
         />
       </Setting>
@@ -213,6 +217,12 @@ function Detail({ view, provider: p, act }: { view: AiView; provider: ProviderRo
         </button>
       </div>
       {listProblem && <p className="hint model-problem">{listProblem}</p>}
+      {view.model_in_cloud && (
+        <p className="hint">
+          This model runs in Ollama&apos;s cloud, not on this computer.
+          {!view.allow_cloud && ' Cloud services are off, so it is not used. Allow them in Privacy, or choose another model.'}
+        </p>
+      )}
       {p.id === 'custom-openai' && (
         <>
           <TuningFields value={tuning} onChange={setTuning} />

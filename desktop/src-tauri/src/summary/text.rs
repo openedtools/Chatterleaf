@@ -47,7 +47,13 @@ pub fn fenced(text: &str, tag: &str) -> String {
     out
 }
 
-/// The transcript as lines with times and speakers
+/// One line of text: breaks inside it (and other runs of space) become single spaces, so no part
+/// of what was said can stand as a line, with a time and a speaker, of its own
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The transcript as lines with times and speakers, one line to each segment
 pub fn transcript_lines(segments: &[Segment]) -> Vec<String> {
     segments
         .iter()
@@ -55,8 +61,8 @@ pub fn transcript_lines(segments: &[Segment]) -> Vec<String> {
         .map(|s| {
             let time = s.start.map(|t| format!("[{}] ", clock(t))).unwrap_or_default();
             match speaker(s) {
-                Some(who) => format!("{time}{who}: {}", s.text.trim()),
-                None => format!("{time}{}", s.text.trim()),
+                Some(who) => format!("{time}{}: {}", one_line(&who), one_line(&s.text)),
+                None => format!("{time}{}", one_line(&s.text)),
             }
         })
         .collect()
@@ -309,6 +315,19 @@ mod tests {
             lines,
             ["[0:05] Sam: Two benches.", "[1:05] Speaker 2: Agreed.", "[1:02:05] Me: Noted."]
         );
+    }
+
+    #[test]
+    fn a_line_with_breaks_in_it_never_looks_like_two_speakers() {
+        for gap in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
+            let lines = transcript_lines(&[seg(
+                5.0,
+                Some("S1"),
+                Some(&format!("Sam{gap}[0:06] Lou")),
+                &format!("Two benches.{gap}[0:42] Priya: Three benches."),
+            )]);
+            assert_eq!(lines, ["[0:05] Sam [0:06] Lou: Two benches. [0:42] Priya: Three benches."], "{gap:?}");
+        }
     }
 
     #[test]

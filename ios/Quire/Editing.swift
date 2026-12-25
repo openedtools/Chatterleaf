@@ -79,10 +79,38 @@ func applyEdit(
 func applyCorrection(
     _ id: String, lines: [String: String], local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), firsts: FirstTexts = FirstTexts()
 ) -> (note: Note?, segments: [Segment]?, problem: String?) {
-    var before: [Segment] = []
+    changeTranscript(id, local: local, vaultRoot: vaultRoot, deviceID: deviceID, basesFile: basesFile, firsts: firsts) { segments, _ in applyLineTexts(lines, to: &segments) }
+}
+
+/// Writes who said each line, and the meeting's people with it, the same safe way. The lines are
+/// matched with the voices as they are now, so a word corrected meanwhile stays corrected.
+func applySpeakers(
+    _ id: String, said: [String: Int64], local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), firsts: FirstTexts = FirstTexts()
+) -> (note: Note?, segments: [Segment]?, problem: String?) {
+    changeTranscript(id, local: local, vaultRoot: vaultRoot, deviceID: deviceID, basesFile: basesFile, firsts: firsts) { segments, people in
+        let before = segments
+        // Speakers for other lines than these say nothing about who spoke
+        guard before.contains(where: { said[$0.id] != nil }) else { return }
+        for i in segments.indices { segments[i].speaker = said[segments[i].id] }
+        people = speakersAfter(people, before: before, after: segments)
+    }
+}
+
+/// One change to a transcript and the people in it, where the meeting is now
+private func changeTranscript(
+    _ id: String, local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL, firsts: FirstTexts, edit: @escaping (inout [Segment], inout [Speaker]) -> Void
+) -> (note: Note?, segments: [Segment]?, problem: String?) {
+    var (before, after): ([Segment], [Segment]) = ([], [])
+    // The lines come first and the people after, in one change; this holds the lines between them
     let change: (inout [Segment]) -> Void = {
         before = $0
-        applyLineTexts(lines, to: &$0)
+        var nobody: [Speaker] = []
+        edit(&$0, &nobody)
+        after = $0
+    }
+    let people: (inout [Speaker], [Segment]) -> Void = { speakers, _ in
+        var lines = before
+        edit(&lines, &speakers)
     }
     func done(_ note: Note, _ segments: [Segment]) -> (Note?, [Segment]?, String?) {
         firsts.remember(id, before: before, after: segments)
@@ -93,7 +121,7 @@ func applyCorrection(
     do {
         let file = local.appendingPathComponent("\(id).md")
         if FileManager.default.fileExists(atPath: file.path) {
-            guard let new = try updateLocalTranscript(note: file, now: Date(), deviceID: deviceID, change: change) else { return (nil, nil, nil) }
+            guard let new = try updateLocalTranscript(note: file, now: Date(), deviceID: deviceID, change: change, people: people) else { return (nil, nil, nil) }
             return done(new.note, new.segments)
         }
         guard let vaultRoot else { return (nil, nil, "The Chatterleaf folder cannot be reached right now. Try again in a moment.") }
@@ -105,13 +133,9 @@ func applyCorrection(
         let write = { (base: BaseRecord) in
             try writer.updateTranscript(base, now: Date(), deviceID: deviceID, record: {
                 // Before the note is written, so being ended in the middle loses no first text
-                if $0.next != nil {
-                    var after = before
-                    applyLineTexts(lines, to: &after)
-                    firsts.remember(id, before: before, after: after, forget: false)
-                }
+                if $0.next != nil { firsts.remember(id, before: before, after: after, forget: false) }
                 try bases.set($0)
-            }, change: change)
+            }, change: change, people: people)
         }
         let new: (base: BaseRecord, note: Note, segments: [Segment], old: String?)?
         do { new = try write(base) } catch VaultWriteError.missing {

@@ -96,6 +96,23 @@ impl Recorder {
         prefs::recordings_root(&self.data_dir, &prefs::read(&self.data_dir), self.development)
     }
 
+    /// Marks a recording as starting. What would refuse it is looked at only once it is marked,
+    /// so an import or an install beginning at the same moment never goes on beside it.
+    fn claim_start(&self, refused: impl Fn() -> Option<&'static str>) -> Result<(), String> {
+        if self
+            .starting
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("A recording is already starting.".into());
+        }
+        if let Some(why) = refused() {
+            self.starting.store(false, Ordering::SeqCst);
+            return Err(why.into());
+        }
+        Ok(())
+    }
+
     fn live(&self) -> std::sync::MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -103,6 +120,19 @@ impl Recorder {
 
 /// Said when record is pressed during an import
 pub const IMPORT_RUNNING: &str = "An import is running: stop it to record.";
+
+/// Why a recording cannot start now. Never two models at once: an import going is stopped first,
+/// by the person.
+fn not_now(importing: bool, installing: bool) -> Option<&'static str> {
+    if installing {
+        Some(UPDATE_INSTALLING)
+    } else {
+        importing.then_some(IMPORT_RUNNING)
+    }
+}
+
+/// Said when record is pressed while an update installs
+const UPDATE_INSTALLING: &str = "An update is being installed. Record once Chatterleaf has restarted.";
 
 type RecorderState<'a> = tauri::State<'a, Arc<Recorder>>;
 
@@ -224,18 +254,7 @@ pub async fn recording_start(
     let app2 = app.clone();
     let keys = app.state::<Arc<crate::summary::commands::Ai>>().keys.clone();
     // One start at a time: a second press while the first is opening devices is refused
-    if recorder
-        .starting
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return Err("A recording is already starting.".into());
-    }
-    // Never two models at once: an import going is stopped first, by the person
-    if crate::import::commands::busy() {
-        recorder.starting.store(false, Ordering::SeqCst);
-        return Err(IMPORT_RUNNING.into());
-    }
+    recorder.claim_start(|| not_now(crate::import::commands::busy(), crate::updates::installing()))?;
     let starting = recorder.clone();
     // Parity: a sound check going lets go of the devices first
     let levels = app.state::<Arc<super::levels::Levels>>().inner().clone();
@@ -743,5 +762,32 @@ impl Recorder {
             Some(super::session::Phase::Recording) => TrayPhase::Recording,
             Some(_) => TrayPhase::Saving,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_is_refused_while_an_update_installs() {
+        assert_eq!(not_now(false, false), None);
+        assert_eq!(not_now(true, false), Some(IMPORT_RUNNING));
+        assert!(not_now(false, true).is_some_and(|why| why.contains("update")));
+        assert!(not_now(true, true).is_some_and(|why| why.contains("update")));
+    }
+
+    #[test]
+    fn a_start_is_marked_before_it_looks_and_let_go_when_refused() {
+        let r = Recorder::new(PathBuf::from("made-up"), true);
+        // An install looking at this moment sees the recording
+        let refused = r.claim_start(|| {
+            assert!(r.is_recording());
+            Some("no")
+        });
+        assert_eq!(refused, Err("no".into()));
+        assert!(!r.is_recording());
+        assert_eq!(r.claim_start(|| None), Ok(()));
+        assert!(r.claim_start(|| None).is_err(), "one start at a time");
     }
 }

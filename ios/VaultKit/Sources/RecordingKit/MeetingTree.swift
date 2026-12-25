@@ -29,10 +29,25 @@ private func newerFirst(_ a: VaultMeeting, _ b: VaultMeeting) -> Bool {
     (a.note.started ?? a.note.created) > (b.note.started ?? b.note.created)
 }
 
+/// Where a search found its first word that no name has: to open the meeting there
+public struct Sought: Hashable, Sendable {
+    public enum Place: Hashable, Sendable {
+        case notes, summary
+        /// The line of the transcript
+        case transcript(Int)
+    }
+    public let word: String
+    public let place: Place
+    public init(word: String, place: Place) { (self.word, self.place) = (word, place) }
+
+    public func isIn(_ text: String) -> Bool { text.range(of: word, options: folding) != nil }
+}
+
 public struct MeetingHit: Identifiable, Sendable {
     public let meeting: VaultMeeting
     /// The line with the match, when the match is not in the title or the folder's name
     public let snippet: String?
+    public let sought: Sought?
     public var id: String { meeting.id }
 }
 
@@ -49,21 +64,21 @@ public func searchMeetings(_ query: String, in meetings: [VaultMeeting], folderN
         let name = meeting.note.title + " " + (folderName(meeting) ?? "")
         var missing = words.filter { name.range(of: $0, options: folding) == nil }
         if missing.isEmpty {
-            named.append(MeetingHit(meeting: meeting, snippet: nil))
+            named.append(MeetingHit(meeting: meeting, snippet: nil, sought: nil))
             continue
         }
-        var snippet: String?
-        func look(_ line: String) {
+        var snippet: String?, sought: Sought?
+        func look(_ line: String, _ place: Sought.Place) {
             guard let word = missing.first(where: { line.range(of: $0, options: folding) != nil }) else { return }
-            if snippet == nil { snippet = excerpt(line, around: word) }
+            if snippet == nil { (snippet, sought) = (excerpt(line, around: word), Sought(word: word, place: place)) }
             missing.removeAll { line.range(of: $0, options: folding) != nil }
         }
         let (summary, notes) = bodySections(meeting.note.body)
-        for text in [notes, summary].compactMap(\.self) {
-            for line in text.split(separator: "\n") where !missing.isEmpty { look(String(line)) }
+        for (text, place) in [(notes, Sought.Place.notes), (summary, .summary)] {
+            for line in (text ?? "").split(separator: "\n") where !missing.isEmpty { look(String(line), place) }
         }
-        for segment in meeting.segments ?? [] where !missing.isEmpty { look(segment.text) }
-        if missing.isEmpty { said.append(MeetingHit(meeting: meeting, snippet: snippet)) }
+        for (i, segment) in (meeting.segments ?? []).enumerated() where !missing.isEmpty { look(segment.text, .transcript(i)) }
+        if missing.isEmpty { said.append(MeetingHit(meeting: meeting, snippet: snippet, sought: sought)) }
     }
     return named + said
 }

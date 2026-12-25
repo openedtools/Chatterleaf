@@ -9,7 +9,7 @@
 //!   list items that begin with a name in bold (the way this app's summaries write them).
 //!   `owner` then says which person a written name is, or that it is nobody for certain.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -103,6 +103,8 @@ pub struct Names {
     people: Vec<Vec<String>>,
     /// First words, and who has them
     by_first: HashMap<String, Vec<usize>>,
+    /// Names people had before, as folded words, by the person's place
+    earlier: Vec<(usize, Vec<String>)>,
 }
 
 impl Names {
@@ -114,7 +116,7 @@ impl Names {
                 by_first.entry(first.clone()).or_default().push(i);
             }
         }
-        Names { people, by_first }
+        Names { people, by_first, earlier: Vec::new() }
     }
 
     /// Everyone a text names, in the order they are named (someone named twice is there twice)
@@ -161,31 +163,47 @@ impl Names {
         out
     }
 
+    /// The same people, also known by names they had before: each by their place, and the name.
+    /// Only `owner` and `knows` go by these; a text is searched for the names people have now.
+    pub fn also<'a>(mut self, earlier: impl IntoIterator<Item = (usize, &'a str)>) -> Names {
+        self.earlier = earlier.into_iter().map(|(p, n)| (p, words(n).iter().map(|w| folded(w.text)).collect())).collect();
+        self
+    }
+
     /// Whether a written name could be somebody here: one person, or one of several
     pub fn knows(&self, written: &str) -> bool {
         let words: Vec<String> = words(written).iter().map(|w| folded(w.text)).collect();
-        self.owner(written).is_some() || matches!(words.as_slice(), [one] if self.by_first.contains_key(one))
+        self.owner(written).is_some()
+            || self.earlier.iter().any(|(_, name)| *name == words)
+            || matches!(words.as_slice(), [one] if self.by_first.contains_key(one) || self.earlier.iter().any(|(_, name)| name.first() == Some(one)))
     }
 
     /// Who an owner written in a summary is, or None when that is not certain. "Sam" is Sam Smith
     /// when he is the only Sam; "Sam S." must fit the last name; "Sam Smith" is never Sam Brown.
+    /// A name someone had before is theirs too, unless it could now be somebody else.
     pub fn owner(&self, written: &str) -> Option<usize> {
         let written: Vec<String> = words(written).iter().map(|w| folded(w.text)).collect();
-        let first = written.first()?;
-        let who = self.by_first.get(first)?;
+        let who = self.by_first.get(written.first()?).map(Vec::as_slice).unwrap_or_default();
         if let Some(exact) = who.iter().find(|p| self.people[**p] == written) {
             return Some(*exact);
         }
-        let mut fits = who.iter().copied().filter(|p| match written.as_slice() {
-            [_] => true,
-            [_, initial] if initial.chars().count() == 1 => self.people[*p].len() > 1 && self.people[*p].last().is_some_and(|l| l.starts_with(initial.as_str())),
-            _ => false,
-        });
-        match (fits.next(), fits.next()) {
-            (Some(one), None) => Some(one),
-            _ => None,
+        let mut fits: BTreeSet<usize> = who.iter().copied().filter(|p| could_be(&written, &self.people[*p])).collect();
+        fits.extend(self.earlier.iter().filter(|(_, name)| *name == written).map(|(p, _)| *p));
+        if fits.is_empty() {
+            fits.extend(self.earlier.iter().filter(|(_, name)| could_be(&written, name)).map(|(p, _)| *p));
         }
+        fits.first().copied().filter(|_| fits.len() == 1)
     }
+}
+
+/// Whether a short way of writing a name fits it: its first word, with or without the last initial
+fn could_be(written: &[String], name: &[String]) -> bool {
+    written.first() == name.first()
+        && match written {
+            [_] => true,
+            [_, initial] if initial.chars().count() == 1 => name.len() > 1 && name.last().is_some_and(|l| l.starts_with(initial.as_str())),
+            _ => false,
+        }
 }
 
 fn one_or_shared(mut named: Vec<usize>) -> Named {

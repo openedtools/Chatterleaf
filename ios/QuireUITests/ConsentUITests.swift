@@ -105,4 +105,33 @@ final class ConsentUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+    @MainActor func testTheLanguageCanBeChangedWhileRecording() {
+        let app = XCUIApplication()
+        app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
+        app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
+        app.launchEnvironment["QUIRE_PRETEND_LANGUAGES"] = "en-US,de-DE,fr-FR"
+        app.launchArguments += ["-speechModel", "apple", "-appleSpeechLanguage", "en-US"]
+        app.launch()
+        app.buttons["Record"].tap()
+        app.buttons["Start recording"].tap()
+        XCTAssertTrue(app.buttons["Got it"].waitForExistence(timeout: 5))
+        app.buttons["Got it"].tap()
+        let language = app.buttons["Language of this recording"]
+        XCTAssertTrue(language.waitForExistence(timeout: 10))
+        XCTAssertEqual(language.value as? String, "English (United States)")
+        language.tap()
+        let german = app.buttons["German (Germany)"]
+        XCTAssertTrue(german.waitForExistence(timeout: 5))
+        let open = XCTAttachment(screenshot: app.screenshot())
+        open.name = "recording-language-menu"
+        open.lifetime = .keepAlways
+        add(open)
+        german.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Language of this recording' AND value == 'German (Germany)'")).firstMatch.waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "recording-language"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

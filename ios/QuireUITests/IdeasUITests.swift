@@ -141,6 +141,64 @@ final class IdeasUITests: XCTestCase {
         }
     }
 
+    @MainActor func testSpeakersAreDetectedInAMeeting() throws {
+        let first = app()
+        XCTAssertTrue(first.wait(for: .runningForeground, timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
+        first.terminate()
+        guard let folder = appFolder() else { throw XCTSkip("the app's folder can only be reached on a simulator") }
+        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+        addTeardownBlock {
+            let now = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in now where !before.contains(name) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+        }
+        try fill(folder, audio: folder)
+
+        // Without the model: the download is offered, and nothing starts by itself
+        var app = app()
+        // By name: another test may have left a newer recording
+        if !pad { go(app, "Meetings") }
+        tap(app, "Spring fair plan")
+        tap(app, "Detect speakers")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Download ('")).firstMatch.waitForExistence(timeout: 5))
+        keep("speakers-download")
+        app.terminate()
+
+        app = self.app(["QUIRE_PRETEND_SPEAKERS": "1"])
+        // By name: another test may have left a newer recording
+        if !pad { go(app, "Meetings") }
+        tap(app, "Spring fair plan")
+        tap(app, "Detect speakers")
+        XCTAssertTrue(app.staticTexts["This replaces the speakers this meeting has now. Names you gave stay with the voices that still match."].waitForExistence(timeout: 5))
+        keep("speakers-ask")
+        let start = { app.buttons.matching(NSPredicate(format: "label == 'Detect speakers'")).allElementsBoundByIndex.last { $0.isHittable } }
+        try XCTUnwrap(start()).tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 3))
+        app.buttons["Stop"].tap()
+        XCTAssertTrue(app.staticTexts["Stopped. Nothing was changed."].waitForExistence(timeout: 5))
+        app.buttons["Detect again"].tap()
+        try XCTUnwrap(start()).tap()
+        XCTAssertTrue(app.staticTexts["Found 2 speakers across 24 lines."].waitForExistence(timeout: 10))
+        keep("speakers-found")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Nora Rivera"].firstMatch.waitForExistence(timeout: 10), "a voice that still matches keeps its name")
+        // What was saved: two voices, every line as it was, and nobody named is lost
+        let fair = try XCTUnwrap(try VaultReader(root: folder).read().meetings.first { $0.note.title == "Spring fair plan" })
+        XCTAssertEqual(Set((fair.segments ?? []).map(\.speaker)), [1, 2])
+        XCTAssertEqual(fair.segments?.first?.text, "Let's start with the spring fair. Last year it clashed with the school play.")
+        XCTAssertEqual(Set(fair.note.speakers.map(\.name)), Set(names))
+        keep("speakers-meeting")
+        if !pad {
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        go(app, "Settings")
+        tap(app, "Transcription")
+        let row = app.staticTexts["Detect speakers when a recording ends"]
+        for _ in 0..<5 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable)
+        keep("speakers-settings")
+    }
+
     @MainActor func testBeforeYouMeet() throws {
         defer { XCUIDevice.shared.appearance = .light }
         let vault = FileManager.default.temporaryDirectory.appendingPathComponent("ideas-\(UUID().uuidString)")
@@ -167,8 +225,10 @@ final class IdeasUITests: XCTestCase {
                 app.swipeUp()
                 keep("before-lower")
             }
-            app.swipeDown()
-            app.buttons.matching(NSPredicate(format: "label CONTAINS 'second quote'")).firstMatch.tap()
+            let quote = app.buttons.matching(NSPredicate(format: "label CONTAINS 'second quote'")).firstMatch
+            // At its top already, a swipe down would close the sheet
+            if !quote.isHittable { app.swipeDown() }
+            quote.tap()
             XCTAssertTrue(app.staticTexts["Water tap repair"].firstMatch.waitForExistence(timeout: 10), "its meeting opens")
             XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
             app.terminate()

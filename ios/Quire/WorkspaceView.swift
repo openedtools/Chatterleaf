@@ -6,7 +6,7 @@ import SwiftUI
 import VaultKit
 
 enum Page: Hashable {
-    case home, meeting(String), live, people(String?), settings, about
+    case home, meeting(String), live, people(String?), promises, settings, about
 }
 
 /// What the workspace shows. Held by the root view, so a window made narrow and wide again comes
@@ -14,7 +14,13 @@ enum Page: Hashable {
 @MainActor
 @Observable
 final class Workspace {
-    var page: Page = .home { didSet { if page != oldValue { openOver = false } } }
+    var page: Page = .home {
+        didSet {
+            if page != oldValue { openOver = false }
+            // Never shown there: not for a later visit
+            if sought != nil { sought = nil }
+        }
+    }
     /// The sidebar beside the page, as it was left
     var pinnedOpen = UserDefaults.standard.object(forKey: "sidebarOpen") as? Bool ?? true {
         didSet { UserDefaults.standard.set(pinnedOpen, forKey: "sidebarOpen") }
@@ -23,6 +29,8 @@ final class Workspace {
     var openOver = false
     var openFolders: Set<String> = []
     var query = ""
+    /// The words a search result was opened for, until its page has shown them
+    var sought: Found?
     /// A new meeting that holds nothing yet, so it is not a file (F-PAD-8)
     var draft: VaultMeeting?
     var reminderShown = false
@@ -105,6 +113,7 @@ struct WorkspaceView: View {
         case let .meeting(id):
             MeetingPage(id: id, workspace: workspace, recording: live != nil).id(id)
         case let .people(person): PeoplePage(selected: person, width: layout.contentWidth) { workspace.page = $0 }
+        case .promises: PromisesPage(openMeeting: { workspace.page = .meeting($0.id) }, openPerson: { workspace.page = .people($0) }, titled: true)
         case .settings: SettingsView()
         case .about: AboutPage()
         case .home, .live:
@@ -150,6 +159,7 @@ struct WorkspaceView: View {
                     RailButton(name: "Open the sidebar", symbol: "sidebar.left", action: toggle)
                     RailButton(name: "Home", symbol: "house", selected: workspace.page == .home) { workspace.page = .home }
                     RailButton(name: "People", symbol: "person.2", selected: isPeople) { workspace.page = .people(nil) }
+                    RailButton(name: "Promises", symbol: "checkmark.square", selected: workspace.page == .promises) { workspace.page = .promises }
                     RailButton(name: "New meeting", symbol: "square.and.pencil", fill: Theme.accentStrong) { workspace.newMeeting() }
                     if let live {
                         RailButton(name: "Go to the recording", symbol: live.recorder.phase == .paused ? "pause.fill" : "waveform", fill: Theme.danger) { workspace.page = .live }
@@ -221,6 +231,7 @@ struct WorkspaceView: View {
             VStack(spacing: 2) {
                 SideRow(name: "Home", symbol: "house", selected: workspace.page == .home) { workspace.page = .home }
                 SideRow(name: "People", symbol: "person.2", selected: isPeople) { workspace.page = .people(nil) }
+                SideRow(name: "Promises", symbol: "checkmark.square", selected: workspace.page == .promises) { workspace.page = .promises }
             }
             .padding(.horizontal, 8).padding(.top, 10)
             MeetingTreeView(workspace: workspace, liveID: liveID) { id, name in
@@ -427,11 +438,14 @@ private struct MeetingTreeView: View {
 
     @ViewBuilder private var found: some View {
         ForEach(hits) { hit in
-            Button { workspace.page = .meeting(hit.id) } label: {
+            Button {
+                workspace.page = .meeting(hit.id)
+                workspace.sought = hit.sought.map { Found(meeting: hit.id, words: $0) }
+            } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meetingLabel(hit.meeting.note).title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2)
                     if let snippet = hit.snippet { Text(snippet).font(.footnote).foregroundStyle(Theme.inkMuted).lineLimit(3) }
-                    Text([shortDate(meetingLabel(hit.meeting.note)), vault.folderName(vault.home(of: hit.meeting))].compactMap(\.self).joined(separator: " · ")).font(.caption).foregroundStyle(Theme.inkMuted)
+                    Text([hit.sought?.whereText, shortDate(meetingLabel(hit.meeting.note)), vault.folderName(vault.home(of: hit.meeting))].compactMap(\.self).joined(separator: " · ")).font(.caption).foregroundStyle(Theme.inkMuted)
                 }
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 8).padding(.vertical, 8)

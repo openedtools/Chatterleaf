@@ -82,11 +82,11 @@ pub async fn cloud_notice(state: tauri::State<'_, crate::State>, ai: tauri::Stat
 
 /// Answers the notice: keep the switch on, or turn it off
 #[tauri::command]
-pub async fn cloud_notice_answer(state: tauri::State<'_, crate::State>, keep_on: bool) -> Result<(), String> {
+pub async fn cloud_notice_answer(state: tauri::State<'_, crate::State>, ai: tauri::State<'_, Arc<Ai>>, keep_on: bool) -> Result<(), String> {
     let library = library(&state)?;
     let answered = async {
         if !keep_on {
-            library.set_allow_cloud(false).await?;
+            ai.allow_cloud(library, false).await?;
         }
         library.cloud_notice_seen().await
     };

@@ -19,10 +19,13 @@ struct ModelManifest: Decodable, Sendable {
     let revision: String
     let files: [ModelFile]
 
-    static let parakeet: ModelManifest = {
-        let url = Bundle.main.url(forResource: "ParakeetModel", withExtension: "json")!
+    static let parakeet = named("ParakeetModel")
+    static let speakers = named("SpeakerModel")
+
+    private static func named(_ name: String) -> ModelManifest {
+        let url = Bundle.main.url(forResource: name, withExtension: "json")!
         return try! JSONDecoder().decode(ModelManifest.self, from: Data(contentsOf: url))
-    }()
+    }
 
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 }
@@ -36,6 +39,14 @@ func sha256(of url: URL) throws -> String {
         hasher.update(data: chunk)
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+/// Keeps the screen on while any long job runs: the first to end must not let the others be stopped
+@MainActor
+enum KeepAwake {
+    private static var jobs = 0 { didSet { UIApplication.shared.isIdleTimerDisabled = jobs > 0 } }
+    static func begin() { jobs += 1 }
+    static func end() { jobs -= 1 }
 }
 
 @MainActor
@@ -215,7 +226,7 @@ final class ModelStore {
         }
         parakeet = .downloading(0)
         // A locked phone would stop the download
-        UIApplication.shared.isIdleTimerDisabled = true
+        KeepAwake.begin()
         let manifest = manifest
         task = Task {
             do {
@@ -227,7 +238,7 @@ final class ModelStore {
             } catch {
                 parakeet = Task.isCancelled ? .missing : .failed(Self.problem(error))
             }
-            UIApplication.shared.isIdleTimerDisabled = false
+            KeepAwake.end()
             task = nil
         }
     }

@@ -485,7 +485,7 @@ struct PeopleView: View {
     }
 }
 
-private struct PhonePerson: View {
+struct PhonePerson: View {
     let id: String
     @State private var next: String?
     @State private var meeting: VaultMeeting?
@@ -566,7 +566,7 @@ private struct NamePeople: View {
     @Environment(\.dismiss) private var dismiss
     let meeting: VaultMeeting
     let unwritten: VaultMeeting?
-    private enum Choice: Hashable { case voice(Int64), someone }
+    private enum Choice: Hashable { case voice(Int64, in: String?), someone }
     @State private var choosing: Choice?
 
     var body: some View {
@@ -579,7 +579,7 @@ private struct NamePeople: View {
                     Section("Voices in the recording") {
                         ForEach(heard, id: \.self) { slot in
                             let known = current.note.speakers.first { $0.slot == slot }?.person != nil
-                            Button { choosing = .voice(slot) } label: {
+                            Button { choosing = .voice(slot, in: current.note.transcript?.sha256) } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
                                         SpeakerChip(name: vault.speakerName(slot, in: current.note), slot: slot)
@@ -618,9 +618,9 @@ private struct NamePeople: View {
             .navigationTitle("People in this meeting").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(item: $choosing) { choice in
-                let slot: Int64? = if case let .voice(s) = choice { s } else { nil }
+                let (slot, heardIn): (Int64?, String?) = if case let .voice(s, sha) = choice { (s, sha) } else { (nil, nil) }
                 ChoosePerson(meeting: current, title: slot == nil ? "Add someone" : "Who is this?") { name in
-                    Task { await housekeeper.name(current, slot: slot, as: name, unwritten: unwritten, vault: vault) }
+                    Task { await housekeeper.name(current, slot: slot, heardIn: heardIn, as: name, unwritten: unwritten, vault: vault) }
                 }
             }
         }

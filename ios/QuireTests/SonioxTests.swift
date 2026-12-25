@@ -2,6 +2,7 @@
 // device carries on when the connection stops. No network: a stand-in socket.
 
 import Foundation
+import Network
 import Testing
 @testable import Quire
 import RecordingKit
@@ -47,6 +48,34 @@ private final class FakeSocket: SonioxSocket, @unchecked Sendable {
     func close() { reply.finish() }
 }
 
+/// A small server on this computer that reads how a connection opens, then refuses it
+private final class Handshake: @unchecked Sendable {
+    private let listener: NWListener
+    private let lock = NSLock()
+    private var text = ""
+    var request: String { lock.withLock { text } }
+    var address: URL { URL(string: "ws://127.0.0.1:\(listener.port?.rawValue ?? 0)/")! }
+
+    init() async throws {
+        listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { [weak self] connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8_192) { data, _, _, _ in
+                guard let self, let data else { return }
+                self.lock.withLock { self.text = String(decoding: data, as: UTF8.self) }
+                connection.send(content: Data("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".utf8), completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            nonisolated(unsafe) var told = false
+            listener.stateUpdateHandler = { if case .ready = $0, !told { told = true; ready.resume() } }
+            listener.start(queue: .global())
+        }
+    }
+
+    deinit { listener.cancel() }
+}
+
 private func said(_ text: String, _ speaker: Int) -> String {
     #"{"tokens":[{"text":"\#(text)","is_final":true,"speaker":"\#(speaker)"},{"text":"<fin>","is_final":true}]}"#
 }
@@ -76,23 +105,37 @@ private func quiet(_ seconds: Double) -> [Float] { [Float](repeating: 0.0005, co
         await withCloud(true) {
             let socket = FakeSocket(answers: [said("Two benches.", 1), said("Agreed.", 2)])
             let r = recorder()
-            r.testUse(SonioxStream(key: "made-up", socket: socket))
+            r.testUse(SonioxStream(socket: socket))
             let sound = tone(3) + quiet(1) + tone(2) + quiet(1)
             for at in stride(from: 0, to: sound.count, by: 1365) { r.testHear(Array(sound[at..<min(at + 1365, sound.count)])) }
             await until { r.lines.count == 2 }
             #expect(r.lines.map(\.text) == ["Two benches.", "Agreed."])
             #expect(r.lines.map(\.speaker) == [1, 2])
-            #expect(socket.sent.first?.contains("api_key") == true)
+            // Soniox refuses a key in the first message from 15 January 2027: it goes with the connection
+            #expect(socket.sent.first?.contains("stt-rt-v6") == true)
+            #expect(!socket.sent.contains { $0.contains("api_key") || $0.contains("made-up") })
             #expect(Array(socket.sent.dropFirst()).prefix(4) == ["audio", #"{"type":"finalize"}"#, "audio", #"{"type":"finalize"}"#])
             #expect(socket.samples <= sound.count && socket.samples > 5 * 16_000)
         }
+    }
+
+    @Test func theKeyGoesWithTheConnection() async throws {
+        let server = try await Handshake()
+        let connection = SonioxConnection(key: "made-up-key", address: server.address)
+        await until { !server.request.isEmpty }
+        let line = server.request.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("sec-websocket-protocol:") }
+        #expect(line?.contains("soniox-api-key, made-up-key") == true)
+        #expect(server.request.hasPrefix("GET / "), "and never in the address")
+        connection.close()
+        #expect(SonioxConnection.protocols(key: "two words") == ["soniox-api-key"])
+        #expect(SonioxConnection.protocols(key: "") == ["soniox-api-key"])
     }
 
     @Test func whenTheConnectionStopsThePhoneCarriesOn() async {
         await withCloud(true) {
             let socket = FakeSocket(answers: [said("Two benches.", 1)])
             let r = recorder()
-            r.testUse(SonioxStream(key: "made-up", socket: socket))
+            r.testUse(SonioxStream(socket: socket))
             r.testHear(tone(3) + quiet(1))
             await until { r.lines.count == 1 }
             socket.drop()
@@ -107,7 +150,7 @@ private func quiet(_ seconds: Double) -> [Float] { [Float](repeating: 0.0005, co
     @Test func aLineSonioxNeverAnswersIsTranscribedHere() async {
         await withCloud(true) {
             let r = recorder()
-            r.testUse(SonioxStream(key: "made-up", socket: FakeSocket(answers: []), patience: .milliseconds(200)))
+            r.testUse(SonioxStream(socket: FakeSocket(answers: []), patience: .milliseconds(200)))
             r.testHear(tone(3) + quiet(1))
             await until { !r.lines.isEmpty }
             #expect(r.lines.map(\.text) == ["from the phone"])
@@ -117,7 +160,7 @@ private func quiet(_ seconds: Double) -> [Float] { [Float](repeating: 0.0005, co
     @Test func turningCloudServicesOffStopsTheSoundAtOnce() async {
         let socket = FakeSocket(answers: [])
         let r = recorder()
-        await withCloud(true) { r.testUse(SonioxStream(key: "made-up", socket: socket)) }
+        await withCloud(true) { r.testUse(SonioxStream(socket: socket)) }
         await withCloud(false) {
             r.testHear(tone(2))
             #expect(socket.samples == 0)
