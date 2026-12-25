@@ -90,6 +90,8 @@ func applySpeakers(
     changeTranscript(id, local: local, vaultRoot: vaultRoot, deviceID: deviceID, basesFile: basesFile, firsts: firsts) { segments, people in
         let before = segments
         let said = whoSaid(before, turns: turns)
+        // Voices that fit no line say nothing about who spoke
+        guard !said.isEmpty else { return }
         for i in segments.indices { segments[i].speaker = said[segments[i].id] }
         people = speakersAfter(people, before: before, after: segments)
     }

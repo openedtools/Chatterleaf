@@ -16,6 +16,9 @@ let mostSpeakers = 8
 /// Finds who speaks when: the audio, how many people if known, and how far it is from 0 to 1
 typealias VoiceFinder = @Sendable (URL, Int?, @escaping @Sendable (Double) -> Void) async throws -> [VoiceTurn]
 
+/// How much of the bar is for listening; comparing the voices comes after it
+let listeningShare = 0.7
+
 enum SpeakerProblem: Error { case unreadable, modelMissing }
 
 /// A recording as the speaker model reads it: 16 kHz, one channel, kept in a file rather than in
@@ -56,14 +59,17 @@ final class SpokenSound: AudioSampleSource, @unchecked Sendable {
             count += small.count
         }
         try out.close()
-        guard count > 0 else { throw SpeakerProblem.unreadable }
+        // Sound that stops being readable part way would leave the rest of the meeting without speakers
+        guard count > 0, Double(count) / 16_000 > audioLength(url) - 2 else { throw SpeakerProblem.unreadable }
         // Mapped, then its name taken away: the sound can still be read, and goes with this object
         data = try Data(contentsOf: plain, options: .alwaysMapped)
         sampleCount = count
     }
 
+    /// What there is: the model asks for whole windows, also where the sound ends inside one
     func copySamples(into destination: UnsafeMutablePointer<Float>, offset: Int, count: Int) throws {
-        guard offset >= 0, count >= 0, offset + count <= sampleCount else { throw SpeakerProblem.unreadable }
+        guard offset >= 0, offset < sampleCount, count > 0 else { return }
+        let count = min(count, sampleCount - offset)
         data.withUnsafeBytes { raw in
             let samples = raw.bindMemory(to: Int16.self)
             for i in 0..<count { destination[i] = Float(samples[offset + i]) / 32_767 }
@@ -96,12 +102,22 @@ func findVoices(models folder: URL) -> VoiceFinder {
             pldaPsi: try pldaScales(folder.appendingPathComponent("plda-parameters.json")), compilationDuration: Date().timeIntervalSince(began))
         var config = OfflineDiarizerConfig.default
         if let people { config.clustering.numSpeakers = people } else { config.clustering.maxSpeakers = mostSpeakers }
+        // A "Yes" is well under the usual second, and would go to whoever spoke before it
+        config.embedding.minSegmentDurationSeconds = 0.3
+        // Someone heard only in short remarks is compared too, not given to the first speaker
+        config.zeroVoteReembed.enabled = true
+        // A quarter of the memory for the same result (the package's own measure)
+        config.segmentation.batchSize = 8
         let manager = OfflineDiarizerManager(config: config)
         manager.initialize(models: models)
         let sound = try SpokenSound(reading: audio)
-        let found = try await manager.process(audioSource: sound, audioLoadingSeconds: 0) { done, total in
-            progress(total > 0 ? Double(done) / Double(total) : 0)
-        }
+        let found: DiarizationResult
+        do {
+            // Only the first of its steps says how far it is
+            found = try await manager.process(audioSource: sound, audioLoadingSeconds: 0) { done, total in
+                progress(total > 0 ? Double(done) / Double(total) * listeningShare : 0)
+            }
+        } catch OfflineDiarizationError.noSpeechDetected { return [] }
         return found.segments.map { VoiceTurn(voice: $0.speakerId, start: Double($0.startTimeSeconds), end: Double($0.endTimeSeconds)) }
     }
 }
@@ -141,6 +157,8 @@ final class SpeakerFinder {
     let manifest = ModelManifest.speakers
     private var work: Task<[VoiceTurn], Error>?
     private var download: Task<Void, Never>?
+    /// The meeting whose sheet is open
+    var shown: String?
     /// Why it was stopped, when it was
     private var stopped: String?
     private let find: VoiceFinder?
@@ -226,9 +244,9 @@ final class SpeakerFinder {
         guard model == .ready else { return outcome[id] = "Download the speaker model first." }
         guard let end = meeting.segments?.map(\.end).max() else { return outcome[id] = "This meeting has no transcript to work with." }
         // Audio that stops well before the transcript does is not all there
-        guard audio.seconds > end - 5 else { return outcome[id] = "Part of this meeting's audio is no longer here, so speakers cannot be told apart." }
+        guard audio.seconds > end - 2 else { return outcome[id] = "Part of this meeting's audio is no longer here, so speakers cannot be told apart." }
         (running, progress, stopped, outcome[id]) = (id, 0, nil, nil)
-        UIApplication.shared.isIdleTimerDisabled = true
+        KeepAwake.begin()
         var time = UIBackgroundTaskIdentifier.invalid
         func giveBack() {
             guard time != .invalid else { return }
@@ -238,24 +256,33 @@ final class SpeakerFinder {
         time = UIApplication.shared.beginBackgroundTask(withName: "Detect speakers") { MainActor.assumeIsolated { giveBack() } }
         defer {
             (running, work) = (nil, nil)
-            UIApplication.shared.isIdleTimerDisabled = recording
+            KeepAwake.end()
             giveBack()
         }
         let (find, url) = (find ?? findVoices(models: folder), audio.url)
         let task = Task.detached(priority: .userInitiated) {
             try await find(url, people) { done in
                 Task { @MainActor in
-                    // A live recording needs this device's whole attention
-                    if self.recording { self.stop(because: "Stopped, because a recording began. Nothing was changed.") }
                     if done > self.progress { self.progress = min(1, done) }
                 }
             }
         }
         work = task
+        // A live recording needs this device's whole attention
+        let watch = Task {
+            while !Task.isCancelled {
+                if recording { stop(because: "Stopped, because a recording began. Nothing was changed.") }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        defer {
+            watch.cancel()
+            if shown == id, let said = outcome[id] { AccessibilityNotification.Announcement(said).post() }
+        }
         do {
             let turns = try await task.value
             if let stopped { return outcome[id] = stopped }
-            guard !turns.isEmpty else { return outcome[id] = "No voices could be told apart in this audio. Nothing was changed." }
+            guard !whoSaid(meeting.segments ?? [], turns: turns).isEmpty else { return outcome[id] = "No voices could be told apart in this audio. Nothing was changed." }
             let result = await housekeeper.setSpeakers(id, turns: turns, vault: vault)
             outcome[id] = result.problem ?? foundText(result.segments ?? meeting.segments ?? [])
         } catch {
@@ -272,7 +299,7 @@ final class SpeakerFinder {
         guard let audio = await Task.detached(operation: { savedAudio(in: localVaultFolder()).first { $0.meetingID == id && !$0.isPart } }).value else { return }
         await detect(meeting, audio: audio, people: nil, vault: vault, housekeeper: housekeeper)
         // Said on the meeting only when the person asked for it there
-        forget(id)
+        if shown != id { forget(id) }
     }
 }
 
@@ -344,7 +371,7 @@ private struct DetectSpeakers: View {
                         Text("First, a one-time download of the speaker model. After that it works without the internet.").font(.subheadline).foregroundStyle(Theme.inkMuted)
                         SpeakerModelStatus()
                     } else if running {
-                        ProgressView(value: speakers.progress) { Text(here("Listening to the voices, \(Int(speakers.progress * 100))%. Keep Chatterleaf open.")).font(.subheadline) }.tint(Theme.accentStrong)
+                        ProgressView(value: speakers.progress) { Text(here(speakers.progress < listeningShare ? "Listening to the voices. Keep Chatterleaf open." : "Working out who is who. Keep Chatterleaf open.")).font(.subheadline) }.tint(Theme.accentStrong)
                         Button("Stop") { speakers.stop() }.settingLink()
                     } else if let outcome = speakers.outcome[meeting.id] {
                         Text(outcome).foregroundStyle(Theme.ink).accessibilityIdentifier("speakers-outcome")
@@ -360,7 +387,11 @@ private struct DetectSpeakers: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .tint(Theme.accentStrong)
-        .onDisappear { if !running { speakers.forget(meeting.id) } }
+        .onAppear { speakers.shown = meeting.id }
+        .onDisappear {
+            speakers.shown = nil
+            if !running { speakers.forget(meeting.id) }
+        }
     }
 
     @ViewBuilder private var choices: some View {

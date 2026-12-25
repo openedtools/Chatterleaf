@@ -417,8 +417,9 @@ final class Housekeeper {
     }
 
     /// Says who a speaker is, or (no `slot`) who else was there (plan PY5). A name not known yet is
-    /// added to People first. `unwritten` is a new meeting that has no file yet.
-    func name(_ meeting: VaultMeeting, slot: Int64?, as typed: String, unwritten: VaultMeeting? = nil, vault: VaultStore) async {
+    /// added to People first. `unwritten` is a new meeting that has no file yet. `heardIn` is the
+    /// transcript the voice was chosen in: speakers detected since may have other numbers.
+    func name(_ meeting: VaultMeeting, slot: Int64?, heardIn: String? = nil, as typed: String, unwritten: VaultMeeting? = nil, vault: VaultStore) async {
         guard let name = personName(typed), hasItsVoices(meeting) else { return }
         var person = vault.web.people.first { $0.person.name.lowercased() == name.lowercased() }?.person
         if person == nil {
@@ -426,8 +427,15 @@ final class Housekeeper {
             person = await peopleWork(vault: vault) { try $0.createPerson(named: name, deviceID: device, now: Date()) }
         }
         guard let person else { return }
+        if slot != nil, let heardIn, vault.meeting(meeting.id)?.note.transcript?.sha256 != heardIn {
+            notice = "The speakers changed while you were choosing. Choose the voice again."
+            return
+        }
         let (known, segments, same) = ((id: person.id, name: person.name), meeting.segments ?? [], samePeople(vault.people))
-        await nameEdit(meeting, unwritten: vault.meeting(meeting.id) == nil ? unwritten : nil, vault: vault) { namePerson(&$0, slot: slot, person: known, segments: segments, same: same, now: Date(), deviceID: phoneDeviceID()) }
+        await nameEdit(meeting, unwritten: vault.meeting(meeting.id) == nil ? unwritten : nil, vault: vault) {
+            guard slot == nil || heardIn == nil || $0.transcript?.sha256 == heardIn else { return }
+            namePerson(&$0, slot: slot, person: known, segments: segments, same: same, now: Date(), deviceID: phoneDeviceID())
+        }
     }
 
     func unname(_ meeting: VaultMeeting, slot: Int64, vault: VaultStore) async {

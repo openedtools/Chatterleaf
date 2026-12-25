@@ -4,6 +4,7 @@
 import AVFoundation
 import Foundation
 import RecordingKit
+import Synchronization
 import Testing
 import VaultKit
 @testable import Quire
@@ -50,6 +51,9 @@ private let turns = [VoiceTurn(voice: "A", start: 0, end: 4), VoiceTurn(voice: "
     #expect(one.segments?.first?.text == "Three benches by the pond.", "a corrected word stays")
     #expect(one.note.speakers.contains { $0.name == "Mara" }, "a name is never lost")
     #expect(firsts.of(id).count == 1, "still marked as corrected")
+    // Voices that fit no line change nothing
+    #expect(detect([VoiceTurn(voice: "Q", start: 500, end: 510)]).segments == nil)
+    #expect(try VaultReader(root: vault).read().meetings.first?.segments?.map(\.speaker) == [1, 1])
 }
 
 @Test func anotherDevicesMeetingKeepsItsSpeakers() throws {
@@ -79,7 +83,11 @@ private let turns = [VoiceTurn(voice: "A", start: 0, end: 4), VoiceTurn(voice: "
     try sound.copySamples(into: &some, offset: sound.sampleCount - 32_000, count: 16_000)
     let loudest = some.map(abs).max() ?? 0
     #expect(loudest > 0.4 && loudest < 0.65, "the last seconds are there, as loud as they were")
-    #expect(throws: (any Error).self) { try sound.copySamples(into: &some, offset: sound.sampleCount - 10, count: 100) }
+    // The model asks past the end for its last windows: it gets what there is, and no error
+    some = [Float](repeating: 9, count: 16_000)
+    try sound.copySamples(into: &some, offset: sound.sampleCount - 10, count: 100)
+    #expect(some[9] != 9 && some[10] == 9)
+    try sound.copySamples(into: &some, offset: sound.sampleCount + 10, count: 100)
     let left = try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
     #expect(!left.contains { $0.hasPrefix("speakers-") })
 }
@@ -121,10 +129,70 @@ private let turns = [VoiceTurn(voice: "A", start: 0, end: 4), VoiceTurn(voice: "
     #expect(slow.outcome[id] == "Stopped. Nothing was changed." && slow.running == nil)
 }
 
-@MainActor @Test func aFileListThatIsNotCompleteDownloadsNothing() {
-    let finder = SpeakerFinder()
-    #expect(finder.manifest.files.count == 21 && finder.manifest.totalBytes == 21_599_417)
-    guard finder.model == .missing, finder.manifest.files.contains(where: { $0.sha256.isEmpty }) else { return }
-    finder.fetch()
-    guard case .failed = finder.model else { Issue.record("it tried"); return }
+@Test func everyFileOfTheModelHasItsChecksum() {
+    let manifest = ModelManifest.speakers
+    #expect(manifest.files.count == 21 && manifest.totalBytes == 21_599_417)
+    #expect(manifest.files.allSatisfy { $0.sha256.count == 64 && $0.bytes > 0 })
+}
+
+// ===== With the real model: TEST_RUNNER_QUIRE_SPEAKER_MODEL_DIR=<folder> xcodebuild test ... =====
+
+private var realModel: URL? { ProcessInfo.processInfo.environment["QUIRE_SPEAKER_MODEL_DIR"].map { URL(fileURLWithPath: $0) } }
+private struct Said: Decodable { let text: String, start: Double, end: Double, voice: String }
+
+/// The desktop's made-up chats, read out by macOS's own voices
+private func chat(_ name: String) throws -> (audio: URL, said: [Said]) {
+    let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../desktop/src-tauri/tests/speakers")
+    return (folder.appendingPathComponent("\(name).m4a"), try JSONDecoder().decode([Said].self, from: Data(contentsOf: folder.appendingPathComponent("\(name).lines.json"))))
+}
+
+@Test(.enabled(if: realModel != nil, "set TEST_RUNNER_QUIRE_SPEAKER_MODEL_DIR to the model folder"), arguments: ["two-voices", "three-voices"], [true, false])
+func theRealModelTellsMadeUpVoicesApart(name: String, told: Bool) async throws {
+    let (audio, said) = try chat(name)
+    let lines = said.enumerated().map { Segment(id: "\($0.offset)", start: $0.element.start, end: $0.element.end, speaker: nil, text: $0.element.text) }
+    let voices = said.map(\.voice).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+    for file in ModelManifest.speakers.files { #expect(try sha256(of: realModel!.appendingPathComponent(file.path)) == file.sha256) }
+    let began = Date()
+    let turns = try await findVoices(models: realModel!)(audio, told ? voices.count : nil) { _ in }
+    let found = whoSaid(lines, turns: turns)
+    print("SPEAKERS \(name) told=\(told) took=\(Date().timeIntervalSince(began)) found=\(lines.map { found[$0.id].map(String.init) ?? "-" }.joined())")
+    for (i, one) in said.enumerated() { #expect(found["\(i)"] == Int64(voices.firstIndex(of: one.voice)! + 1), "\(one.voice): \(one.text)") }
+}
+
+/// Half an hour of the same chat: how long it takes, and how much memory
+@Test(.enabled(if: realModel != nil && ProcessInfo.processInfo.environment["QUIRE_LONG"] != nil, "set TEST_RUNNER_QUIRE_LONG too"))
+func aLongMeetingIsReadInOnePiece() async throws {
+    let (audio, said) = try chat("three-voices")
+    let long = try folder().appendingPathComponent("long.aac")
+    var length = 0.0
+    do {
+        let out = try RecordingAudio.makeFile(at: long)
+        while length < 1800 {
+            let file = try AVAudioFile(forReading: audio)
+            let converter = try #require(TapConverter(from: file.processingFormat, to: out.processingFormat))
+            while let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000), (try? file.read(into: buffer, frameCount: 48_000)) != nil, buffer.frameLength > 0 {
+                let samples = file.processingFormat == out.processingFormat ? Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))) : converter.convert(buffer)?.samples ?? []
+                guard !samples.isEmpty else { continue }
+                let piece = try #require(AVAudioPCMBuffer(pcmFormat: out.processingFormat, frameCapacity: AVAudioFrameCount(samples.count)))
+                piece.frameLength = AVAudioFrameCount(samples.count)
+                for (i, v) in samples.enumerated() { piece.floatChannelData![0][i] = v }
+                try out.write(from: piece)
+                length += Double(samples.count) / 16_000
+            }
+        }
+    }
+    func memory() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return Double(info.phys_footprint) / 1_048_576
+    }
+    let before = memory()
+    let peak = Mutex(before)
+    let watch = Task { while !Task.isCancelled { let now = memory(); peak.withLock { $0 = max($0, now) }; try await Task.sleep(for: .milliseconds(200)) } }
+    let began = Date()
+    let turns = try await findVoices(models: realModel!)(long, nil) { _ in }
+    watch.cancel()
+    print("SPEAKERS long=\(length) took=\(Date().timeIntervalSince(began)) memory=\(before)->\(peak.withLock { $0 }) voices=\(Set(turns.map(\.voice)).count) turns=\(turns.count)")
+    #expect(Set(turns.map(\.voice)).count == Set(said.map(\.voice)).count)
 }
