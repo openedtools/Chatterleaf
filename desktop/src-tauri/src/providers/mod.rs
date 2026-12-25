@@ -19,6 +19,7 @@ pub mod sse;
 #[cfg(test)]
 pub mod mock_server;
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -190,6 +191,35 @@ impl Default for Timeouts {
     }
 }
 
+/// Why work that sends to a model elsewhere had to stop
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Withdrawn {
+    /// Cloud services were turned off
+    CloudOff,
+    /// Another model was chosen
+    OtherModel,
+}
+
+/// The leave to send to a model that is not on this computer. Every connection to one holds the
+/// leave given when it was made, and none can send without it, so taking the leave back stops all
+/// work under way, a request being answered included. A model on this computer needs none.
+#[derive(Debug, Default)]
+pub struct Leave {
+    gone: CancellationToken,
+    why: OnceLock<Withdrawn>,
+}
+
+impl Leave {
+    pub fn take_back(&self, why: Withdrawn) {
+        let _ = self.why.set(why);
+        self.gone.cancel();
+    }
+
+    pub fn taken_back(&self) -> Option<Withdrawn> {
+        self.why.get().copied()
+    }
+}
+
 /// Why a request did not give an answer. Each says what to do in words a person understands; none
 /// carries a key, a prompt or meeting text.
 #[derive(Debug, Clone, PartialEq)]
@@ -199,6 +229,8 @@ pub enum AiError {
     NoKey(String),
     /// Cloud services are switched off
     CloudOff(String),
+    /// The leave to send was taken back while the work was going on
+    Stopped { provider: String, why: Withdrawn },
     /// No model chosen
     NoModel(String),
     /// The service answered with an error
@@ -225,6 +257,13 @@ impl std::fmt::Display for AiError {
                 f,
                 "{p} runs on a company's servers, and sending to cloud services is switched off. Turn it on in Settings, Privacy, or choose a model on this computer."
             ),
+            AiError::Stopped { provider, why } => {
+                let what = match why {
+                    Withdrawn::CloudOff => "Cloud services were switched off",
+                    Withdrawn::OtherModel => "Another model was chosen",
+                };
+                write!(f, "{what}, so {provider} was stopped and nothing more is sent to it. What you already had is kept.")
+            }
             AiError::NoModel(p) => write!(f, "Choose a model for {p} in Settings, Summaries."),
             AiError::Refused { provider, status, message } => match status {
                 401 | 403 => write!(f, "{provider} did not accept the API key ({status}). Check it in Settings, Summaries."),
@@ -251,6 +290,8 @@ impl AiError {
             AiError::Cancelled => "stopped",
             AiError::NoKey(_) => "no key",
             AiError::CloudOff(_) => "cloud off",
+            AiError::Stopped { why: Withdrawn::CloudOff, .. } => "cloud switched off",
+            AiError::Stopped { why: Withdrawn::OtherModel, .. } => "another model chosen",
             AiError::NoModel(_) => "no model",
             AiError::Refused { .. } => "refused",
             AiError::Timeout(_) => "timeout",
@@ -335,6 +376,54 @@ impl Connection {
         }
     }
 
+    /// False once cloud services were turned off, or another model was chosen, under work that
+    /// goes to a model elsewhere
+    pub fn may_send(&self) -> bool {
+        self.leave().is_none_or(|l| l.taken_back().is_none())
+    }
+
+    fn leave(&self) -> Option<&Arc<Leave>> {
+        match self {
+            Connection::BuiltIn(_) => None,
+            Connection::OpenAi(c) => c.leave.as_ref(),
+            Connection::Claude(c) => c.leave.as_ref(),
+        }
+    }
+
+    /// Ties the connection to a leave; for a model that is not on this computer
+    pub fn needs(&mut self, leave: Arc<Leave>) {
+        match self {
+            Connection::BuiltIn(_) => {}
+            Connection::OpenAi(c) => c.leave = Some(leave),
+            Connection::Claude(c) => c.leave = Some(leave),
+        }
+    }
+
+    /// Runs `work`, which sends something, for as long as there is leave to
+    async fn with_leave<T>(&self, work: impl std::future::Future<Output = Result<T, AiError>>) -> Result<T, AiError> {
+        let Some(leave) = self.leave() else { return work.await };
+        tokio::select! {
+            biased;
+            _ = leave.gone.cancelled() => Err(AiError::Stopped {
+                provider: self.label(),
+                why: leave.taken_back().unwrap_or(Withdrawn::CloudOff),
+            }),
+            done = work => done,
+        }
+    }
+
+    /// The models the service offers
+    pub async fn models(&self, cancel: &CancellationToken) -> Result<Vec<String>, AiError> {
+        self.with_leave(async {
+            match self {
+                Connection::OpenAi(c) => c.models(cancel).await,
+                Connection::Claude(c) => c.models(cancel).await,
+                Connection::BuiltIn(_) => Ok(Vec::new()),
+            }
+        })
+        .await
+    }
+
     /// How many transcript tokens fit in one request
     pub fn chunk_tokens(&self) -> usize {
         match self {
@@ -367,11 +456,15 @@ pub trait Model: Send + Sync {
 
 impl Model for Connection {
     async fn complete<'a>(&'a self, request: &'a Request, cancel: &'a CancellationToken, on_text: &'a mut (dyn FnMut(&str) + Send)) -> Result<String, AiError> {
-        let text = match self {
-            Connection::BuiltIn(c) => c.complete(request, cancel, on_text).await?,
-            Connection::OpenAi(c) => c.complete(request, cancel, on_text).await?,
-            Connection::Claude(c) => c.complete(request, cancel, on_text).await?,
-        };
+        let text = self
+            .with_leave(async {
+                match self {
+                    Connection::BuiltIn(c) => c.complete(request, cancel, on_text).await,
+                    Connection::OpenAi(c) => c.complete(request, cancel, on_text).await,
+                    Connection::Claude(c) => c.complete(request, cancel, on_text).await,
+                }
+            })
+            .await?;
         if text.trim().is_empty() {
             return Err(AiError::Empty(self.label()));
         }

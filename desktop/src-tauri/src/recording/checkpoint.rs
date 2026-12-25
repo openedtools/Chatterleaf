@@ -146,11 +146,19 @@ pub struct CheckpointWriter {
     dropped: u64,
 }
 
+/// A piece already there that holds no sound, emptied to be written again; None when it holds
+/// some, or cannot be opened
+fn empty_leftover(path: &Path) -> Option<File> {
+    let file = OpenOptions::new().read(true).write(true).open(path).ok()?;
+    let there = file.metadata().ok()?;
+    (there.is_file() && there.len() <= HEADER_BYTES && file.set_len(0).is_ok()).then_some(file)
+}
+
 impl CheckpointWriter {
     /// Starts writing into `dir` (made if missing), after any pieces already there (a recording
     /// that goes on after a pause, or continues one recovered)
     pub fn create(dir: &Path, rate: u32) -> Result<Self> {
-        std::fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+        std::fs::create_dir_all(dir).context("make the folder for the recording's pieces")?;
         let existing = our_chunks(dir);
         let index = existing
             .last()
@@ -212,7 +220,6 @@ impl CheckpointWriter {
 
     fn open_chunk(&mut self) -> Result<&mut File> {
         if self.file.is_none() {
-            let path = self.dir.join(chunk_name(self.index));
             let mut options = OpenOptions::new();
             options.read(true).write(true).create_new(true);
             #[cfg(unix)]
@@ -220,7 +227,19 @@ impl CheckpointWriter {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-            let mut file = options.open(&path).with_context(|| format!("open checkpoint {}", path.display()))?;
+            let (path, mut file) = loop {
+                let path = self.dir.join(chunk_name(self.index));
+                match options.open(&path) {
+                    Ok(file) => break (path, file),
+                    // Left by a try the disk refused part way: used again when it holds no sound,
+                    // and never written over when it does (the join passes over a missing number)
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match empty_leftover(&path) {
+                        Some(file) => break (path, file),
+                        None => self.index += 1,
+                    },
+                    Err(e) => return Err(e).context("make a piece of the recording"),
+                }
+            };
             if let Err(e) = file.write_all(&header(self.rate, 0)) {
                 // A piece with no header is no piece: removed, and made again next time
                 drop(file);
@@ -357,7 +376,7 @@ pub fn repair_wav(path: &Path) -> Result<u64> {
     let mut head = [0u8; 12];
     std::io::Read::read_exact(&mut file, &mut head)?;
     if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
-        anyhow::bail!("{} is not a WAV piece", path.display());
+        anyhow::bail!("a piece of the recording is not a WAV file");
     }
     let mut rate = [0u8; 4];
     file.seek(SeekFrom::Start(24))?;
@@ -412,6 +431,18 @@ pub fn join_wavs(pieces: &[PathBuf], path: &Path, rate: u32) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_piece_that_cannot_be_written_or_read_is_reported_without_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Heron talk_2026-12-20");
+        std::fs::write(&folder, "x".repeat(100)).unwrap();
+        let made = CheckpointWriter::create(&folder.join(".checkpoints"), 1000).err().unwrap();
+        for e in [made, repair_wav(&folder).unwrap_err()] {
+            let logged = format!("{e:#}");
+            assert!(!logged.contains("Heron") && !logged.contains('/'), "{logged}");
+        }
+    }
 
     #[test]
     fn pieces_are_cut_every_30_seconds_and_hold_every_sample() {
@@ -516,6 +547,35 @@ mod tests {
         let last = read_wav(chunks.last().unwrap()).unwrap();
         assert_eq!(*last.last().unwrap(), to_i16(0.25));
         assert_eq!(last[last.len() - 101], 0, "silence just before the audio that came back");
+    }
+
+    #[test]
+    fn a_piece_left_without_its_header_does_not_stop_the_audio() {
+        // What a full disk leaves when the empty piece cannot be removed either
+        for left in [0, 20, 44] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut w = CheckpointWriter::create(dir.path(), 1000).unwrap();
+            std::fs::write(dir.path().join(chunk_name(0)), &header(1000, 0)[..left]).unwrap();
+            w.push(&[0.5; 1000]).unwrap();
+            w.finish().unwrap();
+            let samples: u64 = our_chunks(dir.path()).iter().map(|c| wav_samples(c)).sum();
+            assert_eq!(samples, 1000, "{left} bytes left");
+        }
+    }
+
+    #[test]
+    fn a_piece_in_the_way_that_holds_sound_or_is_locked_is_stepped_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = CheckpointWriter::create(dir.path(), 1000).unwrap();
+        // A folder by the piece's name stands for a file another program holds
+        std::fs::create_dir(dir.path().join(chunk_name(0))).unwrap();
+        let mut sound = header(1000, 200).to_vec();
+        sound.extend([7u8; 200]);
+        std::fs::write(dir.path().join(chunk_name(1)), &sound).unwrap();
+        w.push(&[0.5; 1000]).unwrap();
+        w.finish().unwrap();
+        assert_eq!(std::fs::read(dir.path().join(chunk_name(1))).unwrap(), sound, "never written over");
+        assert_eq!(wav_samples(&dir.path().join(chunk_name(2))), 1000);
     }
 
     #[test]

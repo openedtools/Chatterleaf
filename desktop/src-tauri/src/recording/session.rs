@@ -427,21 +427,18 @@ impl Session {
             });
             let untranscribed = Arc::new(Mutex::new(Vec::new()));
             let voices = Voices::default();
-            let unsaved = Unsaved::default();
+            let words = Words::new(library.clone(), rt.clone(), meeting_id.clone(), folder.clone());
             let transcriber = Transcriber::start_in(
                 loader,
                 language.clone(),
                 plan.keep_audio.then(|| folder.clone()),
                 line_writer(
-                    library.clone(),
-                    rt.clone(),
-                    folder.clone(),
-                    (meeting_id.clone(), continues.as_ref().map_or(0.0, |c| c.offset)),
+                    words.clone(),
+                    continues.as_ref().map_or(0.0, |c| c.offset),
                     snapshot.clone(),
                     emit.clone(),
                     untranscribed.clone(),
                     voices.clone(),
-                    unsaved.clone(),
                 ),
             );
             let (feed_tx, feed_rx) = feed;
@@ -459,7 +456,7 @@ impl Session {
                 losses: Vec::new(),
                 untranscribed,
                 voices,
-                unsaved,
+                words,
                 thoughts: plan.kind.as_deref() == Some(super::options::THOUGHTS),
                 absent: [false, false],
                 busy_told: false,
@@ -589,27 +586,130 @@ impl Session {
 /// Each line written and who spoke it, as an engine that tells voices apart numbers them
 type Voices = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
-/// Lines the library would not take when they were heard: tried again at the stop
-type Unsaved = Arc<Mutex<Vec<NewLine>>>;
+/// Lines the library or the folder would not take when they were heard: tried again at the stop,
+/// and after it while the app is open if neither has them
+#[derive(Clone)]
+struct Words {
+    library: Arc<Library>,
+    rt: Handle,
+    meeting_id: String,
+    folder: PathBuf,
+    /// Not in the library yet
+    unsaved: Arc<Mutex<Vec<NewLine>>>,
+    /// transcripts.json as it should be, and the lines (by id) the one on the disk lacks
+    file: Arc<Mutex<(TranscriptFile, Vec<String>)>>,
+}
+
+impl Words {
+    fn new(library: Arc<Library>, rt: Handle, meeting_id: String, folder: PathBuf) -> Self {
+        Self {
+            library,
+            rt,
+            meeting_id,
+            folder,
+            unsaved: Arc::default(),
+            file: Arc::new(Mutex::new((TranscriptFile::new(), Vec::new()))),
+        }
+    }
+
+    /// Puts a line in the library and in the folder; which of them took it
+    fn save(&self, line: &NewLine, seg: SegmentFile) -> (bool, bool) {
+        let in_library = match self.rt.block_on(self.library.recording_add_line(&self.meeting_id, line)) {
+            Ok(_) => true,
+            Err(e) => {
+                eprintln!("recording: a line was not saved to the library: {e:#}");
+                self.unsaved.lock().unwrap_or_else(|p| p.into_inner()).push(line.clone());
+                false
+            }
+        };
+        let mut file = self.file.lock().unwrap_or_else(|p| p.into_inner());
+        // Kept in memory even when it cannot be written
+        let in_folder = match file.0.put(&self.folder, seg) {
+            Ok(()) => {
+                file.1.clear();
+                true
+            }
+            Err(e) => {
+                eprintln!("recording: transcripts.json not written: {e:#}");
+                file.1.push(line.id.clone());
+                false
+            }
+        };
+        (in_library, in_folder)
+    }
+
+    /// Tries again whatever was refused, and says what is still missing where
+    fn save_again(&self) -> Missing {
+        let mut file = self.file.lock().unwrap_or_else(|p| p.into_inner());
+        if !file.1.is_empty() {
+            match file.0.write(&self.folder) {
+                Ok(()) => file.1.clear(),
+                Err(e) => eprintln!("recording: transcripts.json still not written: {e:#}"),
+            }
+        }
+        let mut unsaved = self.unsaved.lock().unwrap_or_else(|p| p.into_inner());
+        while let Some(line) = unsaved.first() {
+            if let Err(e) = self.rt.block_on(self.library.recording_add_line(&self.meeting_id, line)) {
+                eprintln!("recording: a line is still not in the library: {e:#}");
+                break;
+            }
+            unsaved.remove(0);
+        }
+        if unsaved.iter().any(|l| file.1.contains(&l.id)) {
+            Missing::Everywhere
+        } else if !unsaved.is_empty() {
+            Missing::InLibrary
+        } else {
+            Missing::Nothing
+        }
+    }
+
+    /// Goes on trying after the stop, until one of the two places has every line. Ends too when
+    /// the meeting's folder is gone (deleted) while the folder it was in is there.
+    fn keep_trying(self, emit: Emit) {
+        let gone = |f: &Path| !f.exists() && f.parent().is_some_and(Path::exists);
+        let spawned = std::thread::Builder::new().name("recording-words".into()).spawn(move || loop {
+            std::thread::sleep(SAVE_AGAIN_EVERY);
+            if gone(&self.folder) {
+                return;
+            }
+            if self.save_again() != Missing::Everywhere {
+                return emit(RecEvent::Problem {
+                    message: LINES_SAVED.into(),
+                });
+            }
+        });
+        if let Err(e) = spawned {
+            eprintln!("recording: lines not saved are not tried again: {e}");
+        }
+    }
+}
+
+/// Where some lines are still missing
+#[derive(Clone, Copy, PartialEq)]
+enum Missing {
+    Nothing,
+    /// In the folder only: the next start adds them
+    InLibrary,
+    /// In neither: only this app, while it is open, has them
+    Everywhere,
+}
 
 /// What the transcription worker does with each line: into the library, into the folder's
 /// transcripts.json, onto the screen
 fn line_writer(
-    library: Arc<Library>,
-    rt: Handle,
-    folder: PathBuf,
-    // The meeting, and where this recording starts on its timeline (later than 0 for a part
-    // added to a meeting)
-    (meeting_id, offset): (String, f64),
+    words: Words,
+    // Where this recording starts on the meeting's timeline (later than 0 for a part added to a
+    // meeting)
+    offset: f64,
     snapshot: Arc<Mutex<Snapshot>>,
     emit: Emit,
     untranscribed: Arc<Mutex<Vec<Loss>>>,
     voices: Voices,
-    unsaved: Unsaved,
 ) -> impl FnMut(WorkerEvent) + Send + 'static {
-    let mut file = TranscriptFile::new();
     let mut told_library = false;
     let mut told_file = false;
+    let mut told_neither = false;
     move |event| match event {
         WorkerEvent::Untranscribed { start, end } => {
             let loss = Loss {
@@ -671,18 +771,6 @@ fn line_writer(
             if let Ok(mut v) = voices.lock() {
                 v.push((line.id.clone(), speaker));
             }
-            if let Err(e) = rt.block_on(library.recording_add_line(&meeting_id, &line)) {
-                eprintln!("recording: a line was not saved to the library: {e:#}");
-                if let Ok(mut u) = unsaved.lock() {
-                    u.push(line.clone());
-                }
-                if !told_library {
-                    told_library = true;
-                    emit(RecEvent::Problem {
-                        message: "Lines could not be saved to the library just now. They are kept in the recording's folder and added when the recording ends.".into(),
-                    });
-                }
-            }
             let seg = SegmentFile {
                 id: format!("seg_{sequence}"),
                 text: text.clone(),
@@ -695,14 +783,22 @@ fn line_writer(
                 sequence_id: sequence,
                 speaker: side.clone(),
             };
-            if let Err(e) = file.put(&folder, seg) {
-                eprintln!("recording: transcripts.json not written: {e:#}");
-                if !told_file {
-                    told_file = true;
-                    emit(RecEvent::Problem {
-                        message: "The recording's folder could not be written to. Lines still go into the library.".into(),
-                    });
-                }
+            // Each said once
+            let (told, message) = match words.save(&line, seg) {
+                (true, true) => (&mut told_neither, None),
+                (false, true) => (
+                    &mut told_library,
+                    Some("Lines could not be saved to the library just now. They are kept in the recording's folder and added when the recording ends."),
+                ),
+                (true, false) => (
+                    &mut told_file,
+                    Some("The recording's folder could not be written to. Lines still go into the library."),
+                ),
+                (false, false) => (&mut told_neither, Some(LINES_NOWHERE)),
+            };
+            if let Some(message) = message.filter(|_| !*told) {
+                *told = true;
+                emit(RecEvent::Problem { message: message.into() });
             }
             let live = LiveLine {
                 id: line.id,
@@ -738,7 +834,7 @@ struct Mixing {
     /// Stretches the speech model failed on twice, filled in by the worker
     untranscribed: Arc<Mutex<Vec<Loss>>>,
     voices: Voices,
-    unsaved: Unsaved,
+    words: Words,
     /// Record my thoughts: one person, so nobody is numbered
     thoughts: bool,
     /// The person was told this source went quiet (microphone, system)
@@ -1264,19 +1360,6 @@ impl Mixing {
         }
     }
 
-    /// Adds the lines the library would not take earlier. False when some still are not in it:
-    /// the folder is then left for the next start, which adds them from its transcripts.json.
-    fn add_unsaved(&self) -> bool {
-        let waiting = self.unsaved.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default();
-        for line in &waiting {
-            if let Err(e) = self.rt.block_on(self.library.recording_add_line(&self.meeting_id, line)) {
-                eprintln!("recording: a line is still not in the library: {e:#}");
-                return false;
-            }
-        }
-        true
-    }
-
     fn stop(&mut self) -> Stopped {
         if !self.paused {
             // Audio already sent before the stop is part of the recording
@@ -1297,12 +1380,26 @@ impl Mixing {
         if let Ok(mut u) = self.untranscribed.lock() {
             self.losses.append(&mut u);
         }
+        // The model never loaded: nothing was made into words, so the whole of it waits for one
+        let no_model = self.checkpoints.is_some() && self.samples > 0 && self.snapshot.lock().is_ok_and(|s| s.model == "failed");
+        if no_model {
+            self.losses.push(Loss {
+                at: 0.0,
+                seconds: self.seconds(),
+                kind: LossKind::Untranscribed,
+            });
+        }
         self.losses.sort_by(|a, b| a.at.total_cmp(&b.at));
         // Something the next start must finish (the join); a notice alone leaves the meeting done
         let mut problem = None;
         let mut notice = None;
-        if !self.add_unsaved() {
-            problem = Some(LINES_WAIT.to_string());
+        match self.words.save_again() {
+            Missing::Nothing => {}
+            Missing::InLibrary => problem = Some(LINES_WAIT.to_string()),
+            Missing::Everywhere => {
+                problem = Some(LINES_HELD.to_string());
+                self.words.clone().keep_trying(self.emit.clone());
+            }
         }
         let joined = match if self.checkpoints.is_some() {
             join::join(&self.folder, self.ffmpeg.as_deref())
@@ -1312,20 +1409,24 @@ impl Mixing {
             Ok(joined) => joined,
             Err(e) => {
                 eprintln!("recording: audio not joined: {e:#}");
-                problem = Some(
-                    "The audio pieces could not be joined into one file. They are kept, and joined the next time Chatterleaf opens."
-                        .to_string(),
-                );
+                let said = "The audio pieces could not be joined into one file. They are kept, and joined the next time Chatterleaf opens.";
+                // Never in place of what is said about the words
+                problem = Some(problem.map_or(said.to_string(), |p| format!("{p} {said}")));
                 None
             }
         };
         let seconds = self.seconds();
         let gap = self.checkpoints.as_ref().map_or(0, CheckpointWriter::gap);
         if gap > 0 {
+            let complete = !self.losses.iter().any(|l| l.kind == LossKind::Untranscribed);
             notice = Some(format!(
-                "About {} s of audio could not be saved because the disk would not take it. The transcript is complete.",
-                (gap as f64 / MIX_RATE as f64).ceil()
+                "About {} s of audio could not be saved because the disk would not take it.{}",
+                (gap as f64 / MIX_RATE as f64).ceil(),
+                if complete { " The transcript is complete." } else { "" }
             ));
+        }
+        if no_model {
+            notice = Some(notice.map_or(NO_MODEL.to_string(), |n| format!("{n} {NO_MODEL}")));
         }
         self.metadata.losses = self.losses.clone();
         if !self.losses.is_empty() {
@@ -1454,6 +1555,13 @@ const DISK_BACK: &str = "The disk takes the audio again. The stretch that was mi
 const TOO_BUSY: &str =
     "The computer was too busy to keep up for a moment, so a little sound was lost. It is kept as silence and noted in the meeting.";
 const LINES_WAIT: &str = "Some lines could not be saved to the library. They are kept in the recording's folder and added the next time Chatterleaf opens.";
+/// Said while recording, when neither the library nor the folder takes a line
+const LINES_NOWHERE: &str = "New lines cannot be saved just now, not in the library and not in the recording's folder. Chatterleaf holds them in memory and tries again when the recording ends. Free some space before you stop, and leave Chatterleaf open.";
+/// Said at the stop, when still neither does
+const LINES_HELD: &str = "Some lines are not saved: neither the library nor the recording's folder would take them. Free some space and leave Chatterleaf open. It keeps trying to save them, and they are lost if it closes first.";
+const LINES_SAVED: &str = "The lines that could not be saved are saved now.";
+const NO_MODEL: &str = "This recording was not transcribed because the speech model could not be loaded. Its audio is kept, and Chatterleaf transcribes it when it next opens with a model ready.";
+const SAVE_AGAIN_EVERY: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(10) };
 /// Longer than this between two looks at the devices, and the computer was asleep
 const ASLEEP_MS: u64 = 30_000;
 const MIC_QUIET: &str = "No sound is reaching Chatterleaf from the microphone (it may have been unplugged or switched off). The time goes on and the gap is kept as silence; choose another microphone to carry on.";

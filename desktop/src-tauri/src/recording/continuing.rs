@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::files::Metadata;
+use super::files::{Loss, LossKind, Metadata};
 use crate::library::Library;
 
 /// A part's folder that is not done: still recording, or stopped before its audio was joined
@@ -356,6 +356,10 @@ pub async fn finish(library: &Library, c: &Continues, part_folder: &Path, ffmpeg
     let finished = match outcome {
         Ok(silence_before) => {
             let audio_there = crate::import::find_audio(&c.meeting_folder).is_some();
+            // Before the part's folder goes, and what it noted with it
+            if silence_before.is_some() {
+                carry_untranscribed(c, part_folder)?;
+            }
             library
                 .continue_end(c, true, silence_before.unwrap_or(false), None, audio_there)
                 .await?;
@@ -379,6 +383,27 @@ pub async fn finish(library: &Library, c: &Continues, part_folder: &Path, ffmpeg
         }
     };
     Ok(finished)
+}
+
+/// Notes the part's speech not transcribed in the meeting's own folder, at its place in the joined
+/// audio, so that audio is kept and the words are tried again
+fn carry_untranscribed(c: &Continues, part_folder: &Path) -> Result<()> {
+    let Some(part) = Metadata::read(part_folder).filter(Metadata::untranscribed) else {
+        return Ok(());
+    };
+    let Some(mut whole) = Metadata::read(&c.meeting_folder) else {
+        eprintln!("recording: a part's speech not transcribed could not be noted in the meeting's folder");
+        return Ok(());
+    };
+    for l in part.losses.into_iter().filter(|l| l.kind == LossKind::Untranscribed) {
+        let l = Loss { at: l.at + c.offset, ..l };
+        // Once, when a stop cut off here is finished at the next start
+        if !whole.losses.iter().any(|w| w.kind == l.kind && (w.at - l.at).abs() < 0.01) {
+            whole.losses.push(l);
+        }
+    }
+    whole.forget_tries();
+    whole.write(&c.meeting_folder)
 }
 
 /// How far a joined file's length may be from the sum of its pieces: a few encoder frames for each
