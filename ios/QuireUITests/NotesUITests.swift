@@ -307,5 +307,11 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5) || app.staticTexts["Garden"].exists)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dec' OR label CONTAINS 'Rake'")).firstMatch.waitForExistence(timeout: 10), "in the folder it was started from")
         keep("folder")
+        // Coming back to the app moves it into the folder itself
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        let file = { FileManager.default.enumerator(at: self.vault.appendingPathComponent("Garden"), includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.first { $0.pathExtension == "md" } }
+        for _ in 0..<50 where file() == nil { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertTrue(try String(contentsOf: XCTUnwrap(file(), "moved into the folder"), encoding: .utf8).contains("- [ ] Sweep"))
     }
 }
