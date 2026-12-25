@@ -179,10 +179,15 @@ where
     }
 }
 
-/// The stream is over and will not come back by itself: its device went, or its format changed
-/// (headphones switching to their call sound)
+/// The stream is over and will not come back by itself: its device went, its format changed
+/// (headphones switching to their call sound), or the system's sound service stopped. On Windows
+/// any error but the three named here ends the stream, whatever its kind, so an unknown one
+/// counts as the end: opening a stream once too often costs a moment, a silent one the meeting.
 fn ends_stream(kind: cpal::ErrorKind) -> bool {
-    matches!(kind, cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated)
+    !matches!(
+        kind,
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged
+    )
 }
 
 /// Opens a stream on the device and hands its tap to the recording
@@ -388,6 +393,30 @@ mod tests {
         let mics = microphones();
         assert!(mics.iter().filter(|m| m.default).count() <= 1);
         assert!(outputs().iter().filter(|o| o.default).count() <= 1);
+    }
+
+    #[test]
+    fn every_error_that_ends_a_stream_opens_it_again() {
+        use cpal::ErrorKind;
+        for kind in [
+            ErrorKind::DeviceNotAvailable,
+            ErrorKind::StreamInvalidated,
+            // Windows: the audio service stopped, and any code cpal has no name for
+            ErrorKind::HostUnavailable,
+            ErrorKind::BackendError,
+            ErrorKind::DeviceBusy,
+            ErrorKind::UnsupportedConfig,
+            ErrorKind::UnsupportedOperation,
+            ErrorKind::PermissionDenied,
+            ErrorKind::ResourceExhausted,
+            ErrorKind::Other,
+        ] {
+            assert!(ends_stream(kind), "{kind:?}");
+        }
+        // The stream goes on after these: opening it again each time would only cut the sound
+        for kind in [ErrorKind::Xrun, ErrorKind::RealtimeDenied, ErrorKind::DeviceChanged] {
+            assert!(!ends_stream(kind), "{kind:?}");
+        }
     }
 
     #[test]

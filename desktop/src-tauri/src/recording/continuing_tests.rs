@@ -431,3 +431,34 @@ async fn more_is_not_recorded_while_an_earlier_part_waits_and_a_part_overtaken_k
     assert!(!done.joined);
     assert!(part.join(join::AUDIO_FILE).is_file(), "the only copy of the part's sound stays");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn speech_not_transcribed_in_a_part_is_noted_in_the_meetings_own_folder() {
+    use crate::recording::files::{Loss, LossKind};
+    let Some(ffmpeg) = ffmpeg_for_tests() else { return };
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let (lib, r) = (library.clone(), root.clone());
+    let (first, folder) = tokio::task::spawn_blocking(move || record(lib, plan(&r, false))).await.unwrap();
+    let c = library.continue_prepare(&first.meeting_id).await.unwrap().unwrap();
+    // A part stopped with a stretch noted, its audio not put together yet
+    let part = root.join("Part");
+    std::fs::create_dir_all(&part).unwrap();
+    std::fs::copy(folder.join(join::AUDIO_FILE), part.join(join::AUDIO_FILE)).unwrap();
+    library.continue_begin(&c, &part, &crate::writes::now_text()).await.unwrap();
+    let mut m = Metadata::read(&folder).unwrap();
+    m.status = STATUS_RECORDING.into();
+    m.losses = vec![Loss {
+        at: 1.0,
+        seconds: 2.0,
+        kind: LossKind::Untranscribed,
+    }];
+    c.into_metadata(&mut m);
+    m.write(&part).unwrap();
+    let f = finish_and_mark(&library, &c, &part, Some(&ffmpeg), &mut m).await.unwrap();
+    assert!(f.joined && !part.exists());
+    let losses = Metadata::read(&folder).unwrap().losses;
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!((losses[0].at - (c.offset + 1.0)).abs() < 1e-6 && losses[0].kind == LossKind::Untranscribed);
+}

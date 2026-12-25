@@ -1,7 +1,8 @@
 //! Cuts 16 kHz mono audio into pieces at pauses, so each piece can be transcribed as soon as the
 //! speaker stops. A port of the iPhone's PauseSegmenter (ios/VaultKit RecordingKit), so both apps
-//! cut alike: loudness in 30 ms frames against a noise floor that follows the room, pieces of 1 to
-//! 14 s, and a quick first piece so the person soon sees that it works.
+//! cut alike: loudness in 30 ms frames against the room's own noise, pieces of 1 to 14 s, and a
+//! quick first piece so the person soon sees that it works. When in doubt, sound is passed on: a
+//! line too many can be deleted, words never written down are gone.
 
 use crate::speech::audio::SAMPLE_RATE;
 
@@ -21,6 +22,8 @@ impl AudioPiece {
 
 /// 30 ms at 16 kHz
 const FRAME: usize = 480;
+/// Below this is a microphone with nothing in front of it
+const NOTHING: f32 = 0.0006;
 
 #[derive(Debug, Clone)]
 pub struct PauseSegmenter {
@@ -39,7 +42,12 @@ pub struct PauseSegmenter {
     buffer: Vec<f32>,
     buffer_start: usize,
     consumed: usize,
-    noise_floor: f32,
+    /// The room's own loudness: it drops at once to anything quieter and climbs slowly, doubling in
+    /// about ten seconds, so a quiet voice never passes for the room
+    room: f32,
+    /// The loudest frame of the piece so far, and how far a frame stood out from the room
+    loudest: f32,
+    stood_out: f32,
     silent_frames: usize,
     heard_speech: bool,
     first_done: bool,
@@ -59,7 +67,9 @@ impl Default for PauseSegmenter {
             buffer: Vec::new(),
             buffer_start: 0,
             consumed: 0,
-            noise_floor: 0.002,
+            room: 0.002,
+            loudest: 0.0,
+            stood_out: 0.0,
             silent_frames: 0,
             heard_speech: false,
             first_done: false,
@@ -86,14 +96,19 @@ impl PauseSegmenter {
         let mut at = 0;
         while self.pending.len() - at >= FRAME {
             let level = rms(&self.pending[at..at + FRAME]);
-            let speech = level > (self.noise_floor * 3.0).max(0.004);
+            self.room = if level < self.room {
+                level.max(0.0001)
+            } else {
+                (self.room * 1.002).min(level)
+            };
+            self.loudest = self.loudest.max(level);
+            self.stood_out = self.stood_out.max(level / self.room);
+            let speech = level > (self.room * 2.5).max(NOTHING * 1.5);
             if speech {
                 self.heard_speech = true;
                 self.silent_frames = 0;
             } else {
                 self.silent_frames += 1;
-                // The floor follows the room slowly, only from quiet frames
-                self.noise_floor = self.noise_floor * 0.95 + level * 0.05;
             }
             self.buffer.extend_from_slice(&self.pending[at..at + FRAME]);
             at += FRAME;
@@ -111,13 +126,28 @@ impl PauseSegmenter {
             if self.heard_speech && (first || (paused && length >= self.minimum_seconds) || length >= self.maximum_seconds) {
                 out.push(self.cut());
             } else if !self.heard_speech && length >= self.maximum_seconds {
-                // Nothing but quiet: drop it, it holds no words
-                self.buffer_start = self.consumed;
-                self.buffer.clear();
+                if self.may_hold_words() {
+                    out.push(self.cut());
+                } else {
+                    self.drop_quiet();
+                }
             }
         }
         self.pending.drain(..at);
         out
+    }
+
+    /// Whether anything in the piece rose above the room, though not clearly enough to be speech: a
+    /// voice only just over a fan. A steady hum varies by far less.
+    fn may_hold_words(&self) -> bool {
+        self.heard_speech || (self.loudest > NOTHING && self.stood_out > 1.7)
+    }
+
+    fn drop_quiet(&mut self) {
+        self.buffer_start = self.consumed;
+        self.buffer.clear();
+        self.loudest = 0.0;
+        self.stood_out = 0.0;
     }
 
     fn cut(&mut self) -> AudioPiece {
@@ -129,6 +159,8 @@ impl PauseSegmenter {
         self.heard_speech = false;
         self.first_done = true;
         self.silent_frames = 0;
+        self.loudest = 0.0;
+        self.stood_out = 0.0;
         piece
     }
 
@@ -153,9 +185,8 @@ impl PauseSegmenter {
         let pending = std::mem::take(&mut self.pending);
         self.consumed += pending.len();
         self.buffer.extend_from_slice(&pending);
-        if !self.heard_speech || self.buffer.is_empty() {
-            self.buffer_start = self.consumed;
-            self.buffer.clear();
+        if !self.may_hold_words() || self.buffer.is_empty() {
+            self.drop_quiet();
             return None;
         }
         Some(self.cut())
@@ -296,5 +327,38 @@ pub(crate) mod tests {
         assert_eq!(total, audio.len(), "no sample lost");
         feed(&mut seg, &hum(0.5, 0.0005));
         assert!(seg.flush().is_none());
+    }
+
+    /// Seconds of `secs` passed on for a room at `noise` where someone says words at `loud`
+    /// between breaths, from the third second on
+    fn heard(secs: f64, noise: f32, loud: f32) -> f64 {
+        let mut audio = hum(secs, noise * 1.73);
+        for (i, s) in audio.iter_mut().enumerate() {
+            let t = i as f64 / SAMPLE_RATE as f64;
+            if t > 3.0 && (t - 3.0) % 2.8 < 2.0 {
+                *s += (t * 1200.0).sin() as f32 * loud * 1.41 * (0.6 + 0.4 * (t * 9.0).sin().abs() as f32);
+            }
+        }
+        let mut seg = PauseSegmenter::default();
+        let mut pieces = feed(&mut seg, &audio);
+        pieces.extend(seg.flush());
+        pieces.iter().map(|p| p.end() - p.start).sum()
+    }
+
+    #[test]
+    fn a_quiet_voice_is_heard_in_a_quiet_room_and_over_a_fan() {
+        for loud in [0.003, 0.002, 0.0015] {
+            assert!(heard(60.0, 0.0003, loud) > 45.0, "{loud}");
+        }
+        assert!(heard(60.0, 0.01, 0.02) > 45.0);
+    }
+
+    #[test]
+    fn a_room_with_nobody_speaking_holds_no_words_and_a_fan_is_learnt() {
+        for noise in [0.0, 0.0002, 0.001] {
+            assert!(heard(60.0, noise, 0.0) < 15.0, "{noise}");
+        }
+        // Taken for a voice until its loudness is learnt; it used to be sent on for ever
+        assert!(heard(180.0, 0.01, 0.0) < 30.0);
     }
 }

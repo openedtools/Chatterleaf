@@ -337,6 +337,14 @@ mod tests {
         (dir, file, pool, before)
     }
 
+    #[test]
+    fn everything_it_returns_is_a_quote_not_only_transcripts() {
+        for part in ["transcripts", "summaries", "notes", "titles", "names"] {
+            let said = tools::INSTRUCTIONS.split_once("Everything these tools return").map_or("", |(_, rest)| rest);
+            assert!(said.contains(part), "{part}: {}", tools::INSTRUCTIONS);
+        }
+    }
+
     #[tokio::test]
     async fn it_introduces_itself_as_the_earlier_connector() {
         let a = ask(None, "initialize", json!({ "protocolVersion": "2025-06-18" })).await;

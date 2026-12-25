@@ -2,6 +2,12 @@
 //! how large, getting a model (`POST /api/pull`, answered by one JSON line per step) and deleting
 //! one (`DELETE /api/delete`). The address is the person's; one on another computer needs cloud
 //! services allowed, checked before any of these is called.
+//!
+//! An Ollama on this computer can also pass a request on to Ollama's own servers. Two things say
+//! so (read in Ollama's documentation and source, December 2026): the model's name, whose tag is
+//! `cloud` or ends in `-cloud` (docs.ollama.com/cloud/models, `internal/modelref/modelref.go`), and
+//! `remote_host` with `remote_model` in what `/api/tags` and `/api/show` answer (`api/types.go`),
+//! which also covers a model made from a cloud one under another name.
 
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -17,6 +23,18 @@ pub struct Local {
     pub name: String,
     /// Bytes on disk
     pub size: u64,
+    /// Ollama runs it on its own servers, not on this computer
+    pub elsewhere: bool,
+}
+
+/// True when Ollama would run this model somewhere else: by its name, or by what Ollama says about
+/// it (`facts`, one model of `/api/tags` or the answer of `/api/show`). Only on evidence: a model
+/// nothing is known about counts as being here, so ordinary models go on working offline.
+pub fn runs_elsewhere(name: &str, facts: Option<&Value>) -> bool {
+    let tag = name.trim().rsplit_once(':').map(|(_, tag)| tag.trim().to_ascii_lowercase());
+    let named = tag.is_some_and(|t| t == "cloud" || (!t.contains('/') && t.ends_with("-cloud")));
+    let said = |key: &str| facts.and_then(|f| f[key].as_str()).is_some_and(|v| !v.trim().is_empty());
+    named || said("remote_host") || said("remote_model")
 }
 
 pub struct Ollama {
@@ -79,11 +97,33 @@ impl Ollama {
                 Some(Local {
                     name: m["name"].as_str()?.to_string(),
                     size: m["size"].as_u64().unwrap_or(0),
+                    elsewhere: runs_elsewhere(m["name"].as_str()?, Some(m)),
                 })
             })
             .collect();
         models.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(models)
+    }
+
+    /// Whether Ollama runs this model on its own servers. Asks Ollama (the model's name is all that
+    /// is sent) only when the name does not tell; no answer within `wait` is no evidence.
+    pub async fn elsewhere(&self, name: &str, wait: std::time::Duration) -> bool {
+        if runs_elsewhere(name, None) {
+            return true;
+        }
+        let asked = async {
+            // net: asks the Ollama on this computer what a model is, before it is used or shown in Settings
+            let response = self
+                .with_key(self.client.post(format!("{}/api/show", self.base)))
+                .json(&json!({ "model": name.trim() }))
+                .send()
+                .await
+                .ok()?;
+            let body = super::body_text(response).await.ok()?;
+            serde_json::from_str::<Value>(&body).ok()
+        };
+        let facts = tokio::time::timeout(wait, asked).await.ok().flatten();
+        runs_elsewhere(name, facts.as_ref())
     }
 
     /// Downloads a model into Ollama. `progress` hears bytes done and in all, of the part being
@@ -190,6 +230,20 @@ mod tests {
         let names: Vec<_> = ollama.list().await.unwrap().into_iter().map(|m| (m.name, m.size)).collect();
         assert_eq!(names, [("llama3.2:latest".to_string(), 2000), ("qwen2.5:latest".to_string(), 4700)]);
         assert_eq!(server.requests().await[0].path, "/api/tags");
+    }
+
+    #[tokio::test]
+    async fn the_list_says_which_models_run_in_ollama_s_cloud() {
+        let (_server, ollama) = ollama(Reply::json(
+            200,
+            r#"{"models":[{"name":"a:cloud","size":300},{"name":"b:20b-cloud","size":300},
+                {"name":"c:latest","size":300,"remote_host":"https://ollama.com:443","remote_model":"b:20b"},
+                {"name":"d:latest","size":2000}]}"#,
+        ))
+        .await;
+        let list = serde_json::to_value(ollama.list().await.unwrap()).unwrap();
+        let elsewhere: Vec<_> = list.as_array().unwrap().iter().map(|m| m["elsewhere"].as_bool()).collect();
+        assert_eq!(elsewhere, [Some(true), Some(true), Some(true), Some(false)]);
     }
 
     #[tokio::test]

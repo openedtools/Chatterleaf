@@ -1156,3 +1156,171 @@ async fn lines_the_library_refused_are_added_at_the_stop_or_at_the_next_start() 
     let (_, lines, state) = as_the_earlier_app_reads(&path, &stopped.meeting_id).await;
     assert_eq!((lines.len(), state.as_str()), (2, "present"));
 }
+
+/// Records two lines while neither the library nor the recording's folder takes them (a full
+/// disk); `folder_back`: the folder takes files again before the stop
+async fn lines_nothing_took(path: &Path, root: &Path, folder_back: bool) -> (session::Stopped, PathBuf, Vec<String>) {
+    let library = open(path).await;
+    let db = crate::recording::db::tests::raw(path).await;
+    sqlx::raw_sql("CREATE TRIGGER refuse BEFORE INSERT ON transcripts BEGIN SELECT RAISE(ABORT, 'full'); END").execute(&db).await.unwrap();
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let (session, feed, events) = start(library, &root, false, counting());
+        // A folder by the temporary file's name: transcripts.json cannot be written
+        let blocked = session.folder.join(".transcripts.json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        talk(&feed, Source::Microphone, &[(0.5, false), (3.0, true), (1.0, false), (5.0, true), (1.0, false)]);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while lines_of(&events).len() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if folder_back {
+            std::fs::remove_dir(&blocked).unwrap();
+        }
+        (session.stop(), blocked, problems(&events))
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lines_nothing_took_are_written_to_the_folder_at_the_stop() {
+    let (dir, path) = sample_library().await;
+    let root = dir.path().join("recordings");
+    let (stopped, _, _) = lines_nothing_took(&path, &root, true).await;
+    assert!(stopped.problem.unwrap().contains("next time"));
+    let folder = PathBuf::from(&stopped.folder);
+    assert_eq!(TranscriptFile::read(&folder).unwrap().segments.len(), 2, "written from memory at the stop");
+    sqlx::raw_sql("DROP TRIGGER refuse").execute(&crate::recording::db::tests::raw(&path).await).await.unwrap();
+    let (library, ffmpeg) = (open(&path).await, ffmpeg_for_tests());
+    recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
+    assert_eq!(as_the_earlier_app_reads(&path, &stopped.meeting_id).await.1.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lines_no_place_takes_are_never_called_safe_and_are_saved_once_there_is_room() {
+    let (dir, path) = sample_library().await;
+    let root = dir.path().join("recordings");
+    let (stopped, blocked, told) = lines_nothing_took(&path, &root, false).await;
+    for said in told.iter().chain(&stopped.problem) {
+        assert!(!said.contains("kept in the recording's folder"), "{said}");
+        assert!(!said.contains("Lines still go into the library"), "{said}");
+        assert!(!said.contains("transcript is complete"), "{said}");
+    }
+    let said = stopped.problem.unwrap();
+    assert!(said.contains("not saved") && said.contains("open"), "{said}");
+    let folder = PathBuf::from(&stopped.folder);
+    assert_eq!(Metadata::read(&folder).unwrap().status, STATUS_RECORDING, "left for the next start");
+    // Space comes back while the app is still open
+    std::fs::remove_dir(&blocked).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while TranscriptFile::read(&folder).unwrap().segments.len() < 2 && std::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(TranscriptFile::read(&folder).unwrap().segments.len(), 2);
+}
+
+// Speech not transcribed: its audio is kept, and tried again
+
+fn never_loads() -> Loader {
+    Box::new(|| Err(anyhow::anyhow!("made-up: the model did not load")))
+}
+
+/// How much of the recording its folder says was not transcribed, in stretches
+fn not_transcribed(folder: &Path) -> usize {
+    let losses = Metadata::read(folder).unwrap().losses;
+    losses.iter().filter(|l| l.kind == super::files::LossKind::Untranscribed).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovery_without_a_model_says_what_waits_and_a_later_start_with_one_transcribes_it() {
+    let (_dir, path, root, folder) = crash(true).await;
+    let library = open(&path).await;
+    let ffmpeg = ffmpeg_for_tests();
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), &mut recover::Recovery::new(ffmpeg.as_deref(), SystemTime::now())).await;
+    assert!(found[0].problem.as_deref().unwrap().contains("no speech model was ready"), "{found:?}");
+    let id = found[0].meeting_id.clone();
+    assert_eq!(not_transcribed(&folder), 1, "noted, so its audio is kept");
+    assert!(join::joined_file(&folder).is_some());
+    assert!(!crate::retention::files::still_recording(&folder), "the person can still delete it");
+    // Still no model: nothing changes, and nothing is said again
+    let again = recover::recover_all(&library, std::slice::from_ref(&root), &mut recover::Recovery::new(ffmpeg.as_deref(), SystemTime::now())).await;
+    assert!(again.is_empty(), "{again:?}");
+    assert_eq!(not_transcribed(&folder), 1);
+    // A model is there now
+    let found = recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].problem.is_none(), "{found:?}");
+    assert_eq!(as_the_earlier_app_reads(&path, &id).await.1.len(), 2);
+    assert_eq!(TranscriptFile::read(&folder).unwrap().segments.len(), 2);
+    assert_eq!(not_transcribed(&folder), 0);
+    let notes = library.meeting(&id).await.unwrap().unwrap().notes_markdown.unwrap_or_default();
+    assert!(!notes.contains("Could not transcribe"), "{notes}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_whose_model_never_loaded_is_transcribed_at_the_next_start() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let (lib, r) = (library.clone(), root.clone());
+    let stopped = tokio::task::spawn_blocking(move || {
+        let (session, feed, _) = start(lib, &r, false, never_loads());
+        talk(&feed, Source::Microphone, &[(0.5, false), (3.0, true), (1.0, false), (3.0, true), (1.0, false)]);
+        session.stop()
+    })
+    .await
+    .unwrap();
+    assert!(stopped.problem.as_deref().unwrap().contains("speech model"), "{:?}", stopped.problem);
+    let folder = PathBuf::from(&stopped.folder);
+    assert_eq!(not_transcribed(&folder), 1, "its audio is kept");
+    let ffmpeg = ffmpeg_for_tests();
+    recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
+    assert_eq!(as_the_earlier_app_reads(&path, &stopped.meeting_id).await.1.len(), 2);
+    assert_eq!(not_transcribed(&folder), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stretch_that_always_fails_is_given_up_after_a_few_starts_and_its_audio_kept() {
+    let (_dir, path, root, folder) = crash(true).await;
+    let library = open(&path).await;
+    let ffmpeg = ffmpeg_for_tests();
+    let mut tries = 0;
+    for _ in 0..8 {
+        let mut how = recover::Recovery::new(ffmpeg.as_deref(), SystemTime::now());
+        how.engine = Some(recover::LazyEngine::new(Some(flaky((1..100).collect())), None));
+        tries += recover::recover_all(&library, std::slice::from_ref(&root), &mut how).await.len();
+    }
+    assert_eq!(tries, 3, "tried at three starts, then left alone");
+    assert!(not_transcribed(&folder) > 0, "still noted, so the audio stays");
+    assert!(join::joined_file(&folder).is_some());
+    assert!(!crate::retention::files::still_recording(&folder), "the person can still delete it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trying_a_stretch_again_brings_back_no_line_the_person_deleted() {
+    let (dir, path) = sample_library().await;
+    let library = open(&path).await;
+    let root = dir.path().join("recordings");
+    let (lib, r) = (library.clone(), root.clone());
+    let stopped = tokio::task::spawn_blocking(move || {
+        // The second stretch of three fails
+        let (session, feed, _) = start(lib, &r, false, flaky(vec![2, 3]));
+        talk(
+            &feed,
+            Source::Microphone,
+            &[(0.5, false), (2.0, true), (1.0, false), (2.0, true), (1.0, false), (2.0, true), (1.0, false)],
+        );
+        session.stop()
+    })
+    .await
+    .unwrap();
+    let db = crate::recording::db::tests::raw(&path).await;
+    let first = "DELETE FROM transcripts WHERE id = (SELECT id FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time LIMIT 1)";
+    sqlx::query(first).bind(&stopped.meeting_id).execute(&db).await.unwrap();
+    let ffmpeg = ffmpeg_for_tests();
+    recover::recover_all(&library, std::slice::from_ref(&root), &mut recovery(ffmpeg.as_deref())).await;
+    let (_, lines, _) = as_the_earlier_app_reads(&path, &stopped.meeting_id).await;
+    assert_eq!(lines.len(), 2, "the failed stretch and the third; the deleted first stays deleted");
+    assert_eq!(not_transcribed(&PathBuf::from(&stopped.folder)), 0);
+}

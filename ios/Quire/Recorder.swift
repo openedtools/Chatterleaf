@@ -339,7 +339,7 @@ final class Recorder {
             if let key = activeSonioxKey(), let transcriber, !Recorder.pretends {
                 Task { try? await transcriber.prepare(from: modelDirectory) }
                 prepareFallback = { try? await transcriber.prepare(from: modelDirectory) }
-                use(SonioxStream(key: key, socket: SonioxConnection()))
+                use(SonioxStream(socket: SonioxConnection(key: key)))
             } else if let transcriber, !Recorder.pretends {
                 // The first time after an update the model can take a few seconds to prepare. The
                 // microphone no longer waits for it: speech is kept as it comes, and the first lines

@@ -49,6 +49,8 @@ function base64(file: Blob): Promise<string> {
 // Notes whose save failed as their page was left, by meeting: put back when it is opened again
 const unsaved = new Map<string, { text: string; base: string }>();
 const TRY_AGAIN_MS = 5000;
+// How many editors hold typing not saved yet
+let holding = 0;
 
 export function MyNotes({ meetingId, locked = false, shown = null, live = false, focus = false, onSaved, people = [] }: Props) {
   const told = useRef(onSaved);
@@ -66,7 +68,9 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
   const setPending = useCallback((on: boolean) => {
     if (pending.current === on || !inApp()) return;
     pending.current = on;
-    void notesPending(on).catch(() => {});
+    // A page left while it saves and the one opened next can both hold typing
+    holding += on ? 1 : -1;
+    void notesPending(holding > 0).catch(() => {});
   }, []);
   const latest = useRef<string>('');
   const timer = useRef<number | undefined>(undefined);
@@ -156,7 +160,8 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
   }, [meetingId]);
 
   const flush = useCallback(async () => {
-    if (saving.current) await saving.current;
+    // One at a time, also when two wait for the same save
+    while (saving.current) await saving.current;
     const p = save();
     saving.current = p;
     await p;
@@ -174,16 +179,16 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
     });
     return () => {
       void stop.then((f) => f());
-      setPending(false);
     };
-  }, [flush, setPending]);
+  }, [flush]);
 
-  // Saved when leaving the page too
+  // Saved when leaving the page too, after a save already on its way: that one says what this
+  // text grew from. A quit waits for both.
   useEffect(
     () => () => {
-      if (latest.current !== base.current) void save();
+      void flush().finally(() => setPending(false));
     },
-    [save],
+    [flush, setPending],
   );
 
   // An answer from Ask goes in after what is typed, saved at once
@@ -194,11 +199,15 @@ export function MyNotes({ meetingId, locked = false, shown = null, live = false,
       e.preventDefault();
       d.done = (async () => {
         await flush();
+        if (latest.current !== base.current) throw new Error('Your notes are not saved yet, so the answer was not added. Try again in a moment.');
+        const before = latest.current;
         const n = await addAnswer(meetingId, d.question, d.answer);
+        told.current?.(n.markdown);
+        // Typed since: that stays, and its save brings the answer in after it
+        if (latest.current !== before) return;
         base.current = n.markdown;
         latest.current = n.markdown;
         setText(n.markdown);
-        told.current?.(n.markdown);
         setStatus('saved');
       })();
     };
