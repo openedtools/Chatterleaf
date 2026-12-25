@@ -35,7 +35,7 @@ private func say(_ voice: Int) -> MeasuredLine {
 }
 
 @Test func manyLinesAreGroupedInAMoment() {
-    let lines = (0..<1700).map { say(($0 / 3 + $0) % 4) }
+    let lines = (0..<1700).map { _ in say(Int.random(in: 0..<4)) }
     let began = Date()
     #expect(Set(groupVoices(lines, people: nil)).count == 4)
     print("VOICES 1700 lines \(Date().timeIntervalSince(began)) s")
