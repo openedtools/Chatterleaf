@@ -58,6 +58,7 @@ private func finished(_ retention: Retention, in local: URL, title: String = "Be
 
     let result = run(local, vault, store)
     #expect(result.moved == 2 && result.problem == nil)
+    #expect(result.movedTo == [week.id: folderID, off.id: nil], "each is listed in its folder before the vault is read again")
     let contents = try VaultReader(root: vault).read()
     #expect(contents.meetings.first { $0.id == week.id }?.folderID == folderID)
     #expect(contents.meetings.first { $0.id == off.id }?.folderID == nil)

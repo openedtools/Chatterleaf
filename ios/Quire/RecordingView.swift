@@ -161,9 +161,14 @@ struct RecordingView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Circle().fill(live ? Theme.accent : Theme.sage).frame(width: 9, height: 9).accessibilityHidden(true)
-                Text(state).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
-                Text(clock(recorder.elapsed)).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                    .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
+                // At the largest sizes there is room for one of the two: the time while it records, and
+                // that it is paused or saving when it does not
+                let one = textSize.isAccessibilitySize
+                if !one || !live { Text(state).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.6) }
+                if !one || live {
+                    Text(clock(recorder.elapsed)).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.inkMuted).lineLimit(1).minimumScaleFactor(0.6)
+                        .accessibilityLabel(one ? "\(state), \(clock(recorder.elapsed))" : "Recorded \(clock(recorder.elapsed))")
+                }
                 Spacer(minLength: 0)
                 Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
