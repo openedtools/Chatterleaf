@@ -390,8 +390,8 @@ final class Housekeeper {
     }
 
     /// Writes who said each line of this device's transcript
-    func setSpeakers(_ id: String, turns: [VoiceTurn], vault: VaultStore) async -> (segments: [Segment]?, problem: String?) {
-        await changeTranscript(id, vault: vault) { applySpeakers(id, turns: turns, local: $0, vaultRoot: $1, deviceID: $2) }
+    func setSpeakers(_ id: String, said: [String: Int64], vault: VaultStore) async -> (segments: [Segment]?, problem: String?) {
+        await changeTranscript(id, vault: vault) { applySpeakers(id, said: said, local: $0, vaultRoot: $1, deviceID: $2) }
     }
 
     private func changeTranscript(

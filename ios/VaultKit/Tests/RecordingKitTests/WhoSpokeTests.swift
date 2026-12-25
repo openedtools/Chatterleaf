@@ -6,27 +6,6 @@ import VaultKit
 private func line(_ n: Int, _ start: Double, _ end: Double, _ speaker: Int64? = nil) -> Segment {
     Segment(id: "seg-\(n)", start: start, end: end, speaker: speaker, text: "Line \(n)")
 }
-private func turn(_ voice: String, _ start: Double, _ end: Double) -> VoiceTurn { VoiceTurn(voice: voice, start: start, end: end) }
-
-@Test func aLineGoesToWhoeverSpeaksLongestAndNumbersFollowWhoSpeaksFirst() {
-    let lines = [line(1, 0, 4), line(2, 4, 10), line(3, 11, 15)]
-    let said = whoSaid(lines, turns: [turn("S9", 0, 5), turn("S2", 5, 10), turn("S9", 11, 15)])
-    #expect(said == ["seg-1": 1, "seg-2": 2, "seg-3": 1])
-}
-
-@Test func aShortLineBetweenTurnsGoesWithTheOneBeforeAndALongSilentOneWithNobody() {
-    let lines = [line(1, 0, 0.5), line(2, 1, 5), line(3, 6, 7), line(4, 10, 20)]
-    let said = whoSaid(lines, turns: [turn("A", 1, 5)])
-    #expect(said == ["seg-1": 1, "seg-2": 1, "seg-3": 1], "nobody was heard in the last line")
-    #expect(whoSaid(lines, turns: []).isEmpty)
-    #expect(whoSaid([], turns: [turn("A", 0, 1)]).isEmpty)
-}
-
-@Test func aLongTurnUnderManyShortOnesIsStillFound() {
-    let lines = [line(1, 50, 58)]
-    let turns = [turn("host", 0, 60)] + (0..<20).map { turn("other", Double($0), Double($0) + 0.5) }
-    #expect(whoSaid(lines, turns: turns) == ["seg-1": 1])
-}
 
 @Test func namesStayWithTheVoicesTheyWereGivenTo() {
     let before = [line(1, 0, 10, 1), line(2, 10, 20, 2), line(3, 20, 30, 1)]
@@ -66,8 +45,7 @@ private func turn(_ voice: String, _ start: Double, _ end: Double) -> VoiceTurn 
     var before: [Segment] = []
     let new = try #require(try updateLocalTranscript(note: url, now: Date(), deviceID: "dev-00000000", change: { lines in
         before = lines
-        let said = whoSaid(lines, turns: [turn("A", 0, 4), turn("B", 4, 8)])
-        for i in lines.indices { lines[i].speaker = said[lines[i].id] }
+        for i in lines.indices { lines[i].speaker = Int64(i + 1) }
     }, people: { $0 = speakersAfter($0, before: before, after: $1) }))
     #expect(new.segments.map(\.speaker) == [1, 2])
     let read = try parseNote(Data(contentsOf: url))

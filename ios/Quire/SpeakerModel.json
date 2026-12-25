@@ -52,61 +52,6 @@
       "path": "FBank.mlmodelc/weights/weight.bin",
       "bytes": 1776896,
       "sha256": "9e83fdd3ea78064b078069e4d9141603c61c47a27fd19e7e3142ff7476f8db36"
-    },
-    {
-      "path": "PldaRho.mlmodelc/analytics/coremldata.bin",
-      "bytes": 243,
-      "sha256": "8940ea6044dbcbefa22da8cc41e0b485e1fb5ed89aecaf37c6e0c483a97ddcd7"
-    },
-    {
-      "path": "PldaRho.mlmodelc/coremldata.bin",
-      "bytes": 763,
-      "sha256": "4d9741477f721c79b09fcdfe455110c4b7d4272e2de3496bf1729d966d3ee418"
-    },
-    {
-      "path": "PldaRho.mlmodelc/metadata.json",
-      "bytes": 2749,
-      "sha256": "b314cf25a93e46b4076883a6f5a2f8848b73c3851bd9d36074d067f35a1c7945"
-    },
-    {
-      "path": "PldaRho.mlmodelc/model.mil",
-      "bytes": 7613,
-      "sha256": "83aee2e5310d19b5f202aea97d07a0e12102556d1b32ef3ed08b36f7f9725041"
-    },
-    {
-      "path": "PldaRho.mlmodelc/weights/weight.bin",
-      "bytes": 200192,
-      "sha256": "80f7d229202636d372428c90596f11a91545f07da77259f07153aaf225914a36"
-    },
-    {
-      "path": "Segmentation.mlmodelc/analytics/coremldata.bin",
-      "bytes": 243,
-      "sha256": "64265f8e7ad41a5f68d630c15288c2499cca5892ad49e20096819cdeac004cdb"
-    },
-    {
-      "path": "Segmentation.mlmodelc/coremldata.bin",
-      "bytes": 812,
-      "sha256": "ea51481b8bd3e496ad3cf16f066ddaa37f20e8772eaac76b3393c28de20e06bc"
-    },
-    {
-      "path": "Segmentation.mlmodelc/metadata.json",
-      "bytes": 3410,
-      "sha256": "88dbf0b07208fe142e1729c2b4c974ad3599fcb2ae5d5f18fce782b225384124"
-    },
-    {
-      "path": "Segmentation.mlmodelc/model.mil",
-      "bytes": 43063,
-      "sha256": "d37e4ce30b406a6b34f765f769b9baed3178cc0c2b2e299c641daa43a052dd3f"
-    },
-    {
-      "path": "Segmentation.mlmodelc/weights/weight.bin",
-      "bytes": 5959360,
-      "sha256": "c3189a64946c75bc24fcb98afe89ad78c52bdbadfdf65e857fb1b81e2cc9fbb2"
-    },
-    {
-      "path": "plda-parameters.json",
-      "bytes": 89416,
-      "sha256": "38ee28d4269c076cef254ee760bbd811f0738a92e0f01f9699ad372828c5de8f"
     }
   ]
 }

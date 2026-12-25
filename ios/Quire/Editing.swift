@@ -85,13 +85,12 @@ func applyCorrection(
 /// Writes who said each line, and the meeting's people with it, the same safe way. The lines are
 /// matched with the voices as they are now, so a word corrected meanwhile stays corrected.
 func applySpeakers(
-    _ id: String, turns: [VoiceTurn], local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), firsts: FirstTexts = FirstTexts()
+    _ id: String, said: [String: Int64], local: URL, vaultRoot: URL?, deviceID: String, basesFile: URL = baseStoreURL(), firsts: FirstTexts = FirstTexts()
 ) -> (note: Note?, segments: [Segment]?, problem: String?) {
     changeTranscript(id, local: local, vaultRoot: vaultRoot, deviceID: deviceID, basesFile: basesFile, firsts: firsts) { segments, people in
         let before = segments
-        let said = whoSaid(before, turns: turns)
-        // Voices that fit no line say nothing about who spoke
-        guard !said.isEmpty else { return }
+        // Speakers for other lines than these say nothing about who spoke
+        guard before.contains(where: { said[$0.id] != nil }) else { return }
         for i in segments.indices { segments[i].speaker = said[segments[i].id] }
         people = speakersAfter(people, before: before, after: segments)
     }
