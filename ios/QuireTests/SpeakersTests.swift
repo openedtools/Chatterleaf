@@ -104,7 +104,7 @@ private func record(in local: URL) throws -> String {
     let meeting = try #require(try VaultReader(root: local).read().meetings.first)
     let (vault, housekeeper) = (VaultStore(), Housekeeper())
     func audio(_ seconds: Double) -> SavedAudio { SavedAudio(url: local.appendingPathComponent("\(id).aac"), meetingID: id, isPart: false, seconds: seconds, bytes: 1, began: Date()) }
-    let fine = SpeakerFinder { _, _, _, _ in [] }
+    let fine = SpeakerFinder { _, _, _, _ in [:] }
     await fine.detect(meeting, audio: audio(1), people: nil, vault: vault, housekeeper: housekeeper)
     #expect(fine.outcome[id]?.hasPrefix("Part of this meeting's audio") == true)
     await fine.detect(meeting, audio: audio(8), people: nil, vault: vault, housekeeper: housekeeper)
