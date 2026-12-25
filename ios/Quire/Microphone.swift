@@ -226,8 +226,8 @@ struct MicrophoneChoice: View {
 
 /// Under the time while recording: the microphone, Voice Isolation, and what turns speech into text
 struct RecordingWith: View {
-    let transcribedBy: String
-    let onPicked: () -> Void
+    let recorder: Recorder
+    private var transcribedBy: String { recorder.transcribedBy }
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 18) { parts }
@@ -236,11 +236,42 @@ struct RecordingWith: View {
     }
 
     @ViewBuilder private var parts: some View {
-        MicrophoneChoice(onPicked: onPicked, quiet: true)
+        MicrophoneChoice(onPicked: recorder.microphonePicked, quiet: true)
         VoiceIsolation(quiet: true)
         if !transcribedBy.isEmpty {
             Label(transcribedBy, systemImage: "text.quote").font(.footnote).foregroundStyle(Theme.inkMuted)
                 .accessibilityLabel("Transcribed by \(transcribedBy)")
         }
+        if recorder.choosesLanguage { RecordingLanguage(recorder: recorder) }
+    }
+}
+
+/// The language Apple's model listens for, changed while the recording goes on. Only those already on
+/// this device: fetching one would leave the meeting waiting.
+struct RecordingLanguage: View {
+    @Environment(ModelStore.self) private var models
+    let recorder: Recorder
+    @State private var here: [(id: String, name: String)] = []
+
+    private func name(_ id: String) -> String { Locale.current.localizedString(forIdentifier: id) ?? id }
+
+    var body: some View {
+        let now = recorder.language ?? ""
+        Menu {
+            Picker("Language of this recording", selection: Binding(get: { now }, set: { next in Task { await recorder.listen(for: next) } })) {
+                // The one in use is always in the list
+                if !here.contains(where: { $0.id == now }) { Text(name(now)).tag(now) }
+                ForEach(here, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            Text("From the next words on, for this recording. Add languages in Settings when it ends.")
+        } label: {
+            Label(name(now), systemImage: "globe").font(.footnote.weight(.medium)).foregroundStyle(Theme.accentStrong)
+        }
+        .frame(minHeight: 32)
+        // A file being transcribed now uses the same model
+        .disabled(models.files > 0)
+        .accessibilityLabel("Language of this recording").accessibilityValue(name(now))
+        .task { here = await AppleSpeech.languagesHere() }
+        if let note = recorder.languageNote { Text(note).font(.footnote).foregroundStyle(Theme.warning) }
     }
 }

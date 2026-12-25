@@ -210,3 +210,49 @@ private let nowhere = URL(fileURLWithPath: "/nowhere")
     #expect(lifted([0.5, -0.2]) == [0.5, -0.2])
     #expect(lifted([0.0001]) == [0.0001], "silence stays silence")
 }
+
+// The language of a recording going on (Apple's model listens for one at a time)
+@Test @MainActor func theLanguageOfARecordingChangesFromTheNextWordsOn() async throws {
+    let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in { _ in Heard(text: AppleSpeech.language(of: place) ?? "none") } })
+    try await transcriber.prepare(from: AppleSpeech.place("en-US"))
+    let recorder = Recorder(testTranscriber: transcriber, language: "en-US", folder: .temporaryDirectory)
+    #expect(recorder.choosesLanguage)
+    await recorder.listen(for: "de-DE")
+    #expect(recorder.language == "de-DE")
+    #expect(try await transcriber.transcribe([0]) == "de-DE")
+    #expect(recorder.languageNote == nil)
+}
+
+@Test @MainActor func aLanguageThatDoesNotWorkGivesBackTheOneBefore() async throws {
+    let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in
+        if place == AppleSpeech.place("de-DE") { throw NSError(domain: "Test", code: 1) }
+        return { _ in Heard(text: AppleSpeech.language(of: place) ?? "none") }
+    })
+    try await transcriber.prepare(from: AppleSpeech.place("en-US"))
+    let recorder = Recorder(testTranscriber: transcriber, language: "en-US", folder: .temporaryDirectory)
+    await recorder.listen(for: "de-DE")
+    #expect(recorder.language == "en-US")
+    #expect(recorder.languageNote != nil, "it says so")
+    #expect(try await transcriber.transcribe([0]) == "en-US", "no words are lost")
+    await recorder.listen(for: "fr-FR")
+    #expect(try await transcriber.transcribe([0]) == "fr-FR")
+    #expect(recorder.languageNote == nil)
+}
+
+@Test @MainActor func twoLanguagesChosenQuicklyEndInTheLastOne() async throws {
+    let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in
+        if place == AppleSpeech.place("de-DE") {
+            try await Task.sleep(for: .milliseconds(300))
+            throw NSError(domain: "Test", code: 1)
+        }
+        return { _ in Heard(text: AppleSpeech.language(of: place) ?? "none") }
+    })
+    try await transcriber.prepare(from: AppleSpeech.place("en-US"))
+    let recorder = Recorder(testTranscriber: transcriber, language: "en-US", folder: .temporaryDirectory)
+    async let first: Void = recorder.listen(for: "de-DE")
+    try await Task.sleep(for: .milliseconds(100))
+    await recorder.listen(for: "fr-FR")
+    await first
+    #expect(recorder.language == "fr-FR")
+    #expect(try await transcriber.transcribe([0]) == "fr-FR")
+}

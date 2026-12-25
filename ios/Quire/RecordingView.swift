@@ -91,7 +91,7 @@ struct RecordingView: View {
                 heading
                 Text(clock(recorder.elapsed)).font(.system(size: timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
                     .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
-                if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
+                if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(recorder: recorder) }
                 controls
                 BookmarksMade(times: recorder.bookmarks)
                 transcript

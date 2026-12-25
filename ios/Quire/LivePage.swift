@@ -104,7 +104,7 @@ struct LivePage: View {
                     }
                 }
                 .lineLimit(1)
-                if !short, recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
+                if !short, recorder.phase == .recording || recorder.phase == .paused { RecordingWith(recorder: recorder) }
                 controls
                 BookmarksMade(times: recorder.bookmarks)
                 lines

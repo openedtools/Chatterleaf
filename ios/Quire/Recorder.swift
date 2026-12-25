@@ -180,6 +180,11 @@ final class Recorder {
     /// What turns this recording into text, by name
     private(set) var transcribedBy = ""
     private var onDevice = ""
+    /// The language Apple's model listens for in this recording; nil where the model finds it itself
+    private(set) var language: String?
+    /// The last language that is known to work, to go back to
+    private var workingLanguage: String?
+    private(set) var languageNote: String?
     private var soniox: SonioxStream?
     private let transcriber: Transcriber?
     private let transcribe: SpeechModel
@@ -280,6 +285,15 @@ final class Recorder {
         phase = .recording
     }
 
+    /// Tests: a recording going on with Apple's model in a language, which `transcriber` stands in for
+    init(testTranscriber: Transcriber, language: String, folder: URL) {
+        transcriber = testTranscriber
+        transcribe = { try await testTranscriber.hear($0) }
+        session = RecordingSession(folder: folder, title: "Test", started: Date(), deviceID: "dev-00000000", transcriptOnly: true)
+        (self.language, workingLanguage) = (language, language)
+        phase = .recording
+    }
+
     /// Tests: a recording whose sound goes to a stand-in for Soniox
     func testUse(_ stream: SonioxStream) { use(stream) }
     func testHear(_ samples: [Float]) {
@@ -342,6 +356,8 @@ final class Recorder {
             step = "speech model"
             onDevice = speechHere(AppleSpeech.language(of: modelDirectory) == nil ? LocalSpeech.parakeet.name : LocalSpeech.apple.name)
             transcribedBy = onDevice
+            language = AppleSpeech.language(of: modelDirectory)
+            workingLanguage = language
             // With Soniox, the recording starts at once; the model gets ready meanwhile, in case
             if let key = activeSonioxKey(), let transcriber, !Recorder.pretends {
                 Task { try? await transcriber.prepare(from: modelDirectory) }
@@ -545,6 +561,31 @@ final class Recorder {
     /// quiet for the normal wait of one piece (a piece is cut at 14 s at the longest).
     nonisolated static func catchingUpNote(backlogSeconds: Double) -> String? {
         backlogSeconds >= 20 ? "Catching up: \(Int(backlogSeconds.rounded())) s of speech waiting to be transcribed." : nil
+    }
+
+    /// Whether the person can say which language is spoken: Apple's model listens for one at a time
+    var choosesLanguage: Bool { language != nil && transcribedBy == onDevice }
+
+    /// Another language from the next words on, for this recording only. The language before goes on
+    /// until the new one is ready, and comes back when that one does not work.
+    func listen(for next: String) async {
+        guard phase == .recording || phase == .paused, language != nil, next != language else { return }
+        (language, languageNote) = (next, nil)
+        guard let transcriber, !Recorder.pretends else { return }
+        let place = AppleSpeech.place(next)
+        prepareFallback = { try? await transcriber.prepare(from: place) }
+        do {
+            try await transcriber.prepare(from: place)
+            if language == next { workingLanguage = next }
+        } catch {
+            // Another one was asked for meanwhile: that one is what counts
+            guard language == next, let before = workingLanguage else { return }
+            language = before
+            languageNote = "That language could not be used, so the recording goes on in the one before."
+            let old = AppleSpeech.place(before)
+            prepareFallback = { try? await transcriber.prepare(from: old) }
+            try? await transcriber.prepare(from: old)
+        }
     }
 
     private func use(_ stream: SonioxStream) {

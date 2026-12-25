@@ -68,11 +68,34 @@ enum AppleSpeech {
         return .dictation(DictationTranscriber(locale: locale, contentHints: [.farField], transcriptionOptions: [.punctuation], reportingOptions: [], attributeOptions: []))
     }
 
+    #if DEBUG
+    /// UI tests: these languages are here, so the choice can be seen without Apple's model
+    private static let pretended = ProcessInfo.processInfo.environment["QUIRE_PRETEND_LANGUAGES"]?.components(separatedBy: ",")
+    #else
+    private static let pretended: [String]? = nil
+    #endif
+
+    private static func name(_ id: String) -> String { Locale.current.localizedString(forIdentifier: id) ?? id }
+
+    /// The languages whose model is on this device now, by name: what a recording going on can change to
+    static func languagesHere() async -> [(id: String, name: String)] {
+        let all = await languages()
+        if pretended != nil { return all }
+        let installed = SpeechTranscriber.isAvailable ? await SpeechTranscriber.installedLocales : await DictationTranscriber.installedLocales
+        let ids = Set(installed.map { $0.identifier(.bcp47) })
+        var here: [(id: String, name: String)] = []
+        for one in all where ids.contains(one.id) {
+            if await readiness(one.id) == .ready { here.append(one) }
+        }
+        return here
+    }
+
     /// The languages it can listen for here, by name; none where this device has no such model
     static func languages() async -> [(id: String, name: String)] {
+        if let pretended { return pretended.map { ($0, name($0)) } }
         let speech = SpeechTranscriber.isAvailable ? await SpeechTranscriber.supportedLocales : []
         let locales = speech.isEmpty ? await DictationTranscriber.supportedLocales : speech
-        return locales.map { ($0.identifier(.bcp47), Locale.current.localizedString(forIdentifier: $0.identifier) ?? $0.identifier) }
+        return locales.map { ($0.identifier(.bcp47), name($0.identifier)) }
             .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
     }
 
@@ -85,6 +108,7 @@ enum AppleSpeech {
     }
 
     static func readiness(_ language: String) async -> Readiness {
+        if let pretended { return pretended.contains(language) ? .ready : .unavailable }
         guard let module = await module(language) else { return .unavailable }
         return switch await AssetInventory.status(forModules: [module.module]) {
         case .installed: .ready
