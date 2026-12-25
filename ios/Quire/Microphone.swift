@@ -77,12 +77,42 @@ private struct PickerAnchor: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
+/// Voice Isolation, Apple's own setting that lifts voices out of the room. Only the person can turn
+/// it on, in Apple's panel, so this says how it stands and opens that panel.
+struct VoiceIsolation: View {
+    var quiet = false
+    @State private var on = AVCaptureDevice.preferredMicrophoneMode == .voiceIsolation
+
+    var body: some View {
+        Button { AVCaptureDevice.showSystemUserInterface(.microphoneModes) } label: {
+            if quiet {
+                Label(on ? "Voice Isolation on" : "Turn on Voice Isolation", systemImage: on ? "person.wave.2.fill" : "person.wave.2")
+                    .font(.footnote.weight(on ? .regular : .medium)).foregroundStyle(on ? Theme.sage : Theme.accentStrong)
+            } else {
+                Text(on ? "On" : "Turn on").foregroundStyle(on ? Theme.sage : Theme.accentStrong)
+            }
+        }
+        .buttonStyle(.plain).frame(minHeight: quiet ? 32 : 44)
+        .accessibilityLabel(on ? "Voice Isolation, on" : "Turn on Voice Isolation")
+        .accessibilityHint("Opens Apple's microphone modes")
+        // Changed in Control Center, outside the app
+        .task {
+            while !Task.isCancelled {
+                on = AVCaptureDevice.preferredMicrophoneMode == .voiceIsolation
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+}
+
 /// "Microphone: AirPods Pro", which opens Apple's microphone menu
 struct MicrophoneChoice: View {
     /// Told after the person picks, so a recording keeps that microphone
     var onPicked: () -> Void = {}
     /// Quiet text under the time on the recording screen, or a plain row in a form
     var quiet = false
+    /// In Settings, where the row already says what it is
+    var boxed = false
     @State private var picker = MicrophonePicker()
     @State private var name = Microphone.name
 
@@ -103,6 +133,13 @@ struct MicrophoneChoice: View {
         } label: {
             if quiet {
                 Label(name, systemImage: "mic").font(.footnote).foregroundStyle(Theme.inkMuted)
+            } else if boxed {
+                HStack {
+                    Text(name).foregroundStyle(Theme.ink)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(Theme.inkMuted)
+                }
+                .settingBox()
             } else {
                 LabeledContent("Microphone", value: name).foregroundStyle(Theme.ink)
             }
@@ -114,6 +151,27 @@ struct MicrophoneChoice: View {
         .accessibilityHint("Choose the microphone")
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
             name = Microphone.name
+        }
+    }
+}
+
+/// Under the time while recording: the microphone, Voice Isolation, and what turns speech into text
+struct RecordingWith: View {
+    let transcribedBy: String
+    let onPicked: () -> Void
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) { parts }
+            VStack(spacing: 4) { parts }
+        }
+    }
+
+    @ViewBuilder private var parts: some View {
+        MicrophoneChoice(onPicked: onPicked, quiet: true)
+        VoiceIsolation(quiet: true)
+        if !transcribedBy.isEmpty {
+            Label(transcribedBy, systemImage: "text.quote").font(.footnote).foregroundStyle(Theme.inkMuted)
+                .accessibilityLabel("Transcribed by \(transcribedBy)")
         }
     }
 }

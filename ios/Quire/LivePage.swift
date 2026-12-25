@@ -92,17 +92,19 @@ struct LivePage: View {
         VStack(spacing: 12) {
             if !short { LeafLine(voice: recorder.voice, moving: recorder.phase == .recording, leafSize: 92).frame(height: 104) }
             VStack(spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    switch recorder.phase {
-                    case .recording: Circle().fill(Theme.accent).frame(width: 10, height: 10).accessibilityHidden(true)
-                    case .paused: Image(systemName: "pause.circle.fill").foregroundStyle(Theme.sage).accessibilityHidden(true)
-                    default: EmptyView()
+                // An iPad held upright has a narrow column: the time then goes under the word
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        phaseWord
+                        time
                     }
-                    Text(status).font(.serif(.title)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                    Text(clock(recorder.elapsed)).font(.system(size: short ? timeSize * 0.6 : timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
-                        .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
+                    VStack(spacing: 2) {
+                        phaseWord
+                        time
+                    }
                 }
-                if !short, recorder.phase == .recording || recorder.phase == .paused { MicrophoneChoice(onPicked: recorder.microphonePicked, quiet: true) }
+                .lineLimit(1)
+                if !short, recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
                 controls
                 lines
                 messages
@@ -116,6 +118,22 @@ struct LivePage: View {
         .overlay(alignment: .bottom) {
             if workspace.reminderShown { ConsentReminder(shown: $workspace.reminderShown).padding(.bottom, 12) }
         }
+    }
+
+    private var phaseWord: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            switch recorder.phase {
+            case .recording: Circle().fill(Theme.accent).frame(width: 10, height: 10).accessibilityHidden(true)
+            case .paused: Image(systemName: "pause.circle.fill").foregroundStyle(Theme.sage).accessibilityHidden(true)
+            default: EmptyView()
+            }
+            Text(status).font(.serif(.title)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var time: some View {
+        Text(clock(recorder.elapsed)).font(.system(size: short ? timeSize * 0.6 : timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
+            .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
     }
 
     @ViewBuilder private var messages: some View {
@@ -179,19 +197,37 @@ struct LivePage: View {
         if case .failed = recorder.phase {
             Button("Close", action: onClose).foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
         } else {
-            HStack(spacing: 12) {
-                Button { recorder.phase == .paused ? recorder.resume() : recorder.pause() } label: {
-                    Label(recorder.phase == .paused ? "Resume" : "Pause", systemImage: recorder.phase == .paused ? "play.fill" : "pause.fill")
+            // In a narrow column the pause button gives up its word, then Stop gets a line of its own
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { pause(words: true); stop; bookmark }
+                HStack(spacing: 12) { pause(words: false); stop; bookmark }
+                VStack(spacing: 10) {
+                    stop
+                    HStack(spacing: 12) { pause(words: false); bookmark }
                 }
-                .buttonStyle(PaperButtonStyle())
-                Button { Task { await recorder.stop() } } label: { Label("Stop", systemImage: "stop.fill") }
-                    .buttonStyle(PaperButtonStyle(filled: true))
-                Button { recorder.bookmark() } label: { Image(systemName: "bookmark") }
-                    .buttonStyle(PaperButtonStyle())
-                    .accessibilityLabel("Bookmark this moment")
             }
+            .lineLimit(1)
             .disabled(!running)
         }
+    }
+
+    private func pause(words: Bool) -> some View {
+        Button { recorder.phase == .paused ? recorder.resume() : recorder.pause() } label: {
+            let label = Label(recorder.phase == .paused ? "Resume" : "Pause", systemImage: recorder.phase == .paused ? "play.fill" : "pause.fill")
+            if words { label } else { label.labelStyle(.iconOnly) }
+        }
+        .buttonStyle(PaperButtonStyle())
+    }
+
+    private var stop: some View {
+        Button { Task { await recorder.stop() } } label: { Label("Stop", systemImage: "stop.fill") }
+            .buttonStyle(PaperButtonStyle(filled: true))
+    }
+
+    private var bookmark: some View {
+        Button { recorder.bookmark() } label: { Image(systemName: "bookmark") }
+            .buttonStyle(PaperButtonStyle())
+            .accessibilityLabel("Bookmark this moment")
     }
 }
 

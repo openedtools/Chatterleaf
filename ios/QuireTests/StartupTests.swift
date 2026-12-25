@@ -160,3 +160,53 @@ private let nowhere = URL(fileURLWithPath: "/nowhere")
     #expect(Microphone.preferred(among: withAirPods, thoughts: false, chosen: "airpods") == "airpods")
     #expect(Microphone.preferred(among: phoneOnly, thoughts: false, chosen: "airpods") == nil, "chosen but not here: iOS chooses")
 }
+
+@Test func anotherModelTakesOverOnceItIsReadyAndTheOldOneWorksUntilThen() async throws {
+    let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in
+        if place.path == "/second" { try await Task.sleep(for: .milliseconds(600)) }
+        return { _ in place.path }
+    })
+    let (first, second) = (URL(fileURLWithPath: "/first"), URL(fileURLWithPath: "/second"))
+    try await transcriber.prepare(from: first)
+    let switching = Task { try await transcriber.prepare(from: second) }
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(try await transcriber.transcribe([0]) == "/first", "no words are lost while the other one loads")
+    try await switching.value
+    #expect(try await transcriber.transcribe([0]) == "/second")
+}
+
+@Test func changingBackWhileTheOtherModelLoadsKeepsTheOneAskedForLast() async throws {
+    let transcriber = Transcriber(roomForTwo: { false }, open: { place, _ in
+        if place.path == "/second" { try await Task.sleep(for: .milliseconds(300)) }
+        return { _ in place.path }
+    })
+    let (first, second) = (URL(fileURLWithPath: "/first"), URL(fileURLWithPath: "/second"))
+    try await transcriber.prepare(from: first)
+    let switching = Task { try await transcriber.prepare(from: second) }
+    try await Task.sleep(for: .milliseconds(100))
+    try await transcriber.prepare(from: first)
+    try await switching.value
+    #expect(try await transcriber.transcribe([0]) == "/first", "the one that arrives late does not take over")
+    // And another one asked for while one loads is loaded next
+    let third = URL(fileURLWithPath: "/third")
+    let late = Task { try await transcriber.prepare(from: second) }
+    try await Task.sleep(for: .milliseconds(100))
+    try await transcriber.prepare(from: third)
+    try await late.value
+    #expect(try await transcriber.transcribe([0]) == "/third")
+}
+
+@Test @MainActor func aModelNotHereYetNeverStopsTheOneThatIs() {
+    #expect(ModelStore.usable(wanted: .apple, language: "en-US", parakeet: true, apple: nil) == .parakeet, "chosen but not downloaded")
+    #expect(ModelStore.usable(wanted: .apple, language: "en-US", parakeet: false, apple: "en-US") == .apple("en-US"))
+    #expect(ModelStore.usable(wanted: .apple, language: "de-DE", parakeet: true, apple: "en-US") == .parakeet, "a new language not downloaded yet")
+    #expect(ModelStore.usable(wanted: .parakeet, language: "en-US", parakeet: false, apple: "en-US") == .apple("en-US"), "Parakeet still on its way")
+    #expect(ModelStore.usable(wanted: .parakeet, language: "en-US", parakeet: false, apple: nil) == nil)
+}
+
+@Test func aFaintVoiceIsMadeLouderAndALoudOneLeftAlone() {
+    #expect(abs((lifted([0.03, -0.015]).max() ?? 0) - 0.3) < 0.001)
+    #expect(abs((lifted([0.002]).max() ?? 0) - 0.04) < 0.001, "never more than twenty times")
+    #expect(lifted([0.5, -0.2]) == [0.5, -0.2])
+    #expect(lifted([0.0001]) == [0.0001], "silence stays silence")
+}

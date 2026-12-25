@@ -71,7 +71,8 @@ final class Assistant {
     /// The question being answered, by meeting; kept here so Stop survives leaving the screen
     var asking: [String: Task<Void, Never>] = [:]
 
-    func summarize(_ id: String, vault: VaultStore, housekeeper: Housekeeper) {
+    /// `replacingOwn`: the person said this may take the place of a summary they wrote themselves
+    func summarize(_ id: String, replacingOwn: Bool = false, vault: VaultStore, housekeeper: Housekeeper) {
         guard tasks[id] == nil else { return }
         if let reason = assistUnavailableReason() {
             work[id] = .failed(reason)
@@ -82,7 +83,7 @@ final class Assistant {
         // then. A cloud summary does not warm the phone.
         if model is AppleModel, heatAction(ProcessInfo.processInfo.thermalState) != .normal {
             work[id] = .waitingToCool
-            waiting[id] = { [weak self] in self?.summarize(id, vault: vault, housekeeper: housekeeper) }
+            waiting[id] = { [weak self] in self?.summarize(id, replacingOwn: replacingOwn, vault: vault, housekeeper: housekeeper) }
             return
         }
         work[id] = .summarizing
@@ -115,7 +116,11 @@ final class Assistant {
                         segments: meeting.segments ?? [], speakers: speakers, notes: bodySections(meeting.note.body).notes)
                 try Task.checkCancellation()
                 let modelName = model.name
-                await housekeeper.change(id, vault: vault) { setSummary(&$0, markdown: markdown, model: modelName, now: Date(), deviceID: phoneDeviceID()) }
+                // Asked of the file itself: one may have been written while this was being made
+                await housekeeper.change(id, vault: vault) { note in
+                    guard replacingOwn || !isOwnSummary(note) else { return }
+                    setSummary(&note, markdown: markdown, model: modelName, now: Date(), deviceID: phoneDeviceID())
+                }
                 work[id] = nil
             } catch {
                 work[id] = error is CancellationError ? nil : .failed(assistProblem(error))

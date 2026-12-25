@@ -80,12 +80,12 @@ private func body(_ request: URLRequest) throws -> [String: Any] {
     func problem(_ provider: CloudProvider, _ status: Int, _ json: String = "{}") -> TextModelError? {
         do { _ = try cloudAnswer(provider, status: status, data: Data(json.utf8)); return nil } catch { return error as? TextModelError }
     }
-    #expect(problem(.openai, 401) == .unavailable("OpenAI did not accept the key. Check it in Settings, Summaries and Ask."))
+    #expect(problem(.openai, 401) == .unavailable("OpenAI did not accept the key. Check it in Settings, Summaries."))
     #expect(problem(.claude, 429)?.isUnavailable(containing: "no credit left") == true)
     #expect(problem(.gemini, 503) == .unavailable("Google is not responding right now. Try again in a little while."))
     // Gemini's compatible endpoint sends its error as a list
     #expect(problem(.gemini, 400, #"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}]"#)
-        == .unavailable("Google did not accept the key. Check it in Settings, Summaries and Ask."))
+        == .unavailable("Google did not accept the key. Check it in Settings, Summaries."))
     #expect(problem(.gemini, 404, #"[{"error":{"message":"models/x is not found"}}]"#)
         == .unavailable("Google returned an error (404): models/x is not found."))
     #expect(problem(.gemini, 400, #"[{"error":{"message":"The input token count exceeds the maximum number of tokens allowed"}}]"#) == .tooLong)

@@ -42,29 +42,141 @@ func sha256(of url: URL) throws -> String {
 @Observable
 final class ModelStore {
     enum State: Equatable {
+        /// This device is still being asked
+        case checking
         case missing
         case downloading(Double)
         case ready
         case failed(String)
     }
 
-    private(set) var state: State = .missing
+    /// What transcribes now. A model just chosen takes over once it is ready; until then the one
+    /// that is here goes on working, so choosing never leaves the app unable to record. Nil: none is here.
+    var inUse: Usable? { Self.usable(wanted: speech, language: language, parakeet: parakeet == .ready, apple: appleReady) }
+
+    enum Usable: Equatable {
+        case parakeet, apple(String)
+        var speech: LocalSpeech { self == .parakeet ? .parakeet : .apple }
+    }
+
+    static func usable(wanted: LocalSpeech, language: String, parakeet: Bool, apple: String?) -> Usable? {
+        if wanted == .apple, let apple, apple == language { return .apple(apple) }
+        if parakeet { return .parakeet }
+        return apple.map { .apple($0) }
+    }
+
+    /// Ready when something can transcribe; otherwise how the chosen model stands
+    var state: State { inUse != nil ? .ready : chosenState }
+    /// How the chosen model stands, which may still be on its way
+    var chosenState: State { speech == .parakeet ? parakeet : apple }
+    /// What to load for the model in use
+    var directory: URL {
+        switch inUse {
+        case let .apple(language): AppleSpeech.place(language)
+        case .parakeet: parakeetFolder
+        case nil: speech == .parakeet ? parakeetFolder : AppleSpeech.place(language)
+        }
+    }
+
+    /// Recordings from a file being transcribed now: one file keeps one model from start to end
+    private(set) var files = 0
+    func beginFile() { files += 1 }
+    func endFile() { files -= 1 }
+
+    /// The model chosen for this device, and the language Apple's listens for
+    var speech = LocalSpeech.chosen {
+        didSet {
+            UserDefaults.standard.set(speech.rawValue, forKey: speechModelKey)
+            if speech == .apple { Task { await checkApple() } }
+        }
+    }
+    var language = AppleSpeech.chosenLanguage {
+        didSet {
+            UserDefaults.standard.set(language, forKey: appleSpeechLanguageKey)
+            // A download for the language before is not this one's
+            appleTask?.cancel()
+            appleTask = nil
+            apple = .checking
+            Task { await checkApple() }
+        }
+    }
+    private(set) var parakeet: State = .missing
+    private(set) var apple: State = .checking
+    /// The language Apple's model is here for. Remembered, so it can be used at once when the app
+    /// opens: iOS takes a moment to answer, and a recording shared to the app comes in before that.
+    private var appleReady = UserDefaults.standard.string(forKey: appleReadyKey) {
+        didSet { UserDefaults.standard.set(appleReady, forKey: appleReadyKey) }
+    }
+    /// False where this device has no such model
+    private(set) var appleExists = false
+    private(set) var languages: [(id: String, name: String)] = []
+    /// Whether this device has been asked yet
+    private(set) var appleChecked = false
+
+    func checkApple() async {
+        if languages.isEmpty { languages = await AppleSpeech.languages() }
+        appleChecked = true
+        // Asked for in a language it does not know, such as the device's own: the nearest it does
+        if !languages.isEmpty, !languages.contains(where: { $0.id == language }) {
+            let nearest = await AppleSpeech.nearest(language)
+            language = (languages.first { $0.id == nearest } ?? languages.first { $0.id == "en-US" } ?? languages[0]).id
+            return
+        }
+        let asked = language
+        let now = await AppleSpeech.readiness(asked)
+        guard asked == language else { return }
+        appleExists = now != .unavailable
+        if case .downloading = apple { return }
+        apple = now == .ready ? .ready : .missing
+        if now == .ready {
+            appleReady = asked
+        } else if let old = appleReady {
+            // Still here for the language before, or gone
+            let there = old == asked ? false : await AppleSpeech.readiness(old) == .ready
+            if !there, appleReady == old { appleReady = nil }
+        }
+        // A choice that cannot work here must never leave the app unable to record
+        if now == .unavailable, speech == .apple { speech = .parakeet }
+    }
+
+    func installApple() {
+        guard apple != .ready, appleTask == nil else { return }
+        apple = .downloading(0)
+        let asked = language
+        appleTask = Task {
+            do {
+                try await AppleSpeech.install(asked) { done in
+                    Task { @MainActor in if asked == self.language, case let .downloading(shown) = self.apple, done > shown { self.apple = .downloading(done) } }
+                }
+                guard asked == language, !Task.isCancelled else { return }
+                appleTask = nil
+                apple = .checking
+                await checkApple()
+            } catch {
+                guard asked == language, !Task.isCancelled else { return }
+                appleTask = nil
+                apple = .failed("Apple's speech model could not be fetched. Check the internet connection and try again.")
+            }
+        }
+    }
+    private var appleTask: Task<Void, Never>?
     let manifest = ModelManifest.parakeet
     private var task: Task<Void, Never>?
 
     /// Tests and the simulator point at a folder that already holds the files.
-    var directory: URL {
+    private var parakeetFolder: URL {
         if let path = ProcessInfo.processInfo.environment["QUIRE_MODEL_DIR"] { return URL(fileURLWithPath: path) }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("models/parakeet-v3/\(manifest.revision)")
     }
 
-    private var verifiedMarker: URL { directory.appendingPathComponent(".verified") }
+    private var verifiedMarker: URL { parakeetFolder.appendingPathComponent(".verified") }
 
     init() {
         if FileManager.default.fileExists(atPath: verifiedMarker.path) || ProcessInfo.processInfo.environment["QUIRE_MODEL_DIR"] != nil {
-            state = .ready
+            parakeet = .ready
         }
+        Task { await checkApple() }
     }
 
     var sizeText: String { ByteCountFormatter.string(fromByteCount: manifest.totalBytes, countStyle: .file) }
@@ -91,29 +203,29 @@ final class ModelStore {
     func download() {
         guard task == nil else { return }
         // The files still missing, and some room to work in
-        let directory = directory
+        let directory = parakeetFolder
         let needed = manifest.files.reduce(Int64(200_000_000)) { total, file in
             let size = (try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(file.path).path)[.size] as? Int64) ?? 0
             return size == file.bytes ? total : total + file.bytes
         }
         if let free = Self.freeSpace(), free < needed {
             let more = ByteCountFormatter.string(fromByteCount: needed - free, countStyle: .file)
-            state = .failed(here("There is not enough space on this iPhone. Free up \(more) more and try again."))
+            parakeet = .failed(here("There is not enough space on this iPhone. Free up \(more) more and try again."))
             return
         }
-        state = .downloading(0)
+        parakeet = .downloading(0)
         // A locked phone would stop the download
         UIApplication.shared.isIdleTimerDisabled = true
         let manifest = manifest
         task = Task {
             do {
                 try await Self.fetch(manifest: manifest, into: directory) { done in
-                    Task { @MainActor in if case let .downloading(shown) = self.state, done > shown { self.state = .downloading(done) } }
+                    Task { @MainActor in if case let .downloading(shown) = self.parakeet, done > shown { self.parakeet = .downloading(done) } }
                 }
                 try Data().write(to: directory.appendingPathComponent(".verified"))
-                state = .ready
+                parakeet = .ready
             } catch {
-                state = Task.isCancelled ? .missing : .failed(Self.problem(error))
+                parakeet = Task.isCancelled ? .missing : .failed(Self.problem(error))
             }
             UIApplication.shared.isIdleTimerDisabled = false
             task = nil

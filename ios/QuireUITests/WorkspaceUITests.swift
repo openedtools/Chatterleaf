@@ -240,12 +240,22 @@ final class WorkspaceUITests: XCTestCase {
         checkLabels(app, "People")
         keep(app, "people")
         row(app, "Settings").tap()
-        for (tab, shows) in [("General", "Name meetings automatically"), ("Recordings", "Audio retention"), ("Models", "Speech model"), ("Sync", "Sync your devices"), ("Privacy", "Allow sending data to cloud services")] {
-            app.buttons[tab].firstMatch.tap()
-            XCTAssertTrue(app.descendants(matching: .any)[shows].firstMatch.waitForExistence(timeout: 5), tab)
-            checkLabels(app, "Settings \(tab)")
-            keep(app, "settings-\(tab.lowercased())")
+        for (part, shows) in [("Recording", "Voice Isolation"), ("Transcription", "Speech model"), ("Summaries", "Who writes summaries"), ("Library", "Sync your devices"), ("Privacy", "Keep audio"), ("General", "Appearance"), ("About", "Licences")] {
+            // The sidebar has an About and a Record of its own: the section is the one beside the sheet
+            let tab = app.buttons.matching(identifier: part).allElementsBoundByIndex.max { $0.frame.minX < $1.frame.minX }
+            XCTAssertNotNil(tab, part)
+            tab?.tap()
+            XCTAssertTrue(app.staticTexts[shows].firstMatch.waitForExistence(timeout: 5), part)
+            checkLabels(app, "Settings \(part)")
+            keep(app, "settings-\(part.lowercased())")
         }
+        // Search, and a result that opens at its place
+        let search = app.textFields["Search settings"]
+        search.tap()
+        search.typeText("claude")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Who writes summaries'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Claude (Anthropic)"].waitForExistence(timeout: 5))
+        keep(app, "settings-found")
         row(app, "About").tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'happen on this iPad'")).firstMatch.waitForExistence(timeout: 5))
         keep(app, "about")

@@ -91,7 +91,7 @@ struct RecordingView: View {
                 heading
                 Text(clock(recorder.elapsed)).font(.system(size: timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
                     .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
-                if recorder.phase == .recording || recorder.phase == .paused { MicrophoneChoice(onPicked: recorder.microphonePicked, quiet: true) }
+                if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
                 controls
                 transcript
                 if let id = recorder.meetingID {
@@ -285,7 +285,6 @@ struct RecordStartView: View {
     var onStart: (Bool, String?) -> Void
     var onImport: (URL, Bool, String?) -> Void
     @State private var importing = false
-    @State private var askCellular = false
 
     var body: some View {
         NavigationStack {
@@ -293,12 +292,13 @@ struct RecordStartView: View {
                 Group {
                     // The first time, the one thing that has to happen comes first
                     if models.state != .ready {
-                        Section { ModelRow(askCellular: $askCellular) } header: { Text("Before your first recording") }
+                        Section { SpeechChoices() } header: { Text("Before your first recording") }
                     }
                     Section {
                         MicrophoneChoice()
+                        LabeledContent("Voice Isolation") { VoiceIsolation() }
                     } footer: {
-                        Text("AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
+                        Text("Voice Isolation is Apple's setting that lifts voices out of the room; only you can turn it on. AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
                     }
                     Section {
                         Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)
@@ -321,7 +321,11 @@ struct RecordStartView: View {
                             ? "The meeting moves into your Chatterleaf folder when it ends. " + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings.")
                             : here("Your meetings stay on this iPhone. ") + (transcriptOnly ? "" : "\(retentionSentence(currentRetention())) Change this in Settings."))
                     }
-                    if models.state == .ready { Section("Transcription") { ModelRow(askCellular: $askCellular) } }
+                    if models.state == .ready {
+                        Section("Transcription") {
+                            NavigationLink { SpeechModelPage() } label: { LabeledContent("Speech model", value: speechInUse(models)) }
+                        }
+                    }
                     Section {
                         Button("Import a recording") { importing = true }.disabled(models.state != .ready)
                     } footer: {
@@ -357,48 +361,6 @@ struct RecordStartView: View {
                     dismiss()
                 }
             }
-        }
-    }
-}
-
-/// Parakeet v3: size, languages, and a download that asks first (plan PI8).
-struct ModelRow: View {
-    @Environment(ModelStore.self) private var models
-    @Binding var askCellular: Bool
-    @State private var askDownload = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Speech model").foregroundStyle(Theme.ink)
-            Text(here("Turns speech into text on this iPhone, in English and 24 other European languages. It sends your recordings nowhere.")).font(.footnote).foregroundStyle(Theme.inkMuted)
-            switch models.state {
-            case .ready:
-                Label("Downloaded and checked", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.sage)
-            case let .downloading(done):
-                ProgressView(value: done) { Text("Downloading \(Int(done * 100))% of \(models.sizeText). Keep Chatterleaf open.").font(.footnote) }
-                Button("Cancel download") { models.cancelDownload() }.font(.footnote)
-            case let .failed(message):
-                Text(message).font(.footnote).foregroundStyle(Theme.warning)
-                Button("Try again") { askDownload = true }
-            case .missing:
-                Button("Download (\(models.sizeText))") { askDownload = true }
-            }
-        }
-        .alert("Download the speech model?", isPresented: $askDownload) {
-            Button("Cancel", role: .cancel) {}
-            Button("Download") {
-                Task {
-                    if await ModelStore.onExpensiveNetwork() { askCellular = true } else { models.download() }
-                }
-            }
-        } message: {
-            Text("\(models.sizeText) from Hugging Face, checked file by file before use. Nothing else is sent.")
-        }
-        .alert("You are on mobile data", isPresented: $askCellular) {
-            Button("Wait for Wi-Fi", role: .cancel) {}
-            Button("Download anyway") { models.download() }
-        } message: {
-            Text("The model is \(models.sizeText). Downloading it may use your data plan.")
         }
     }
 }

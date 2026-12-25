@@ -54,6 +54,8 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: Chatterleaf records your meetings and turns them into text.
+        # Asked by iOS only if it ever does; Apple's speech model runs on the device
+        NSSpeechRecognitionUsageDescription: Chatterleaf turns your meetings into text on this device.
         UIBackgroundModes: [audio, fetch]
         NSSupportsLiveActivities: true
         # Share → Chatterleaf: a call recording from the Phone app (saved in Notes), a voice memo or any

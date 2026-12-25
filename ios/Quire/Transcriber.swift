@@ -1,5 +1,5 @@
-// Parakeet v3 on the Neural Engine through FluidAudio, loaded from the checked local files only
-// (no download of its own). One piece of audio at a time (plan PI7).
+// The speech model chosen in Settings: Parakeet v3 on the Neural Engine through FluidAudio, loaded
+// from the checked local files only (no download of its own), or Apple's (AppleSpeech.swift). One piece of audio at a time (plan PI7).
 
 import AVFoundation
 import CoreML
@@ -40,14 +40,18 @@ actor Transcriber {
     private let roomForTwo: @Sendable () -> Bool
     private var full: SpeechModel?
     private var quick: SpeechModel?
-    private var loading = false
+    /// Where the model in use came from, and the one being loaded
+    private var place: URL?
+    private var loading: URL?
+    /// The one asked for last: only that one may take over from one that works
+    private var wanted: URL?
     private var waiting: [CheckedContinuation<Void, Error>] = []
     private var began = Date()
     /// How long each took to be ready, for the recording report: numbers only
     private(set) var timings = "not ready"
 
     init(roomForTwo: @escaping @Sendable () -> Bool = Transcriber.memoryForTwo,
-         open: @escaping Opener = Transcriber.openParakeet) {
+         open: @escaping Opener = Transcriber.openChosen) {
         self.roomForTwo = roomForTwo
         self.open = open
     }
@@ -58,17 +62,19 @@ actor Transcriber {
     /// Returns once something can transcribe. Safe to call from several places at once: the work
     /// runs once and everyone waits for it; after a failure the next call tries again.
     func prepare(from directory: URL) async throws {
-        if isReady { return }
-        if !loading { begin(directory) }
+        wanted = directory
+        if isReady, place == directory { return }
+        // The one in use goes on transcribing until the new one is ready, so no words are lost
+        if loading == nil { begin(directory) }
         try await withCheckedThrowingContinuation { waiting.append($0) }
     }
 
     private func begin(_ directory: URL) {
         began = Date()
-        loading = true
+        loading = directory
         let (open, two) = (open, roomForTwo())
         Task.detached(priority: .userInitiated) {
-            if two, let model = try? await open(directory, .processor) { await self.arrived(model, on: .processor) }
+            if two, let model = try? await open(directory, .processor) { await self.arrived(model, on: .processor, from: directory) }
             do {
                 let model: SpeechModel
                 do {
@@ -80,15 +86,18 @@ actor Transcriber {
                 // One second of silence, so the first real piece is not the one that pays for the
                 // first run. A failure here still leaves the normal retry for real pieces.
                 _ = try? await model([Float](repeating: 0, count: PauseSegmenter.sampleRate))
-                await self.arrived(model, on: .neuralEngine)
-                await self.ended(nil)
+                await self.arrived(model, on: .neuralEngine, from: directory)
+                await self.ended(nil, from: directory)
             } catch {
-                await self.ended(error)
+                await self.ended(error, from: directory)
             }
         }
     }
 
-    private func arrived(_ model: @escaping SpeechModel, on hardware: SpeechHardware) {
+    private func arrived(_ model: @escaping SpeechModel, on hardware: SpeechHardware, from directory: URL) {
+        // Another was asked for meanwhile, and something works until that one is here
+        guard directory == wanted || !isReady else { return }
+        if place != directory { (full, quick, place) = (nil, nil, directory) }
         let name = hardware == .neuralEngine ? "neural-engine" : "processor"
         let took = "\(name)=\(String(format: "%.1f", Date().timeIntervalSince(began)))s"
         timings = isReady ? "\(timings) \(took)" : took
@@ -100,14 +109,24 @@ actor Transcriber {
         } else {
             quick = model
         }
+        // Those who asked for another one meanwhile wait for that
+        guard directory == wanted else { return }
+        letGo()
+    }
+
+    private func letGo() {
         for w in waiting { w.resume() }
         waiting = []
     }
 
     /// Loading is over. With an error and nothing to transcribe with, those waiting are told.
-    private func ended(_ error: Error?) {
-        loading = false
-        guard let error else { return }
+    private func ended(_ error: Error?, from directory: URL) {
+        loading = nil
+        if let wanted, wanted != directory {
+            if wanted != place { return begin(wanted) }
+            return letGo()
+        }
+        guard let error else { return letGo() }
         transcriptionLog.error("model not loaded (\(failureKind(error), privacy: .public))")
         if isReady { timings += " neural-engine=failed" }
         for w in waiting { w.resume(throwing: error) }
@@ -117,11 +136,18 @@ actor Transcriber {
     /// The text of one piece. Very short pieces are padded with silence to a full second.
     func transcribe(_ samples: [Float]) async throws -> String {
         guard let model = full ?? quick else { return "" }
-        var audio = samples
+        var audio = lifted(samples)
         if audio.count < PauseSegmenter.sampleRate {
             audio += [Float](repeating: 0, count: PauseSegmenter.sampleRate - audio.count)
         }
         return try await model(audio)
+    }
+
+    static let openChosen: Opener = { directory, hardware in
+        guard let language = AppleSpeech.language(of: directory) else { return try await openParakeet(directory, hardware) }
+        // Apple's needs no quick copy: it is ready in a moment
+        guard hardware == .neuralEngine else { throw NSError(domain: "AppleSpeech", code: 3) }
+        return try await AppleSpeech.open(language)
     }
 
     static let openParakeet: Opener = { directory, hardware in

@@ -54,3 +54,43 @@ import Testing
     }
     #expect(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy") != nil)
 }
+
+@Suite(.serialized) @MainActor struct TurningCloudOn {
+    private static let keys = [cloudAllowedKey, summaryEngineKey, transcriptionEngineKey, sonioxAgreedKey]
+
+    @Test func aCompanyAllowedEarlierNeverComesBackByItself() {
+        let defaults = UserDefaults.standard
+        let before = Self.keys.map { ($0, defaults.object(forKey: $0)) }
+        let claude = agreed(to: .claude)
+        defer {
+            for (key, value) in before { defaults.set(value, forKey: key) }
+            setAgreed(claude, to: .claude)
+        }
+        // Soniox and Claude allowed once, then everything turned off
+        defaults.set(sonioxEngine, forKey: transcriptionEngineKey)
+        defaults.set(true, forKey: sonioxAgreedKey)
+        defaults.set(CloudProvider.claude.rawValue, forKey: summaryEngineKey)
+        setAgreed(true, to: .claude)
+        defaults.set(false, forKey: cloudAllowedKey)
+        turnCloudOn()
+        #expect(cloudAllowed())
+        #expect(chosenProvider() == nil)
+        #expect(!agreed(to: .claude))
+        #expect(defaults.string(forKey: transcriptionEngineKey) != sonioxEngine)
+        #expect(!defaults.bool(forKey: sonioxAgreedKey))
+        // While it is on, allowing a second one leaves the first alone
+        setAgreed(true, to: .claude)
+        turnCloudOn()
+        #expect(agreed(to: .claude))
+    }
+}
+
+@Test @MainActor func aSummaryNotSavedYetSurvivesTheAppBeingEnded() {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/unsaved.json")
+    let drafts = SummaryDrafts(file: file)
+    drafts.keep("a", .init(text: "Half a summary", pasted: false))
+    drafts.write()
+    #expect(SummaryDrafts(file: file).kept["a"]?.text == "Half a summary")
+    drafts.drop("a")
+    #expect(SummaryDrafts(file: file).kept.isEmpty)
+}

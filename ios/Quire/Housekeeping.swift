@@ -606,6 +606,7 @@ final class Housekeeper {
                 UnsavedNotes().drop(id)
                 FirstTexts().drop(id)
                 TranscriptDrafts.shared.kept[id] = nil
+                SummaryDrafts.shared.drop(id)
                 self.phoneIDs.remove(id)
                 vault.forget(meeting: id)
             }

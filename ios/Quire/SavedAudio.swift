@@ -168,6 +168,7 @@ final class Retranscriber {
             return
         }
         running = audio.id
+        models.beginFile()
         progress = 0
         outcome[audio.id] = nil
         let title = meeting.map { "\($0.note.title) (transcribed again)" } ?? defaultRecordingTitle(audio.began)
@@ -185,6 +186,7 @@ final class Retranscriber {
         Task {
             defer {
                 running = nil
+                models.endFile()
                 waitingFor = nil
                 UIApplication.shared.isIdleTimerDisabled = false
                 giveBack()
@@ -203,7 +205,7 @@ final class Retranscriber {
                 await housekeeper.run(vault: vault)
                 outcome[audio.id] = "Done. It is a new meeting: \(title)." + (done.missed >= 1 ? " \(clock(done.missed)) of it could not be transcribed." : "")
                 if meeting == nil { await assistant.nameAfterRecording(done.id, vault: vault, housekeeper: housekeeper) }
-                if autoSummaryOn() { assistant.summarize(done.id, vault: vault, housekeeper: housekeeper) }
+                if autoSummaryOn(), !hasOwnSummary(done.id, vault: vault) { assistant.summarize(done.id, vault: vault, housekeeper: housekeeper) }
             } catch SavedAudioError.noWords {
                 outcome[audio.id] = "No words were found in this audio. It is still here."
             } catch {
