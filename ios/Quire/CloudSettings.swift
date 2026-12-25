@@ -1,6 +1,5 @@
 // Cloud summaries and Ask in the app (plan IQ, F-IOS-AI-4, F-IOS-PRIV-4 and 5): the cloud switch,
-// off by default; the provider and model chosen in Settings; keys in the Keychain on this iPhone
-// only; and the one place that decides which model a summary, answer or name uses. With the
+// off by default; the provider and model chosen in Settings; keys in the Keychain; and the one place that decides which model a summary, answer or name uses. With the
 // switch off, Apple's model on this iPhone is used and nothing is sent anywhere.
 
 import Foundation
@@ -72,7 +71,30 @@ func chosenModel(_ provider: CloudProvider) -> String {
 @MainActor @Observable
 final class SavedKeys {
     static let shared = SavedKeys()
-    private(set) var providers: Set<CloudProvider> = Set(CloudProvider.allCases.filter { Keychain.read($0) != nil })
+    private(set) var providers: Set<CloudProvider> = []
+    private(set) var soniox = false
+
+    private init() { refresh() }
+
+    /// Looks again: a key may have come from another device, or gone from one
+    func refresh() {
+        let now = Set(CloudProvider.allCases.filter { Keychain.read($0) != nil })
+        if now != providers { providers = now }
+        let speech = Keychain.read(account: sonioxAccount) != nil
+        if speech != soniox { soniox = speech }
+    }
+
+    func saveSoniox(_ key: String) throws {
+        try Keychain.save(key, account: sonioxAccount)
+        refresh()
+    }
+
+    func removeSoniox() {
+        Keychain.remove(account: sonioxAccount)
+        // Asked for again by name: a key arriving from another device must not start sending
+        UserDefaults.standard.set(false, forKey: sonioxAgreedKey)
+        refresh()
+    }
 
     func has(_ provider: CloudProvider) -> Bool { providers.contains(provider) }
 
@@ -83,6 +105,7 @@ final class SavedKeys {
 
     func remove(_ provider: CloudProvider) {
         Keychain.remove(provider)
+        setAgreed(false, to: provider)
         providers.remove(provider)
     }
 }
@@ -162,41 +185,96 @@ private func stubAnswer(_ request: URLRequest) -> (Data, Int) {
 
 // ===== Keys =====
 
-/// API keys in the Keychain, on this iPhone only: never synced to iCloud Keychain, never in a
-/// backup another phone can restore, never in the vault or the settings file (F-IOS-PRIV-5).
+/// API keys in the Keychain: on this device only, or, with Sync with iCloud on, in iCloud Keychain,
+/// which Apple cannot read. Never in the vault or the settings file (F-IOS-PRIV-5).
 enum Keychain {
     private static let service = "com.openedtools.notes.cloud-keys"
+    static let accounts = CloudProvider.allCases.map(\.rawValue) + [sonioxAccount]
 
-    private static func query(_ account: String) -> [String: Any] {
+    private static func query(_ account: String, synced: Bool) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
          kSecAttrAccount as String: account,
-         kSecAttrSynchronizable as String: false]
+         kSecAttrSynchronizable as String: synced]
+    }
+
+    /// Replaces a key in place: the old one goes only when the new one is there
+    static func write(_ key: String, account: String, synced: Bool) throws {
+        let data = Data(key.utf8)
+        var status = SecItemUpdate(query(account, synced: synced) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query(account, synced: synced)
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = synced ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw KeychainError(status: status) }
+    }
+
+    static func read(account: String, synced: Bool) -> String? {
+        value(account: account, synced: synced).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Empty for a synced key that was removed: the other devices see that it is gone, which is not
+    /// the same as iCloud Keychain being off
+    private static func value(account: String, synced: Bool) -> String? {
+        var find = query(account, synced: synced)
+        find[kSecReturnData as String] = true
+        find[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(find as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
+              let key = String(data: data, encoding: .utf8) else { return nil }
+        return key
     }
 
     static func save(_ key: String, account: String) throws {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        SecItemDelete(query(account) as CFDictionary)
-        var add = query(account)
-        add[kSecValueData as String] = Data(trimmed.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(add as CFDictionary, nil)
-        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        try write(trimmed, account: account, synced: ICloud.isOn)
     }
 
-    static func read(account: String) -> String? {
-        var find = query(account)
-        find[kSecReturnData as String] = true
-        find[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(find as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
-              let key = String(data: data, encoding: .utf8), !key.isEmpty else { return nil }
-        return key
-    }
+    static func read(account: String) -> String? { read(account: account, synced: ICloud.isOn) }
 
+    /// While keys sync, removing one removes it from every device: the person is asked first
     static func remove(account: String) {
-        SecItemDelete(query(account) as CFDictionary)
+        SecItemDelete(query(account, synced: false) as CFDictionary)
+        if ICloud.isOn, (try? write("", account: account, synced: true)) == nil { SecItemDelete(query(account, synced: true) as CFDictionary) }
+    }
+
+    #if DEBUG
+    /// Tests start and end with no keys at all
+    static func wipe() {
+        for account in accounts { for synced in [true, false] { SecItemDelete(query(account, synced: synced) as CFDictionary) } }
+    }
+    #endif
+
+    /// Puts this device's keys in iCloud Keychain. One that is already there, from another device,
+    /// is used instead. This device's own copies stay until syncing stops, and are not read.
+    /// All or none: when one cannot be written, those written before it are taken back.
+    static func startSyncing() throws {
+        var written: [(account: String, before: String?)] = []
+        do {
+            for account in accounts where read(account: account, synced: true) == nil {
+                guard let key = read(account: account, synced: false) else { continue }
+                let before = value(account: account, synced: true)
+                try write(key, account: account, synced: true)
+                written.append((account, before))
+            }
+        } catch {
+            for (account, before) in written {
+                if let before { try? write(before, account: account, synced: true) } else { SecItemDelete(query(account, synced: true) as CFDictionary) }
+            }
+            throw error
+        }
+    }
+
+    /// Keeps the synced keys on this device. Those in iCloud Keychain stay for the other devices:
+    /// deleting one here would delete it everywhere. One removed on another device goes here too.
+    static func stopSyncing() throws {
+        for account in accounts {
+            guard let key = value(account: account, synced: true) else { continue }
+            if key.isEmpty { SecItemDelete(query(account, synced: false) as CFDictionary) } else { try write(key, account: account, synced: false) }
+        }
     }
 
     static func save(_ key: String, for provider: CloudProvider) throws { try save(key, account: provider.rawValue) }

@@ -11,9 +11,10 @@ struct PrivacyView: View {
         ("No account, no tracking", "Chatterleaf has no sign-in, no ads and no usage statistics. Its makers never receive your recordings, transcripts or notes."),
         ("Recording stays with you", "Sound is recorded and turned into text on this iPhone. Chatterleaf sends the audio nowhere, unless you turn on cloud services and choose Soniox to transcribe: then the sound goes to Soniox while you record, with your own key. Your own backups of this iPhone may include it."),
         ("Summaries", "Apple's model on this iPhone writes them. If you turn on cloud services and allow a provider, the transcript, your notes and your questions go to that provider, with your own key. \u{201C}Copy for your AI\u{201D} only puts the meeting on the clipboard; what you paste it into is your choice."),
-        ("Your folder", "If you choose a folder to sync, Chatterleaf writes meetings there as plain files. A folder in iCloud Drive is uploaded by Apple, under your Apple account."),
+        ("Sync with iCloud", "Off until you turn it on. Then your meetings are kept in your own iCloud Drive and your API keys in iCloud Keychain, under your Apple Account. Audio and voiceprints are not. Chatterleaf's makers can see none of it."),
+        ("Your folder", "If you choose a folder to sync instead, Chatterleaf writes meetings there as plain files. A folder in iCloud Drive is uploaded by Apple, under your Apple account."),
         ("The models", "Parakeet, and the speaker model for Detect speakers, are each downloaded once from Hugging Face, when you ask. Like any website, it sees your internet address. If you choose Apple's speech model instead, iOS fetches it from Apple when it is not here yet. Nothing about your meetings is sent."),
-        ("Deleting", "Delete a meeting and its files go with it. Deleting the app removes what is only on this iPhone, and leaves your synced folder alone. Cloud keys stay in the Keychain until you tap Remove key."),
+        ("Deleting", "Delete a meeting and its files go with it. Deleting the app removes what is only on this iPhone, and leaves iCloud and your synced folder alone. Cloud keys stay in the Keychain until you tap Remove key; while Sync with iCloud is on, that removes them from all your devices that sync."),
     ]
 
     var body: some View {

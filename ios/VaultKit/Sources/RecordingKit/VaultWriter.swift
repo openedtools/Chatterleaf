@@ -335,7 +335,7 @@ public struct VaultWriter: Sendable {
 
     /// A directory of Chatterleaf's own in the vault, made when missing; a link in its place is refused,
     /// so nothing is written outside the vault
-    private func ownDir(_ name: String) throws -> URL {
+    func ownDir(_ name: String) throws -> URL {
         let dir = root.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let values = try dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -430,7 +430,7 @@ public struct VaultWriter: Sendable {
     }
 
     /// A directory name for `name` that no other folder uses, compared ignoring case.
-    private func freeDirName(for name: String, except own: String?) -> String {
+    func freeDirName(for name: String, except own: String?) -> String {
         let fold = { (s: String) in nfc(s).folding(options: [.caseInsensitive], locale: nil) }
         let taken = Set(((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0 != own }.map(fold))
         let base = folderDirName(name)
@@ -443,7 +443,7 @@ public struct VaultWriter: Sendable {
         return candidate
     }
 
-    private func writeFolder(_ folder: Folder, in dir: URL) throws {
+    func writeFolder(_ folder: Folder, in dir: URL) throws {
         let out = Data(renderFolder(folder).utf8)
         let url = dir.appendingPathComponent("_folder.json")
         try coordinatedWrite(out, to: url)
@@ -495,7 +495,7 @@ public struct VaultWriter: Sendable {
     }
 
     /// The directory of a folder, found by the ID in its `_folder.json` (the name is only for people)
-    private func directory(of folderID: String) throws -> String {
+    func directory(of folderID: String) throws -> String {
         let fm = FileManager.default
         for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where !name.hasPrefix("_") && !name.hasPrefix(".") {
             let dir = root.appendingPathComponent(name)

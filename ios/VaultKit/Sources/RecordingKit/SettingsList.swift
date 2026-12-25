@@ -56,7 +56,7 @@ public let allSettings: [SettingInfo] = [
     .init("summary-language", .summaries, "Language of summaries", "For the summaries made from now on.", "translate english german french spanish"),
     .init("auto-name", .summaries, "Name meetings automatically", "A meeting with its first, dated name gets one from its topic.", "title rename naming"),
     .init("name-format", .summaries, "Name format", "How an automatic name is put together.", "title rename naming date topic template"),
-    .init("sync", .library, "Sync your devices", "Optional. The folder Chatterleaf uses on your other devices, or an empty one to start with.", "icloud vault folder computer mac windows iphone ipad share library"),
+    .init("sync", .library, "Sync with iCloud", "Your meetings and your keys on your iPhone and iPad. No Chatterleaf account.", "your devices icloud account key keychain vault folder computer mac windows iphone ipad share library"),
     .init("cloud", .privacy, "Send to cloud services", "Off: everything is done on this iPhone.", "internet online upload openai claude soniox privacy"),
     .init("retention", .privacy, "Keep audio", "Only the audio is deleted. Transcripts, summaries and notes stay.", "delete recordings retention storage space days"),
     .init("saved-audio", .privacy, "Audio on this iPhone", "Every recording still here, to share or transcribe again.", "storage disk space files recordings"),

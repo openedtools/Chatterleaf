@@ -32,7 +32,9 @@ final class QuireUITests: XCTestCase {
         app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         app.buttons["Library"].tap()
-        XCTAssertTrue(app.buttons["Choose the folder"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Sync with iCloud"].waitForExistence(timeout: 5))
+        app.buttons["Use a folder instead"].tap()
+        XCTAssertTrue(app.alerts.buttons["Choose the folder"].waitForExistence(timeout: 5))
     }
 
     /// PAD8: Home's title stays at the top, clear of the clock and camera, when the page scrolls

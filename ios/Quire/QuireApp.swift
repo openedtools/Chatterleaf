@@ -44,7 +44,7 @@ struct QuireApp: App {
             nonisolated(unsafe) let task = task
             let work = Task { @MainActor in
                 Housekeeper.scheduleBackground()
-                await housekeeper.run(vault: vault)
+                await housekeeper.runWithICloud(vault: vault)
                 task.setTaskCompleted(success: !Task.isCancelled)
             }
             // iOS ends the time it gave: stop, and the next run carries on (every step is safe to repeat)
@@ -60,11 +60,15 @@ struct QuireApp: App {
                 // Text that names no style: the desktop's typeface on iPad, Apple's own choice on iPhone
                 .font(deviceName == "iPad" ? .body : nil)
                 .onReceive(NotificationCenter.default.publisher(for: UIContentSizeCategory.didChangeNotification)) { _ in useDesktopFontsInBars() }
+                .onReceive(NotificationCenter.default.publisher(for: .NSUbiquityIdentityDidChange).receive(on: RunLoop.main)) { _ in vault.iCloudAccountChanged() }
         }
         .commands { WorkspaceCommands() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: Task { await housekeeper.run(vault: vault) }
+            case .active:
+                // A key may have come from another device, or iCloud Drive been turned on
+                SavedKeys.shared.refresh()
+                Task { await housekeeper.runWithICloud(vault: vault) }
             case .background: Housekeeper.scheduleBackground()
             default: break
             }

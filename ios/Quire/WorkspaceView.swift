@@ -650,8 +650,8 @@ struct HomePage: View {
         switch vault.state {
         case .none:
             VStack(spacing: 8) {
-                Text("To see the same meetings as your computer, choose the folder it syncs with.").foregroundStyle(Theme.inkMuted)
-                Button("Choose the folder", action: onVault).foregroundStyle(Theme.accentStrong).frame(minHeight: 32)
+                Text("To see the same meetings on your other devices, turn on sync.").foregroundStyle(Theme.inkMuted)
+                Button("Set up sync", action: onVault).foregroundStyle(Theme.accentStrong).frame(minHeight: 32)
             }
             .font(.subheadline)
         case .loading: ProgressView("Reading your library")

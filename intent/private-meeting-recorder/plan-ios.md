@@ -163,7 +163,7 @@ Status: asked for and approved by the owner on 2026-11-30 ("Cloud summaries", wi
 ### Decisions (taken as recommended)
 * **PIQ1. Providers.** Gemini, OpenAI and Claude, with the desktop's models and prices; Apple's model stays the default and the choice when the switch is off.
 * **PIQ2. The switch.** A "Cloud services" section in Settings, off by default, with the desktop's confirmation wording; turning it off sends nothing more at once.
-* **PIQ3. Keys.** In the iOS Keychain, on this iPhone only (not synced to iCloud Keychain), never shown again, never in the vault or the settings file.
+* **PIQ3. Keys.** In the iOS Keychain, on this iPhone only (not synced to iCloud Keychain), never shown again, never in the vault or the settings file. (Changed on 2026-12-25: with Sync with iCloud on they are in iCloud Keychain, see IS.)
 * **PIQ4. Cost guide.** The desktop's price file is built into the app (one file for both), each model shows its cost for an hour-long meeting, the cheapest is marked, the date the prices were checked is shown, and Gemini's free-tier caveat is shown.
 * **PIQ5. What is sent.** Exactly what Apple's model gets: the transcript (whole, in one call where it fits), your notes and the question, with the desktop's instructions. Nothing else, and only to the provider you chose.
 
@@ -235,6 +235,20 @@ Status: asked for by the owner on 2026-12-02 (plan.md "New meeting in a folder",
 
 * Inside any folder on the Meetings tab, a button ("New meeting in <folder>") starts a recording filed in that folder: one tap when the one-tap record is ready, otherwise the options open with the folder chosen. The phone has no notes-first meeting, so a new meeting here means a recording.
 * Tests: the button, and the options opening with the folder chosen (screen). Requirement F-NM-8, acceptance AC-NM-5.
+
+## IS. Sync with iCloud
+
+Status: asked for and approved by the owner on 2026-12-25. Covers F-IOS-VAULT-6, F-IOS-PRIV-5, AC-IOS-12. This is the iPhone and iPad part; the Mac and Windows apps find the same folder in a later step.
+
+* **IS1. No new way to sync.** The folder is an ordinary library (`sync-format.md`); only where it is and who chooses it is new. So the reader, the writer and the rules for two devices are the ones already tested.
+* **IS2. Joining, not doubling.** Before a library is started, iCloud is asked what it holds. Offline, or with no answer in 30 seconds, nothing is started. Two devices turned on in the same moment can still both write the marker; iCloud keeps one, and no meeting depends on which.
+* **IS3. Coming from a folder.** Everything is copied, read back, and the old folder is never written. Folders keep their ID, or join one of the same name. Meetings deleted in iCloud stay deleted. Nothing is copied while files are still arriving.
+* **IS4. Keys.** Copied to iCloud Keychain, never moved, and never written over one that is there. This device's own copy is not read while the switch is on. Turning it off copies the synced key back and deletes nothing from iCloud, because that would delete it on every device.
+* **IS5. Nothing half on.** Keys go to iCloud and the library changes in one last step, after everything that can fail. Work waiting behind the move finds the new library. Files of the old folder that cannot be read stop the first try and are counted for the person; a second try goes on without them.
+* **IS6. Removed is not missing.** A key removed on one device leaves an empty entry in iCloud Keychain, so the others know it is gone and do not send theirs back.
+* **IS7. Another Apple Account.** The library opens only in the iCloud it was turned on for. After a change, recordings stay on the device until the person turns the switch off and on.
+* **Independent review:** 20 findings before the first pull request; the ones that could lose or bring back a meeting or a key are fixed, with tests.
+* **Not proven by tests:** the journey between two real devices, and iCloud Keychain being off on one of them (iOS does not tell apps).
 
 ## Your checklist after I1 (needs your phone and a Mac)
 * Connect the iPhone to this Mac once, trust it, and sign in to Xcode with your Apple ID; I install the app. Open it, choose the `Quire` vault folder in iCloud Drive, read the disclosure, and check that your desktop meetings, folders and people appear, read-only.
