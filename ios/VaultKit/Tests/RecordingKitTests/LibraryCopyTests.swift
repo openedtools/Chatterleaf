@@ -124,3 +124,35 @@ private func everything(in root: URL) throws -> [String: Data] {
     #expect(bases.records[base.id]?.path == "GARDEN CLUB/\(base.id).md")
     #expect(bases.records[base.id]?.sha256 == base.sha256)
 }
+
+@Test func aMeetingItsOwnDeviceDeletedAfterTheCopyGoesFromTheNewLibraryToo() throws {
+    let (old, new) = (try library(), try library())
+    let mine = try meeting("Bench vote", in: old).id
+    let theirs = try meeting("Pond", in: old, by: pc).id
+    try new.copyLibrary(from: old.root)
+    // This device goes on with the old folder for a while, and deletes its meeting there
+    try old.deleteNote(mine, deviceID: me, now: Date().addingTimeInterval(60))
+    try new.copyLibrary(from: old.root)
+    #expect(try VaultReader(root: new.root).read().meetings.map(\.id) == [theirs])
+    #expect(try FileManager.default.contentsOfDirectory(atPath: new.root.path).allSatisfy { !$0.hasPrefix(mine) }, "its transcript too")
+
+    // A mark another device wrote never removes a meeting that is here
+    let trash = old.root.appendingPathComponent("_trash/\(theirs)")
+    try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+    try Data(renderTombstone(id: theirs, deviceID: me, at: timestampString(Date().addingTimeInterval(60))).utf8).write(to: trash.appendingPathComponent("_deleted.json"))
+    try new.copyLibrary(from: old.root)
+    #expect(try VaultReader(root: new.root).read().meetings.map(\.id) == [theirs])
+}
+
+@Test func aTranscriptThatComesLaterIsBroughtByTheNextCopy() throws {
+    let (old, new) = (try library(), try library())
+    let id = try meeting("Bench vote", in: old).id
+    let side = try #require(FileManager.default.contentsOfDirectory(atPath: old.root.path).first { $0.hasSuffix(".transcript.json") })
+    let away = try temp("away").appendingPathComponent(side)
+    try FileManager.default.moveItem(at: old.root.appendingPathComponent(side), to: away)
+    #expect(try new.copyLibrary(from: old.root).unreadable == 1)
+    try FileManager.default.moveItem(at: away, to: old.root.appendingPathComponent(side))
+    #expect(try new.copyLibrary(from: old.root).unreadable == 0)
+    let there = try #require(VaultReader(root: new.root).read().meetings.first { $0.id == id })
+    #expect(there.segments?.count == 1)
+}

@@ -442,7 +442,7 @@ struct RecordStartView: View {
             .navigationTitle("Record")
             .onAppear {
                 // A folder that has gone since is not offered
-                if vault.state == .ready || vault.rootURL == nil, let id = folderID, !vault.folders.contains(where: { $0.id == id }) { folderID = nil }
+                if vault.knowsFolders, let id = folderID, !vault.folders.contains(where: { $0.id == id }) { folderID = nil }
             }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in

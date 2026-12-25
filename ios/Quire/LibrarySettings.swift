@@ -26,6 +26,9 @@ struct LibrarySettings: View {
         let (here, coming) = (vault.onlyHere.count, vault.contents.waitingForICloud)
         if here > 0 { return Quire.here(here == 1 ? "1 meeting is only on this iPhone so far." : "\(here) meetings are only on this iPhone so far.") }
         if coming > 0 { return "Waiting for \(coming) file\(coming == 1 ? "" : "s") to arrive." }
+        let (waiting, refused) = vault.leaving
+        if refused > 0 { return "iCloud could not take \(refused) file\(refused == 1 ? "" : "s"). In the Settings app, tap your name, then iCloud, and check that there is space." }
+        if waiting > 0 { return "\(waiting) file\(waiting == 1 ? " is" : "s are") on the way to iCloud." }
         return "Up to date. \(vault.contents.meetings.count) meeting\(vault.contents.meetings.count == 1 ? "" : "s")."
     }
 
@@ -37,13 +40,17 @@ struct LibrarySettings: View {
     }
 
     var body: some View {
-        SettingRow("sync", more: "Every device shows every meeting. Move and rename a meeting anywhere. Its transcript, notes and summary are changed on the device that recorded it, so two devices never disagree. Audio and voices stay where they were recorded. Each device asks you itself before it sends anything to a service such as Soniox. If your devices have different keys for the same service, the one already in iCloud is used.", small: true) {
+        SettingRow("sync", more: "Every device shows every meeting. Move and rename a meeting anywhere. Its transcript, notes and summary are changed on the device that recorded it, so two devices never disagree. Audio and voices stay where they were recorded. Each device asks you itself before it sends anything to a service such as Soniox. If your devices have different keys for the same service, one of them is used on all of them.", small: true) {
             Toggle("Sync with iCloud", isOn: wanted).labelsHidden().tint(Theme.accentStrong).disabled(cloud.working)
         } below: {
             VStack(alignment: .leading, spacing: 12) {
                 if cloud.working { ProgressView("Setting up iCloud").font(.footnote).tint(Theme.accentStrong) }
                 if let problem = cloud.problem { Text(problem).font(.footnote).foregroundStyle(Theme.warning).accessibilityIdentifier("icloud-problem") }
                 if vault.isChosen { library } else if !cloud.working {
+                    if cloud.isOn {
+                        Text("Only your keys sync now. Your meetings are not in iCloud.").font(.footnote).foregroundStyle(Theme.inkMuted)
+                        Button("Keep my meetings in iCloud") { moving = true }.settingLink()
+                    }
                     Button("Use a folder instead") { showDisclosure = true }.settingLink()
                 }
             }
@@ -57,10 +64,10 @@ struct LibrarySettings: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { Text(vault.isChosen && !inICloud ? iCloudDisclosure + "\n\n" + movingNote : iCloudDisclosure) }
-        .alert("Move your meetings to iCloud?", isPresented: $moving) {
-            Button("Move my meetings to iCloud") { turnOn() }
+        .alert(vault.isChosen ? "Move your meetings to iCloud?" : "Keep your meetings in iCloud?", isPresented: $moving) {
+            Button(vault.isChosen ? "Move my meetings to iCloud" : "Keep them in iCloud") { turnOn() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text(iCloudDisclosure + "\n\n" + movingNote) }
+        } message: { Text(vault.isChosen ? iCloudDisclosure + "\n\n" + movingNote : iCloudDisclosure) }
         .alert("Stop syncing with iCloud?", isPresented: $stopping) {
             Button("Stop syncing", role: .destructive) { cloud.turnOff(vault: vault) }
             Button("Cancel", role: .cancel) {}

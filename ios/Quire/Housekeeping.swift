@@ -92,6 +92,23 @@ struct PendingFolders: @unchecked Sendable {
 }
 
 private let adoptedFoldersKey = "adoptedPhoneFolders"
+private let movedFoldersKey = "foldersMovedToICloud"
+private let basesRootKey = "vaultBasesLibrary"
+
+extension PendingFolders {
+    /// Folders of the folder in use before that are others in iCloud. They stand for those only
+    /// while iCloud holds the library.
+    func adoptMoved(_ map: [String: String]) {
+        adopt(map)
+        defaults.set((defaults.dictionary(forKey: movedFoldersKey) as? [String: String] ?? [:]).merging(map) { _, new in new }, forKey: movedFoldersKey)
+    }
+
+    func forgetMoved() {
+        guard let moved = defaults.dictionary(forKey: movedFoldersKey) else { return }
+        defaults.set(adopted.filter { moved[$0.key] == nil }, forKey: adoptedFoldersKey)
+        defaults.removeObject(forKey: movedFoldersKey)
+    }
+}
 
 /// What the phone last wrote for each of its notes in the vault (never in the vault itself).
 func baseStoreURL() -> URL {
@@ -158,6 +175,12 @@ func housekeep(
     var vaultNotes: [Note] = []
     if let vaultRoot {
         let writer = VaultWriter(root: vaultRoot)
+        // Another library than the last time: what this device wrote in it is looked up again
+        let library = folders.defaults.string(forKey: basesRootKey)
+        if library != vaultRoot.path {
+            if library != nil { try? bases.follow(to: writer, deviceID: deviceID) }
+            folders.defaults.set(vaultRoot.path, forKey: basesRootKey)
+        }
         ReplacedTranscripts(beside: basesFile).sweep(writer, now: now)
         try? writer.announce(deviceID: deviceID, name: deviceName)
         // A deletion the app was ended in the middle of is finished before anything moves, or the
@@ -320,27 +343,45 @@ final class Housekeeper {
         await task.value
     }
 
-    /// Copies the library in `old` into `new`, between runs. Returns what went wrong, or nil.
-    func copyLibrary(from old: URL, to new: URL) async -> String? {
-        var problem: String?
+    /// Copies the library in `old`, if there is one, into `new`, and then calls `use`, both between
+    /// runs: whatever waits behind them already finds the new library. `evenWithout`: go on although
+    /// some files could not be read. Returns how many those were, and what went wrong, or nil.
+    func moveLibrary(from old: URL?, to new: URL, evenWithout: Bool, use: @escaping @MainActor () -> String?) async -> (unreadable: Int, problem: String?) {
+        var (unreadable, problem): (Int, String?) = (0, nil)
         await serially {
-            problem = await Task.detached { () -> String? in
-                do {
-                    let writer = VaultWriter(root: new)
-                    PendingFolders().adopt(try writer.copyLibrary(from: old).folders)
-                    var bases = BaseStore(file: baseStoreURL())
-                    try bases.follow(to: writer, deviceID: phoneDeviceID())
-                    return nil
-                } catch LibraryCopyError.stillArriving {
-                    return "Some meetings are still arriving from iCloud. Try again in a moment."
-                } catch VaultWriteError.newerFormat {
-                    return "The library was made by a newer version of Chatterleaf. Update the app first."
-                } catch {
-                    return "Your meetings could not all be copied to iCloud, so your folder is still in use. Nothing was lost. Try again."
-                }
-            }.value
+            var folders: [String: String] = [:]
+            if let old {
+                let copied = await Self.copyLibrary(from: old, to: new)
+                (unreadable, folders, problem) = (copied.0.unreadable, copied.0.folders, copied.1)
+                guard problem == nil, unreadable == 0 || evenWithout else { return }
+            }
+            problem = use()
+            if problem == nil { PendingFolders().adoptMoved(folders) }
         }
-        return problem
+        return (unreadable, problem)
+    }
+
+    private nonisolated static func copyLibrary(from old: URL, to new: URL) async -> (LibraryCopy, String?) {
+        await Task.detached { () -> (LibraryCopy, String?) in
+            do {
+                return (try VaultWriter(root: new).copyLibrary(from: old), nil)
+            } catch LibraryCopyError.stillArriving {
+                return (LibraryCopy(), "Some meetings are still arriving from iCloud. Try again in a moment.")
+            } catch VaultWriteError.newerFormat {
+                return (LibraryCopy(), "The library was made by a newer version of Chatterleaf. Update the app first.")
+            } catch {
+                return (LibraryCopy(), "Your meetings could not all be copied to iCloud, so your folder is still in use. Nothing was lost. Try again.")
+            }
+        }.value
+    }
+
+    /// When the app opens or iOS gives it time: what is on this device never waits for iCloud, and
+    /// recordings move once its folder is found
+    func runWithICloud(vault: VaultStore) async {
+        await run(vault: vault)
+        guard ICloud.holdsLibrary, vault.rootURL == nil else { return }
+        await vault.waitForICloud()
+        if vault.rootURL != nil, !Task.isCancelled { await run(vault: vault) }
     }
 
     func run(vault: VaultStore, confirmed: Set<String> = []) async {

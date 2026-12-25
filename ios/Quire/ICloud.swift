@@ -10,6 +10,7 @@ import VaultKit
 
 private let syncKey = "syncWithICloud"
 private let sourceKey = "libraryInICloud"
+private let accountKey = "iCloudAccount"
 
 enum ICloud {
     static let container = "iCloud.com.openedtools.notes"
@@ -42,6 +43,32 @@ enum ICloud {
         }.value
     }
 
+    /// Which Apple Account's iCloud this is: a token that names nobody, or nil when it is off
+    private static func account() -> NSObject? {
+        #if DEBUG
+        let test = ProcessInfo.processInfo.environment
+        if let path = test["QUIRE_ICLOUD_PATH"] { return path.isEmpty ? nil : (test["QUIRE_ICLOUD_ACCOUNT"] ?? "a") as NSString }
+        #endif
+        return FileManager.default.ubiquityIdentityToken as? NSObject
+    }
+
+    /// Remembers whose iCloud the person turned this on for
+    static func rememberAccount() {
+        let data = account().flatMap { try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: false) }
+        UserDefaults.standard.set(data, forKey: accountKey)
+    }
+
+    /// False only when another account is signed in now. With nobody signed in there is no folder.
+    static func sameAccount() -> Bool {
+        guard let now = account(), let data = UserDefaults.standard.data(forKey: accountKey),
+              let reader = try? NSKeyedUnarchiver(forReadingFrom: data) else { return true }
+        reader.requiresSecureCoding = false
+        guard let then = reader.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? NSObject else { return true }
+        return then.isEqual(now)
+    }
+
+    static let otherAccount = here("iCloud on this iPhone is not the one your library is in: another Apple Account may be signed in. Recordings stay on this iPhone. To use this iCloud, turn Sync with iCloud off and on again.")
+
     nonisolated static func online() async -> Bool {
         #if DEBUG
         if ProcessInfo.processInfo.environment["QUIRE_ICLOUD_PATH"] != nil { return true }
@@ -69,7 +96,7 @@ final class ICloudWatch {
     private var pending: Task<Void, Never>?
 
     /// Whether iCloud already has a library, once iCloud has said what it holds; nil when it did
-    /// not answer in time
+    /// not answer in time, or has files but not yet the one that says it is a library
     static func hasLibrary(in folder: URL, wait: Duration = .seconds(30)) async -> Bool? {
         if FileManager.default.fileExists(atPath: folder.appendingPathComponent("quire-format.json").path) { return true }
         #if DEBUG
@@ -77,9 +104,33 @@ final class ICloudWatch {
         #endif
         let watch = ICloudWatch()
         guard await watch.gather(for: wait) else { return nil }
-        let found = watch.query.results.contains { ($0 as? NSMetadataItem)?.value(forAttribute: NSMetadataItemFSNameKey) as? String == "quire-format.json" }
+        let items = watch.query.results.compactMap { $0 as? NSMetadataItem }
         watch.stop()
-        return found
+        let found = items.contains { $0.value(forAttribute: NSMetadataItemFSNameKey) as? String == "quire-format.json" }
+        guard found else { return items.isEmpty ? false : nil }
+        // Joined only once every name is here, or a folder on its way would be made a second time
+        let paths = items.compactMap { ($0.value(forAttribute: NSMetadataItemURLKey) as? URL)?.path }
+        for _ in 0..<20 {
+            if await Task.detached(operation: { paths.allSatisfy(here(_:)) }).value { return true }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return nil
+    }
+
+    /// The file, or what iCloud leaves in its place until it is downloaded
+    private nonisolated static func here(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        return FileManager.default.fileExists(atPath: path)
+            || FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud").path)
+    }
+
+    /// Files on their way to iCloud, and those it refused (no space left, most often)
+    var leaving: (waiting: Int, refused: Int) {
+        var (waiting, refused) = (0, 0)
+        for case let item as NSMetadataItem in query.results where item.value(forAttribute: NSMetadataUbiquitousItemIsUploadedKey) as? Bool == false {
+            if item.value(forAttribute: NSMetadataUbiquitousItemUploadingErrorKey) != nil { refused += 1 } else { waiting += 1 }
+        }
+        return (waiting, refused)
     }
 
     private func gather(for wait: Duration) async -> Bool {
@@ -107,9 +158,11 @@ final class ICloudWatch {
     func follow(_ changed: @escaping @MainActor () -> Void) {
         observers.append(NotificationCenter.default.addObserver(forName: .NSMetadataQueryDidUpdate, object: query, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.pending?.cancel()
-                self?.pending = Task {
+                // One already waiting takes this in too: during a long sync the list still moves
+                guard let self, self.pending == nil else { return }
+                self.pending = Task {
                     try? await Task.sleep(for: .seconds(2))
+                    self.pending = nil
                     if !Task.isCancelled { changed() }
                 }
             }
@@ -140,42 +193,64 @@ final class ICloudSwitch {
     private(set) var working = false
     var problem: String?
 
+    /// Files of the old folder that could not be read stopped the last try: the next goes on without them
+    private var evenWithout = false
+
     /// The meetings of a folder in use now are copied into iCloud first. `keysOnly`: that folder goes on holding the meetings.
     func turnOn(vault: VaultStore, housekeeper: Housekeeper, keysOnly: Bool = false) async {
         guard !working else { return }
         (working, problem) = (true, nil)
         defer { working = false }
-        // Keys first: were they to fail after the switch is on, they would look lost
-        do { try Keychain.startSyncing() } catch {
-            problem = "Your keys could not be put in iCloud Keychain, so nothing was changed. Try again."
-            return
+        if keysOnly {
+            problem = shareKeys()
+        } else {
+            problem = await useLibrary(vault: vault, housekeeper: housekeeper)
         }
-        if !keysOnly, let why = await useLibrary(vault: vault, housekeeper: housekeeper) {
-            problem = why
-            return
+    }
+
+    /// The last step, with nothing to wait for in it: until here nothing has changed
+    private func shareKeys() -> String? {
+        // On already (only the meetings are moving): a key removed on another device stays removed
+        if !ICloud.isOn {
+            do { try Keychain.startSyncing() } catch { return "Your keys could not be put in iCloud Keychain, so sync is still off. Try again." }
         }
         ICloud.isOn = true
         isOn = true
         SavedKeys.shared.refresh()
+        return nil
     }
 
     private func useLibrary(vault: VaultStore, housekeeper: Housekeeper) async -> String? {
+        let old = ICloud.holdsLibrary ? nil : vault.rootURL
+        if old == nil, vault.isChosen, !ICloud.holdsLibrary {
+            return "Your folder can't be opened right now, so its meetings can't be copied. Choose it again below, or stop using it first."
+        }
         guard let folder = await ICloud.folder() else { return ICloud.unavailable }
         guard await ICloud.online() else { return "You're offline. Connect to the internet, then turn this on, so Chatterleaf can see whether your other devices already have a library in iCloud." }
         switch await ICloudWatch.hasLibrary(in: folder) {
-        case nil: return "iCloud did not answer. Try again in a moment."
+        case nil: return "iCloud has not sent everything yet. Try again in a moment."
         case false?:
-            guard VaultStore.startLibrary(in: folder) else { return "Your library could not be started in iCloud Drive. Try again in a moment." }
+            guard await Task.detached(operation: { VaultStore.startLibrary(in: folder) }).value else { return "Your library could not be started in iCloud Drive. Try again in a moment." }
         case true?:
             guard await arrived(folder) else { return "Your library in iCloud is still arriving. Try again in a moment." }
         }
         // Meetings in a folder chosen before come along; that folder is left as it is
-        if let old = vault.rootURL, old.standardizedFileURL != folder.standardizedFileURL {
-            if let why = await housekeeper.copyLibrary(from: old, to: folder) { return why }
+        let source = old.flatMap { $0.standardizedFileURL == folder.standardizedFileURL ? nil : $0 }
+        let moved = await housekeeper.moveLibrary(from: source, to: folder, evenWithout: evenWithout) {
+            if let why = self.shareKeys() { return why }
+            ICloud.rememberAccount()
+            vault.openICloud(folder)
+            return nil
         }
-        vault.openICloud(folder)
+        if let why = moved.problem { return why }
+        let files = "\(moved.unreadable) file\(moved.unreadable == 1 ? "" : "s")"
+        if moved.unreadable > 0, !evenWithout {
+            evenWithout = true
+            return "\(files) in your folder can't be read, perhaps because iCloud is still bringing them. Your folder is still in use. Wait a moment and try again; if they still can't be read then, your meetings move without them."
+        }
+        evenWithout = false
         await housekeeper.run(vault: vault)
-        return nil
+        return moved.unreadable > 0 ? "Your meetings are in iCloud now, except \(files) that could not be read. Your folder still has everything it had." : nil
     }
 
     /// The marker of a library another device started, asked for and waited for
@@ -183,7 +258,8 @@ final class ICloudSwitch {
         let marker = folder.appendingPathComponent("quire-format.json")
         for _ in 0..<20 {
             try? FileManager.default.startDownloadingUbiquitousItem(at: marker)
-            if let data = try? Data(contentsOf: marker), (try? parseMarker(data)) != nil { return true }
+            // Reading may wait for a download: never on the main thread
+            if await Task.detached(operation: { (try? Data(contentsOf: marker)).map { (try? parseMarker($0)) != nil } ?? false }).value { return true }
             try? await Task.sleep(for: .seconds(1))
         }
         return false

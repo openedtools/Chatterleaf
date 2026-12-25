@@ -148,7 +148,7 @@ struct RemoveKeyButton: View {
     @State private var asking = false
     var body: some View {
         Button("Remove key", role: .destructive) { if ICloudSwitch.shared.isOn { asking = true } else { remove() } }.settingLink(danger: true)
-            .alert("Remove this key from all your devices?", isPresented: $asking) {
+            .alert("Remove this key from all your devices that sync?", isPresented: $asking) {
                 Button("Cancel", role: .cancel) {}
                 Button("Remove everywhere", role: .destructive, action: remove)
             } message: { Text("It is in iCloud Keychain, so your other devices with Sync with iCloud on lose it too.") }

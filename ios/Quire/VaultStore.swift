@@ -24,6 +24,8 @@ final class VaultStore {
     private var root: URL?
     /// The vault folder, for writing the phone's own meetings (the writer checks it is a vault)
     var rootURL: URL? { root }
+    /// Whether the folders shown are all there are: not while the library is still being found or read
+    var knowsFolders: Bool { !isChosen || state == .ready }
     /// A vault folder is set, even when it cannot be reached right now (Off audio waits for it)
     var isChosen: Bool { root != nil || ICloud.holdsLibrary || UserDefaults.standard.data(forKey: bookmarkKey) != nil }
     private var accessing = false
@@ -37,6 +39,8 @@ final class VaultStore {
     /// Set while the library is Chatterleaf's own folder in iCloud: tells when files arrive
     private var watch: ICloudWatch?
     private var finding: Task<Void, Never>?
+    /// Files iCloud has not taken yet, and those it could not take
+    private(set) var leaving = (waiting: 0, refused: 0)
 
     init() {
         // Tests and screenshots point at a generated vault; the app itself uses the bookmark
@@ -58,9 +62,15 @@ final class VaultStore {
     /// in the app's own folder and moves later, as when a chosen folder cannot be reached.
     func findICloud() {
         guard ICloud.holdsLibrary, root == nil, finding == nil else { return }
+        // Another Apple Account's iCloud is not the library this was turned on for
+        guard ICloud.sameAccount() else {
+            state = .failed(ICloud.otherAccount)
+            return
+        }
         state = .loading
         finding = Task {
             let folder = await ICloud.folder()
+            guard !Task.isCancelled else { return }
             finding = nil
             guard ICloud.holdsLibrary, root == nil else { return }
             if let folder { openICloud(folder) } else { state = .failed(ICloud.unavailable) }
@@ -68,9 +78,10 @@ final class VaultStore {
     }
 
     /// Before recordings are moved in: the folder, when iCloud holds the library
+    /// (No longer than half a minute: what is on this device goes on without it.)
     func waitForICloud() async {
         findICloud()
-        await finding?.value
+        for _ in 0..<120 where finding != nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(250)) }
     }
 
     /// Opens Chatterleaf's own folder in iCloud and follows what other devices change in it
@@ -80,13 +91,18 @@ final class VaultStore {
         open(folder, remember: false)
         watch?.stop()
         let watch = ICloudWatch()
-        watch.follow { [weak self] in self?.reload() }
+        watch.follow { [weak self, weak watch] in
+            if let watch { self?.leaving = watch.leaving }
+            self?.reload()
+        }
         self.watch = watch
     }
 
     /// Somebody else signed in to iCloud, or nobody is: the folder is another one now
     func iCloudAccountChanged() {
         guard ICloud.holdsLibrary else { return }
+        finding?.cancel()
+        finding = nil
         close()
         findICloud()
     }
@@ -118,11 +134,15 @@ final class VaultStore {
         root = nil
         folderName = nil
         contents = VaultContents()
+        leaving = (0, 0)
         state = .none
     }
 
     func forget() {
+        finding?.cancel()
+        finding = nil
         close()
+        if ICloud.holdsLibrary { PendingFolders().forgetMoved() }
         ICloud.holdsLibrary = false
         UserDefaults.standard.removeObject(forKey: bookmarkKey)
     }
@@ -192,7 +212,7 @@ final class VaultStore {
 
     /// Nothing in the folder but what the system keeps there. A file iCloud has yet to download
     /// (".name.icloud") counts as something.
-    static func isEmptyFolder(_ url: URL) -> Bool {
+    nonisolated static func isEmptyFolder(_ url: URL) -> Bool {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return false }
@@ -200,7 +220,7 @@ final class VaultStore {
     }
 
     /// Makes an empty folder a Chatterleaf library, so a person with no computer can sync too.
-    static func startLibrary(in url: URL) -> Bool {
+    nonisolated static func startLibrary(in url: URL) -> Bool {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         guard isEmptyFolder(url) else { return false }

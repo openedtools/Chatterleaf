@@ -40,13 +40,13 @@ Each provider handles what it receives under its own privacy policy and your agr
 ## Changing your mind
 
 * Turn off cloud services, or stop sending to one provider, in Settings at any time. Nothing more is sent from then on. To have a provider delete what it already received, use that provider's own tools.
-* Turn off Sync with iCloud in Settings. Your meetings stay in iCloud Drive, and your keys in iCloud Keychain and on that device, until you delete them.
+* Turn off Sync with iCloud in Settings. Your meetings stay in iCloud Drive until you delete them there, and your keys in iCloud Keychain until you remove them on a device where sync is on.
 * Stop using a synced folder in Settings. The files already there stay until you delete them.
 * Turn off the microphone for Chatterleaf in your device's settings.
 
 ## Keeping and deleting
 
-You decide how long audio is kept: not at all, for a set time, or until you delete it. On a computer, audio that could not be turned into text yet is kept until it is, or until you delete it. Deleting a meeting deletes its recording, transcript, notes and summary from the app and from your synced folder. When you delete it on a computer that uses a synced folder, its notes and summary are first kept in that folder's `_trash` for 30 days and its transcript file for 7 days, and Chatterleaf removes them the next time it runs after that. A small file saying that a meeting was deleted, without its name or content, stays so that your other devices delete it too. Copies in device backups, or in a sync service's recently deleted files, are outside Chatterleaf's control. Deleting the app removes what it stored on that device. API keys stay in the system's key store until you remove them in Settings; while Sync with iCloud is on, removing one removes it from all your devices. Because we never receive your data, we have none to look up or delete for you.
+You decide how long audio is kept: not at all, for a set time, or until you delete it. On a computer, audio that could not be turned into text yet is kept until it is, or until you delete it. Deleting a meeting deletes its recording, transcript, notes and summary from the app and from your synced folder. When you delete it on a computer that uses a synced folder, its notes and summary are first kept in that folder's `_trash` for 30 days and its transcript file for 7 days, and Chatterleaf removes them the next time it runs after that. A small file saying that a meeting was deleted, without its name or content, stays so that your other devices delete it too. Copies in device backups, or in a sync service's recently deleted files, are outside Chatterleaf's control. Deleting the app removes what it stored on that device. API keys stay in the system's key store until you remove them in Settings; while Sync with iCloud is on, removing one removes it from all your devices that sync. Because we never receive your data, we have none to look up or delete for you.
 
 ## People you record
 

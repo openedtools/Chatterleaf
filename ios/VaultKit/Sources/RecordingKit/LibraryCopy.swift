@@ -15,7 +15,14 @@ public struct LibraryCopy: Equatable, Sendable {
     public var meetings = 0
     /// Folder IDs of the old library that are another folder's in the new one (the same name)
     public var folders: [String: String] = [:]
+    /// Meetings, transcripts and people that are in the old library but could not be read there
+    public var unreadable = 0
+
+    public init() {}
 }
+
+/// Who deleted something and when, as its mark says
+private struct DeletionMark: Decodable { let id: String, deleted_at: String, deleted_by: String }
 
 extension VaultWriter {
     /// Brings every meeting, folder, person and deletion mark of the library at `source` into this
@@ -30,12 +37,23 @@ extension VaultWriter {
         guard theirs.waitingForICloud == 0, ours.waitingForICloud == 0 else { throw LibraryCopyError.stillArriving }
         var result = LibraryCopy()
 
-        // Marks first, so nothing deleted is copied for a moment. A mark never removes what is here.
+        result.unreadable = ["note", "person", "folder"].reduce(0) { $0 + (theirs.skipped[$1] ?? 0) }
+
+        // Marks first, so nothing deleted is copied for a moment. A mark removes a meeting that is
+        // here only when the device that recorded it deleted it, after this copy was made.
         let deletedHere = marks()
         let deletedThere = from.marks()
-        for (id, data) in deletedThere where deletedHere[id] == nil && find(id) == nil && !ours.folders.contains(where: { $0.id == id }) {
+        for (id, data) in deletedThere where deletedHere[id] == nil && !ours.folders.contains(where: { $0.id == id }) {
+            var deletedBy: String?
+            if let path = find(id) {
+                guard let mark = try? JSONDecoder().decode(DeletionMark.self, from: data),
+                      let note = try? parseNote(try coordinatedRead(root.appendingPathComponent(path))),
+                      note.updatedBy == mark.deleted_by, mark.deleted_at >= note.updated else { continue }
+                deletedBy = mark.deleted_by
+            }
             _ = try ownDir("_trash")
             try put(data, at: try ownDir("_trash/\(id)").appendingPathComponent("_deleted.json"))
+            if let deletedBy { finishDeletion(id, deviceID: deletedBy) }
         }
 
         // Folders keep their ID, so every device goes on knowing them; one with the same name is used
@@ -55,27 +73,39 @@ extension VaultWriter {
         }
 
         // People before the meetings that name them
-        _ = try adoptPeople(theirs.people)
+        let people = theirs.people.filter { deletedHere[$0.id] == nil }
+        result.unreadable += people.count - (try adoptPeople(people)).count
 
         for meeting in theirs.meetings where deletedHere[meeting.id] == nil {
-            guard let path = from.find(meeting.id) else { continue }
+            guard let path = from.find(meeting.id) else {
+                result.unreadable += 1
+                continue
+            }
             let old = from.root.appendingPathComponent(path)
             let data = try from.coordinatedRead(old)
             let note = try parseNote(data)
+            // The transcript's name is never taken from a file without being checked: it has to be the
+            // one its ID and hash give
+            var side: (name: String, data: Data)?
+            if let ref = note.transcript, isSHA256(ref.sha256), ref.file == sidecarName(noteID: note.id, sha256: ref.sha256),
+               let data = try? from.coordinatedRead(old.deletingLastPathComponent().appendingPathComponent(ref.file)), sha256Hex(data) == ref.sha256 {
+                side = (ref.file, data)
+            }
+            if note.transcript != nil, side == nil { result.unreadable += 1 }
             var dir = root
             if let there = find(note.id) {
                 let known = try parseNote(try coordinatedRead(root.appendingPathComponent(there)))
-                guard note.rev > known.rev, note.updatedBy == known.updatedBy else { continue }
                 dir = root.appendingPathComponent(there).deletingLastPathComponent()
+                guard note.rev > known.rev, note.updatedBy == known.updatedBy else {
+                    // A transcript that had not arrived the last time
+                    if let side, known.transcript?.sha256 == note.transcript?.sha256 { try put(side.data, at: dir.appendingPathComponent(side.name)) }
+                    continue
+                }
             } else if let folder = meeting.folderID.flatMap({ home[$0] }) {
                 dir = root.appendingPathComponent(try directory(of: folder))
             }
-            // The transcript first, as always (sync-format section 15). A name is never taken from a file
-            // without being checked: it has to be the one its ID and hash give.
-            if let ref = note.transcript, isSHA256(ref.sha256), ref.file == sidecarName(noteID: note.id, sha256: ref.sha256),
-               let side = try? from.coordinatedRead(old.deletingLastPathComponent().appendingPathComponent(ref.file)), sha256Hex(side) == ref.sha256 {
-                try put(side, at: dir.appendingPathComponent(ref.file))
-            }
+            // The transcript first, as always (sync-format section 15)
+            if let side { try put(side.data, at: dir.appendingPathComponent(side.name)) }
             try put(data, at: dir.appendingPathComponent("\(note.id).md"))
             result.meetings += 1
         }

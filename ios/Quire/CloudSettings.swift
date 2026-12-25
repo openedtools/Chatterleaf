@@ -91,6 +91,8 @@ final class SavedKeys {
 
     func removeSoniox() {
         Keychain.remove(account: sonioxAccount)
+        // Asked for again by name: a key arriving from another device must not start sending
+        UserDefaults.standard.set(false, forKey: sonioxAgreedKey)
         refresh()
     }
 
@@ -103,6 +105,7 @@ final class SavedKeys {
 
     func remove(_ provider: CloudProvider) {
         Keychain.remove(provider)
+        setAgreed(false, to: provider)
         providers.remove(provider)
     }
 }
@@ -209,12 +212,18 @@ enum Keychain {
     }
 
     static func read(account: String, synced: Bool) -> String? {
+        value(account: account, synced: synced).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Empty for a synced key that was removed: the other devices see that it is gone, which is not
+    /// the same as iCloud Keychain being off
+    private static func value(account: String, synced: Bool) -> String? {
         var find = query(account, synced: synced)
         find[kSecReturnData as String] = true
         find[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         guard SecItemCopyMatching(find as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
-              let key = String(data: data, encoding: .utf8), !key.isEmpty else { return nil }
+              let key = String(data: data, encoding: .utf8) else { return nil }
         return key
     }
 
@@ -229,22 +238,42 @@ enum Keychain {
     /// While keys sync, removing one removes it from every device: the person is asked first
     static func remove(account: String) {
         SecItemDelete(query(account, synced: false) as CFDictionary)
-        if ICloud.isOn { SecItemDelete(query(account, synced: true) as CFDictionary) }
+        if ICloud.isOn, (try? write("", account: account, synced: true)) == nil { SecItemDelete(query(account, synced: true) as CFDictionary) }
     }
+
+    #if DEBUG
+    /// Tests start and end with no keys at all
+    static func wipe() {
+        for account in accounts { for synced in [true, false] { SecItemDelete(query(account, synced: synced) as CFDictionary) } }
+    }
+    #endif
 
     /// Puts this device's keys in iCloud Keychain. One that is already there, from another device,
     /// is used instead. This device's own copies stay until syncing stops, and are not read.
+    /// All or none: when one cannot be written, those written before it are taken back.
     static func startSyncing() throws {
-        for account in accounts where read(account: account, synced: true) == nil {
-            if let key = read(account: account, synced: false) { try write(key, account: account, synced: true) }
+        var written: [(account: String, before: String?)] = []
+        do {
+            for account in accounts where read(account: account, synced: true) == nil {
+                guard let key = read(account: account, synced: false) else { continue }
+                let before = value(account: account, synced: true)
+                try write(key, account: account, synced: true)
+                written.append((account, before))
+            }
+        } catch {
+            for (account, before) in written {
+                if let before { try? write(before, account: account, synced: true) } else { SecItemDelete(query(account, synced: true) as CFDictionary) }
+            }
+            throw error
         }
     }
 
     /// Keeps the synced keys on this device. Those in iCloud Keychain stay for the other devices:
-    /// deleting one here would delete it everywhere.
+    /// deleting one here would delete it everywhere. One removed on another device goes here too.
     static func stopSyncing() throws {
         for account in accounts {
-            if let key = read(account: account, synced: true) { try write(key, account: account, synced: false) }
+            guard let key = value(account: account, synced: true) else { continue }
+            if key.isEmpty { SecItemDelete(query(account, synced: false) as CFDictionary) } else { try write(key, account: account, synced: false) }
         }
     }
 

@@ -44,8 +44,7 @@ struct QuireApp: App {
             nonisolated(unsafe) let task = task
             let work = Task { @MainActor in
                 Housekeeper.scheduleBackground()
-                await vault.waitForICloud()
-                await housekeeper.run(vault: vault)
+                await housekeeper.runWithICloud(vault: vault)
                 task.setTaskCompleted(success: !Task.isCancelled)
             }
             // iOS ends the time it gave: stop, and the next run carries on (every step is safe to repeat)
@@ -69,10 +68,7 @@ struct QuireApp: App {
             case .active:
                 // A key may have come from another device, or iCloud Drive been turned on
                 SavedKeys.shared.refresh()
-                Task {
-                    await vault.waitForICloud()
-                    await housekeeper.run(vault: vault)
-                }
+                Task { await housekeeper.runWithICloud(vault: vault) }
             case .background: Housekeeper.scheduleBackground()
             default: break
             }

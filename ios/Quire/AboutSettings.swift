@@ -14,7 +14,7 @@ struct PrivacyView: View {
         ("Sync with iCloud", "Off until you turn it on. Then your meetings are kept in your own iCloud Drive and your API keys in iCloud Keychain, under your Apple Account. Audio and voiceprints are not. Chatterleaf's makers can see none of it."),
         ("Your folder", "If you choose a folder to sync instead, Chatterleaf writes meetings there as plain files. A folder in iCloud Drive is uploaded by Apple, under your Apple account."),
         ("The models", "Parakeet, and the speaker model for Detect speakers, are each downloaded once from Hugging Face, when you ask. Like any website, it sees your internet address. If you choose Apple's speech model instead, iOS fetches it from Apple when it is not here yet. Nothing about your meetings is sent."),
-        ("Deleting", "Delete a meeting and its files go with it. Deleting the app removes what is only on this iPhone, and leaves iCloud and your synced folder alone. Cloud keys stay in the Keychain until you tap Remove key; while Sync with iCloud is on, that removes them from all your devices."),
+        ("Deleting", "Delete a meeting and its files go with it. Deleting the app removes what is only on this iPhone, and leaves iCloud and your synced folder alone. Cloud keys stay in the Keychain until you tap Remove key; while Sync with iCloud is on, that removes them from all your devices that sync."),
     ]
 
     var body: some View {

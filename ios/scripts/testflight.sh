@@ -65,6 +65,7 @@ cp "$here/Quire/Quire.entitlements" "$work/app.entitlements"
 /usr/libexec/PlistBuddy -c "Add :com.apple.developer.icloud-container-environment string Production" "$work/app.entitlements"
 for part in "$app"/Frameworks/* "$app"/PlugIns/*; do [[ -e "$part" ]] && codesign --force --sign - "$part"; done
 codesign --force --sign - --entitlements "$work/app.entitlements" "$app"
+codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q "iCloud.com.openedtools.notes" || { echo "The app has no iCloud folder, so it is not uploaded." >&2; exit 1; }
 
 destination=export
 [[ $upload == 1 ]] && destination=upload

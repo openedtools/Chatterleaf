@@ -239,7 +239,7 @@ struct RootView: View {
         // A folder that has gone since falls back to no folder; while the vault is still being
         // read the folder is kept, and the move into the vault copes if it has gone
         let folderID = defaults.string(forKey: lastFolderKey).flatMap { id in
-            (vault.rootURL != nil && vault.state != .ready) || vault.folders.contains { $0.id == id } ? id : nil
+            !vault.knowsFolders || vault.folders.contains { $0.id == id } ? id : nil
         }
         begin(LiveRecording(recorder: Recorder(transcriber: transcriber), transcriptOnly: defaults.bool(forKey: "transcriptOnly"), folderID: folderID))
     }
@@ -821,7 +821,9 @@ struct MeetingsView: View {
         .folderNaming($naming, name: $folderName)
         .folderDeleting($deleting)
         .overlay {
-            if vault.rootURL != nil ? vault.contents.meetings.isEmpty && waiting.isEmpty : vault.local.meetings.isEmpty && vault.folders.isEmpty {
+            if vault.rootURL == nil, vault.isChosen, vault.local.meetings.isEmpty {
+                if case let .failed(why) = vault.state { EmptyPage(title: "Your library can't be reached", detail: why) } else { ProgressView("Finding your meetings in iCloud").tint(Theme.accentStrong) }
+            } else if vault.rootURL != nil ? vault.contents.meetings.isEmpty && waiting.isEmpty : vault.local.meetings.isEmpty && vault.folders.isEmpty {
                 EmptyPage(title: "No meetings yet", detail: "Meetings from all your devices appear here.")
             } else if !query.trimmingCharacters(in: .whitespaces).isEmpty && searched == query && hits.isEmpty {
                 ContentUnavailableView.search(text: query)

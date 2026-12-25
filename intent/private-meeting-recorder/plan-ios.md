@@ -244,6 +244,10 @@ Status: asked for and approved by the owner on 2026-12-25. Covers F-IOS-VAULT-6,
 * **IS2. Joining, not doubling.** Before a library is started, iCloud is asked what it holds. Offline, or with no answer in 30 seconds, nothing is started. Two devices turned on in the same moment can still both write the marker; iCloud keeps one, and no meeting depends on which.
 * **IS3. Coming from a folder.** Everything is copied, read back, and the old folder is never written. Folders keep their ID, or join one of the same name. Meetings deleted in iCloud stay deleted. Nothing is copied while files are still arriving.
 * **IS4. Keys.** Copied to iCloud Keychain, never moved, and never written over one that is there. This device's own copy is not read while the switch is on. Turning it off copies the synced key back and deletes nothing from iCloud, because that would delete it on every device.
+* **IS5. Nothing half on.** Keys go to iCloud and the library changes in one last step, after everything that can fail. Work waiting behind the move finds the new library. Files of the old folder that cannot be read stop the first try and are counted for the person; a second try goes on without them.
+* **IS6. Removed is not missing.** A key removed on one device leaves an empty entry in iCloud Keychain, so the others know it is gone and do not send theirs back.
+* **IS7. Another Apple Account.** The library opens only in the iCloud it was turned on for. After a change, recordings stay on the device until the person turns the switch off and on.
+* **Independent review:** 20 findings before the first pull request; the ones that could lose or bring back a meeting or a key are fixed, with tests.
 * **Not proven by tests:** the journey between two real devices, and iCloud Keychain being off on one of them (iOS does not tell apps).
 
 ## Your checklist after I1 (needs your phone and a Mac)
