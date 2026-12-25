@@ -66,6 +66,17 @@ private let people = [person("lou", "Lou Marsh"), person("me", "Sam Lee"), perso
     #expect(book.all.first { $0.by == ["priya"] }?.item.due == "Friday")
 }
 
+/// Two people are called Sam, so the name alone says who; what the notes have stands once
+@Test func aNameTwoPeopleHaveIsListedOnce() {
+    let two = people + [person("park", "Sam Park")]
+    let table = "| Owner | Task |\n| --- | --- |\n"
+    func owners(_ notes: String, _ summary: String) -> [[String]] {
+        PromiseBook(me: nil, people: two, notes: [meeting("walk", notes, summary: table + summary)], now: met).all.map { $0.owners.map(\.name) }
+    }
+    #expect(owners("- [ ] Sam and Priya: Order soil", "| Sam, Priya | Order soil |") == [["Sam", "Priya"]])
+    #expect(owners("- [ ] Sam: Order soil", "| Priya | Order soil |") == [["Sam"], ["Priya"]], "somebody else took it on too")
+}
+
 @Test func returnGoesOnWithAList() {
     /// The notes after Return was pressed where "|" stands
     func typed(_ text: String) -> String {
@@ -79,6 +90,8 @@ private let people = [person("lou", "Lou Marsh"), person("me", "Sam Lee"), perso
     #expect(typed("  * One|") == "  * One\n  * ")
     #expect(typed("- [ ] One\n- [ ] |") == "- [ ] One\n", "an empty item ends the list")
     #expect(typed("- One\n- |\nMore") == "- One\n\nMore")
+    #expect(typed("- [x] |Sam: Done it\nMore") == "- [ ] \n- [x] Sam: Done it\nMore", "pushed down whole")
+    #expect(typed("- |Two") == "- \n- Two")
     #expect(typed("Plain words|") == "Plain words\n")
     #expect(typed("- [ ] One\n|") == "- [ ] One\n\n", "an empty line is no list")
     #expect(typed("- [ ] 🌱 Seeds| for all") == "- [ ] 🌱 Seeds\n- [ ]  for all")

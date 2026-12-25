@@ -132,7 +132,7 @@ public func everyPromise(in note: Note, me: String?, names: NamesKnown, now: Dat
     }
     let typed = notes.map { noted($0) { !names.could($0, in: note).isEmpty } } ?? []
     var out: [Promised] = []
-    var said: [String: (by: Set<String>, unsure: Bool)] = [:]
+    var said: [String: (by: [PromiseOwner], unsure: Bool)] = [:]
     for (n, t) in typed.enumerated() {
         let (who, owner): ([PromiseOwner], String) = switch t.whose {
         case .mine: ([mine], "You")
@@ -141,7 +141,7 @@ public func everyPromise(in note: Note, me: String?, names: NamesKnown, now: Dat
         }
         let p = promise("n\(n)", ActionItem(owner: owner, task: t.task, due: t.due), who, line: t.line, nth: t.nth, done: t.done)
         let words = sameWords(t.task)
-        said[words] = (p.by.union(said[words]?.by ?? []), p.by.isEmpty || said[words]?.unsure == true)
+        said[words] = ((said[words]?.by ?? []) + who, who.isEmpty || said[words]?.unsure == true)
         out.append(p)
     }
     for (n, item) in everyTask(summary ?? "").enumerated() {
@@ -150,7 +150,8 @@ public func everyPromise(in note: Note, me: String?, names: NamesKnown, now: Dat
         // A summary that tidied the notes says the same again: the note's own line stands
         if let had = said[sameWords(item.task)] {
             if had.unsure { continue }
-            who.removeAll { $0.id.map(had.by.contains) ?? false }
+            // Someone the library does not know, or two of that name, is told by the name
+            who.removeAll { one in had.by.contains { one.id == nil ? $0.id == nil && $0.name.lowercased() == one.name.lowercased() : $0.id == one.id } }
             if who.isEmpty { continue }
         }
         out.append(promise("\(n)", item, who))

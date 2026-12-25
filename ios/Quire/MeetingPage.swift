@@ -100,7 +100,7 @@ private struct MeetingWorkspace: View {
                 }
             }
             .onChange(of: split, initial: true) { _, split in if split, pane == .transcript { pane = .notes } }
-            .onChange(of: workspace.sought, initial: true) { _, words in if let words { show(words, split: split) } }
+            .onChange(of: workspace.sought, initial: true) { _, found in if let found, found.meeting == current.id { show(found.words, split: split) } }
         }
         .task(id: sought) {
             guard sought != nil else { return }
@@ -609,6 +609,7 @@ struct NotesEditor: View {
         // Let go of first: a place in the old text means nothing in the new
         selection = nil
         text = new
+        typed.length = (new as NSString).length
         let end = String.Index(utf16Offset: change.range.location + (change.text as NSString).length, in: new)
         selection = TextSelection(insertionPoint: end)
     }
@@ -643,16 +644,21 @@ struct NotesEditor: View {
                 }
                 // Return goes on with a list; as typing, so undo takes it back
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { note in
-                    guard let view = note.object as? UITextView, view.markedTextRange == nil else { return }
+                    guard let view = note.object as? UITextView, view.accessibilityLabel == nil || view.accessibilityLabel == "My notes" else { return }
                     let (length, before) = (view.textStorage.length, typed.length)
                     typed.length = length
+                    // Not while a word is being composed, and not for what Undo puts back
+                    guard view.markedTextRange == nil, view.undoManager?.isUndoing != true, view.undoManager?.isRedoing != true else { return }
                     // One letter more, in these notes and not in Ask's field beside them
-                    guard length == before + 1, abs((text as NSString).length - length) <= 1, view.accessibilityLabel == nil || view.accessibilityLabel == "My notes" else { return }
+                    guard length == before + 1, abs((text as NSString).length - length) <= 1 else { return }
                     guard let more = afterReturn(view.text, at: view.selectedRange.location),
                           let from = view.position(from: view.beginningOfDocument, offset: more.range.location),
                           let to = view.position(from: from, offset: more.range.length), let range = view.textRange(from: from, to: to) else { return }
                     view.replace(range, withText: more.text)
                 }
+                // Words that came another way (a sync, an answer added) count too, once the key just
+                // pressed has been seen to
+                .onChange(of: text) { Task { typed.length = (text as NSString).length } }
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text("Write your notes...").italic().foregroundStyle(Theme.inkMuted).padding(.leading, 5).padding(.top, 8)

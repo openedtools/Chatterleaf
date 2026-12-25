@@ -679,6 +679,8 @@ struct HomeRow: View {
     let title: String
     var subtitle: String? = nil
     var detail: String? = nil
+    /// Drawn with the arrow the folder rows have
+    var opens = false
     @Environment(\.dynamicTypeSize) private var textSize
     var body: some View {
         let stacked = textSize.isAccessibilitySize
@@ -690,6 +692,7 @@ struct HomeRow: View {
             }
             Spacer(minLength: 8)
             if !stacked, let detail { Text(detail).font(.footnote).foregroundStyle(Theme.inkMuted).lineLimit(1) }
+            if opens { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.inkMuted).accessibilityHidden(true) }
         }
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1001,9 +1004,17 @@ struct MeetingList: View {
     }
 }
 
+/// A length in words: "20:00" beside a date reads as a time of day
+func howLong(_ seconds: Double) -> String {
+    let minutes = Int((seconds / 60).rounded())
+    if minutes < 1 { return "\(max(Int(seconds), 0)) sec" }
+    if minutes < 60 { return "\(minutes) min" }
+    return minutes % 60 == 0 ? "\(minutes / 60) hr" : "\(minutes / 60) hr \(minutes % 60) min"
+}
+
 /// Beside a name in a list: the short date, then how long
 func listSubtitle(_ note: Note) -> String {
-    [shortDate(meetingLabel(note)), note.durationS.map { clock(Double($0)) }].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
+    [shortDate(meetingLabel(note)), note.durationS.map { howLong(Double($0)) }].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
 func subtitle(_ note: Note) -> String {

@@ -14,7 +14,13 @@ enum Page: Hashable {
 @MainActor
 @Observable
 final class Workspace {
-    var page: Page = .home { didSet { if page != oldValue { openOver = false } } }
+    var page: Page = .home {
+        didSet {
+            if page != oldValue { openOver = false }
+            // Never shown there: not for a later visit
+            if sought != nil { sought = nil }
+        }
+    }
     /// The sidebar beside the page, as it was left
     var pinnedOpen = UserDefaults.standard.object(forKey: "sidebarOpen") as? Bool ?? true {
         didSet { UserDefaults.standard.set(pinnedOpen, forKey: "sidebarOpen") }
@@ -24,7 +30,7 @@ final class Workspace {
     var openFolders: Set<String> = []
     var query = ""
     /// The words a search result was opened for, until its page has shown them
-    var sought: Sought?
+    var sought: Found?
     /// A new meeting that holds nothing yet, so it is not a file (F-PAD-8)
     var draft: VaultMeeting?
     var reminderShown = false
@@ -433,8 +439,8 @@ private struct MeetingTreeView: View {
     @ViewBuilder private var found: some View {
         ForEach(hits) { hit in
             Button {
-                workspace.sought = hit.sought
                 workspace.page = .meeting(hit.id)
+                workspace.sought = hit.sought.map { Found(meeting: hit.id, words: $0) }
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meetingLabel(hit.meeting.note).title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(2)

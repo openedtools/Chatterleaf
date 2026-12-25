@@ -167,7 +167,7 @@ final class NotesUITests: XCTestCase {
             var note = typedMeeting(title: title, now: Date().addingTimeInterval(-86_400 * days), deviceID: by)
             note.body = body
             note.speakers = people.enumerated().map { Speaker(slot: Int64($0 + 1), name: $1.name, person: $1.id) }
-            try Data(renderNote(note).utf8).write(to: vault.appendingPathComponent("\(title).md"))
+            try Data(renderNote(note).utf8).write(to: vault.appendingPathComponent("\(note.id).md"))
         }
         try meeting("Garden walk", days: 12, by: device, "\n## Notes\n\n- [ ] Send the map by Friday\n- [ ] Sam: Bring the wheelbarrow\n- [x] Nora: Find the key\n")
         try meeting("Spring fair plan", days: 2, by: "dev-0a0b0c0d", "\n## Summary\n\n## Action Items\n\n| Owner | Task | Due |\n| --- | --- | --- |\n| Nora Rivera | Book the village hall in case it rains | Friday |\n| TBD | Order the soil | |\n")
@@ -219,7 +219,7 @@ final class NotesUITests: XCTestCase {
         let from = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Garden walk'")).firstMatch
         reach(app, from, "the meeting")
         from.tap()
-        XCTAssertTrue(app.buttons["My notes"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Notes"].firstMatch.waitForExistence(timeout: 10))
         // After closing and opening the app, the tick kept here is still there
         app.terminate()
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = nil
@@ -302,8 +302,10 @@ final class NotesUITests: XCTestCase {
         XCTAssertEqual(editor.value as? String, "- [ ] Rake\n- [ ] Sweep\nPlain\n")
         keep("list")
         app.buttons["Done"].firstMatch.tap()
-        let file = { FileManager.default.enumerator(at: self.vault.appendingPathComponent("Garden"), includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.first { $0.pathExtension == "md" } }
-        for _ in 0..<40 where file() == nil { Thread.sleep(forTimeInterval: 0.25) }
-        XCTAssertTrue(try String(contentsOf: XCTUnwrap(file(), "saved in the folder"), encoding: .utf8).contains("- [ ] Sweep"))
+        // Saved on the iPhone first, and in the folder's list at once
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5) || app.staticTexts["Garden"].exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dec' OR label CONTAINS 'Rake'")).firstMatch.waitForExistence(timeout: 10), "in the folder it was started from")
+        keep("folder")
     }
 }

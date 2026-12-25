@@ -230,7 +230,11 @@ final class VaultStore {
                 return filed == folderID
             }
         }
-        return contents.meetings.filter { $0.folderID == folderID }
+        let there = contents.meetings.filter { $0.folderID == folderID }
+        guard let folderID else { return there }
+        // Made here for this folder and not in it yet: listed at once, not after the next sync
+        let filedIn = PendingFolders().all
+        return newestFirst(there + onlyHere.filter { filedIn[$0.id] == folderID })
     }
 }
 

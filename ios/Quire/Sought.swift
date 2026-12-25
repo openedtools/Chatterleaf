@@ -4,6 +4,12 @@
 import RecordingKit
 import SwiftUI
 
+/// Words found in one meeting, on the way to its page
+struct Found: Equatable {
+    let meeting: String
+    let words: Sought
+}
+
 extension Sought {
     /// What `scrollTo` finds the tinted line by
     static let mark = "sought"
@@ -26,15 +32,25 @@ extension EnvironmentValues {
 
 extension View {
     /// The line that was looked for
-    @ViewBuilder func sought(_ yes: Bool) -> some View {
-        if yes {
-            padding(.horizontal, 6).padding(.vertical, 3)
-                .background(Theme.accentTint, in: .rect(cornerRadius: 6))
-                .padding(.horizontal, -6).padding(.vertical, -3)
-                .id(Sought.mark)
-        } else {
-            self
-        }
+    func sought(_ yes: Bool) -> some View { modifier(SoughtLine(yes: yes)) }
+}
+
+/// The line stays the same one as its tint goes, so VoiceOver, taken to it, stays there
+private struct SoughtLine: ViewModifier {
+    let yes: Bool
+    @AccessibilityFocusState private var focused: Bool
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if yes { RoundedRectangle(cornerRadius: 6).fill(Theme.accentTint).padding(.horizontal, -6).padding(.vertical, -3).id(Sought.mark) }
+            }
+            .accessibilityFocused($focused)
+            .task(id: yes) {
+                guard yes else { return }
+                // Scrolled to first
+                try? await Task.sleep(for: .milliseconds(700))
+                if !Task.isCancelled { focused = true }
+            }
     }
 }
 
