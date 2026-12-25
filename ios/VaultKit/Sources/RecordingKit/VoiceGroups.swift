@@ -65,7 +65,8 @@ public func groupVoices(_ lines: [MeasuredLine], people: Int?) -> [Int64] {
         let long = lasting(countedSeconds)
         count = min(JoinTree((long.count < 4 ? anchors : long).map { own[$0] }).guess(), anchors.count)
     }
-    let groups = JoinTree(anchorPrints).cut(into: count)
+    let tree = JoinTree(anchorPrints)
+    let groups: [Int?] = people == nil ? tree.cut(intoPeople: count) : tree.cut(into: count)
     let first = (0..<count).map { g in centre(anchorPrints.indices.lazy.filter { groups[$0] == g }.map { anchorPrints[$0] }, width) }
 
     var centres = first
@@ -83,7 +84,7 @@ public func groupVoices(_ lines: [MeasuredLine], people: Int?) -> [Int64] {
     if people != nil, (0..<count).contains(where: { !who.contains($0) }) {
         // A group emptied on the way: the number the person gave is kept
         for (k, i) in measured.enumerated() { who[i] = closest(centred[k], first) }
-        for (k, g) in zip(anchors, groups) { who[measured[k]] = g }
+        for (k, g) in zip(anchors, groups) where g != nil { who[measured[k]] = g }
     }
     for i in who.indices where who[i] == nil { who[i] = who[..<i].last { $0 != nil } ?? who[i...].first { $0 != nil } ?? nil }
     var numbers: [Int: Int64] = [:]
@@ -178,9 +179,25 @@ struct JoinTree {
             let fit = fit(cut(into: count), count)
             if fit > best.fit { best = (count, fit) }
         }
+        return max(1, solid(cut(into: best.count)).count)
+    }
+
+    /// The groups that hold enough to be a person, the largest first
+    private func solid(_ groups: [Int]) -> [Int] {
         var size = [Int: Int]()
-        for g in cut(into: best.count) { size[g, default: 0] += 1 }
-        return max(1, size.values.count { Double($0) >= leastShare * Double(leaves) })
+        for g in groups { size[g, default: 0] += 1 }
+        return size.filter { Double($0.value) >= leastShare * Double(leaves) }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+    }
+
+    /// This many groups that are each a person, for a guessed number: cut until so many hold enough,
+    /// so that a laugh standing apart does not push two people into one group. What is in none of
+    /// them is nil. When no cut has so many, the plain cut.
+    func cut(intoPeople count: Int) -> [Int?] {
+        for more in count...max(count, leaves) {
+            let groups = cut(into: more), people = solid(groups)
+            if people.count >= count { return groups.map { people.prefix(count).firstIndex(of: $0) } }
+        }
+        return cut(into: count)
     }
 
     /// How well groups fit, at most 1 (the silhouette): a line alone in its group counts as nothing
