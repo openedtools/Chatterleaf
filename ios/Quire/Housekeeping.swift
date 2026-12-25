@@ -320,6 +320,29 @@ final class Housekeeper {
         await task.value
     }
 
+    /// Copies the library in `old` into `new`, between runs. Returns what went wrong, or nil.
+    func copyLibrary(from old: URL, to new: URL) async -> String? {
+        var problem: String?
+        await serially {
+            problem = await Task.detached { () -> String? in
+                do {
+                    let writer = VaultWriter(root: new)
+                    PendingFolders().adopt(try writer.copyLibrary(from: old).folders)
+                    var bases = BaseStore(file: baseStoreURL())
+                    try bases.follow(to: writer, deviceID: phoneDeviceID())
+                    return nil
+                } catch LibraryCopyError.stillArriving {
+                    return "Some meetings are still arriving from iCloud. Try again in a moment."
+                } catch VaultWriteError.newerFormat {
+                    return "The library was made by a newer version of Chatterleaf. Update the app first."
+                } catch {
+                    return "Your meetings could not all be copied to iCloud, so your folder is still in use. Nothing was lost. Try again."
+                }
+            }.value
+        }
+        return problem
+    }
+
     func run(vault: VaultStore, confirmed: Set<String> = []) async {
         await serially { await self.runNow(vault: vault, confirmed: confirmed) }
     }

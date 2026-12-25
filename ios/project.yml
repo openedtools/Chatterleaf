@@ -75,6 +75,20 @@ targets:
               - public.aiff-audio
         LSSupportsOpeningDocumentsInPlace: false
         BGTaskSchedulerPermittedIdentifiers: [com.openedtools.notes.sweep]
+        # Chatterleaf's own folder in iCloud Drive, shown in the Files app and on computers.
+        # iOS reads this again only when the build number goes up
+        NSUbiquitousContainers:
+          iCloud.com.openedtools.notes:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: Chatterleaf
+            NSUbiquitousContainerSupportedFolderLevels: Any
+    # Sync with iCloud. XcodeGen writes the file from these, so they are listed here
+    entitlements:
+      path: Quire/Quire.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.openedtools.notes]
+        com.apple.developer.icloud-services: [CloudDocuments]
+        com.apple.developer.ubiquity-container-identifiers: [iCloud.com.openedtools.notes]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.openedtools.notes

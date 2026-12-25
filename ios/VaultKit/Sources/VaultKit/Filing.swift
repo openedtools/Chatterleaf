@@ -66,7 +66,7 @@ public func renderDevice(id: String, name: String) -> String {
 private struct TombstoneFile: Decodable { let id: String }
 
 /// What a `_deleted.json` says was deleted, or nil when it cannot be read
-func tombstoneID(_ data: Data) -> String? { (try? decodeStrict(TombstoneFile.self, data))?.id }
+public func tombstoneID(_ data: Data) -> String? { (try? decodeStrict(TombstoneFile.self, data))?.id }
 
 /// The mark that a folder or a meeting was deleted (section 12)
 public func renderTombstone(id: String, deviceID: String, at: String) -> String {

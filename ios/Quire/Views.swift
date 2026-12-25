@@ -632,8 +632,8 @@ struct HomeView: View {
                 if latest != nil || !vault.folders.isEmpty { Card {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Sync your devices").font(.headline).foregroundStyle(Theme.ink)
-                        Text("Optional. Put your meetings in a folder, such as one in iCloud Drive, to see them on your other devices too.").foregroundStyle(Theme.inkMuted)
-                        Button("Choose the folder", action: onSettings).foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
+                        Text("Optional. See your meetings on your other devices too, through your own iCloud.").foregroundStyle(Theme.inkMuted)
+                        Button("Set up sync", action: onSettings).foregroundStyle(Theme.onAccent).buttonStyle(.borderedProminent).tint(Theme.accentStrong)
                     }
                 }
                 .padding(.top, vault.folders.isEmpty ? 0 : 18) }

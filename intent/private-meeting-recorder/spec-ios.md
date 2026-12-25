@@ -22,7 +22,7 @@ Out (v1, from intent.md): Android, phone call audio (iOS does not allow it), a s
 2. **F-IOS-PRIV-2 (M)** Transcript only: no audio file is ever written.
 3. **F-IOS-PRIV-3 (M)** The consent reminder when a recording starts, dismissible, with "Never show this again" and the same plain-language guidance and wording rules as the desktop (spec 3.5).
 4. **F-IOS-PRIV-4 (M)** Cloud off by default: no network request except a model download the person starts. A cloud summary provider, when added, sits behind the same "Allow sending data to cloud services" switch.
-5. **F-IOS-PRIV-5 (M)** API keys, if any, live in the iOS Keychain, never in files or the vault.
+5. **F-IOS-PRIV-5 (M)** API keys, if any, live in the iOS Keychain, never in files or the vault. On this device only, unless Sync with iCloud is on (F-IOS-VAULT-6): then in iCloud Keychain, and removing one asks first, because it goes from every device.
 
 ### 1.3 Summaries and Ask (F-IOS-AI)
 1. **F-IOS-AI-1 (M)** A summary after the meeting, made on the device.
@@ -38,6 +38,7 @@ Out (v1, from intent.md): Android, phone call audio (iOS does not allow it), a s
 3. **F-IOS-VAULT-3 (M)** Meetings recorded on the phone are written to the vault in the same format, with the phone's own device ID.
 4. **F-IOS-VAULT-4 (M)** Editing a meeting that came from the desktop, and two-way conflict handling, wait for desktop Phase F (the device checks in `sync-format.md` section 15). Until then desktop meetings are read-only on the phone, and the phone only adds its own.
 5. **F-IOS-VAULT-5 (M)** Audio never enters the vault in v1 (audio sync stays off).
+6. **F-IOS-VAULT-6 (S)** Sync with iCloud (the owner's request of 2026-12-25): one switch under Library, off by default, with no Chatterleaf account. Turning it on says first what goes to iCloud and what Apple can read. The library is then the app's own folder in iCloud Drive, shown to people as Chatterleaf, and API keys are in iCloud Keychain (F-IOS-PRIV-5). A second device joins the library that is there and never starts another. A folder chosen before can go on holding the meetings, or be copied into iCloud; it is only read. A key that arrives turns nothing on: each device still asks before it sends anything (F-IOS-PRIV-4). Turning it off leaves iCloud as it is and keeps the keys on this device too.
 
 ### 1.5 Look and feel (F-IOS-UI)
 1. **F-IOS-UI-1 (M)** The desktop's paper look: cream and terracotta with the sage "on this device" accent, light and dark, the same tokens and contrast rules (desktop spec 3.2, WCAG 2.2 AA), Dynamic Type and VoiceOver labels on every control.
@@ -62,4 +63,5 @@ Out (v1, from intent.md): Android, phone call audio (iOS does not allow it), a s
 | AC-IOS-8 | Phone meetings in the vault | Test | A phone recording becomes a note and sidecar the desktop's reader accepts |
 | AC-IOS-9 | Battery | Device measurement | NF-IOS-1 thresholds met, or the plan records the gap |
 | AC-IOS-10 | Accessibility | UI review and contrast check | Every control has a label; text pairs pass AA in both themes |
+| AC-IOS-12 | Sync with iCloud | Unit and UI tests with a folder in place of iCloud; two devices for the real thing | Off until agreed to; a second device joins; a chosen folder is copied and left as it was, and a deleted meeting does not come back; no iCloud changes nothing and says what to do; keys sync, stay here when it is turned off, and turn no service on |
 | AC-IOS-11 | Cloud summaries | Unit and UI tests with a stand-in provider | With the switch off nothing is sent and Apple's model is used; with it on, requests go only to the chosen provider with its key, errors read in plain words, and each model shows its cost |

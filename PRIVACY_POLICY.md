@@ -1,8 +1,8 @@
 # Chatterleaf Privacy Policy
 
-Last updated: 23 December 2026. This policy covers Chatterleaf for iPhone, iPad, Mac and Windows.
+Last updated: 25 December 2026. This policy covers Chatterleaf for iPhone, iPad, Mac and Windows.
 
-**In short:** Chatterleaf has no account, no ads, no tracking and no usage statistics. The people who make Chatterleaf never receive your recordings, transcripts, notes or anything else you put in it. What you record stays on your device unless you choose a synced folder or turn on a cloud service.
+**In short:** Chatterleaf has no account, no ads, no tracking and no usage statistics. The people who make Chatterleaf never receive your recordings, transcripts, notes or anything else you put in it. What you record stays on your device unless you turn on sync or a cloud service.
 
 ## What Chatterleaf uses
 
@@ -15,6 +15,7 @@ Recordings are turned into text on your device. If you choose live transcription
 ## Where it is kept
 
 * **On your device.** Recordings, transcripts, notes, summaries and settings are in the app's own storage, protected by your device's lock and encryption settings. Your device's own backups may include them.
+* **In your iCloud, if you turn on Sync with iCloud** (iPhone and iPad). Your meetings, notes, people and folders are then kept in a Chatterleaf folder in your own iCloud Drive, and your API keys in iCloud Keychain, for your devices where you turn it on. Apple stores them under your Apple Account and its own terms. Keys in iCloud Keychain are end-to-end encrypted. Files in iCloud Drive are too if you use Advanced Data Protection; otherwise Apple holds the encryption keys. Audio and voice patterns are never put there, and we can see none of it.
 * **In a folder you choose, if you choose one.** Chatterleaf can keep meetings there as plain files so your other devices can read them. If that folder is in iCloud Drive or another sync service, that service stores the files under its own terms and your account with it. Audio, voice patterns and API keys are never put there.
 
 ## When something leaves your device
@@ -39,12 +40,13 @@ Each provider handles what it receives under its own privacy policy and your agr
 ## Changing your mind
 
 * Turn off cloud services, or stop sending to one provider, in Settings at any time. Nothing more is sent from then on. To have a provider delete what it already received, use that provider's own tools.
+* Turn off Sync with iCloud in Settings. Your meetings stay in iCloud Drive, and your keys in iCloud Keychain and on that device, until you delete them.
 * Stop using a synced folder in Settings. The files already there stay until you delete them.
 * Turn off the microphone for Chatterleaf in your device's settings.
 
 ## Keeping and deleting
 
-You decide how long audio is kept: not at all, for a set time, or until you delete it. On a computer, audio that could not be turned into text yet is kept until it is, or until you delete it. Deleting a meeting deletes its recording, transcript, notes and summary from the app and from your synced folder. When you delete it on a computer that uses a synced folder, its notes and summary are first kept in that folder's `_trash` for 30 days and its transcript file for 7 days, and Chatterleaf removes them the next time it runs after that. A small file saying that a meeting was deleted, without its name or content, stays so that your other devices delete it too. Copies in device backups, or in a sync service's recently deleted files, are outside Chatterleaf's control. Deleting the app removes what it stored on that device. API keys stay in the system's key store until you remove them in Settings. Because we never receive your data, we have none to look up or delete for you.
+You decide how long audio is kept: not at all, for a set time, or until you delete it. On a computer, audio that could not be turned into text yet is kept until it is, or until you delete it. Deleting a meeting deletes its recording, transcript, notes and summary from the app and from your synced folder. When you delete it on a computer that uses a synced folder, its notes and summary are first kept in that folder's `_trash` for 30 days and its transcript file for 7 days, and Chatterleaf removes them the next time it runs after that. A small file saying that a meeting was deleted, without its name or content, stays so that your other devices delete it too. Copies in device backups, or in a sync service's recently deleted files, are outside Chatterleaf's control. Deleting the app removes what it stored on that device. API keys stay in the system's key store until you remove them in Settings; while Sync with iCloud is on, removing one removes it from all your devices. Because we never receive your data, we have none to look up or delete for you.
 
 ## People you record
 

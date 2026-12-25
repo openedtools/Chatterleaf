@@ -25,7 +25,7 @@ final class VaultStore {
     /// The vault folder, for writing the phone's own meetings (the writer checks it is a vault)
     var rootURL: URL? { root }
     /// A vault folder is set, even when it cannot be reached right now (Off audio waits for it)
-    var isChosen: Bool { root != nil || UserDefaults.standard.data(forKey: bookmarkKey) != nil }
+    var isChosen: Bool { root != nil || ICloud.holdsLibrary || UserDefaults.standard.data(forKey: bookmarkKey) != nil }
     private var accessing = false
     /// Each read carries the generation it started in; a stale result is dropped
     private var generation = 0
@@ -34,11 +34,16 @@ final class VaultStore {
     private var localGeneration = 0
     private var readingLocal = false
     private let bookmarkKey = "vaultBookmark"
+    /// Set while the library is Chatterleaf's own folder in iCloud: tells when files arrive
+    private var watch: ICloudWatch?
+    private var finding: Task<Void, Never>?
 
     init() {
         // Tests and screenshots point at a generated vault; the app itself uses the bookmark
         if let path = ProcessInfo.processInfo.environment["QUIRE_VAULT_PATH"] {
             open(URL(fileURLWithPath: path), remember: false)
+        } else if ICloud.holdsLibrary {
+            findICloud()
         } else if let data = UserDefaults.standard.data(forKey: bookmarkKey) {
             var stale = false
             if let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) {
@@ -47,6 +52,43 @@ final class VaultStore {
                 state = .failed("The Chatterleaf folder is no longer available. Choose it again in Settings.")
             }
         }
+    }
+
+    /// iCloud hands out the folder after launch, and may take a moment. Until then a recording stays
+    /// in the app's own folder and moves later, as when a chosen folder cannot be reached.
+    func findICloud() {
+        guard ICloud.holdsLibrary, root == nil, finding == nil else { return }
+        state = .loading
+        finding = Task {
+            let folder = await ICloud.folder()
+            finding = nil
+            guard ICloud.holdsLibrary, root == nil else { return }
+            if let folder { openICloud(folder) } else { state = .failed(ICloud.unavailable) }
+        }
+    }
+
+    /// Before recordings are moved in: the folder, when iCloud holds the library
+    func waitForICloud() async {
+        findICloud()
+        await finding?.value
+    }
+
+    /// Opens Chatterleaf's own folder in iCloud and follows what other devices change in it
+    func openICloud(_ folder: URL) {
+        ICloud.holdsLibrary = true
+        UserDefaults.standard.removeObject(forKey: bookmarkKey)
+        open(folder, remember: false)
+        watch?.stop()
+        let watch = ICloudWatch()
+        watch.follow { [weak self] in self?.reload() }
+        self.watch = watch
+    }
+
+    /// Somebody else signed in to iCloud, or nobody is: the folder is another one now
+    func iCloudAccountChanged() {
+        guard ICloud.holdsLibrary else { return }
+        close()
+        findICloud()
     }
 
     /// Opens a folder the person chose (after the disclosure) and remembers it.
@@ -67,14 +109,21 @@ final class VaultStore {
         accessing = false
     }
 
-    func forget() {
+    private func close() {
         stopAccessing()
+        watch?.stop()
+        watch = nil
         generation += 1
         reading = false
         root = nil
         folderName = nil
         contents = VaultContents()
         state = .none
+    }
+
+    func forget() {
+        close()
+        ICloud.holdsLibrary = false
         UserDefaults.standard.removeObject(forKey: bookmarkKey)
     }
 
@@ -328,6 +377,8 @@ func placeName(_ path: String, device: String) -> String {
     if let r = path.range(of: "/Mobile Documents/") {
         // Another app's own iCloud folder: "iCloud~md~obsidian/Documents/Notes"
         let parts = path[r.upperBound...].split(separator: "/")
+        // Chatterleaf's own folder, which the Files app shows by the app's name
+        if let r = path.range(of: "/Mobile Documents/iCloud~com~openedtools~notes/Documents") { return joined("iCloud Drive › Chatterleaf", path[r.upperBound...]) }
         let app = parts.first?.split(separator: "~").last.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""
         return (["iCloud Drive", app] + parts.dropFirst().drop { $0 == "Documents" }.map(String.init)).filter { !$0.isEmpty }.joined(separator: " › ")
     }
@@ -340,6 +391,13 @@ func placeName(_ path: String, device: String) -> String {
 func editThere(_ device: String) -> String {
     (device == "another device" ? "Recorded on another device" : "Recorded on your \(device)") + ". Edit it there."
 }
+
+/// What the switch does, said before it is on (F-IOS-VAULT-6)
+let iCloudDisclosure = here("""
+Your meetings, notes, people and folders go into a Chatterleaf folder in your iCloud Drive, and your API keys into iCloud Keychain, for your devices \
+where you turn this on. Apple can't read the keys. Apple holds the keys to files in iCloud Drive, so it could read the meetings, unless Advanced Data Protection is on for your Apple Account. \
+Audio and voiceprints never leave this iPhone this way.
+""")
 
 /// The disclosure shown before a vault folder is used (the desktop's F-SYNC-2 wording).
 let vaultDisclosure = here("""

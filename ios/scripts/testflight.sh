@@ -58,6 +58,14 @@ xcodebuild archive -project "$here/Quire.xcodeproj" -scheme Quire -configuration
   DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$build" \
   "${auth[@]}" > "$work/archive.log" 2>&1 || { grep -E "error:" "$work/archive.log" | sort -u | head -20; echo "Archive failed; full log: $work/archive.log" >&2; exit 1; }
 
+# An unsigned archive has lost what the app may use (Sync with iCloud). Signing it for this Mac puts
+# that back, and the export carries it into the real signature. The Lock Screen card first, then the app
+app="$work/Quire.xcarchive/Products/Applications/Quire.app"
+cp "$here/Quire/Quire.entitlements" "$work/app.entitlements"
+/usr/libexec/PlistBuddy -c "Add :com.apple.developer.icloud-container-environment string Production" "$work/app.entitlements"
+for part in "$app"/Frameworks/* "$app"/PlugIns/*; do [[ -e "$part" ]] && codesign --force --sign - "$part"; done
+codesign --force --sign - --entitlements "$work/app.entitlements" "$app"
+
 destination=export
 [[ $upload == 1 ]] && destination=upload
 cat > "$work/ExportOptions.plist" <<PLIST
@@ -71,6 +79,7 @@ cat > "$work/ExportOptions.plist" <<PLIST
   <key>signingStyle</key><string>automatic</string>
   <key>uploadSymbols</key><true/>
   <key>manageAppVersionAndBuildNumber</key><false/>
+  <key>iCloudContainerEnvironment</key><string>Production</string>
   <key>testFlightInternalTestingOnly</key><$internal/>
 </dict>
 </plist>
@@ -83,5 +92,9 @@ rm -f "$work/ExportOptions.plist"
 if [[ $upload == 1 ]]; then
   echo "Uploaded build $build. TestFlight shows it after Apple processes it (usually 5 to 30 minutes)."
 else
+  # What Apple's servers will see: the app must be allowed its own iCloud folder
+  rm -rf "$work/look" && mkdir -p "$work/look" && unzip -q "$work/export/"*.ipa -d "$work/look"
+  codesign -d --entitlements - --xml "$work/look/Payload/Quire.app" 2>/dev/null | plutil -convert xml1 -o - - > "$work/signed.entitlements"
+  grep -q "iCloud.com.openedtools.notes" "$work/signed.entitlements" || { echo "The signed app has no iCloud folder; see $work/signed.entitlements" >&2; exit 1; }
   echo "Signed and exported build $build to $work/export (not uploaded)."
 fi
