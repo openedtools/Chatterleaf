@@ -1,7 +1,7 @@
 //! From one voiceprint per transcript line to a speaker for every line (the ordinary way, without
 //! the optional model).
 //!
-//! The steps and numbers are the earlier app's, so both apps find the same speakers:
+//! The steps and numbers are the earlier app's, except how the number of people is guessed (`group`):
 //! 1. What every voice in the recording shares (the room, the microphone) is mostly taken away:
 //!    each voiceprint loses 0.8 of the meeting's average.
 //! 2. Lines of a second or more are the anchors (all measured lines when none is that long), at
@@ -14,11 +14,14 @@
 //! 5. Speakers are numbered in the order they first speak. Each speaker's remembered voice is the
 //!    average of their lines' own voiceprints (before step 1), so it compares across meetings.
 
-use super::group::{distances, eigen_count, Tree, ONE_VOICE_BELOW};
+use super::group::{distances, Tree};
 use super::voice::{dot, unit};
 
 const SHARED_SHARE: f32 = 0.8;
 pub const ANCHOR_SECS: f64 = 1.0;
+/// People are counted on lines of this length, when there are a few: the longer a line, the more it
+/// says about a voice
+const COUNTED_SECS: f64 = 2.0;
 pub const MOST_PEOPLE: usize = 8;
 const MOST_ANCHORS: usize = 800;
 const ROUNDS: usize = 10;
@@ -128,14 +131,15 @@ pub fn find_speakers(lines: &[Measured], people: Option<usize>) -> Speakers {
         .iter()
         .map(|p| unit(p.iter().zip(&shared).map(|(v, s)| v - SHARED_SHARE * s).collect()))
         .collect();
-    // Index into `measured` of each anchor
-    let mut anchors: Vec<usize> = (0..measured.len()).filter(|&k| lines[measured[k]].secs >= ANCHOR_SECS).collect();
+    // The lines at least this long (their place in `measured`), evenly thinned out when very many
+    let lasting = |least: f64| -> Vec<usize> {
+        let all: Vec<usize> = (0..measured.len()).filter(|&k| lines[measured[k]].secs >= least).collect();
+        let step = all.len().div_ceil(MOST_ANCHORS).max(1);
+        all.into_iter().step_by(step).collect()
+    };
+    let mut anchors = lasting(ANCHOR_SECS);
     if anchors.is_empty() {
-        anchors = (0..measured.len()).collect();
-    }
-    if anchors.len() > MOST_ANCHORS {
-        let step = anchors.len().div_ceil(MOST_ANCHORS);
-        anchors = anchors.into_iter().step_by(step).collect();
+        anchors = lasting(0.0);
     }
     let anchor_prints: Vec<Vec<f32>> = anchors.iter().map(|&k| centred[k].clone()).collect();
     let tree = Tree::build(&distances(&anchor_prints), anchor_prints.len());
@@ -144,19 +148,20 @@ pub fn find_speakers(lines: &[Measured], people: Option<usize>) -> Speakers {
         None => {
             // One voice or more is judged on the voiceprints as they are: taking away the shared
             // part would make even one person look spread out
-            let raw: Vec<Vec<f32>> = anchors.iter().map(|&k| own[k].clone()).collect();
-            let raw_tree = Tree::build(&distances(&raw), raw.len());
-            if raw_tree.heights().last().is_none_or(|&top| top < ONE_VOICE_BELOW) {
-                1
-            } else {
-                eigen_count(&anchor_prints, MOST_PEOPLE).unwrap_or_else(|| raw_tree.guess_count(MOST_PEOPLE))
-            }
+            let long = lasting(COUNTED_SECS);
+            let counted = if long.len() < 4 { &anchors } else { &long };
+            let raw: Vec<Vec<f32>> = counted.iter().map(|&k| own[k].clone()).collect();
+            let table = distances(&raw);
+            Tree::build(&table, raw.len()).guess_count(&table, MOST_PEOPLE).min(anchors.len())
         }
     };
-    let groups = tree.cut(k);
-    let k = groups.iter().max().map_or(1, |m| m + 1);
+    let groups = match people {
+        Some(_) => tree.cut(k).into_iter().map(Some).collect(),
+        None => tree.cut_to_people(k),
+    };
+    let k = groups.iter().flatten().max().map_or(1, |m| m + 1);
     let first: Vec<Vec<f32>> = (0..k)
-        .map(|g| mean_unit(anchor_prints.iter().zip(&groups).filter(|(_, &x)| x == g).map(|(p, _)| p), width))
+        .map(|g| mean_unit(anchor_prints.iter().zip(&groups).filter(|(_, &x)| x == Some(g)).map(|(p, _)| p), width))
         .collect();
     let secs: Vec<f64> = measured.iter().map(|&i| lines[i].secs).collect();
     let centres = settle(&centred, &secs, first.clone());
@@ -171,7 +176,7 @@ pub fn find_speakers(lines: &[Measured], people: Option<usize>) -> Speakers {
             who[i] = Some(closest(&centred[k_index], &first));
         }
         for (&k_index, &g) in anchors.iter().zip(&groups) {
-            who[measured[k_index]] = Some(g);
+            who[measured[k_index]] = g;
         }
     }
     for i in 0..who.len() {
@@ -263,6 +268,29 @@ mod tests {
         let expected: Vec<usize> = who.iter().map(|&p| usize::from(p == 0)).collect();
         assert_eq!(found.of_line, expected);
         assert!(found.voices.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_laugh_takes_nobodys_place() {
+        // Three people, the second and third a little alike, and two sounds like nobody
+        for (odd, seed) in [(vec![40], 0), (vec![40, 70], 1), (vec![5, 90], 2)] {
+            let who: Vec<usize> = (0..100).map(|i| if odd.contains(&i) { 9 + i % 4 } else { [0, 1, 0, 2, 0][(i + seed) % 5] }).collect();
+            let mut lines = meeting(&who, 0.25, |_| 3.0);
+            for (line, _) in lines.iter_mut().zip(&who).filter(|(_, &p)| p == 1 || p == 2) {
+                let print = line.print.as_mut().unwrap();
+                print[3] += 0.8;
+                *print = unit(print.clone());
+            }
+            let found = find_speakers(&lines, None);
+            assert_eq!(found.count, 3);
+            let real: Vec<(usize, usize)> = (0..100).filter(|i| !odd.contains(i)).map(|i| (who[i], found.of_line[i])).collect();
+            for person in 0..3 {
+                let mut theirs: Vec<usize> = real.iter().filter(|r| r.0 == person).map(|r| r.1).collect();
+                theirs.dedup();
+                assert_eq!(theirs.len(), 1, "one speaker for one person");
+            }
+            assert_ne!(real.iter().find(|r| r.0 == 1).unwrap().1, real.iter().find(|r| r.0 == 2).unwrap().1);
+        }
     }
 
     #[test]
