@@ -50,9 +50,9 @@ pub(super) struct SeenNote {
     pub(super) note: Note,
     pub(super) dir: String,
     /// The vault ID of the folder its directory belongs to
-    folder: Option<String>,
+    pub(super) folder: Option<String>,
     /// It lies in a directory whose folder file is missing (on its way, or deleted)
-    folder_unknown: bool,
+    pub(super) folder_unknown: bool,
     pub(super) sha: String,
 }
 

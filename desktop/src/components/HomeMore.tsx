@@ -71,7 +71,7 @@ export function LibraryOffer({ onJoined }: { onJoined: () => void }) {
             ? 'Your iPhone or iPad now syncs with iCloud, and this computer still uses another folder.'
             : 'Your other devices share a Chatterleaf library in iCloud Drive.'}
         </strong>{' '}
-        {offerWords(offer.preview)} A safety copy is made first{offer.preview.leaves_current ? ', and the folder used until now stays as it is' : ''}. What you share is
+        {offerWords(offer.preview)} A safety copy is made first{offer.preview.leaves_current ? ', meetings you deleted on this computer are deleted there too, and the folder used until now stays as it is' : ''}. What you share is
         copied to Apple&rsquo;s iCloud; audio never is.
       </p>
       <p className="offer-actions">

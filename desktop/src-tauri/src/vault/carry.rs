@@ -93,6 +93,8 @@ pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &
         eprintln!("vault: the record could not be read: {e}");
         "The sync settings could not be read or saved.".to_string()
     };
+    // A folder made since the last run has no ID yet
+    db::give_ids(pool).await.map_err(db_err)?;
     // A run's pending writes first: they are newer than the record
     let mut before = db::pending(pool).await.map_err(db_err)?;
     before.extend(db::written(pool).await.map_err(db_err)?);
@@ -101,11 +103,6 @@ pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &
         Some(root) => super::read::snapshot(root).await,
         None => Snapshot::default(),
     };
-    let there_now = new.to_path_buf();
-    // A file that cannot be read must not be taken for one that is not there
-    if tokio::task::spawn_blocking(move || arriving(&there_now)).await.unwrap_or(true) {
-        return Err(STILL_ARRIVING.into());
-    }
     let snap = super::read::snapshot(new).await;
     let now = text::now_stamp();
     let mut rows: Vec<Written> = Vec::new();
@@ -172,7 +169,7 @@ pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &
         }
     }
 
-    titles(pool, &living, &was, &snap, new, me).await?;
+    titles(pool, &living, &deleted, (&was, &snap), new, me).await?;
 
     // Another device's meeting this computer has in a later version than the new folder does stays
     // as it is until that device brings the later one there itself
@@ -190,7 +187,7 @@ pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &
 
 /// Titles and folders given to meetings the new folder has too, from what this computer and the
 /// others last agreed on: that holds a change made here that the old folder was never told
-async fn titles(pool: &SqlitePool, living: &Living, was: &Snapshot, snap: &Snapshot, new: &Path, me: &str) -> Result<(), String> {
+async fn titles(pool: &SqlitePool, living: &Living, deleted: &[&str], (was, snap): (&Snapshot, &Snapshot), new: &Path, me: &str) -> Result<(), String> {
     let db_err = |e: sqlx::Error| {
         eprintln!("vault: the titles could not be read: {e}");
         "The sync settings could not be read or saved.".to_string()
@@ -210,55 +207,91 @@ async fn titles(pool: &SqlitePool, living: &Living, was: &Snapshot, snap: &Snaps
         }
         let title = title_or_untitled(&title);
         let (renamed, moved) = (title != base.name, folder != base.folder);
-        let folder = folder.and_then(|f| folder_there(snap, living, &f));
-        let file = |title: String, folder: Option<String>, updated: String| Filing { quire: text::LEVEL, id: id.clone(), title, folder, updated, updated_by: me.into() };
-        let ours = if renamed || moved {
-            // Not told to anyone yet, so it is the latest; the other field stays as it is there
-            let after = stamp_after(theirs.map_or(base.changed_at.as_str(), |t| t.updated.as_str())).max(stamp_after(&base.changed_at));
-            match theirs {
-                Some(t) => file(if renamed { title } else { t.title.clone() }, if moved { folder } else { t.folder.clone() }, after),
-                None => file(title, folder, after),
+        let folder = folder.and_then(|f| folder_there(snap, living, deleted, &f));
+        let untold = renamed || moved;
+        let (name, place, updated) = match theirs {
+            Some(t) if untold => {
+                // Not told to anyone yet, so it is the latest; the other field stays as it is there
+                let after = stamp_after(&t.updated).max(stamp_after(&base.changed_at));
+                (if renamed { title } else { t.title.clone() }, if moved { folder } else { t.folder.clone() }, after)
             }
-        } else {
-            let later_there = theirs.is_some_and(|t| text::read_time(&t.updated) >= text::read_time(&base.changed_at));
-            if base.changed_at.is_empty() || later_there {
-                continue;
+            Some(t) if text::read_time(&t.updated) >= text::read_time(&base.changed_at) => continue,
+            None if !untold && base.changed_at.is_empty() => continue,
+            Some(_) => (title, folder, base.changed_at.clone()),
+            None => {
+                // Only the note says it there. What its device changed since the copy was made is
+                // kept, unless the same was changed here and not told yet.
+                let seen = &snap.notes[&id];
+                let had = was.notes.get(&id);
+                let later = had.is_none() && text::read_time(&seen.note.updated) > text::read_time(&base.changed_at);
+                let there_name = title_or_untitled(&seen.note.title);
+                let name_changed = had.map_or(later, |h| title_or_untitled(&h.note.title) != there_name);
+                let place_changed = !seen.folder_unknown && had.map_or(later, |h| !h.folder_unknown && h.folder.as_ref().and_then(|f| folder_there(snap, living, deleted, f)) != seen.folder);
+                let name = if renamed || !name_changed { title } else { there_name };
+                let place = if moved || !place_changed { folder } else { seen.folder.clone() };
+                (name, place, if untold { stamp_after(&base.changed_at) } else { base.changed_at.clone() })
             }
-            file(title, folder, base.changed_at.clone())
         };
+        let ours = Filing { quire: text::LEVEL, id: id.clone(), title: name, folder: place, updated, updated_by: me.into() };
         disk::write(new, &format!("_filing/{id}.json"), ours.render().as_bytes()).map_err(refused)?;
     }
     Ok(())
 }
 
-/// Something in the library at `root` has not been downloaded, or cannot be opened now
-fn arriving(root: &Path) -> bool {
+/// A name a library uses for a note, a person, a folder, a title or a deletion mark
+fn is_library_file(name: &str) -> bool {
+    let id = name.strip_suffix(".md").or_else(|| name.strip_suffix(".json"));
+    matches!(name, "_folder.json" | "_deleted.json") || id.is_some_and(text::is_ulid)
+}
+
+/// Why the library at `root` cannot be changed over to yet, if so: a file has not been downloaded,
+/// or cannot be opened. A file that cannot be read must not be taken for one that is not there.
+/// A transcript on its way is waited for later, by the meeting it belongs to.
+fn not_ready(root: &Path) -> Option<String> {
     let mut dirs = vec![String::new(), "_people".into(), "_filing".into()];
     dirs.extend(disk::folder_dirs(root));
     dirs.extend(disk::names(root, "_trash").into_iter().filter(|id| text::is_ulid(id)).map(|id| format!("_trash/{id}")));
-    dirs.iter().any(|dir| {
-        disk::names(root, dir).iter().any(|name| {
-            if name.starts_with('.') {
-                return name.ends_with(".icloud");
+    for dir in dirs {
+        for name in disk::names(root, &dir) {
+            if name.strip_prefix('.').and_then(|n| n.strip_suffix(".icloud")).is_some_and(is_library_file) {
+                return Some(STILL_ARRIVING.into());
             }
-            // A transcript that is on its way is waited for later, by the meeting it belongs to
-            let read = name.ends_with(".md") || (name.ends_with(".json") && !name.ends_with(".transcript.json"));
             let rel = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
-            read && disk::path_of(root, &rel).is_some_and(|p| std::fs::File::open(p).and_then(|mut f| f.read(&mut [0; 1])).is_err())
-        })
-    })
+            let Some(path) = disk::path_of(root, &rel).filter(|p| is_library_file(&name) && std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file())) else { continue };
+            match std::fs::File::open(path).and_then(|mut f| f.read(&mut [0; 1])) {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    return Some(format!("Chatterleaf may not open {name} in that library, so sync still uses the folder it had. Check who may read the file, then try again."));
+                }
+                Err(_) => return Some(STILL_ARRIVING.into()),
+            }
+        }
+    }
+    None
+}
+
+/// Whether `new` can be changed over to now; the message says why not. Nothing is written.
+pub async fn ready(new: &Path) -> Result<(), String> {
+    let new = new.to_path_buf();
+    // Opening a file may wait while a cloud drive downloads it
+    match tokio::task::spawn_blocking(move || not_ready(&new)).await {
+        Ok(None) => Ok(()),
+        Ok(Some(why)) => Err(why),
+        Err(_) => Err(STILL_ARRIVING.into()),
+    }
 }
 
 /// The folder in the new library that a folder of the old one is: the same, the one of the same
 /// name it becomes one with, or this computer's own, which the next run writes there
-fn folder_there(snap: &Snapshot, living: &Living, id: &str) -> Option<String> {
-    if snap.deleted_by.contains_key(id) {
+fn folder_there(snap: &Snapshot, living: &Living, deleted: &[&str], id: &str) -> Option<String> {
+    let gone = |f: &str| snap.deleted_by.contains_key(f) || deleted.contains(&f);
+    if gone(id) {
         return None;
     }
     if snap.folders.iter().any(|(_, f)| f.id == id) {
         return Some(id.to_string());
     }
     let name = text::folded(living.folders.get(id)?);
-    let same = snap.folders.iter().find(|(_, f)| !snap.deleted_by.contains_key(&f.id) && text::folded(&f.name) == name);
+    let same = snap.folders.iter().find(|(_, f)| !gone(&f.id) && text::folded(&f.name) == name);
     Some(same.map_or_else(|| id.to_string(), |(_, f)| f.id.clone()))
 }

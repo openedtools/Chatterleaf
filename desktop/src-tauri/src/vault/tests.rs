@@ -1058,3 +1058,66 @@ async fn an_older_copy_of_another_device_s_meeting_does_not_replace_the_later_on
     moves_to(&lab, &cloud).await;
     assert_eq!(lab.one::<i64>(&lines).await, 2, "the later version stays");
 }
+
+#[tokio::test]
+async fn a_move_here_and_a_rename_on_the_phone_are_both_kept() {
+    for told in [true, false] {
+        let lab = lab().await;
+        db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
+        let (note, sidecar) = phone_note(PHONE_NOTE, "Bench plans", 1, &["Green or blue?"]);
+        put_phone(&lab, "", &note, &sidecar);
+        lab.sync().await;
+        let cloud = phone_copies(&lab);
+        lab.exec(&format!("UPDATE meetings SET folder_id = 'folder-pond-watch' WHERE sync_id = '{PHONE_NOTE}'")).await;
+        if told {
+            lab.sync().await;
+        }
+        // The phone renames its own meeting: with no filing file, only its note says so
+        let renamed = Note { title: "Benches, renamed on the phone".into(), rev: 2, ..note };
+        std::fs::write(cloud.join(format!("{PHONE_NOTE}.md")), renamed.render()).unwrap();
+        moves_to(&lab, &cloud).await;
+        let place: (String, Option<String>) = sqlx::query_as("SELECT title, folder_id FROM meetings WHERE sync_id = ?").bind(PHONE_NOTE).fetch_one(&lab.pool).await.unwrap();
+        assert_eq!(place, ("Benches, renamed on the phone".to_string(), Some(sample::POND.to_string())), "told: {told}");
+        let file: files::Filing = serde_json::from_str(&text_at(&cloud, &format!("_filing/{PHONE_NOTE}.json")).unwrap()).unwrap();
+        assert_eq!((file.title.as_str(), file.folder.as_deref()), ("Benches, renamed on the phone", Some("01KA0000000000000000000PND")));
+    }
+}
+
+#[tokio::test]
+async fn a_meeting_stays_in_a_folder_made_new_or_made_again() {
+    for again in [true, false] {
+        let lab = lab().await;
+        db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
+        let (note, sidecar) = phone_note(PHONE_NOTE, "Bench plans", 1, &["Green or blue?"]);
+        put_phone(&lab, "", &note, &sidecar);
+        lab.sync().await;
+        let cloud = phone_copies(&lab);
+        let name = if again { "Garden Club" } else { "Benches" };
+        if again {
+            lab.exec("UPDATE meetings SET folder_id = NULL WHERE folder_id = 'folder-garden-club'").await;
+            lab.exec("DELETE FROM folders WHERE id = 'folder-garden-club'").await;
+            lab.sync().await;
+            lab.sync().await;
+        }
+        lab.exec(&format!("INSERT INTO folders (id, name, created_at, updated_at) VALUES ('folder-new', '{name}', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')")).await;
+        lab.exec(&format!("UPDATE meetings SET folder_id = 'folder-new' WHERE sync_id = '{PHONE_NOTE}'")).await;
+        if again {
+            lab.sync().await;
+        }
+        moves_to(&lab, &cloud).await;
+        super::sync_folder(&lab.pool, &cloud.to_string_lossy(), true).await.unwrap();
+        assert_eq!(lab.one::<Option<String>>(&format!("SELECT folder_id FROM meetings WHERE sync_id = '{PHONE_NOTE}'")).await.as_deref(), Some("folder-new"), "again: {again}");
+        assert_eq!(lab.one::<i64>(&format!("SELECT COUNT(*) FROM folders WHERE name LIKE '{name}%'")).await, 1);
+    }
+}
+
+#[tokio::test]
+async fn things_that_are_no_library_files_never_hold_a_change_over() {
+    let lab = lab().await;
+    lab.sync().await;
+    let cloud = phone_copies(&lab);
+    std::fs::create_dir(cloud.join("Notes.md")).unwrap();
+    std::fs::write(cloud.join(".photo.png.icloud"), "x").unwrap();
+    std::fs::write(cloud.join(".01KA0000000000000000000HER.9bab4d87.transcript.json.icloud"), "x").unwrap();
+    assert_eq!(super::carry::ready(&cloud).await, Ok(()));
+}

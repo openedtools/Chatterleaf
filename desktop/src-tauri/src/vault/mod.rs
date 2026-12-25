@@ -483,6 +483,10 @@ pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder
     }
     let _one = sync.run_lock.lock().await;
     let before = db::settings(pool).await.map_err(db_problem)?.folder;
+    let leaves = before.clone().filter(|b| !db::same_folder(b, &folder));
+    if leaves.is_some() && (start_new || disk::exists(&root, write::MARKER)) {
+        carry::ready(&root).await?;
+    }
     if !disk::exists(&root, write::MARKER) {
         if is_app_folder(&root) {
             return Err(write::STILL_DOWNLOADING.into());
@@ -503,7 +507,7 @@ pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder
         })?;
     }
     // Into a new library too: a copy of the old one may be joined from there later
-    let carried = match before.filter(|b| !db::same_folder(b, &folder)) {
+    let carried = match leaves {
         Some(before) => {
             let me = db::device_id(pool).await.map_err(db_problem)?;
             carry::carry_over(pool, disk::open_root(&before).ok().as_deref(), &root, &me).await?
