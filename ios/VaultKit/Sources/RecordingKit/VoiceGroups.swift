@@ -1,10 +1,10 @@
 // From one voiceprint for each transcript line to a speaker for each line. The steps are the desktop's
-// (desktop/src-tauri/src/who_spoke: label.rs and group.rs), except how the number of people is guessed:
+// (desktop/src-tauri/src/who_spoke: label.rs and group.rs), so both count people the same way:
 // 1. Most of what every voice in the recording shares (the room, the microphone) is taken away.
 // 2. The longer lines are grouped by joining the two closest groups again and again, into the number
 //    of people given. When it is not given, it is the number whose groups fit best: each line close
-//    to its own group and far from the next. (The desktop's guess found seven people in a made-up
-//    meeting of four; this one was right in all nine it was tried on.)
+//    to its own group and far from the next. Groups with hardly any lines are not counted: a laugh,
+//    or two people at once, is no person. (Tried on six real meetings and nine made-up ones.)
 // 3. Every measured line goes to the nearest group's centre, and the centres are worked out again,
 //    until nothing moves.
 // 4. A line too short to measure takes the speaker before it, else the one after.
@@ -21,6 +21,11 @@ public let voiceMeasuredAtMost = 20.0
 
 private let sharedShare: Float = 0.8
 private let anchorSeconds = 1.0
+/// People are counted on lines of this length, when there are a few: the longer a line, the more it
+/// says about a voice
+private let countedSeconds = 2.0
+/// A group with less than this share of those lines is not counted as a person
+private let leastShare = 0.03
 private let mostAnchors = 800
 /// Joined closer than this at the very top, everything is one voice
 private let oneVoiceBelow = 0.45
@@ -44,20 +49,21 @@ public func groupVoices(_ lines: [MeasuredLine], people: Int?) -> [Int64] {
     for p in own { for d in 0..<width { shared[d] += p[d] / Float(own.count) } }
     let centred = own.map { p in unit((0..<width).map { p[$0] - sharedShare * shared[$0] }) }
 
-    // The longer a line, the more it says about a voice
-    var anchors = measured.indices.filter { seconds[$0] >= 2 }
-    if anchors.count < max(4, people ?? 0) { anchors = measured.indices.filter { seconds[$0] >= anchorSeconds } }
-    if anchors.isEmpty { anchors = Array(measured.indices) }
-    if anchors.count > mostAnchors {
-        let step = (anchors.count + mostAnchors - 1) / mostAnchors
-        anchors = stride(from: 0, to: anchors.count, by: step).map { anchors[$0] }
+    /// The lines at least this long, evenly thinned out when there are very many
+    func lasting(_ least: Double) -> [Int] {
+        let all = measured.indices.filter { seconds[$0] >= least }
+        let step = max(1, (all.count + mostAnchors - 1) / mostAnchors)
+        return stride(from: 0, to: all.count, by: step).map { all[$0] }
     }
+    var anchors = lasting(anchorSeconds)
+    if anchors.isEmpty { anchors = lasting(-.infinity) }
     let anchorPrints = anchors.map { centred[$0] }
     let count: Int
     if let people { count = min(max(1, people), anchors.count) } else {
         // One voice or more is judged on the voiceprints as they are: without the shared part even
         // one person looks spread out
-        count = JoinTree(anchors.map { own[$0] }).guess()
+        let long = lasting(countedSeconds)
+        count = min(JoinTree((long.count < 4 ? anchors : long).map { own[$0] }).guess(), anchors.count)
     }
     let groups = JoinTree(anchorPrints).cut(into: count)
     let first = (0..<count).map { g in centre(anchorPrints.indices.lazy.filter { groups[$0] == g }.map { anchorPrints[$0] }, width) }
@@ -172,7 +178,9 @@ struct JoinTree {
             let fit = fit(cut(into: count), count)
             if fit > best.fit { best = (count, fit) }
         }
-        return best.count
+        var size = [Int: Int]()
+        for g in cut(into: best.count) { size[g, default: 0] += 1 }
+        return max(1, size.values.count { Double($0) >= leastShare * Double(leaves) })
     }
 
     /// How well groups fit, at most 1 (the silhouette): a line alone in its group counts as nothing
