@@ -60,15 +60,22 @@ pub fn same_folder(a: &str, b: &str) -> bool {
 
 /// Turns sync on for a folder. Another folder starts with no record of what was written there
 /// but `carried`, the rows brought over from the folder used until now.
-pub async fn turn_on(pool: &SqlitePool, folder: &str, carried: &[Written]) -> sqlx::Result<()> {
+pub async fn turn_on(pool: &SqlitePool, folder: &str, carried: &super::carry::Carried) -> sqlx::Result<()> {
     let same = settings(pool).await?.folder.is_some_and(|b| same_folder(&b, folder));
     let mut tx = pool.begin().await?;
     if !same {
         for table in ["sync_state", "sync_pending", "vault_imports", "vault_base"] {
             sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}"))).execute(&mut *tx).await?;
         }
-        for w in carried {
+        for w in &carried.written {
             insert_written(&mut tx, w).await?;
+        }
+        for (id, sha) in &carried.seen {
+            sqlx::query("INSERT INTO vault_imports (kind, sync_id, sha256, local_id) SELECT 'note', sync_id, ?, id FROM meetings WHERE sync_id = ?")
+                .bind(sha)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
         }
     }
     sqlx::query(

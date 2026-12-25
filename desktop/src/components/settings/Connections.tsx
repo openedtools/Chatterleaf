@@ -149,7 +149,7 @@ function SyncSettings() {
           </p>
           {asked.preview.leaves_current && (
             <p className="setting-hint">
-              The folder used now stays as it is, and devices that use it keep following it until you change them too.
+              Meetings you deleted on this computer are deleted there too. The folder used now stays as it is, and devices that use it keep following it until you change them too.
             </p>
           )}
           {isAppFolder(asked.folder) && <p className="setting-hint">API keys do not come along to a computer: paste each one here once, where you choose the service.</p>}

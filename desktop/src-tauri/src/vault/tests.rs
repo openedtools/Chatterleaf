@@ -530,7 +530,7 @@ async fn nothing_is_read_while_recording() {
 #[tokio::test]
 async fn removing_files_takes_only_what_is_ours_and_unchanged() {
     let lab = lab().await;
-    db::turn_on(&lab.pool, &lab.folder(), &[]).await.unwrap();
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
     lab.sync().await;
     let edited = lab.get(&format!("{HER}.md")).unwrap() + "\nMine now.\n";
     lab.put(&format!("{HER}.md"), &edited);
@@ -590,7 +590,7 @@ async fn a_copied_library_pointing_outside_the_data_folder_touches_nothing_there
     std::fs::create_dir(&real_md).unwrap();
     std::fs::write(real_md.join("2026-08-05 Heron sighting follow-up.md"), "theirs").unwrap();
     let before = (tree(&real_vault), tree(&real_md));
-    db::turn_on(&lab.pool, &real_vault.to_string_lossy(), &[]).await.unwrap();
+    db::turn_on(&lab.pool, &real_vault.to_string_lossy(), &Default::default()).await.unwrap();
     sqlx::query("INSERT OR REPLACE INTO markdown_export_settings (id, enabled, folder) VALUES (1, 1, ?)").bind(real_md.to_string_lossy().to_string()).execute(&lab.pool).await.unwrap();
     lab.exec("UPDATE meetings SET title = 'Changed in the copy' WHERE id = 'meeting-heron'").await;
     lab.exec("UPDATE meetings SET delete_requested_at = '2026-12-01T00:00:00Z' WHERE id = 'meeting-pond-committee'").await;
@@ -632,7 +632,7 @@ async fn a_meeting_being_recorded_or_saved_is_never_written_and_its_files_are_he
 }
 
 async fn turned_on(lab: &Lab, gate: super::Gate) -> super::Sync {
-    db::turn_on(&lab.pool, &lab.folder(), &[]).await.unwrap();
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
     super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, gate)
 }
 
@@ -727,7 +727,7 @@ async fn an_empty_or_undownloaded_library_folder_is_never_made_a_new_library() {
     let gone = lab.root.parent().unwrap().join("Gone");
     std::fs::create_dir(&gone).unwrap();
     let folder = gone.to_string_lossy().to_string();
-    db::turn_on(&lab.pool, &folder, &[]).await.unwrap();
+    db::turn_on(&lab.pool, &folder, &Default::default()).await.unwrap();
     let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| crate::earlier_app::Presence::Closed));
     assert_eq!(sync.run(&lab.pool, &|| false).await.unwrap_err(), write::NOT_A_LIBRARY);
     assert!(names_in(&gone).is_empty());
@@ -825,7 +825,7 @@ fn text_at(root: &Path, rel: &str) -> Option<String> {
 #[tokio::test]
 async fn what_was_deleted_here_after_the_phone_moved_goes_there_too() {
     let lab = lab().await;
-    db::turn_on(&lab.pool, &lab.folder(), &[]).await.unwrap();
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
     lab.sync().await;
     let cloud = phone_copies(&lab);
     assert!(cloud.join(HERON_NOTE).exists());
@@ -858,7 +858,7 @@ async fn what_was_deleted_here_after_the_phone_moved_goes_there_too() {
 #[tokio::test]
 async fn a_deletion_the_old_folder_never_heard_of_goes_there_too() {
     let lab = lab().await;
-    db::turn_on(&lab.pool, &lab.folder(), &[]).await.unwrap();
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
     lab.sync().await;
     let cloud = phone_copies(&lab);
     lab.exec("DELETE FROM meetings WHERE id = 'meeting-heron'").await;
@@ -873,7 +873,7 @@ async fn a_deletion_the_old_folder_never_heard_of_goes_there_too() {
 #[tokio::test]
 async fn a_title_given_here_to_the_phone_s_meeting_goes_along_unless_the_phone_s_is_later() {
     let lab = lab().await;
-    db::turn_on(&lab.pool, &lab.folder(), &[]).await.unwrap();
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
     let (note, sidecar) = phone_note(PHONE_NOTE, "Bench plans", 1, &["Green or blue?"]);
     put_phone(&lab, "", &note, &sidecar);
     lab.sync().await;
@@ -893,7 +893,7 @@ async fn a_title_given_here_to_the_phone_s_meeting_goes_along_unless_the_phone_s
 #[tokio::test]
 async fn a_revision_never_goes_back_in_the_new_folder() {
     let lab = lab().await;
-    db::turn_on(&lab.pool, &lab.folder(), &[]).await.unwrap();
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
     lab.sync().await;
     let cloud = phone_copies(&lab);
     for n in 0..3 {
@@ -914,7 +914,7 @@ async fn a_revision_never_goes_back_in_the_new_folder() {
 #[tokio::test]
 async fn a_library_from_a_newer_app_or_not_readable_yet_is_not_moved_to() {
     let lab = lab().await;
-    db::turn_on(&lab.pool, &lab.folder(), &[]).await.unwrap();
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
     lab.sync().await;
     let cloud = phone_copies(&lab);
     let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| crate::earlier_app::Presence::Closed));
@@ -963,15 +963,98 @@ fn the_iphone_s_library_in_icloud_is_offered_first() {
 #[tokio::test]
 async fn this_computer_never_starts_a_library_in_the_iphone_s_folder() {
     let lab = lab().await;
-    let own = lab.root.parent().unwrap().join(super::APP_FOLDER);
+    // The usual temporary folder on a Mac is too long a path for a library
+    let short = if cfg!(unix) { tempfile::tempdir_in("/tmp") } else { tempfile::tempdir() }.unwrap();
+    let own = short.path().join(super::APP_FOLDER);
     std::fs::create_dir_all(&own).unwrap();
     let folder = own.to_string_lossy().to_string();
-    if folder.chars().count() > super::disk::ROOT_REFUSE {
-        return; // a very long temporary folder
-    }
     let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| crate::earlier_app::Presence::Closed));
     let p = super::preview(&sync, &lab.pool, &folder).await.unwrap();
     assert!(!p.found && p.downloading, "{p:?}");
     assert_eq!(super::turn_on(&sync, &lab.pool, &lab.library_file, &folder, true).await.unwrap_err(), write::STILL_DOWNLOADING);
     assert!(super::disk::names(&own, "").is_empty());
+}
+
+#[tokio::test]
+async fn changes_the_old_folder_was_never_told_go_along() {
+    let lab = lab().await;
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
+    let (note, sidecar) = phone_note(PHONE_NOTE, "Bench plans", 1, &["Green or blue?"]);
+    put_phone(&lab, "", &note, &sidecar);
+    lab.sync().await;
+    lab.sync().await;
+    let cloud = phone_copies(&lab);
+    // Renamed and a folder deleted here, then no more runs (a recording, or sync turned off)
+    lab.exec(&format!("UPDATE meetings SET title = 'Benches, renamed here' WHERE sync_id = '{PHONE_NOTE}'")).await;
+    lab.exec("UPDATE meetings SET folder_id = NULL WHERE folder_id = 'folder-garden-club'").await;
+    lab.exec("DELETE FROM folders WHERE id = 'folder-garden-club'").await;
+    // Meanwhile the phone files it in a folder
+    std::fs::create_dir_all(cloud.join("_filing")).unwrap();
+    std::fs::write(cloud.join(format!("_filing/{PHONE_NOTE}.json")), filing(PHONE_NOTE, "Bench plans", Some("01KA0000000000000000000PND"), "2026-12-01T09:00:00.000Z", PHONE)).unwrap();
+    std::fs::remove_dir_all(&lab.root).unwrap();
+    moves_to(&lab, &cloud).await;
+    let place: (String, Option<String>) = sqlx::query_as("SELECT title, folder_id FROM meetings WHERE sync_id = ?").bind(PHONE_NOTE).fetch_one(&lab.pool).await.unwrap();
+    assert_eq!(place, ("Benches, renamed here".to_string(), Some(sample::POND.to_string())), "each side's change is kept");
+    assert_eq!(lab.one::<i64>("SELECT COUNT(*) FROM folders WHERE name = 'Garden Club'").await, 0);
+    assert!(!cloud.join("Garden Club/_folder.json").exists());
+}
+
+#[tokio::test]
+async fn nothing_changes_over_while_files_are_still_arriving() {
+    let lab = lab().await;
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
+    lab.sync().await;
+    let cloud = phone_copies(&lab);
+    let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| crate::earlier_app::Presence::Closed));
+    let stub = cloud.join(format!(".{HER}.md.icloud"));
+    std::fs::write(&stub, "x").unwrap();
+    let before = tree(&cloud);
+    let folder = cloud.to_string_lossy().to_string();
+    let said = super::turn_on(&sync, &lab.pool, &lab.library_file, &folder, false).await.unwrap_err();
+    assert_eq!(said, super::carry::STILL_ARRIVING);
+    assert_eq!(tree(&cloud), before);
+    assert_eq!(db::settings(&lab.pool).await.unwrap().folder, Some(lab.folder()));
+    std::fs::remove_file(stub).unwrap();
+    super::turn_on(&sync, &lab.pool, &lab.library_file, &folder, false).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_deleted_meeting_that_arrives_late_goes_to_trash_even_by_way_of_a_new_library() {
+    let lab = lab().await;
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
+    lab.sync().await;
+    let cloud = phone_copies(&lab);
+    let late = std::fs::read(cloud.join(HERON_NOTE)).unwrap();
+    std::fs::remove_file(cloud.join(HERON_NOTE)).unwrap();
+    lab.exec("DELETE FROM meetings WHERE id = 'meeting-heron'").await;
+    lab.sync().await;
+    // First a new library of its own, then the phone's
+    let between = lab.root.parent().unwrap().join("Between").to_string_lossy().to_string();
+    let sync = super::Sync::with_gate(lab.root.parent().unwrap().to_path_buf(), false, Box::new(|| crate::earlier_app::Presence::Closed));
+    super::turn_on(&sync, &lab.pool, &lab.library_file, &between, true).await.unwrap();
+    super::sync_folder(&lab.pool, &between, true).await.unwrap();
+    moves_to(&lab, &cloud).await;
+    std::fs::write(cloud.join(HERON_NOTE), late).unwrap();
+    let p = super::preview(&sync, &lab.pool, &cloud.to_string_lossy()).await.unwrap();
+    assert_eq!(p.to_add, 0, "a meeting deleted here is not one to add");
+    let (_, w) = super::sync_folder(&lab.pool, &cloud.to_string_lossy(), true).await.unwrap();
+    assert_eq!(w.deleted, 1, "{w:?}");
+    assert!(!cloud.join(HERON_NOTE).exists());
+}
+
+#[tokio::test]
+async fn an_older_copy_of_another_device_s_meeting_does_not_replace_the_later_one() {
+    let lab = lab().await;
+    db::turn_on(&lab.pool, &lab.folder(), &Default::default()).await.unwrap();
+    let (note, sidecar) = phone_note(PHONE_NOTE, "Bench plans", 1, &["Green or blue?"]);
+    put_phone(&lab, "", &note, &sidecar);
+    lab.sync().await;
+    let cloud = phone_copies(&lab);
+    let (note, sidecar) = phone_note(PHONE_NOTE, "Bench plans", 3, &["Green or blue?", "Blue."]);
+    put_phone(&lab, "", &note, &sidecar);
+    lab.sync().await;
+    let lines = format!("SELECT COUNT(*) FROM transcripts WHERE meeting_id = (SELECT id FROM meetings WHERE sync_id = '{PHONE_NOTE}')");
+    assert_eq!(lab.one::<i64>(&lines).await, 2);
+    moves_to(&lab, &cloud).await;
+    assert_eq!(lab.one::<i64>(&lines).await, 2, "the later version stays");
 }

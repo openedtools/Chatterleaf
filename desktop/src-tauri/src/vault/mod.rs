@@ -483,7 +483,6 @@ pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder
     }
     let _one = sync.run_lock.lock().await;
     let before = db::settings(pool).await.map_err(db_problem)?.folder;
-    let mut carried = Vec::new();
     if !disk::exists(&root, write::MARKER) {
         if is_app_folder(&root) {
             return Err(write::STILL_DOWNLOADING.into());
@@ -502,12 +501,19 @@ pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder
             eprintln!("vault: no safety copy before joining: {e}");
             "Chatterleaf could not make a safety copy of your meetings first, so sync was not turned on. Check that the disk has free space.".to_string()
         })?;
-        if let Some(before) = before.filter(|b| !db::same_folder(b, &folder)) {
-            let me = db::device_id(pool).await.map_err(db_problem)?;
-            carried = carry::carry_over(pool, disk::open_root(&before).ok().as_deref(), &root, &me).await?;
-        }
     }
-    db::turn_on(pool, &folder, &carried).await.map_err(db_problem)
+    // Into a new library too: a copy of the old one may be joined from there later
+    let carried = match before.filter(|b| !db::same_folder(b, &folder)) {
+        Some(before) => {
+            let me = db::device_id(pool).await.map_err(db_problem)?;
+            carry::carry_over(pool, disk::open_root(&before).ok().as_deref(), &root, &me).await?
+        }
+        None => carry::Carried::default(),
+    };
+    db::turn_on(pool, &folder, &carried).await.map_err(db_problem)?;
+    // What went wrong in the folder used until now is no longer so
+    sync.last.lock().unwrap_or_else(|e| e.into_inner()).error = None;
+    Ok(())
 }
 
 /// Stops syncing; every file stays where it is

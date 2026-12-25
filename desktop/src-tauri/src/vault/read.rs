@@ -71,7 +71,7 @@ pub(super) struct Snapshot {
     unreadable: usize,
 }
 
-fn title_or_untitled(raw: &str) -> String {
+pub(super) fn title_or_untitled(raw: &str) -> String {
     let title = text::one_line(raw, TITLE_LIMIT);
     if title.is_empty() {
         "Untitled".to_string()
@@ -241,7 +241,7 @@ fn is_later(a: &str, b: &str) -> bool {
 }
 
 /// The time now, or a millisecond after `time` if this computer's clock has not reached it
-fn stamp_after(time: &str) -> String {
+pub(super) fn stamp_after(time: &str) -> String {
     let now = Utc::now();
     match text::read_time(time).map(|t| t + Duration::milliseconds(1)) {
         Some(after) if after > now => text::stamp(after),
@@ -992,7 +992,9 @@ pub async fn preview(pool: &SqlitePool, root: &Path, found: bool) -> sqlx::Resul
     let meetings: Vec<(Option<String>, Option<String>)> = sqlx::query_as("SELECT sync_id, origin_device FROM meetings WHERE delete_requested_at IS NULL").fetch_all(pool).await?;
     let folders: Vec<(String, Option<String>)> = sqlx::query_as("SELECT name, sync_id FROM folders").fetch_all(pool).await?;
     let here: HashSet<&str> = meetings.iter().filter_map(|(vault_id, _)| vault_id.as_deref()).collect();
-    let to_add = snap.notes.keys().filter(|id| !here.contains(id.as_str())).count();
+    let me = db::settings(pool).await?.device_id.unwrap_or_default();
+    // This computer's own that are not here were deleted here: they do not come back
+    let to_add = snap.notes.iter().filter(|(id, seen)| !here.contains(id.as_str()) && seen.note.updated_by != me && !snap.withdrawn(seen, &me)).count();
     let to_share = meetings
         .iter()
         .filter(|(vault_id, origin)| origin.is_none() && !vault_id.as_ref().is_some_and(|id| snap.notes.contains_key(id)))

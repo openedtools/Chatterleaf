@@ -11,6 +11,7 @@
 //! again does no harm, so a move that fails halfway can simply be tried again.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::Path;
 
 use sqlx::SqlitePool;
@@ -18,11 +19,21 @@ use sqlx::SqlitePool;
 use super::db::{self, Written};
 use super::disk;
 use super::files::{self, Filing, Tombstone};
-use super::read::Snapshot;
+use super::read::{stamp_after, title_or_untitled, Snapshot};
 use super::text;
 
 /// For a carried file: it has been where it is since long before anything it is compared with
 const LONG_AGO: &str = "1970-01-01T00:00:00.000Z";
+
+pub const STILL_ARRIVING: &str = "The library there has not finished downloading from iCloud, so sync still uses the folder it had. Try again in a few minutes.";
+
+/// What this computer's record starts with in the new folder
+#[derive(Default)]
+pub struct Carried {
+    pub written: Vec<Written>,
+    /// Other devices' notes there, by ID and hash, that are older than what this computer has
+    pub seen: Vec<(String, String)>,
+}
 
 /// What this computer's library holds now, by vault ID
 struct Living {
@@ -77,7 +88,7 @@ fn refused(e: std::io::Error) -> String {
 
 /// Writes into the library at `new` what the folder used until now alone knows, and gives the
 /// rows this computer's record starts with there. `old` is None when that folder is gone.
-pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &str) -> Result<Vec<Written>, String> {
+pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &str) -> Result<Carried, String> {
     let db_err = |e: sqlx::Error| {
         eprintln!("vault: the record could not be read: {e}");
         "The sync settings could not be read or saved.".to_string()
@@ -90,6 +101,11 @@ pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &
         Some(root) => super::read::snapshot(root).await,
         None => Snapshot::default(),
     };
+    let there_now = new.to_path_buf();
+    // A file that cannot be read must not be taken for one that is not there
+    if tokio::task::spawn_blocking(move || arriving(&there_now)).await.unwrap_or(true) {
+        return Err(STILL_ARRIVING.into());
+    }
     let snap = super::read::snapshot(new).await;
     let now = text::now_stamp();
     let mut rows: Vec<Written> = Vec::new();
@@ -105,10 +121,17 @@ pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &
                     deleted.push(id);
                     continue;
                 }
+                if living.going.contains(id) {
+                    continue;
+                }
                 let at = there(&snap, kind, id);
                 // Newer there, or not this computer's: the usual rules settle it
                 if at.as_ref().is_some_and(|t| t.by != me || t.rev >= row.rev.unwrap_or(0)) {
                     continue;
+                }
+                // Its transcript there too, so it goes once a newer one takes its place
+                if let Some((rel, bytes)) = at.as_ref().and_then(|t| t.sidecar.clone()).and_then(|rel| disk::read(new, &rel).map(|b| (rel, b))) {
+                    rows.push(Written::new("sidecar", id, &rel, &bytes, &now));
                 }
                 let (rel_path, sha256) = at.map_or_else(|| (row.rel_path.clone(), row.sha256.clone()), |t| (t.rel, t.sha));
                 rows.push(Written { rel_path, sha256, exported_at: LONG_AGO.into(), ..row.clone() });
@@ -117,6 +140,9 @@ pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &
         }
     }
     deleted.extend(was.deleted_by.iter().filter(|(_, by)| *by == me).map(|(id, _)| id.as_str()));
+    // A folder both sides knew and this library has no more was deleted here
+    let agreed = db::bases(pool, "folder").await.map_err(db_err)?;
+    deleted.extend(agreed.keys().map(String::as_str));
     deleted.retain(|id| text::is_ulid(id) && (!living.has(id) || living.going.contains(*id)));
     deleted.sort_unstable();
     deleted.dedup();
@@ -146,17 +172,81 @@ pub async fn carry_over(pool: &SqlitePool, old: Option<&Path>, new: &Path, me: &
         }
     }
 
-    // The later title and folder counts, as between any two devices (section 9a)
-    for (id, ours) in was.filings.iter().filter(|(id, f)| f.updated_by == me && living.meetings.contains(*id)) {
-        let newer_there = snap.filings.get(id).is_some_and(|theirs| (text::read_time(&theirs.updated), &theirs.updated_by) >= (text::read_time(&ours.updated), &ours.updated_by));
-        if newer_there || snap.deleted_by.contains_key(id) {
+    titles(pool, &living, &was, &snap, new, me).await?;
+
+    // Another device's meeting this computer has in a later version than the new folder does stays
+    // as it is until that device brings the later one there itself
+    let taken: HashMap<String, String> =
+        sqlx::query_as::<_, (String, String)>("SELECT sync_id, sha256 FROM vault_imports WHERE kind = 'note'").fetch_all(pool).await.map_err(db_err)?.into_iter().collect();
+    let older = snap.notes.iter().filter(|(id, seen)| {
+        was.notes.get(*id).is_some_and(|had| had.note.updated_by == seen.note.updated_by && had.note.updated_by != me && had.note.rev > seen.note.rev && taken.get(*id) == Some(&had.sha))
+    });
+    let seen = older.map(|(id, seen)| (id.clone(), seen.sha.clone())).collect();
+
+    let mut paths = HashSet::new();
+    rows.retain(|r| paths.insert((r.kind.clone(), text::folded(&r.rel_path))));
+    Ok(Carried { written: rows, seen })
+}
+
+/// Titles and folders given to meetings the new folder has too, from what this computer and the
+/// others last agreed on: that holds a change made here that the old folder was never told
+async fn titles(pool: &SqlitePool, living: &Living, was: &Snapshot, snap: &Snapshot, new: &Path, me: &str) -> Result<(), String> {
+    let db_err = |e: sqlx::Error| {
+        eprintln!("vault: the titles could not be read: {e}");
+        "The sync settings could not be read or saved.".to_string()
+    };
+    let agreed = db::bases(pool, "filing").await.map_err(db_err)?;
+    let rows: Vec<(String, String, Option<String>, bool)> =
+        sqlx::query_as("SELECT m.sync_id, m.title, f.sync_id, m.origin_device IS NULL FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id WHERE m.sync_id IS NOT NULL AND m.delete_requested_at IS NULL")
+            .fetch_all(pool)
+            .await
+            .map_err(db_err)?;
+    for (id, title, folder, own) in rows {
+        let Some(base) = agreed.get(&id) else { continue };
+        let theirs = snap.filings.get(&id);
+        // This computer's own meeting says its title itself, unless a filing file speaks for it
+        if !snap.notes.contains_key(&id) || snap.deleted_by.contains_key(&id) || (own && theirs.is_none() && !was.filings.contains_key(&id)) {
             continue;
         }
-        let folder = ours.folder.as_ref().and_then(|f| folder_there(&snap, &living, f));
-        let file = Filing { folder, ..ours.clone() };
-        disk::write(new, &format!("_filing/{id}.json"), file.render().as_bytes()).map_err(refused)?;
+        let title = title_or_untitled(&title);
+        let (renamed, moved) = (title != base.name, folder != base.folder);
+        let folder = folder.and_then(|f| folder_there(snap, living, &f));
+        let file = |title: String, folder: Option<String>, updated: String| Filing { quire: text::LEVEL, id: id.clone(), title, folder, updated, updated_by: me.into() };
+        let ours = if renamed || moved {
+            // Not told to anyone yet, so it is the latest; the other field stays as it is there
+            let after = stamp_after(theirs.map_or(base.changed_at.as_str(), |t| t.updated.as_str())).max(stamp_after(&base.changed_at));
+            match theirs {
+                Some(t) => file(if renamed { title } else { t.title.clone() }, if moved { folder } else { t.folder.clone() }, after),
+                None => file(title, folder, after),
+            }
+        } else {
+            let later_there = theirs.is_some_and(|t| text::read_time(&t.updated) >= text::read_time(&base.changed_at));
+            if base.changed_at.is_empty() || later_there {
+                continue;
+            }
+            file(title, folder, base.changed_at.clone())
+        };
+        disk::write(new, &format!("_filing/{id}.json"), ours.render().as_bytes()).map_err(refused)?;
     }
-    Ok(rows)
+    Ok(())
+}
+
+/// Something in the library at `root` has not been downloaded, or cannot be opened now
+fn arriving(root: &Path) -> bool {
+    let mut dirs = vec![String::new(), "_people".into(), "_filing".into()];
+    dirs.extend(disk::folder_dirs(root));
+    dirs.extend(disk::names(root, "_trash").into_iter().filter(|id| text::is_ulid(id)).map(|id| format!("_trash/{id}")));
+    dirs.iter().any(|dir| {
+        disk::names(root, dir).iter().any(|name| {
+            if name.starts_with('.') {
+                return name.ends_with(".icloud");
+            }
+            // A transcript that is on its way is waited for later, by the meeting it belongs to
+            let read = name.ends_with(".md") || (name.ends_with(".json") && !name.ends_with(".transcript.json"));
+            let rel = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+            read && disk::path_of(root, &rel).is_some_and(|p| std::fs::File::open(p).and_then(|mut f| f.read(&mut [0; 1])).is_err())
+        })
+    })
 }
 
 /// The folder in the new library that a folder of the old one is: the same, the one of the same

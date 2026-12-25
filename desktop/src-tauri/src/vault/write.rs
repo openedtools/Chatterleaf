@@ -25,7 +25,7 @@ pub const MARKER: &str = "quire-format.json";
 pub const MARKER_STUB: &str = ".quire-format.json.icloud";
 pub const STILL_DOWNLOADING: &str = "The library in that folder has not finished downloading from iCloud yet. Nothing was written; sync tries again in a minute.";
 pub const NEWER_LIBRARY: &str = "This library was made by a newer Chatterleaf. Update the app to write to it.";
-pub const MARKER_UNREADABLE: &str = "That folder's quire-format.json cannot be read yet. Try again in a moment.";
+pub const MARKER_UNREADABLE: &str = "That folder's quire-format.json cannot be read yet. Try again in a moment. If macOS asked whether Chatterleaf may use your iCloud Drive files, it needs a yes: System Settings, Privacy & Security, Files and Folders.";
 pub const NOT_A_LIBRARY: &str = "The library folder has no quire-format.json: is its drive connected, and iCloud Drive signed in? Nothing was written. To start a new library there, turn sync off and on again.";
 
 /// Makes `root` a new, empty library, when the person asked for one there
@@ -242,7 +242,8 @@ async fn lost_notes(pool: &SqlitePool, root: &Path, device: &str, known: &HashSe
     let mut out = Vec::new();
     for dir in dirs {
         for name in disk::names(root, dir.trim_end_matches('/')) {
-            let Some(id) = name.strip_suffix(".md").filter(|id| ours.contains(*id)) else { continue };
+            // One deleted here may still arrive from a copy made earlier: it is adopted to be moved to `_trash`
+            let Some(id) = name.strip_suffix(".md").filter(|id| ours.contains(*id) || deleted_by_us(root, id, device)) else { continue };
             let rel = format!("{dir}{name}");
             if known.contains(&text::folded(&rel)) {
                 continue;
@@ -263,6 +264,13 @@ async fn lost_notes(pool: &SqlitePool, root: &Path, device: &str, known: &HashSe
     }
     out.sort_by_key(|w| std::cmp::Reverse(w.rev));
     Ok(out)
+}
+
+fn deleted_by_us(root: &Path, id: &str, device: &str) -> bool {
+    text::is_ulid(id)
+        && disk::read_text(root, &format!("_trash/{id}/_deleted.json"), text::SMALL_LIMIT)
+            .and_then(|t| serde_json::from_str::<Tombstone>(&t).ok())
+            .is_some_and(|mark| mark.id == id && mark.deleted_by == device)
 }
 
 async fn keep_if_newer(pool: &SqlitePool, root: &Path, id: &str, device: &str, updated: &str, key: &str, bytes: &[u8]) -> sqlx::Result<()> {
