@@ -369,7 +369,7 @@ struct RootView: View {
                 WorkspaceView(
                     workspace: workspace, live: recording, importNote: importNote, latest: latestOwn,
                     onRecord: record, onOptions: { showStart = true }, onThoughts: recordThoughts,
-                    onImport: { if models.state == .ready { importing = true } else { showStart = true } }, onCloseFailed: closeFailed)
+                    onImport: { if recording != nil { importNote = "Stop the recording first, then import." } else if models.state == .ready { importing = true } else { showStart = true } }, onCloseFailed: closeFailed)
             } else {
                 phone
             }
@@ -1204,6 +1204,7 @@ struct MeetingView: View {
                 Text("No transcript.").foregroundStyle(Theme.inkMuted)
             }
             let parts = RecordingSession.continuedParts(of: current.note)
+            let marks = bookmarksByLine(bookmarkTimes(in: bodySections(current.note.body).notes), in: segments)
             ForEach(transcriptGroups(segments, parts: parts), id: \.first) { group in
                 let first = segments[group[0]]
                 // Recordings from this iPhone have no speakers yet
@@ -1221,6 +1222,7 @@ struct MeetingView: View {
                             Text(clock(first.start)).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.inkMuted)
                         }
                         Text(group.count == 1 ? first.text : joinedText(group.map { segments[$0] })).foregroundStyle(Theme.ink).lineSpacing(3).textSelection(.enabled)
+                        BookmarkMarks(times: group.flatMap { marks[$0] ?? [] })
                     }
                 }
                 .padding(.vertical, 6)

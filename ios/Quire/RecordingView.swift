@@ -13,7 +13,7 @@ Rules about recording and transcribing conversations differ by place, and some c
 A good habit: tell everyone, get a clear yes, and follow your organization's policy. This is general guidance, not legal advice.
 """
 
-private let reminderKey = "show_recording_notification"
+let reminderKey = "show_recording_notification"
 
 func reminderEnabled() -> Bool { UserDefaults.standard.object(forKey: reminderKey) as? Bool ?? true }
 
@@ -91,8 +91,9 @@ struct RecordingView: View {
                 heading
                 Text(clock(recorder.elapsed)).font(.system(size: timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
                     .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
-                if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(transcribedBy: recorder.transcribedBy, onPicked: recorder.microphonePicked) }
+                if recorder.phase == .recording || recorder.phase == .paused { RecordingWith(recorder: recorder) }
                 controls
+                BookmarksMade(times: recorder.bookmarks)
                 transcript
                 if let id = recorder.meetingID {
                     AskPanel(meetingID: id, lines: recorder.lines, notes: recorder.notesText, backlog: recorder.backlogSeconds, heatHeld: recorder.heatHeld) { seconds in
@@ -194,11 +195,7 @@ struct RecordingView: View {
                 Label("Stop", systemImage: "stop.fill")
             }
             .buttonStyle(PaperButtonStyle(filled: true))
-            Button { recorder.bookmark() } label: {
-                Image(systemName: "bookmark")
-            }
-            .buttonStyle(PaperButtonStyle())
-            .accessibilityLabel("Bookmark this moment")
+            BookmarkButton(recorder: recorder)
         }
         .disabled(!going)
     }
@@ -218,14 +215,18 @@ struct RecordingView: View {
                     }
                     // The newest few lines sit on torn notes; older ones fade to plain text (plan PAD10)
                     let notesFrom = max(0, recorder.lines.count - 3)
+                    let marks = bookmarksByLine(recorder.bookmarks, in: recorder.lines)
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
                         Group {
                             if index >= notesFrom {
-                                PaperNote(line: line, index: index)
+                                PaperNote(line: line, index: index, bookmarks: marks[index] ?? [], sure: recorder.sure[line.id])
                             } else {
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(clock(line.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                                    Text(line.text).foregroundStyle(Theme.inkMuted)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        LineWords(text: line.text, sure: recorder.sure[line.id]).foregroundStyle(Theme.inkMuted)
+                                        BookmarkMarks(times: marks[index] ?? [])
+                                    }
                                 }
                             }
                         }
@@ -298,7 +299,7 @@ struct RecordStartView: View {
                         MicrophoneChoice()
                         LabeledContent("Voice Isolation") { VoiceIsolation() }
                     } footer: {
-                        Text("Voice Isolation is Apple's setting that lifts voices out of the room; only you can turn it on. AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
+                        Text("Voice Isolation is Apple's setting that lifts voices out of the room; only you can turn it on. Choose it here and not in the microphone menu, where it does not always stay. AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
                     }
                     Section {
                         Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)

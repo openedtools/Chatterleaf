@@ -122,9 +122,11 @@ public struct RecordingSession: Sendable {
         try save()
     }
 
-    /// A bookmark is a line in the notes with its time (PI11).
+    /// A bookmark is a line in the notes with its time (PI11). A second tap within a second, or
+    /// while paused, is the same bookmark.
     public mutating func bookmark(at seconds: Double) throws {
-        bookmarks.append(seconds + partOffset)
+        let time = seconds + partOffset
+        if !bookmarks.contains(where: { abs($0 - time) < 1 }) { bookmarks.append(time) }
         try save()
     }
 

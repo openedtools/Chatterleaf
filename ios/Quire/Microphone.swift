@@ -77,6 +77,75 @@ private struct PickerAnchor: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
+/// Opens Apple's panel of microphone modes. The panel is empty unless the app is using the microphone
+/// (seen on a real iPhone, 2026-12-24), so before a recording the microphone is switched on for as long
+/// as the panel is open. What it hears goes nowhere: nothing is kept or transcribed.
+@MainActor enum VoicePanel {
+    private static var engine: AVAudioEngine?
+    private static var opening = false
+    private static var watching: Task<Void, Never>?
+
+    static func open() {
+        // While recording the microphone is on already, and it is the recording's to manage
+        guard !InProgress.any, !Recorder.pretends else { return AVCaptureDevice.showSystemUserInterface(.microphoneModes) }
+        guard !opening else { return }
+        opening = true
+        Task {
+            defer { opening = false }
+            guard await AVAudioApplication.requestRecordPermission() else {
+                if let url = URL(string: UIApplication.openSettingsURLString) { await UIApplication.shared.open(url) }
+                return
+            }
+            close()
+            listen()
+            // A moment for iOS to notice the microphone is in use
+            try? await Task.sleep(for: .milliseconds(500))
+            // A recording was started meanwhile
+            guard engine != nil else { return }
+            AVCaptureDevice.showSystemUserInterface(.microphoneModes)
+            watching = Task {
+                // The panel lies over the app, which is not active until it closes
+                try? await Task.sleep(for: .seconds(2))
+                while !Task.isCancelled, UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(300)) }
+                if !Task.isCancelled { close() }
+            }
+        }
+    }
+
+    /// Lets the microphone go; also called as a recording starts, which then takes it
+    static func close() {
+        watching?.cancel()
+        watching = nil
+        guard let engine else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        self.engine = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private static func listen() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try Microphone.configure(session)
+            try session.setActive(true)
+            let new = AVAudioEngine()
+            let format = new.inputNode.outputFormat(forBus: 0)
+            engine = new
+            guard Recorder.usable(format), new.inputNode.inputFormat(forBus: 0).sampleRate == format.sampleRate else { return }
+            ignoreSound(of: new, format)
+            new.prepare()
+            try new.start()
+        } catch {
+            // The panel still opens, as it did before
+        }
+    }
+
+    /// Outside the main actor, as the sound arrives on a thread of its own
+    nonisolated private static func ignoreSound(of engine: AVAudioEngine, _ format: AVAudioFormat) {
+        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { _, _ in }
+    }
+}
+
 /// Voice Isolation, Apple's own setting that lifts voices out of the room. Only the person can turn
 /// it on, in Apple's panel, so this says how it stands and opens that panel.
 struct VoiceIsolation: View {
@@ -84,7 +153,7 @@ struct VoiceIsolation: View {
     @State private var on = AVCaptureDevice.preferredMicrophoneMode == .voiceIsolation
 
     var body: some View {
-        Button { AVCaptureDevice.showSystemUserInterface(.microphoneModes) } label: {
+        Button { VoicePanel.open() } label: {
             if quiet {
                 Label(on ? "Voice Isolation on" : "Turn on Voice Isolation", systemImage: on ? "person.wave.2.fill" : "person.wave.2")
                     .font(.footnote.weight(on ? .regular : .medium)).foregroundStyle(on ? Theme.sage : Theme.accentStrong)
@@ -157,8 +226,8 @@ struct MicrophoneChoice: View {
 
 /// Under the time while recording: the microphone, Voice Isolation, and what turns speech into text
 struct RecordingWith: View {
-    let transcribedBy: String
-    let onPicked: () -> Void
+    let recorder: Recorder
+    private var transcribedBy: String { recorder.transcribedBy }
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 18) { parts }
@@ -167,11 +236,42 @@ struct RecordingWith: View {
     }
 
     @ViewBuilder private var parts: some View {
-        MicrophoneChoice(onPicked: onPicked, quiet: true)
+        MicrophoneChoice(onPicked: recorder.microphonePicked, quiet: true)
         VoiceIsolation(quiet: true)
         if !transcribedBy.isEmpty {
             Label(transcribedBy, systemImage: "text.quote").font(.footnote).foregroundStyle(Theme.inkMuted)
                 .accessibilityLabel("Transcribed by \(transcribedBy)")
         }
+        if recorder.choosesLanguage { RecordingLanguage(recorder: recorder) }
+    }
+}
+
+/// The language Apple's model listens for, changed while the recording goes on. Only those already on
+/// this device: fetching one would leave the meeting waiting.
+struct RecordingLanguage: View {
+    @Environment(ModelStore.self) private var models
+    let recorder: Recorder
+    @State private var here: [(id: String, name: String)] = []
+
+    private func name(_ id: String) -> String { Locale.current.localizedString(forIdentifier: id) ?? id }
+
+    var body: some View {
+        let now = recorder.language ?? ""
+        Menu {
+            Picker("Language of this recording", selection: Binding(get: { now }, set: { next in Task { await recorder.listen(for: next) } })) {
+                // The one in use is always in the list
+                if !here.contains(where: { $0.id == now }) { Text(name(now)).tag(now) }
+                ForEach(here, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            Text("From the next words on, for this recording. Add languages in Settings when it ends.")
+        } label: {
+            Label(name(now), systemImage: "globe").font(.footnote.weight(.medium)).foregroundStyle(Theme.accentStrong)
+        }
+        .frame(minHeight: 32)
+        // A file being transcribed now uses the same model
+        .disabled(models.files > 0)
+        .accessibilityLabel("Language of this recording").accessibilityValue(name(now))
+        .task { here = await AppleSpeech.languagesHere() }
+        if let note = recorder.languageNote { Text(note).font(.footnote).foregroundStyle(Theme.warning) }
     }
 }

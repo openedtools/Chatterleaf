@@ -13,7 +13,7 @@ struct AboutPage: View {
             VStack(spacing: 14) {
                 Image("Mark").resizable().frame(width: 96, height: 96).accessibilityHidden(true)
                 Text("Chatterleaf").font(.serifTitle()).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                Text("Version \(appVersion)").foregroundStyle(Theme.inkMuted)
+                Text("Version \(versionAndBuild)").foregroundStyle(Theme.inkMuted)
                 Text(here("Meeting notes that stay yours. Recording and transcription happen on this iPhone unless you choose a cloud service, and your meetings are plain files in a folder you choose."))
                     .foregroundStyle(Theme.ink).multilineTextAlignment(.center).frame(maxWidth: 460)
                 VStack(spacing: 12) {

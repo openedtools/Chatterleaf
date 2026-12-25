@@ -21,6 +21,40 @@ let titleFormatKey = "meetingNameFormat"
 /// Whether a recording is named when it ends (Settings, on unless turned off, plan PL1).
 func autoNameOn() -> Bool { UserDefaults.standard.object(forKey: autoNameKey) as? Bool ?? true }
 
+let summaryLanguageKey = "summaryLanguageDefault"
+
+/// The language summaries are written in, from Settings; nil for the meeting's own.
+func summaryLanguage() -> String? { UserDefaults.standard.string(forKey: summaryLanguageKey).flatMap { $0.isEmpty ? nil : $0 } }
+
+/// The language chosen for one meeting's summary, on this device, as the desktop keeps it: a code,
+/// `auto` for the meeting's own language, or nothing for what Settings says
+@MainActor @Observable final class SummaryLanguages {
+    static let shared = SummaryLanguages()
+    static let auto = "auto"
+    private static let key = "summaryLanguageByMeeting"
+    private(set) var chosen = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+
+    /// An empty `code` goes back to what Settings says
+    func choose(_ code: String, for id: String) {
+        chosen[id] = code.isEmpty ? nil : code
+        UserDefaults.standard.set(chosen, forKey: Self.key)
+    }
+
+    /// What this meeting's summary is asked for in; nil for the meeting's own language
+    func language(for id: String) -> String? {
+        guard let own = chosen[id] else { return summaryLanguage() }
+        return own == Self.auto ? nil : own
+    }
+}
+
+func summaryLanguageName(_ code: String?) -> String? { summaryLanguages.first { $0.code == code }?.name }
+
+/// Said beside a language the chosen model cannot write: Apple's knows fewer than are listed
+@MainActor func summaryLanguageProblem(_ code: String?, elsewhere: String) -> String? {
+    guard let code, let name = summaryLanguageName(code), currentModel() is AppleModel, AppleModel.unavailableReason == nil, !AppleModel.writes(code) else { return nil }
+    return "Apple's model does not write \(name). Choose another model \(elsewhere), or summaries will fail."
+}
+
 /// The name format from Settings (plan PL2).
 func titleFormat() -> String {
     let saved = UserDefaults.standard.string(forKey: titleFormatKey)?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -112,7 +146,7 @@ final class Assistant {
                 // Thoughts become one clear prompt instead of meeting notes (PN4)
                 let markdown = isThoughts(meeting.note)
                     ? try await makePrompt(segments: meeting.segments ?? [], model: model)
-                    : try await Summarizer(model: model).summarize(
+                    : try await Summarizer(model: model, language: SummaryLanguages.shared.language(for: id)).summarize(
                         segments: meeting.segments ?? [], speakers: speakers, notes: bodySections(meeting.note.body).notes)
                 try Task.checkCancellation()
                 let modelName = model.name
@@ -155,6 +189,7 @@ final class Assistant {
         asking.removeValue(forKey: id)?.cancel()
         turns[id] = nil
         work[id] = nil
+        SummaryLanguages.shared.choose("", for: id)
     }
 
     func cancel(_ id: String) {

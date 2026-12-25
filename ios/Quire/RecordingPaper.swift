@@ -2,6 +2,7 @@
 // waves only when someone speaks, quiet paper buttons, the newest lines on small torn notes, and a vine that grows
 // along the foot as the meeting goes on. Everything that moves steps at 12 frames a second.
 
+import RecordingKit
 import SwiftUI
 import VaultKit
 
@@ -119,11 +120,14 @@ struct PaperButtonStyle: ButtonStyle {
 struct PaperNote: View {
     let line: Segment
     let index: Int
+    var bookmarks: [Double] = []
+    var sure: Float?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(clock(line.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-            Text(line.text).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            LineWords(text: line.text, sure: sure).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            BookmarkMarks(times: bookmarks)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14).padding(.vertical, 11)
@@ -135,6 +139,25 @@ struct PaperNote: View {
         // A little askew, as notes laid down by hand are
         .rotationEffect(.degrees(index.isMultiple(of: 2) ? -0.5 : 0.4))
         .accessibilityElement(children: .combine)
+    }
+}
+
+let showUnsureKey = "showConfidenceIndicator"
+
+/// A live line's words, with a small question mark after them when the model was unsure
+struct LineWords: View {
+    let text: String
+    let sure: Float?
+    @AppStorage(showUnsureKey) private var show = true
+
+    var body: some View {
+        if show, let unsure = Unsure(sure) {
+            let mark = Text(Image(systemName: unsure == .very ? "questionmark.circle.fill" : "questionmark.circle"))
+                .font(.footnote).foregroundStyle(unsure == .very ? Theme.accentStrong : Theme.warning)
+            Text("\(text) \(mark)").accessibilityLabel("\(text) \(unsure.words).")
+        } else {
+            Text(text)
+        }
     }
 }
 

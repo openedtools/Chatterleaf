@@ -55,6 +55,8 @@ final class AudioPlayback {
     }
 
     var available: Bool { player != nil }
+    /// Play was tapped during a recording
+    var refused = false
 
     func toggle() {
         guard let player else { return }
@@ -63,9 +65,15 @@ final class AudioPlayback {
             playing = false
             timer?.cancel()
         } else {
+            // Playing takes the microphone from a recording going on
+            guard !Recorder.busy else {
+                refused = true
+                return
+            }
             if short { stayInMoments() }
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             try? AVAudioSession.sharedInstance().setActive(true)
+            refused = false
             player.rate = rate
             player.play()
             playing = true
@@ -133,6 +141,10 @@ struct AudioSection: View {
     @Environment(Housekeeper.self) private var housekeeper
     let meeting: VaultMeeting
     private var note: Note { meeting.note }
+    /// Within the audio there is: a bookmark past its end has nowhere to go
+    private func bookmarks(_ playback: AudioPlayback) -> [Double] {
+        bookmarkTimes(in: bodySections(note.body).notes).filter { $0 <= playback.duration }
+    }
     /// One line, as in the desktop's transcript pane: the iPad's
     var compact = false
     @State private var confirmDelete = false
@@ -145,6 +157,10 @@ struct AudioSection: View {
     private var localAudio: URL? {
         [RecordingAudio.fileExtension, "m4a"].lazy.map { localVaultFolder().appendingPathComponent("\(note.id).\($0)") }
             .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    @ViewBuilder private func waits(_ playback: AudioPlayback) -> some View {
+        if playback.refused { Text("Playing waits until the recording is over.").font(.footnote).foregroundStyle(Theme.inkMuted) }
     }
 
     var body: some View {
@@ -167,12 +183,16 @@ struct AudioSection: View {
                 if let playback, playback.available {
                     // On one line only while its words are small enough to share it
                     if textSize.isAccessibilitySize { player(playback) } else { line(playback) }
+                    jumps(playback)
                     shortVersion(playback)
+                    waits(playback)
                 }
             } else if case let .kept(until) = status, mine {
                 if let playback, playback.available {
                     player(playback)
+                    jumps(playback)
                     shortVersion(playback)
+                    waits(playback)
                 }
                 HStack(spacing: 12) {
                     if until != nil {
@@ -262,6 +282,11 @@ struct AudioSection: View {
             .tint(Theme.accentStrong).disabled(!playback.moments.indices.contains(i)).accessibilityLabel(label)
     }
 
+    @ViewBuilder private func jumps(_ playback: AudioPlayback) -> some View {
+        let times = bookmarks(playback)
+        if !times.isEmpty { BookmarkJumps(times: times) { playback.go(to: $0) } }
+    }
+
     private func keep() {
         Task { await housekeeper.change(note.id, vault: vault) { keepAudio(&$0, now: Date(), deviceID: phoneDeviceID()) } }
     }
@@ -273,6 +298,7 @@ struct AudioSection: View {
                 .accessibilityLabel(playback.playing ? "Pause" : "Play")
             Slider(value: Binding(get: { playback.position }, set: { playback.go(to: $0) }), in: 0...max(playback.duration, 1))
                 .tint(Theme.accent).accessibilityLabel("Position").accessibilityValue(clock(playback.position))
+                .overlay(alignment: .bottom) { BookmarkTicks(times: bookmarks(playback), duration: playback.duration) }
             Text("\(clock(playback.position)) / \(clock(playback.duration))").font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted).fixedSize()
             Menu {
                 ForEach([Float(1), 1.25, 1.5, 2], id: \.self) { r in Button("\(r.formatted())×") { playback.rate = r } }
@@ -291,6 +317,7 @@ struct AudioSection: View {
                 .tint(Theme.accent)
                 .accessibilityLabel("Position")
                 .accessibilityValue(clock(playback.position))
+                .overlay(alignment: .bottom) { BookmarkTicks(times: bookmarks(playback), duration: playback.duration) }
             HStack {
                 Text(clock(playback.position))
                 Spacer()
