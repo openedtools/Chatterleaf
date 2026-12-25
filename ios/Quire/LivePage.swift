@@ -234,7 +234,7 @@ struct LivePage: View {
 
 /// The editor on its own, so the page's many updates a second (the level, the clock) never
 /// rebuild it under the person's cursor
-private struct LiveNotes: View {
+struct LiveNotes: View {
     @Bindable var recorder: Recorder
     var body: some View {
         // Once the last save is under way, typing would be lost

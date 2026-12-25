@@ -263,7 +263,7 @@ struct RecordingLanguage: View {
                 if !here.contains(where: { $0.id == now }) { Text(name(now)).tag(now) }
                 ForEach(here, id: \.id) { Text($0.name).tag($0.id) }
             }
-            Text("From the next words on, for this recording. Add languages in Settings when it ends.")
+            Text("From the next words on. More languages are in Settings.")
         } label: {
             Label(name(now), systemImage: "globe").font(.footnote.weight(.medium)).foregroundStyle(Theme.accentStrong)
         }

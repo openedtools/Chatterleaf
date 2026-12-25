@@ -102,6 +102,8 @@ final class Assistant {
     private var tasks: [String: Task<Void, Never>] = [:]
     /// Ask history, by meeting, for this session only (F-QA-6)
     var turns: [String: [AskTurn]] = [:]
+    /// Questions begun and not asked yet, for a panel that was put away
+    @ObservationIgnored var unasked: [String: String] = [:]
     /// The question being answered, by meeting; kept here so Stop survives leaving the screen
     var asking: [String: Task<Void, Never>] = [:]
 
@@ -234,6 +236,15 @@ struct AskPanel: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        content
+            .onAppear {
+                guard question.isEmpty, let begun = assistant.unasked[meetingID], !begun.isEmpty else { return }
+                (question, open) = (begun, true)
+            }
+            .onChange(of: question) { _, now in assistant.unasked[meetingID] = now.isEmpty ? nil : now }
+    }
+
+    @ViewBuilder private var content: some View {
         // In the meeting's Ask sheet the panel is simply there; on the recording screen it folds away
         if startsOpen {
             panel

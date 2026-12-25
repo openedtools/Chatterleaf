@@ -485,7 +485,7 @@ struct PeopleView: View {
     }
 }
 
-private struct PhonePerson: View {
+struct PhonePerson: View {
     let id: String
     @State private var next: String?
     @State private var meeting: VaultMeeting?

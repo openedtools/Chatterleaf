@@ -225,8 +225,10 @@ final class IdeasUITests: XCTestCase {
                 app.swipeUp()
                 keep("before-lower")
             }
-            app.swipeDown()
-            app.buttons.matching(NSPredicate(format: "label CONTAINS 'second quote'")).firstMatch.tap()
+            let quote = app.buttons.matching(NSPredicate(format: "label CONTAINS 'second quote'")).firstMatch
+            // At its top already, a swipe down would close the sheet
+            if !quote.isHittable { app.swipeDown() }
+            quote.tap()
             XCTAssertTrue(app.staticTexts["Water tap repair"].firstMatch.waitForExistence(timeout: 10), "its meeting opens")
             XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
             app.terminate()

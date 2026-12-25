@@ -100,7 +100,9 @@ func baseStoreURL() -> URL {
 
 struct HousekeepingResult: Sendable {
     var report = SweepReport()
-    var moved = 0
+    /// The meetings that went into the vault, and the folder each is in there, if any
+    var movedTo: [String: String?] = [:]
+    var moved: Int { movedTo.count }
     var problem: String?
     var phoneIDs: Set<String> = []
 }
@@ -197,11 +199,12 @@ func housekeep(
                     _ = try writer.moveIn(note: url, folderID: folderID) { try bases.set($0) }
                 } catch VaultWriteError.noSuchFolder {
                     // The folder was removed on the desktop: unfiled instead
+                    folderID = nil
                     _ = try writer.moveIn(note: url, folderID: nil) { try bases.set($0) }
                 }
                 if let before, let now = bases.records[note.id] { writer.removeOldCopy(before, now: now) }
                 folders.set(note.id, nil)
-                result.moved += 1
+                result.movedTo.updateValue(folderID, forKey: note.id)
             } catch {
                 result.problem = result.problem ?? moveProblem(error)
             }
@@ -344,7 +347,7 @@ final class Housekeeper {
         } else {
             notice = result.problem
         }
-        if result.moved > 0 || !result.report.deleted.isEmpty { vault.readAfterMove() } else { vault.reloadLocal() }
+        if result.moved > 0 || !result.report.deleted.isEmpty { vault.readAfterMove(result.movedTo) } else { vault.reloadLocal() }
     }
 
     /// "Keep this one" or "Delete audio now" on one of the phone's meetings, wherever it is now.
