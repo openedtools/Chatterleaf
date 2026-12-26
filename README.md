@@ -8,7 +8,7 @@
 
 [Website](https://openedtools.github.io/Chatterleaf/) · [Download for Mac](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-mac-arm64.dmg) · [Download for Windows](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe) · [Support](https://openedtools.github.io/Chatterleaf/support.html)
 
-<img src="site/img/desktop-meeting.webp" width="860" alt="Chatterleaf on a computer: a transcript with each speaker named, beside a summary with decisions and action items" />
+<img src="site/img/desktop-meeting.webp" width="860" alt="Chatterleaf on a computer: a summary with decisions and action items, beside the transcript with each speaker named" />
 
 </div>
 
@@ -22,9 +22,9 @@ Chatterleaf records your meetings, writes down who said what, and sums it all up
 | **Windows** | 64-bit | [Download](https://github.com/openedtools/Chatterleaf/releases/latest/download/Chatterleaf-windows-x64-setup.exe) |
 | **iPhone and iPad** | iOS 26 or iPadOS 26 | [Coming soon to the App Store](#iphone-and-ipad) |
 
-The installers are not signed yet, so your computer asks you to confirm the first time:
+The Mac app is signed and checked by Apple. The Windows installer is not signed yet, so Windows asks you to confirm the first time:
 
-* **Mac**: drag Chatterleaf to Applications and open it. When your Mac says it could not check it, choose Done. Then, in System Settings, open Privacy & Security, scroll down and choose Open Anyway.
+* **Mac**: drag Chatterleaf to Applications and open it. When your Mac says it came from the internet, choose Open.
 * **Windows**: run the download. If Windows warns you, choose More info, then Run anyway.
 
 [All releases](https://github.com/openedtools/Chatterleaf/releases), with changes and checksums.
