@@ -76,6 +76,8 @@ extension VaultWriter {
         var person = try parsePerson(data)
         guard person.updatedBy == deviceID else { throw VaultWriteError.changedElsewhere }
         guard person.name != name else { return }
+        // What was promised under the old name is still theirs
+        person.aliases = person.aliases.filter { $0 != name && $0 != person.name } + [person.name]
         person.name = name
         person.updated = timestampString(now)
         person.rev += 1

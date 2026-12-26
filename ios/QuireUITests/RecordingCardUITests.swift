@@ -21,6 +21,22 @@ final class RecordingCardUITests: XCTestCase {
         return app
     }
 
+    /// PAD10: the paper recording screen says what it is doing
+    @MainActor func testTheRecordingScreenSaysRecordingThenPaused() {
+        let app = record()
+        XCTAssertTrue(app.staticTexts["Recording"].waitForExistence(timeout: 5), "a serif Recording heading")
+        XCTAssertTrue(app.staticTexts["New Recording"].exists, "the meeting's name under it")
+        app.buttons["Pause"].tap()
+        XCTAssertTrue(app.staticTexts["Paused"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Resume"].exists)
+        keep("recording-paused")
+        app.buttons["Resume"].tap()
+        XCTAssertTrue(app.staticTexts["Recording"].waitForExistence(timeout: 5))
+        sleep(4)
+        keep("recording")
+        app.buttons["Stop"].firstMatch.tap()
+    }
+
     @MainActor private func keep(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name

@@ -70,8 +70,12 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     @MainActor private func checkLabels(_ app: XCUIApplication, _ screen: String) {
+        // The system keyboard and its predictive-text bar are Apple's, not the app's
+        let keyboard = app.keyboards.firstMatch
+        let keyboardFrame = keyboard.exists ? keyboard.frame.insetBy(dx: 0, dy: -60) : .null
         for control in app.buttons.allElementsBoundByIndex + app.switches.allElementsBoundByIndex + app.textViews.allElementsBoundByIndex where control.exists && control.isHittable {
             if control.elementType == .switch, control.label.isEmpty { continue } // the inner switch of a labelled toggle
+            if keyboardFrame.contains(control.frame) { continue }
             let label = control.label.trimmingCharacters(in: .whitespaces)
             XCTAssertFalse(label.isEmpty, "\(screen): a \(control.elementType) at \(control.frame) has no label")
             XCTAssertNil(label.wholeMatch(of: /[a-z]+(\.[a-z]+)+/), "\(screen): \"\(label)\" is a symbol name, not a label")
@@ -80,7 +84,7 @@ final class WorkspaceUITests: XCTestCase {
 
     @MainActor func testTheSidebarHasTheDesktopsItemsFoldsAndSearchesInside() throws {
         let app = launch()
-        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Record & Transcribe"].waitForExistence(timeout: 15))
         for name in ["New meeting", "Record now", "Home", "People", "Import audio", "Settings", "About"] { XCTAssertTrue(row(app, name).exists, name) }
         XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 10))
         checkLabels(app, "Home")
@@ -178,14 +182,16 @@ final class WorkspaceUITests: XCTestCase {
         let app = launch()
         XCTAssertTrue(row(app, "Pond benches").waitForExistence(timeout: 15))
         let before = try vaultNotes().count
-        row(app, "New meeting").tap()
+        // Home's own New meeting link, right of the sidebar (PAD6); the sidebar has one too
+        let links = app.buttons.matching(NSPredicate(format: "label == %@", "New meeting")).allElementsBoundByIndex
+        (links.max { $0.frame.minX < $1.frame.minX } ?? row(app, "New meeting")).tap()
         let notes = app.textViews["My notes"]
         keep(app, "opened-new")
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["No recording yet"].exists)
         XCTAssertFalse(app.staticTexts["Tell people you're recording"].exists, "nothing is recorded by opening a meeting")
         row(app, "Home").tap()
-        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Record & Transcribe"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(try vaultNotes().count, before, "an empty meeting is not a file")
 
@@ -248,7 +254,7 @@ final class WorkspaceUITests: XCTestCase {
     @MainActor func testPortraitTurnsWithoutLosingTheRecording() throws {
         let app = launch(.portrait)
         defer { XCUIDevice.shared.orientation = .portrait }
-        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Record & Transcribe"].waitForExistence(timeout: 15))
         keep(app, "portrait-home")
         if app.buttons["Open the sidebar"].exists {
             app.buttons["Open the sidebar"].tap()
@@ -343,7 +349,7 @@ final class WorkspaceUITests: XCTestCase {
         defer { XCUIDevice.shared.appearance = .light }
         let app = launch(largeText: true)
         XCUIDevice.shared.appearance = .dark
-        XCTAssertTrue(app.staticTexts["Welcome to Chatterleaf"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Record & Transcribe"].waitForExistence(timeout: 15))
         checkLabels(app, "Home, large text")
         keep(app, "dark-large-home")
         row(app, "Pond benches").tap()

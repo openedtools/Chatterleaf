@@ -340,6 +340,15 @@ public func setNotes(_ note: inout Note, text: String, now: Date, deviceID: Stri
     return true
 }
 
+/// Ticks (or unticks) a line of the notes: the `nth` whose words are `line`. Only that box
+/// changes. Returns false when nothing did: the line is gone, or was so already.
+public func tickNote(_ note: inout Note, line: String, nth: Int, done: Bool, now: Date, deviceID: String) -> Bool {
+    guard let body = tickedBody(note.body, line: line, nth: nth, done: done), body != note.body else { return false }
+    note.body = body
+    touch(&note, now: now, deviceID: deviceID)
+    return true
+}
+
 /// A meeting made by typing, with no recording (the format's `source: "typed"`). It can be
 /// recorded into later (`RecordingSession(recordingInto:)`).
 public func typedMeeting(title: String, now: Date, deviceID: String) -> Note {

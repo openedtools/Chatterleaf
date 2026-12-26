@@ -54,11 +54,14 @@ private struct MeetingWorkspace: View {
     @AppStorage("transcriptHidden") private var transcriptHidden = false
     @State private var correcting = false
     @Environment(\.pageIsShort) private var short
+    @Environment(\.dynamicTypeSize) private var textSize
     let current: VaultMeeting
     let workspace: Workspace
     let recording: Bool
     @State private var pane: Pane
     @State private var draft: NotesDraft?
+    /// The notes with boxes to tick, not the editor
+    @State private var reading: Bool
     @State private var jump: Int?
     @State private var starting = false
     @State private var deleting: VaultMeeting?
@@ -69,7 +72,9 @@ private struct MeetingWorkspace: View {
         self.current = current
         self.workspace = workspace
         self.recording = recording
-        _pane = State(initialValue: bodySections(current.note.body).summary == nil ? .notes : .summary)
+        let (summary, notes) = bodySections(current.note.body)
+        _pane = State(initialValue: summary == nil ? .notes : .summary)
+        _reading = State(initialValue: hasBoxes(notes ?? ""))
     }
 
     private var mine: Bool { housekeeper.isPhoneMeeting(current.note) }
@@ -81,7 +86,7 @@ private struct MeetingWorkspace: View {
 
     var body: some View {
         GeometryReader { geo in
-            let split = WorkspaceLayout.splits(geo.size.width)
+            let split = WorkspaceLayout.splits(geo.size.width, largeText: textSize.isAccessibilitySize)
             Group {
                 if split, !transcriptHidden {
                     SplitPanes(width: geo.size.width) { transcriptPane(hideButton: true) } right: { workPane(split: true) }
@@ -93,6 +98,8 @@ private struct MeetingWorkspace: View {
         }
         .onAppear { if draft == nil, mine { draft = OpenDrafts.shared.draft(current.id, make: makeDraft) } }
         .onChange(of: current.note.rev) { _, rev in draft?.take(notes, rev: rev) }
+        // Someone added before anything was typed makes it a file too
+        .onChange(of: vault.meeting(current.id) != nil) { _, there in if there, workspace.draft?.id == current.id { workspace.draft = nil } }
         .onChange(of: scenePhase) { _, phase in if phase != .active { saveBeforeSleep() } }
         .onDisappear(perform: leave)
         // Here, not on the transcript: that goes when the window gets narrow
@@ -209,7 +216,7 @@ private struct MeetingWorkspace: View {
             }
             .padding(.horizontal, 10).padding(.top, 8)
             if !typedOnly {
-                AudioSection(note: current.note, compact: true).padding(.horizontal, 18).padding(.vertical, 8)
+                AudioSection(meeting: current, compact: true).padding(.horizontal, 18).padding(.vertical, 8)
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 18)
             }
             if typedOnly { noRecording } else { lines }
@@ -289,7 +296,7 @@ private struct MeetingWorkspace: View {
                     Button { transcriptHidden = false } label: { Image(systemName: "sidebar.leading").frame(width: 44, height: 44) }
                         .tint(Theme.inkMuted).accessibilityLabel("Show the transcript").hoverEffect()
                 }
-                PillTabs(selection: $pane, tabs: tabs(split: split))
+                PillTabs(selection: $pane, tabs: tabs(split: split)).layoutPriority(1)
                 Spacer(minLength: 0)
                 ViewThatFits(in: .horizontal) {
                     CopyAll(text: notesAndTranscript, short: false)
@@ -374,7 +381,7 @@ private struct MeetingWorkspace: View {
                 Text(current.note.title).font(.serif(.title2)).foregroundStyle(Theme.ink).lineLimit(2).accessibilityAddTraits(.isHeader)
             }
             Text([subtitle(current.note), folderName].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.inkMuted)
-            if vault.meeting(current.id) != nil { WhoWasThere(meeting: current, mine: mine && !opening && !recording) }
+            WhoWasThere(meeting: current, mine: mine && !opening && !recording, unwritten: workspace.draft.flatMap { $0.id == current.id ? $0 : nil })
             if !mine {
                 Label(editThere(vault.recordedOn(current.note) ?? "another device"), systemImage: "lock").font(.footnote).foregroundStyle(Theme.sage)
             }
@@ -400,11 +407,31 @@ private struct MeetingWorkspace: View {
 
     @ViewBuilder private var notesPane: some View {
         if let draft {
-            NotesEditor(text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved).disabled(opening)
+            let boxes = hasBoxes(draft.text)
+            if reading, boxes {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Button("Edit notes", systemImage: "square.and.pencil") { reading = false }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                            Spacer()
+                            CopyButton(text: draft.text, what: "notes")
+                        }
+                        NotesReading(text: draft.text) { box, done in await tickLine(box, done, in: current, vault: vault, housekeeper: housekeeper) }
+                    }
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24).padding(.bottom, 24)
+                }
+                .disabled(opening)
+            } else {
+                NotesEditor(
+                    text: Binding(get: { draft.text }, set: { draft.text = $0 }), problem: draft.notSaved, people: vault.peopleThere(current.note),
+                    read: boxes ? { reading = true } : nil).disabled(opening)
+            }
         } else {
             ScrollView {
                 Group {
-                    if notes.isEmpty { Text("No notes.").foregroundStyle(Theme.inkMuted) } else { MarkdownBlocks(text: notes) }
+                    if notes.isEmpty { Text("No notes.").foregroundStyle(Theme.inkMuted) } else { NotesReading(text: notes) }
                 }
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -479,6 +506,15 @@ struct PillTabs<Tab: Hashable>: View {
     @Binding var selection: Tab
     let tabs: [(id: Tab, name: String)]
     var body: some View {
+        // Like the system's own bars, the tabs stop growing at some size; past the page's edge they scroll
+        ViewThatFits(in: .horizontal) {
+            pills
+            ScrollView(.horizontal, showsIndicators: false) { pills }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    private var pills: some View {
         HStack(spacing: 2) {
             ForEach(tabs, id: \.id) { tab in
                 let on = tab.id == selection
@@ -521,16 +557,45 @@ private struct CopyAll: View {
 struct NotesEditor: View {
     @Binding var text: String
     var problem = false
+    /// Who was there, to name in a promise
+    var people: [String] = []
+    /// Back to the notes as they read, with their boxes
+    var read: (() -> Void)?
+    @State private var selection: TextSelection?
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.pageIsShort) private var short
+
+    /// Marks the line the cursor is on, or the last one before anything was typed here
+    private func mark(_ mark: LineMark) {
+        var at = (text as NSString).length
+        if case let .selection(range)? = selection?.indices, range.lowerBound <= text.endIndex { at = range.lowerBound.utf16Offset(in: text) }
+        let change = markLine(text, at: at, as: mark, people: people)
+        let new = (text as NSString).replacingCharacters(in: change.range, with: change.text)
+        guard new != text else { return }
+        // Let go of first: a place in the old text means nothing in the new
+        selection = nil
+        text = new
+        let end = String.Index(utf16Offset: change.range.location + (change.text as NSString).length, in: new)
+        selection = TextSelection(insertionPoint: end)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !short || problem { HStack {
+            // At the largest sizes the words being written need the room
+            if !(short || textSize.isAccessibilitySize) || problem { HStack {
                 Label(problem ? "Not saved yet. Chatterleaf tries again as you type." : "Saved as you type. The summary builds on them.", systemImage: problem ? "exclamationmark.triangle" : "square.and.pencil")
                     .font(.footnote).foregroundStyle(problem ? Theme.warning : Theme.inkMuted)
                 Spacer()
                 CopyButton(text: text, what: "notes")
             } }
-            TextEditor(text: $text)
+            if enabled {
+                HStack(spacing: 10) {
+                    MarkButtons(people: people, mark: mark)
+                    if let read { Button("Done", action: read).font(.subheadline.weight(.medium)).frame(minWidth: 44, minHeight: 44).accessibilityHint("Shows the notes with boxes to tick") }
+                }
+            }
+            TextEditor(text: $text, selection: $selection)
                 .scrollContentBackground(.hidden).foregroundStyle(Theme.ink).lineSpacing(4).tint(Theme.accentStrong)
                 .accessibilityLabel("My notes")
                 // A tap in the empty space under the notes can leave the cursor before the first

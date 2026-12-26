@@ -8,6 +8,8 @@ final class OneTapUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
         app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        // No real model in the folder, and the microphone no longer waits for one (plan PAD10)
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
         app.launch()
         addUIInterruptionMonitor(withDescription: "Microphone") { alert in
             let allow = alert.buttons["Allow"]
@@ -25,7 +27,7 @@ final class OneTapUITests: XCTestCase {
         app.buttons["Start recording"].tap()
         let gotIt = app.buttons["Got it"]
         if gotIt.waitForExistence(timeout: 5) { gotIt.tap() }
-        app.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap() // clear of the recording buttons
         app.buttons["Stop and close"].tap()
 
         XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 10))

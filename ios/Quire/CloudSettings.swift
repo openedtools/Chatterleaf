@@ -31,7 +31,7 @@ func providerConfirmation(_ provider: CloudProvider) -> String {
     let passedOn = provider == .openrouter
         ? " OpenRouter passes it on to the company that runs the model you choose; Chatterleaf asks it to use only companies that do not keep it or train on it." : ""
     return "To write summaries, answers and meeting names, Chatterleaf will send the meeting's transcript, your notes and your questions to \(provider.company), with your key. "
-        + "This includes summaries made when a recording ends. \(provider.company)'s own terms and privacy policy apply to what it receives. Audio is not sent to \(provider.company)." + passedOn
+        + "This includes summaries and names made when a recording ends. \(provider.company)'s own terms and privacy policy apply to what it receives. Audio is not sent to \(provider.company)." + passedOn
 }
 
 func cloudAllowed() -> Bool { UserDefaults.standard.bool(forKey: cloudAllowedKey) }
@@ -108,6 +108,10 @@ let cloudSend: CloudSend = { request in
     // Sent only when the cloud switch is on, and only to a provider's own address
     guard cloudAllowed(), let host = request.url?.host, CloudProvider.allCases.contains(where: { $0.endpoint.host == host && agreed(to: $0) }) else {
         throw TextModelError.unavailable("Cloud services are off.")
+    }
+    // Long work asks many times: what is left of it never goes to an AI the person has left
+    guard activeProvider()?.endpoint.host == host else {
+        throw TextModelError.unavailable("Another AI was chosen in Settings, so this stopped.")
     }
     #if DEBUG
     if ProcessInfo.processInfo.environment["QUIRE_CLOUD_STUB"] != nil { return stubAnswer(request) }

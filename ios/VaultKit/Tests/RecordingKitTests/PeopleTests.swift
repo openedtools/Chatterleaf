@@ -99,6 +99,10 @@ private let lines = [
     let read = try VaultReader(root: writer.root).read().people
     #expect(read.first?.name == "Alex Riviera")
     #expect(read.first?.rev == 2)
+    #expect(read.first?.aliases == ["Alex Rivera"], "what was promised under the old name is still theirs")
+    try writer.renamePerson(made.id, to: "Alex Rivera", deviceID: device, now: now)
+    #expect(try VaultReader(root: writer.root).read().people.first?.aliases == ["Alex Riviera"], "a name in use is no earlier one")
+    try writer.renamePerson(made.id, to: "Alex Riviera", deviceID: device, now: now)
     #expect(throws: VaultWriteError.changedElsewhere) { try writer.renamePerson(made.id, to: "X", deviceID: "dev-other", now: now) }
     #expect(throws: VaultWriteError.missing) { try writer.renamePerson("../x", to: "X", deviceID: device, now: now) }
 }

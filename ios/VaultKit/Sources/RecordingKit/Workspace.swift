@@ -19,6 +19,8 @@ public struct WorkspaceLayout: Equatable, Sendable {
     static let pinnedContent: Double = 720
     /// The narrowest page that holds the transcript and the notes together
     static let splitContent: Double = 660
+    /// The same at the accessibility text sizes, where words are two to three times as wide
+    static let splitContentLargeText: Double = 1200
 
     public let sidebar: SidebarMode
     public let contentWidth: Double
@@ -33,7 +35,7 @@ public struct WorkspaceLayout: Equatable, Sendable {
     }
 
     /// Whether a page this wide holds two panes side by side, rather than one at a time
-    public static func splits(_ page: Double) -> Bool { page >= splitContent }
+    public static func splits(_ page: Double, largeText: Bool = false) -> Bool { page >= (largeText ? splitContentLargeText : splitContent) }
 }
 
 /// The transcript's share of the page when nothing was chosen. A little more than the desktop's

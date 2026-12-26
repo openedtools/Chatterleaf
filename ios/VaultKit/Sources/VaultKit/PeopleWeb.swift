@@ -204,7 +204,17 @@ private func cells(_ line: Substring) -> [String] {
     }
 }
 
-/// Rows of every table in a summary that has an Owner column (the desktop's network.rs, PG6).
+/// "- **Sam**: Order benches (due Friday) [7:10]", the way the desktop's summaries write an action
+private func listed(_ line: Substring) -> ActionItem? {
+    guard let m = line.trimmingCharacters(in: .whitespaces).wholeMatch(of: /[-*+]\s*(?:\[[ xX]\]\s*)?\*\*([^*]+?)(?::\s*\*\*|\*\*\s*:)\s*(.+)/) else { return nil }
+    let plain = m.2.replacing(/\s*[\[(][0-9]{1,2}:[0-9]{2}(:[0-9]{2})?[\])]/, with: "").replacing(/[*`]/, with: "").trimmingCharacters(in: .whitespaces)
+    let (task, due) = dueIn(plain)
+    let owner = m.1.trimmingCharacters(in: .whitespaces)
+    return task.isEmpty || owners(owner).isEmpty ? nil : ActionItem(owner: owner, task: task, due: due)
+}
+
+/// Rows of every table in a summary that has an Owner column (the desktop's network.rs, PG6), and
+/// the items under a heading about actions that begin with a name in bold.
 public func actionItems(_ markdown: String) -> [ActionItem] {
     let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
     func isRow(_ i: Int) -> Bool { i < lines.count && lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") }
@@ -212,9 +222,19 @@ public func actionItems(_ markdown: String) -> [ActionItem] {
     func nothing(_ s: String) -> Bool { let l = s.lowercased(); return l.hasPrefix("none") || ["n/a", "-", "tbd"].contains(l) }
     let tasks = ["task", "action", "deliverable", "planned", "work", "item", "to do", "todo", "description", "experiment"]
     var out: [ActionItem] = []
+    var actions = false
     var i = 0
     while i < lines.count {
-        guard isRow(i), isRule(i + 1) else { i += 1; continue }
+        guard isRow(i), isRule(i + 1) else {
+            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#") || line.wholeMatch(of: /\*\*[^*]+\*\*:?/) != nil {
+                actions = ["action", "next step", "follow-up", "follow up", "to do", "commitment"].contains { line.lowercased().contains($0) }
+            } else if actions, let item = listed(lines[i]) {
+                out.append(item)
+            }
+            i += 1
+            continue
+        }
         let names = cells(lines[i]).map { $0.lowercased() }
         let owner = names.firstIndex { ["owner", "owners", "assignee", "assigned to", "who", "responsible"].contains($0) }
         let task = names.firstIndex { n in n == "what" || tasks.contains { n.contains($0) } }

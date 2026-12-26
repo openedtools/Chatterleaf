@@ -8,6 +8,11 @@ import XCTest
 final class AccessibilityUITests: XCTestCase {
     private let device = "dev-7e570002"
 
+    override func setUpWithError() throws {
+        // It walks the iPhone's tabs. On iPad WorkspaceUITests checks the labels of its own pages.
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "the iPhone's pages")
+    }
+
     private func vaultWithPhoneMeeting() throws -> String {
         let source = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -27,6 +32,8 @@ final class AccessibilityUITests: XCTestCase {
         app.launchEnvironment["QUIRE_VAULT_PATH"] = try vaultWithPhoneMeeting()
         app.launchEnvironment["QUIRE_DEVICE_ID"] = device
         app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        // No real model in the folder, and the microphone no longer waits for one (plan PAD10)
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
         if largeText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
         return app
@@ -57,7 +64,13 @@ final class AccessibilityUITests: XCTestCase {
     /// Where the words are, to tell whether a swipe moved the screen. Not the buttons: Home's Record
     /// button pulses, also behind a sheet, so it is never twice in the same place.
     @MainActor private func places(_ app: XCUIApplication) -> [CGRect] {
-        app.staticTexts.allElementsBoundByIndex.map { $0.frame.integral }
+        // One snapshot of the screen, not a query per text: a live transcript has hundreds of lines
+        guard let tree = try? app.snapshot() else { return [] }
+        return Self.descendants(of: tree).filter { $0.elementType == .staticText }.map { $0.frame.integral }
+    }
+
+    private static func descendants(of node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        node.children.flatMap { [$0] + descendants(of: $0) }
     }
 
     @MainActor private func checkVisibleLabels(_ app: XCUIApplication, _ screen: String) {
@@ -67,11 +80,15 @@ final class AccessibilityUITests: XCTestCase {
         let labelledSwitches = switches.filter { !$0.label.isEmpty }.map(\.frame)
         let controls = app.buttons.allElementsBoundByIndex + switches
             + app.sliders.allElementsBoundByIndex + app.textFields.allElementsBoundByIndex
+        // The system keyboard and its predictive-text bar are Apple's, not the app's
+        let keyboard = app.keyboards.firstMatch
+        let keyboardFrame = keyboard.exists ? keyboard.frame.insetBy(dx: 0, dy: -60) : .null
         for control in controls where control.exists && control.isHittable {
+            if keyboardFrame.contains(control.frame) { continue }
             // A toggle's inner switch sits inside the labelled toggle; VoiceOver reads them as one
             if control.elementType == .switch, control.label.isEmpty, labelledSwitches.contains(where: { $0.insetBy(dx: -4, dy: -1).contains(control.frame) }) { continue }
             let label = control.label.trimmingCharacters(in: .whitespaces)
-            XCTAssertFalse(label.isEmpty, "\(screen): a \(control.elementType) at \(control.frame) has no label; switches: \(switches.map { "\($0.label)@\($0.frame)" })")
+            XCTAssertFalse(label.isEmpty, "\(screen): a \(control.elementType) at \(control.frame) has no label")
             XCTAssertNil(label.wholeMatch(of: /[a-z]+(\.[a-z]+)+/), "\(screen): \"\(label)\" is a symbol name, not a label")
         }
     }
@@ -88,8 +105,16 @@ final class AccessibilityUITests: XCTestCase {
         checkLabels(app, "Home")
         keep(app, "\(prefix)-home")
 
-        app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch.tap()
-        app.staticTexts["Pond benches"].tap()
+        // Leftover recordings from other tests can push the row down the page
+        let unfiled = app.buttons.containing(.staticText, identifier: "Not in a folder").firstMatch
+        _ = unfiled.waitForExistence(timeout: 5)
+        for _ in 0..<8 where !(unfiled.exists && unfiled.isHittable) { app.swipeUp() }
+        unfiled.tap()
+        // Recordings left on the simulator by other tests can push it down the list at large text
+        let meeting = app.staticTexts["Pond benches"]
+        _ = meeting.waitForExistence(timeout: 3)
+        for _ in 0..<12 where !(meeting.exists && meeting.isHittable) { app.swipeUp() }
+        meeting.tap()
         XCTAssertTrue(app.buttons["Ask about this meeting"].waitForExistence(timeout: 5))
         checkLabels(app, "Meeting")
         keep(app, "\(prefix)-meeting")

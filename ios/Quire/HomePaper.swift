@@ -36,6 +36,8 @@ struct TornWave: Shape {
     var amplitude: Double
     var cycles: Double
     var phase: Double
+    /// Fixes the torn unevenness when the wave moves, so only its swell changes (the voice bands)
+    var seed: Double? = nil
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -45,7 +47,7 @@ struct TornWave: Shape {
             let u = x / max(rect.width, 1) * 2 * .pi * cycles + phase
             let wave = 0.75 * sin(u) + 0.25 * sin(2.4 * u + 1.3)
             // A torn edge: small, fixed unevenness, the same on every redraw
-            let tear = (TornWave.hash(x * 0.37 + phase * 11) - 0.5) * 1.6
+            let tear = (TornWave.hash(x * 0.37 + (seed ?? phase) * 11) - 0.5) * 1.6
             let y = rect.height * base + amplitude * wave + tear
             if x == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
             x += step
@@ -104,6 +106,8 @@ enum StopMotion {
 /// Gives its content the seconds since the opening began, on the 12 frame clock; a large number
 /// once it is over, after the first seconds of the app, or with Reduce Motion
 struct StopMotionClock<Content: View>: View {
+    /// How long this piece moves; the leaf's paper rings run a little past the opening
+    var length = StopMotion.length
     @ViewBuilder var content: (Double) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
@@ -115,7 +119,7 @@ struct StopMotionClock<Content: View>: View {
         }
         .task {
             guard !over else { return }
-            try? await Task.sleep(for: .seconds(StopMotion.length))
+            try? await Task.sleep(for: .seconds(length))
             over = true
         }
     }
@@ -177,14 +181,31 @@ struct RecordLeaf: View {
     var size: CGFloat = 150
 
     var body: some View {
-        StopMotionClock { t in
+        StopMotionClock(length: 2.7) { t in
             let land = StopMotion.progress(t, delay: 0.55, duration: 0.35)
             let vein = StopMotion.progress(t, delay: 0.85, duration: 0.7)
             ZStack {
-                LeafOutline().fill(Theme.accent)
-                    .overlay(PaperGrain().opacity(0.7).mask(LeafOutline()))
-                    .overlay(LeafOutline().stroke(Color.white.opacity(0.22), lineWidth: 1.2))
-                    .shadow(color: paperShadow.opacity(0.28), radius: 4 + 6 * land, x: 2, y: 2 + 5 * land)
+                // Three discs of cut paper ripple a little way out from behind the leaf once it has
+                // landed, like concept 4: the first nearly solid, each further one fainter, then
+                // they tuck back behind it. The leaf says "press me" once (plan PAD9).
+                ForEach(0..<3, id: \.self) { i in
+                    let d = Double(i)
+                    let grow = StopMotion.progress(t, delay: 1.3 + 0.16 * d, duration: 0.45)
+                    let tuck = StopMotion.progress(t, delay: 2.15 + 0.08 * (2 - d), duration: 0.35)
+                    let out = grow * (1 - tuck)
+                    TornCircle(seed: d * 3.1)
+                        .fill(Theme.liftedPaper)
+                        .overlay(PaperGrain().opacity(0.6).mask(TornCircle(seed: d * 3.1)))
+                        .shadow(color: paperShadow.opacity(0.16), radius: 3, y: 2)
+                        .frame(width: size, height: size)
+                        .scaleEffect(0.7 + [0.42, 0.62, 0.82][i] * out)
+                        .opacity(grow > 0 && tuck < 1 ? [0.95, 0.7, 0.45][i] : 0)
+                        .zIndex(-d)
+                        .allowsHitTesting(false)
+                }
+                // Torn from coloured paper (owner, 2026-12-20); it lifts a little further off the page as it lands
+                PaperLeaf(size: size)
+                    .shadow(color: paperShadow.opacity(0.14 * land), radius: 6 * land, x: 1, y: 4 * land)
                 LeafVein().trim(from: 0, to: vein)
                     .stroke(Theme.paper, style: StrokeStyle(lineWidth: size * 26 / 456, lineCap: .round, lineJoin: .round))
             }
@@ -196,8 +217,36 @@ struct RecordLeaf: View {
     }
 }
 
+/// A disc cut from paper by hand: round, with a slightly uneven, torn rim
+struct TornCircle: Shape {
+    var seed: Double = 0
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) / 2
+        let steps = 180
+        for k in 0...steps {
+            let a = Double(k) / Double(steps) * 2 * .pi
+            // A gentle wobble plus fine fibres, fixed so the rim is the same on every frame
+            let wobble = 0.014 * sin(3 * a + seed) + 0.01 * sin(7 * a + seed * 2)
+            let fibre = (TornCircle.hash(Double(k) * 0.71 + seed) - 0.5) * 0.02
+            let rr = r * (1 + wobble + fibre)
+            let p = CGPoint(x: c.x + rr * cos(a), y: c.y + rr * sin(a))
+            if k == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private static func hash(_ v: Double) -> Double {
+        let s = sin(v * 12.9898) * 43758.5453
+        return s - floor(s)
+    }
+}
+
 /// The leaf and its vein, in the same frame as LeafShape (drawn in a 456 point square)
-private func markTransform(_ rect: CGRect) -> CGAffineTransform {
+func markTransform(_ rect: CGRect) -> CGAffineTransform {
     CGAffineTransform(translationX: -28, y: -22)
         .concatenating(CGAffineTransform(scaleX: rect.width / 456, y: rect.height / 456))
         .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
@@ -237,6 +286,58 @@ struct PaperStrip: View {
         .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Home's title and date, pinned at the top on the page's own paper (plan PAD8). As the page
+/// scrolls the title shrinks, the date folds away and a torn edge shows the page passing under.
+struct HomeHeader: View {
+    /// 0 at rest, 1 once scrolled far enough
+    var shrink: CGFloat
+    /// The title's full height, so the header gives back the room the shrunk title no longer uses
+    @State private var titleHeight: CGFloat = 0
+    @State private var dateHeight: CGFloat = 0
+
+    var body: some View {
+        VStack(spacing: 6 * (1 - shrink)) {
+            Text("Record & Transcribe").font(.serif(.largeTitle)).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
+                .scaleEffect(1 - 0.38 * shrink)
+                .frame(height: titleHeight > 0 ? titleHeight * (1 - 0.38 * shrink) : nil)
+                .accessibilityAddTraits(.isHeader)
+            Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(Theme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dateHeight = $0 }
+                .opacity(Double(1 - shrink * 1.6))
+                .frame(height: dateHeight > 0 ? dateHeight * (1 - shrink) : nil, alignment: .top)
+                .clipped()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.top, 8 - 6 * shrink)
+        .padding(.bottom, 4 + 6 * shrink)
+        .background {
+            ZStack(alignment: .bottom) {
+                Theme.paper
+                PaperGrain().opacity(0.45)
+            }
+            .ignoresSafeArea(edges: .top)
+            // A torn edge below, with a soft shadow, once something passes under it
+            .overlay(alignment: .bottom) {
+                // TornWave fills below its edge; turned over, the paper is above it. Only a thin
+                // strip is kept, grained like the rest, so it adds no edge of its own higher up.
+                let edge = TornWave(base: 0.5, amplitude: 2.5, cycles: 3.2, phase: 1.7)
+                edge.fill(Theme.paper)
+                    .overlay(PaperGrain().opacity(0.45).mask(edge))
+                    .scaleEffect(x: 1, y: -1)
+                    .frame(height: 12)
+                    .clipped()
+                    .offset(y: 6)
+                    .shadow(color: paperShadow.opacity(0.18 * Double(shrink)), radius: 3, y: 2)
+                    .opacity(shrink > 0 ? 1 : 0)
+            }
+        }
     }
 }
 
@@ -284,7 +385,7 @@ extension View {
 /// A small, still scrap of the paper scene for an empty page, its edges fading into the page
 struct PaperScrap: View {
     var body: some View {
-        PaperBand(height: 120) { LeafOutline().fill(Theme.accent).frame(width: 48, height: 48).shadow(color: paperShadow.opacity(0.2), radius: 4, y: 3) }
+        PaperBand(height: 120) { PaperLeaf(size: 48) }
             .frame(width: 240)
             .mask(RadialGradient(colors: [.black, .black, .clear], center: .center, startRadius: 10, endRadius: 125))
             .accessibilityHidden(true)

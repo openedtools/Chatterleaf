@@ -9,6 +9,9 @@ final class RecordingUITests: XCTestCase {
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
         // A folder is enough for the screens; the transcription itself is tested in QuireTests
         if modelReady { app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory() }
+        // The folder holds no real model, and the microphone no longer waits for one (plan PAD10):
+        // pretend speech keeps the recording going while the screens are checked
+        if modelReady { app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1" }
         app.launch()
         addUIInterruptionMonitor(withDescription: "Microphone") { alert in
             let allow = alert.buttons["Allow"]
@@ -51,7 +54,8 @@ final class RecordingUITests: XCTestCase {
         app.buttons["Start recording"].tap()
         XCTAssertTrue(app.staticTexts["Tell people you're recording"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Rules about recording and transcribing conversations differ by place'")).firstMatch.exists)
-        app.tap() // lets the microphone prompt be answered
+        // Lets the microphone prompt be answered; near the top, clear of the recording buttons
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
         keep(app, "consent-reminder")
         flip(app.switches["Never show this again"])
         XCTAssertEqual(app.switches["Never show this again"].value as? String, "1")

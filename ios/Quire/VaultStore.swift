@@ -246,6 +246,12 @@ extension VaultStore {
         local.meetings.first { $0.id == id } ?? contents.meetings.first { $0.id == id }
     }
 
+    /// The names of who was in a meeting, once each
+    func peopleThere(_ note: Note) -> [String] {
+        var seen: Set<String> = []
+        return note.speakers.filter { $0.person != nil }.map { speakerName($0.slot, in: note) }.filter { seen.insert($0).inserted }
+    }
+
     /// The folder a meeting is in, or is waiting to go into
     func home(of meeting: VaultMeeting) -> String? {
         if rootURL == nil { return folderID(of: meeting) }

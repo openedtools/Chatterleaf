@@ -13,7 +13,7 @@ settings:
   base:
     # The app and its Lock Screen card must carry the same version and build
     CURRENT_PROJECT_VERSION: "1"
-    MARKETING_VERSION: "1.0"
+    MARKETING_VERSION: "1.0.1"
 packages:
   VaultKit:
     path: VaultKit

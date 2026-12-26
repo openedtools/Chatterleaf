@@ -7,6 +7,8 @@ final class ThoughtsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["QUIRE_FRESH_DEFAULTS"] = "1"
         app.launchEnvironment["QUIRE_MODEL_DIR"] = NSTemporaryDirectory()
+        // No real model in the folder, and the microphone no longer waits for one (plan PAD10)
+        app.launchEnvironment["QUIRE_PRETEND_MIC"] = "1"
         app.launch()
         addUIInterruptionMonitor(withDescription: "Microphone") { alert in
             let allow = alert.buttons["Allow"]
@@ -16,7 +18,7 @@ final class ThoughtsUITests: XCTestCase {
         }
         app.buttons["Record my thoughts"].tap()
         XCTAssertTrue(app.buttons["Stop and close"].waitForExistence(timeout: 5))
-        app.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap() // clear of the recording buttons
         XCTAssertFalse(app.staticTexts["Tell people you're recording"].waitForExistence(timeout: 2))
         XCTAssertFalse(app.navigationBars["Record"].exists)
         let shot = XCTAttachment(screenshot: app.screenshot())

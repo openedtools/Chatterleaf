@@ -108,33 +108,6 @@ struct SectionTabs: View {
     }
 }
 
-/// The terracotta hills along the bottom of the recording screen
-struct RecordingHills: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
-            ZStack {
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: h * 0.55))
-                    p.addCurve(to: CGPoint(x: w, y: h * 0.25), control1: CGPoint(x: w * 0.35, y: h * 0.2), control2: CGPoint(x: w * 0.6, y: h * 0.65))
-                    p.addLine(to: CGPoint(x: w, y: h)); p.addLine(to: CGPoint(x: 0, y: h)); p.closeSubpath()
-                }
-                .fill(Theme.accent.opacity(0.18))
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: h * 0.8))
-                    p.addCurve(to: CGPoint(x: w, y: h * 0.5), control1: CGPoint(x: w * 0.4, y: h * 0.45), control2: CGPoint(x: w * 0.7, y: h * 0.9))
-                    p.addLine(to: CGPoint(x: w, y: h)); p.addLine(to: CGPoint(x: 0, y: h)); p.closeSubpath()
-                }
-                .fill(Theme.accent.opacity(0.3))
-                Circle().fill(Theme.accent.opacity(0.8)).frame(width: 22, height: 22).position(x: w * 0.82, y: h * 0.3)
-            }
-        }
-        .frame(height: 150)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 /// When the app was started. Home's pieces arrive once, just after launch, and are still after that
 /// (the owner found the endless sway and pulse silly, 2026-12-19).
 /// When the app started: read in the App's init, so it is set at launch and not when first used

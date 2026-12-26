@@ -121,6 +121,10 @@ final class Recorder {
     private var stoppedAlone = false
     private(set) var lines: [Segment] = []
     private(set) var level: Float = 0
+    /// How much someone is speaking, 0 to 1, over the room's own noise: the recording screen's
+    /// line waves only with this (plan PAD10)
+    private(set) var voice: Float = 0
+    private var gate = VoiceGate()
     private(set) var elapsed: Double = 0
     private(set) var meetingID: String?
     /// The phone's heat as it affects this recording (PI22)
@@ -130,7 +134,7 @@ final class Recorder {
     /// What the heat means for this recording, shown on its own line beside other notes
     private(set) var heatNote: String?
     /// The speech model is being prepared before the microphone starts (the first run after an
-    /// update can take a minute); the recording screen says so instead of sitting silent
+    /// update can take a few seconds); the recording screen says so instead of sitting silent
     private(set) var preparingModel = false
     /// Seconds of speech waiting to be transcribed, the piece being transcribed included (Ask
     /// waits while this is over 10 s)
@@ -337,17 +341,38 @@ final class Recorder {
                 prepareFallback = { try? await transcriber.prepare(from: modelDirectory) }
                 use(SonioxStream(socket: SonioxConnection(key: key)))
             } else if let transcriber, !Recorder.pretends {
-                if !(await transcriber.isReady) { preparingModel = true }
-                defer { preparingModel = false }
-                try await transcriber.prepare(from: modelDirectory)
+                // The first time after an update the model can take a few seconds to prepare. The
+                // microphone no longer waits for it: speech is kept as it comes, and the first lines
+                // are written once the model is ready (plan PAD10). A model that cannot be loaded
+                // ends the recording as before, with a note.
+                if !(await transcriber.isReady) {
+                    preparingModel = true
+                    Task { [weak self] in
+                        do {
+                            try await transcriber.prepare(from: modelDirectory)
+                            self?.preparingModel = false
+                            self?.report("model-ready", await transcriber.timings)
+                            self?.drain()
+                        } catch {
+                            self?.preparingModel = false
+                            self?.modelFailed(error)
+                        }
+                    }
+                }
+                prepareFallback = { try? await transcriber.prepare(from: modelDirectory) }
             }
             step = "audio"
             guard !cancelled else { return }
             let audioSession = AVAudioSession.sharedInstance()
             if !Recorder.pretends {
-                try audioSession.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
-                // A choice kept through an earlier recording ends with it
-                try? audioSession.setPreferredInput(nil)
+                // Headsets at full quality where they can (plan PAD12)
+                try Microphone.configure(audioSession)
+                // The microphone chosen last, or a headset for your thoughts; otherwise iOS chooses
+                let inputs = audioSession.availableInputs ?? []
+                let wanted = Microphone.preferred(among: inputs.map { ($0.uid, Microphone.isHeadset($0.portType)) },
+                                                  thoughts: kind == thoughtsKind,
+                                                  chosen: UserDefaults.standard.string(forKey: Microphone.chosenKey))
+                try? audioSession.setPreferredInput(inputs.first { $0.uid == wanted })
                 try audioSession.setActive(true)
             }
 
@@ -576,6 +601,9 @@ final class Recorder {
             let audio = AVAudioSession.sharedInstance()
             // A headset or car that connects nearby must not move the recording away from the people
             // in the room. When the first microphone is gone, iOS chooses
+            // One the person picked in the microphone menu is theirs to keep (plan PAD12): the app
+            // itself only ever prefers the first one
+            if let picked = audio.preferredInput?.uid, picked != startedInput { startedInput = picked }
             try? audio.setPreferredInput(audio.availableInputs?.first { $0.uid == startedInput })
             try audio.setActive(true)
             engine = AVAudioEngine()
@@ -856,6 +884,8 @@ final class Recorder {
         var peak: Float = 0
         for s in samples { peak = max(peak, abs(s)) }
         level = level * 0.6 + peak * 0.4
+        gate.hear(peak: peak)
+        voice = phase == .recording ? gate.voice : 0
         queue += segmenter.push(samples).map(held)
         if let soniox { soniox.hear(segmenter.openLine(from: soniox.sent)) }
         afterArrival()
@@ -872,7 +902,15 @@ final class Recorder {
     }
 
     /// Whether pieces may be transcribed now: always when cool; while finishing also at "serious"
-    private var mayTranscribe: Bool { (queue.first?.ticket != nil && soniox?.stopped == false) || heat == .normal || (heat == .hold && phase == .finishing) }
+    private var mayTranscribe: Bool { !preparingModel && ((queue.first?.ticket != nil && soniox?.stopped == false) || heat == .normal || (heat == .hold && phase == .finishing)) }
+
+    /// The speech model could not be prepared after the microphone started: the recording ends,
+    /// its audio kept, and says why, as a failed start did before (plan PAD10)
+    private func modelFailed(_ error: Error) {
+        report("model-failed", "speech model \(failureKind(error))")
+        queue.removeAll()
+        Task { await stop(note: Recorder.startFailureMessage(step: "speech model", error: error)) }
+    }
 
     private func drain() {
         guard !working, !queue.isEmpty, mayTranscribe else { return }
@@ -924,6 +962,11 @@ final class Recorder {
         }
     }
 
+    /// The person picked a microphone in the menu: the recording keeps it from here on (plan PAD12)
+    func microphonePicked() {
+        startedInput = AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid ?? startedInput
+    }
+
     func pause() {
         guard phase == .recording else { return }
         pausedByCall = false
@@ -932,6 +975,7 @@ final class Recorder {
         // Still without sound from a change of microphone: the pause began there
         pausedAt = pausedAt ?? Date()
         elapsed = recordedSeconds
+        voice = 0
         if let rest = segmenter.flush() { queue.append(held(rest)) }
         drain()
         // Without sound coming in, iOS may put the app to sleep: the last words are written first
@@ -1042,6 +1086,7 @@ final class Recorder {
         // Now, not once the transcript is done: iOS may put the app to sleep before that
         if note != nil { sayItStopped() }
         if let note { interruptionNote = note }
+        if let transcriber { report("speech-model", await transcriber.timings) }
         // At "serious" the last lines are finished now; at "critical" they wait for the phone to cool
         heatNote = heat == .stop ? heatFinishNote : nil
         if !working && queue.isEmpty { finishSave() } else { drain() }
@@ -1088,7 +1133,7 @@ final class Recorder {
     nonisolated static func importRecording(from url: URL, transcriptOnly: Bool, transcriber: Transcriber, modelDirectory: URL, retention: Retention = .keep, folderID: String? = nil, title: String? = nil) async throws -> String {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        try await transcriber.load(from: modelDirectory)
+        try await transcriber.prepare(from: modelDirectory)
         let samples = try readSamples(from: url)
         let created = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
         var session = RecordingSession(folder: localVaultFolder(), title: title ?? url.deletingPathExtension().lastPathComponent, started: created, deviceID: phoneDeviceID(), transcriptOnly: transcriptOnly, imported: true, retention: retention)
@@ -1140,5 +1185,24 @@ private actor PretendTranscript {
     func next() -> String {
         defer { at += 1 }
         return lines[at % lines.count]
+    }
+}
+
+/// How much someone is speaking, 0 to 1, over the room's own noise. The noise floor follows quieter
+/// moments at once and louder ones only slowly, so a fan or hum becomes the floor and speech never
+/// does; anything a little over it counts as a voice (plan PAD10).
+struct VoiceGate {
+    private(set) var voice: Float = 0
+    private var floor: Float?
+
+    mutating func hear(peak: Float) {
+        let low = floor ?? peak
+        let now = peak < low ? peak : low + (peak - low) * 0.01
+        floor = now
+        let over = max(0, peak - max(now * 2.5, 0.015))
+        let target = min(over * 8, 1)
+        // Rises quickly with a word, falls back within about half a second
+        voice = target > voice ? voice + (target - voice) * 0.7 : voice * 0.55
+        if voice < 0.01 { voice = 0 }
     }
 }

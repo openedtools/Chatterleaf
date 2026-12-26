@@ -75,58 +75,46 @@ struct RecordingView: View {
     @State private var showReminder = reminderEnabled()
     @State private var jump: Int?
 
+    /// Recording or paused: the bands move, the vine grows
+    private var live: Bool { recorder.phase == .recording }
+    private var going: Bool { recorder.phase == .recording || recorder.phase == .paused }
+    /// The large time, growing with the person's text size
+    @ScaledMetric(relativeTo: .largeTitle) private var timeSize: CGFloat = 50
+
     var body: some View {
-        VStack(spacing: 18) {
-            HStack {
-                Button {
-                    // Stopping saves; when nothing was recorded (it failed to start) it just closes
-                    if recorder.phase == .recording || recorder.phase == .paused {
-                        Task { await recorder.stop() }
-                    } else if recorder.phase != .finishing {
-                        recorder.cancel()
-                        dismiss()
+        VStack(spacing: 0) {
+            // The paper scene, moving with the voice (plan PAD10)
+            LeafLine(voice: recorder.voice, moving: live)
+                .frame(height: 118)
+                .overlay(alignment: .topLeading) { closeButton.padding(.leading, 14) }
+            VStack(spacing: 14) {
+                heading
+                Text(clock(recorder.elapsed)).font(.system(size: timeSize, design: .serif).monospacedDigit()).foregroundStyle(Theme.ink)
+                    .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
+                if recorder.phase == .recording || recorder.phase == .paused { MicrophoneChoice(onPicked: recorder.microphonePicked, quiet: true) }
+                controls
+                transcript
+                if let id = recorder.meetingID {
+                    AskPanel(meetingID: id, lines: recorder.lines, notes: recorder.notesText, backlog: recorder.backlogSeconds, heatHeld: recorder.heatHeld) { seconds in
+                        jump = recorder.lines.lastIndex { $0.start <= seconds + 0.5 }
                     }
-                } label: { Image(systemName: "xmark").font(.title3) }
-                    .tint(Theme.ink)
-                    .accessibilityLabel("Stop and close")
-                Spacer()
-            }
-            VStack(spacing: 4) {
-                Text(resume.map { "Continuing \u{201C}\($0.note.title)\u{201D}" } ?? "New Recording").font(.serifTitle(26)).foregroundStyle(Theme.ink)
-                    .multilineTextAlignment(.center).lineLimit(2)
-                Text(transcriptOnly ? "\(destination) · Transcript only" : destination).font(.subheadline).foregroundStyle(Theme.inkMuted)
-            }
-            LevelBars(level: recorder.level).frame(height: 70).accessibilityHidden(true)
-            Text(clock(recorder.elapsed)).font(.title2.monospacedDigit()).foregroundStyle(Theme.ink)
-                .accessibilityLabel("Recorded \(clock(recorder.elapsed))")
-            controls
-            transcript
-            if let id = recorder.meetingID {
-                AskPanel(meetingID: id, lines: recorder.lines, notes: recorder.notesText, backlog: recorder.backlogSeconds, heatHeld: recorder.heatHeld) { seconds in
-                    jump = recorder.lines.lastIndex { $0.start <= seconds + 0.5 }
                 }
+                if let note = recorder.cloudNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.inkMuted) }
+                if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
+                if going, let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
+                    Label(behind, systemImage: "waveform").font(.footnote).foregroundStyle(Theme.inkMuted)
+                }
+                if let heat = recorder.heatNote {
+                    Label(recorder.phase == .finishing && recorder.minutesLeft > 0 ? here("\(heat) About \(recorder.minutesLeft) min left.") : here(heat), systemImage: "thermometer.medium")
+                        .font(.footnote).foregroundStyle(Theme.warning)
+                }
+                // The meeting's vine, a leaf a minute
+                GrowingVine(seconds: recorder.elapsed)
             }
-            if let note = recorder.cloudNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.inkMuted) }
-            if let note = recorder.interruptionNote { Text(here(note)).font(.footnote).foregroundStyle(Theme.warning) }
-            if recorder.phase == .recording || recorder.phase == .paused,
-               let behind = Recorder.catchingUpNote(backlogSeconds: recorder.backlogSeconds) {
-                Label(behind, systemImage: "waveform").font(.footnote).foregroundStyle(Theme.inkMuted)
-            }
-            if let heat = recorder.heatNote {
-                Label(recorder.phase == .finishing && recorder.minutesLeft > 0 ? here("\(heat) About \(recorder.minutesLeft) min left.") : here(heat), systemImage: "thermometer.medium")
-                    .font(.footnote).foregroundStyle(Theme.warning)
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
         }
-        .padding(20)
-        // The hills sit on the screen's real bottom edge, under the home bar, not above it: the
-        // container reaches past the safe area, then puts the fixed-height hills at its foot
-        .background {
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                RecordingHills()
-            }
-            .ignoresSafeArea(edges: .bottom)
-        }
+        .background { PaperGrain().opacity(0.45).ignoresSafeArea() }
         .background(Theme.paper.ignoresSafeArea())
         .overlay(alignment: .bottom) {
             if showReminder { ConsentReminder(shown: $showReminder).padding(.bottom, 12) }
@@ -140,6 +128,50 @@ struct RecordingView: View {
         .onDisappear { if !stillLive() { recorder.cancel() } }
     }
 
+    private var closeButton: some View {
+        Button {
+            // Stopping saves; when nothing was recorded (it failed to start) it just closes
+            if going {
+                Task { await recorder.stop() }
+            } else if recorder.phase != .finishing {
+                recorder.cancel()
+                dismiss()
+            }
+        } label: {
+            Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(Theme.ink)
+                .frame(width: 40, height: 40)
+                .background(Theme.paper.opacity(0.85), in: Circle())
+        }
+        .accessibilityLabel("Stop and close")
+    }
+
+    /// What is happening, in the page's serif, then the meeting and where it goes
+    private var heading: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 10) {
+                switch recorder.phase {
+                case .recording: Circle().fill(Theme.accent).frame(width: 11, height: 11).accessibilityHidden(true)
+                case .paused: Image(systemName: "pause.circle.fill").foregroundStyle(Theme.sage).accessibilityHidden(true)
+                default: EmptyView()
+                }
+                Text(state).font(.serif(.largeTitle)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+            }
+            Text(resume.map { "Continuing \u{201C}\($0.note.title)\u{201D}" } ?? "New Recording").font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.center).lineLimit(2)
+            Text(transcriptOnly ? "\(destination) · Transcript only" : destination).font(.footnote).foregroundStyle(Theme.inkMuted)
+        }
+    }
+
+    private var state: String {
+        switch recorder.phase {
+        case .recording: "Recording"
+        case .paused: "Paused"
+        case .finishing: "Saving"
+        case .failed: "Not recording"
+        default: "Starting"
+        }
+    }
+
     /// Where the recording goes, like the concept's breadcrumb
     private var destination: String {
         let folder = vault.folders.first { $0.id == folderID }?.name
@@ -147,29 +179,28 @@ struct RecordingView: View {
         return folder ?? "Not in a folder"
     }
 
+    /// Quiet paper buttons (plan PAD10)
     private var controls: some View {
-        HStack(spacing: 28) {
+        HStack(spacing: 12) {
             Button {
                 recorder.phase == .paused ? recorder.resume() : recorder.pause()
             } label: {
-                Image(systemName: recorder.phase == .paused ? "play.fill" : "pause.fill").font(.title2).frame(width: 60, height: 60)
-                    .background(Theme.surface, in: Circle())
+                Label(recorder.phase == .paused ? "Resume" : "Pause", systemImage: recorder.phase == .paused ? "play.fill" : "pause.fill")
             }
-            .accessibilityLabel(recorder.phase == .paused ? "Resume" : "Pause")
+            .buttonStyle(PaperButtonStyle())
             Button {
                 Task { await recorder.stop() }
             } label: {
-                Image(systemName: "stop.fill").font(.title).foregroundStyle(Theme.onAccent).frame(width: 78, height: 78)
-                    .background(Theme.accentStrong, in: Circle())
+                Label("Stop", systemImage: "stop.fill")
             }
-            .accessibilityLabel("Stop")
+            .buttonStyle(PaperButtonStyle(filled: true))
             Button { recorder.bookmark() } label: {
-                Image(systemName: "bookmark").font(.title2).frame(width: 60, height: 60).background(Theme.surface, in: Circle())
+                Image(systemName: "bookmark")
             }
+            .buttonStyle(PaperButtonStyle())
             .accessibilityLabel("Bookmark this moment")
         }
-        .tint(Theme.ink)
-        .disabled(recorder.phase != .recording && recorder.phase != .paused)
+        .disabled(!going)
     }
 
     private var transcript: some View {
@@ -178,24 +209,34 @@ struct RecordingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if recorder.lines.isEmpty, recorder.hearing.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            if recorder.preparingModel { ProgressView() } else if recorder.phase == .recording || recorder.phase == .paused {
+                            if recorder.phase == .recording || recorder.phase == .paused {
                                 ListeningMark(moving: recorder.phase == .recording).frame(width: 44, height: 44)
                             }
                             Text(recorder.statusText).foregroundStyle(Theme.inkMuted)
                         }
                         MicrophoneButton(phase: recorder.phase)
                     }
+                    // The newest few lines sit on torn notes; older ones fade to plain text (plan PAD10)
+                    let notesFrom = max(0, recorder.lines.count - 3)
                     ForEach(Array(recorder.lines.enumerated()), id: \.offset) { index, line in
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(clock(line.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
-                            Text(line.text).foregroundStyle(Theme.ink)
+                        Group {
+                            if index >= notesFrom {
+                                PaperNote(line: line, index: index)
+                            } else {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text(clock(line.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.inkMuted)
+                                    Text(line.text).foregroundStyle(Theme.inkMuted)
+                                }
+                            }
                         }
                         .id(index)
                     }
                     if !recorder.hearing.isEmpty { Text(recorder.hearing).foregroundStyle(Theme.inkMuted).id("hearing") }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4).padding(.horizontal, 2)
             }
+            .scrollIndicators(.hidden)
             .onChange(of: recorder.lines.count) { _, count in proxy.scrollTo(count - 1, anchor: .bottom) }
             .onChange(of: jump) { _, index in
                 guard let index else { return }
@@ -226,30 +267,9 @@ extension Recorder {
         case .finishing: return "Finishing the transcript"
         default:
             if preparingModel {
-                return "Getting ready to transcribe. The first time after an update this can take a minute. Recording starts as soon as it is ready."
+                return "Getting ready to transcribe. The first time after an update this can take a few seconds. You are being recorded meanwhile, and your words appear once it is ready."
             }
             return Recorder.waitingForFirstLine(wordsWaiting: backlogSeconds > 0)
-        }
-    }
-}
-
-/// Sage bars, mirrored around the middle like the concept's waveform
-struct LevelBars: View {
-    let level: Float
-    @State private var levels: [Float] = Array(repeating: 0, count: 40)
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 4) {
-            ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
-                let edge = 1 - abs(Double(index) - Double(levels.count - 1) / 2) / Double(levels.count)
-                Capsule().fill(Theme.sage.opacity(0.85))
-                    .frame(width: 3, height: max(6, CGFloat(min(level * 4, 1)) * 70 * edge))
-            }
-        }
-        .animation(.easeOut(duration: 0.12), value: levels)
-        .onChange(of: level) { _, level in
-            levels.removeFirst()
-            levels.append(level)
         }
     }
 }
@@ -274,6 +294,11 @@ struct RecordStartView: View {
                     // The first time, the one thing that has to happen comes first
                     if models.state != .ready {
                         Section { ModelRow(askCellular: $askCellular) } header: { Text("Before your first recording") }
+                    }
+                    Section {
+                        MicrophoneChoice()
+                    } footer: {
+                        Text("AirPods and other headsets record at full quality where they can. Record my thoughts uses them whenever they are connected.")
                     }
                     Section {
                         Toggle("Transcript only: do not save audio", isOn: $transcriptOnly).tint(Theme.accentStrong)
