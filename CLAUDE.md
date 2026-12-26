@@ -58,3 +58,7 @@ Before reporting any task complete, run these and paste the output:
 3. When the UI changed: the Playwright screenshots, reviewed.
 
 If a test fails, fix the code, not the test. For a bug: write a failing test first, run it and see it fail for the expected reason, commit it, then fix with `LOCK_TESTS=1` set so the hook blocks edits to existing tests. A phase is not done until an independent reviewer (a subagent or fresh session that did not see the build) has reviewed the diff against `spec.md` and `plan.md`.
+
+## Decisions
+
+Read the entries in `docs/decisions.md` that touch what you are changing. Before you finish, add any choice made or approach that failed: dated, why, and what not to retry.
