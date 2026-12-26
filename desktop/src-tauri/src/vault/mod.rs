@@ -7,6 +7,7 @@
 //! minutes, a few seconds after the library changes, and again a minute after a run that could
 //! not finish. Nothing is read in while a recording is being made.
 
+pub mod carry;
 pub mod db;
 pub mod disk;
 pub mod files;
@@ -343,9 +344,12 @@ pub struct Status {
     pub folder: Option<String>,
     pub last_run_at: Option<String>,
     pub last_report: Option<WriteReport>,
-    /// The folder to offer: iCloud Drive's when this computer has it, inside the data folder
-    /// for a development build
+    /// The folder to offer: Chatterleaf's own in iCloud Drive when the iPhone or iPad keeps its
+    /// library there, else one in iCloud Drive, inside the data folder for a development build
     pub suggested_folder: Option<String>,
+    /// The library the iPhone or iPad keeps in Chatterleaf's own folder in iCloud Drive, when this
+    /// Mac has it and syncs with another folder
+    pub icloud_folder: Option<String>,
     pub last_read: Option<ReadReport>,
     pub last_error: Option<String>,
     /// The other devices in the library, by their general names ("iPhone")
@@ -361,8 +365,55 @@ fn suggestion(sync: &Sync) -> Option<String> {
         return Some(guard.join("Vault").to_string_lossy().to_string());
     }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)?;
-    let drive = if cfg!(windows) { home.join("iCloudDrive") } else { home.join("Library/Mobile Documents/com~apple~CloudDocs") };
-    drive.is_dir().then(|| drive.join("Chatterleaf").to_string_lossy().to_string())
+    suggested_in(&home, cfg!(windows)).map(|p| p.to_string_lossy().to_string())
+}
+
+/// Chatterleaf's own folder in iCloud Drive, as a Mac has it. Only the iPhone and iPad app makes
+/// it, and starts the library in it ("Sync with iCloud"); macOS keeps it in step.
+const APP_FOLDER: &str = "Library/Mobile Documents/iCloud~com~openedtools~notes/Documents";
+
+/// The path is Chatterleaf's own folder in iCloud Drive
+fn is_app_folder(path: &Path) -> bool {
+    path.ends_with(APP_FOLDER)
+}
+
+/// A library is at `root`, or its marker is still on its way
+fn has_library(root: &Path) -> bool {
+    disk::exists(root, write::MARKER) || disk::exists(root, write::MARKER_STUB)
+}
+
+fn suggested_in(home: &Path, windows: bool) -> Option<PathBuf> {
+    let drive = home.join(if windows { "iCloudDrive" } else { "Library/Mobile Documents/com~apple~CloudDocs" });
+    let shared = drive.is_dir().then(|| drive.join("Chatterleaf"));
+    if windows {
+        return shared;
+    }
+    let own = home.join(APP_FOLDER);
+    if has_library(&own) {
+        return Some(own);
+    }
+    // Meetings there and no marker yet: the iPhone's library is still arriving
+    let arriving = !shared.as_deref().is_some_and(has_library) && disk::names(&own, "").iter().any(|n| !n.starts_with('.'));
+    if arriving {
+        Some(own)
+    } else {
+        shared
+    }
+}
+
+/// The iPhone's library in iCloud, when `used` is another folder
+fn unused_app_folder(home: &Path, used: Option<&str>) -> Option<PathBuf> {
+    let own = home.join(APP_FOLDER);
+    let used = used?;
+    (has_library(&own) && !db::same_folder(used, &own.to_string_lossy())).then_some(own)
+}
+
+fn icloud_folder(sync: &Sync, used: Option<&str>) -> Option<String> {
+    if cfg!(windows) || sync.guard.is_some() {
+        return None;
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    unused_app_folder(&home, used).map(|p| p.to_string_lossy().to_string())
 }
 
 pub async fn status(sync: &Sync, pool: &SqlitePool) -> Result<Status, String> {
@@ -374,6 +425,7 @@ pub async fn status(sync: &Sync, pool: &SqlitePool) -> Result<Status, String> {
         last_read: last.read.clone(),
         enabled: s.enabled,
         long_path: s.folder.as_deref().is_some_and(|f| f.chars().count() > disk::ROOT_WARN),
+        icloud_folder: icloud_folder(sync, s.folder.as_deref()),
         folder: s.folder,
         last_run_at: s.last_export_at,
         last_report: s.last_report.and_then(|r| serde_json::from_str(&r).ok()),
@@ -394,7 +446,8 @@ pub async fn preview(sync: &Sync, pool: &SqlitePool, folder: &str) -> Result<Pre
     }
     let root = disk::open_root(folder)?;
     let found = marker_at(&root).is_some();
-    let downloading = !found && (disk::exists(&root, write::MARKER_STUB) || disk::exists(&root, write::MARKER));
+    // In Chatterleaf's own folder only the iPhone or iPad starts a library: this one is on its way
+    let downloading = !found && (has_library(&root) || is_app_folder(&root));
     Ok(Preview { leaves_current, downloading, ..read::preview(pool, &root, found).await.map_err(db_problem)? })
 }
 
@@ -429,18 +482,42 @@ pub async fn turn_on(sync: &Sync, pool: &SqlitePool, library_file: &Path, folder
         return Err(OVERLAP.into());
     }
     let _one = sync.run_lock.lock().await;
+    let before = db::settings(pool).await.map_err(db_problem)?.folder;
+    let leaves = before.clone().filter(|b| !db::same_folder(b, &folder));
+    if leaves.is_some() && (start_new || disk::exists(&root, write::MARKER)) {
+        carry::ready(&root).await?;
+    }
     if !disk::exists(&root, write::MARKER) {
+        if is_app_folder(&root) {
+            return Err(write::STILL_DOWNLOADING.into());
+        }
         if !start_new {
             return Err(ASK_FIRST.into());
         }
         write::start_library(pool, &root).await?;
-    } else if marker_at(&root).is_some() && db::settings(pool).await.map_err(db_problem)?.folder.as_deref() != Some(folder.as_str()) {
+    } else if before.as_deref() != Some(folder.as_str()) {
+        match marker_at(&root) {
+            None => return Err(write::MARKER_UNREADABLE.into()),
+            Some(m) if m.min_reader > text::LEVEL => return Err(write::NEWER_LIBRARY.into()),
+            Some(_) => {}
+        }
         safety_copy(pool, library_file).await.map_err(|e| {
             eprintln!("vault: no safety copy before joining: {e}");
             "Chatterleaf could not make a safety copy of your meetings first, so sync was not turned on. Check that the disk has free space.".to_string()
         })?;
     }
-    db::turn_on(pool, &folder).await.map_err(db_problem)
+    // Into a new library too: a copy of the old one may be joined from there later
+    let carried = match leaves {
+        Some(before) => {
+            let me = db::device_id(pool).await.map_err(db_problem)?;
+            carry::carry_over(pool, disk::open_root(&before).ok().as_deref(), &root, &me).await?
+        }
+        None => carry::Carried::default(),
+    };
+    db::turn_on(pool, &folder, &carried).await.map_err(db_problem)?;
+    // What went wrong in the folder used until now is no longer so
+    sync.last.lock().unwrap_or_else(|e| e.into_inner()).error = None;
+    Ok(())
 }
 
 /// Stops syncing; every file stays where it is
@@ -571,9 +648,16 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub async fn sync_turn_on(state: Lib<'_>, sync: tauri::State<'_, Arc<Sync>>, folder: String, start_new: Option<bool>) -> Result<Status, String> {
+    pub async fn sync_turn_on(app: tauri::AppHandle, state: Lib<'_>, sync: tauri::State<'_, Arc<Sync>>, folder: String, start_new: Option<bool>) -> Result<Status, String> {
         let library = state.0.as_ref().map_err(Clone::clone)?;
         let p = pool(&state).await?;
+        let used = db::settings(p).await.map_err(db_problem)?;
+        if used.enabled && used.folder.is_some_and(|f| !db::same_folder(&f, folder.trim())) {
+            // The folder used until now gets the last changes first; if it cannot, the move goes on
+            if let Err(e) = sync.run(p, &|| recording_now(&app)).await {
+                eprintln!("vault: no last run before changing folders: {e}");
+            }
+        }
         turn_on(&sync, p, &library.path, &folder, start_new.unwrap_or(false)).await?;
         sync.soon(Duration::ZERO);
         status(&sync, p).await

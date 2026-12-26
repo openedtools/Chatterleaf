@@ -46,32 +46,32 @@ pub struct ReadReport {
 }
 
 /// A readable note, where it lies and what that place says about its folder
-struct SeenNote {
-    note: Note,
-    dir: String,
+pub(super) struct SeenNote {
+    pub(super) note: Note,
+    pub(super) dir: String,
     /// The vault ID of the folder its directory belongs to
-    folder: Option<String>,
+    pub(super) folder: Option<String>,
     /// It lies in a directory whose folder file is missing (on its way, or deleted)
-    folder_unknown: bool,
-    sha: String,
+    pub(super) folder_unknown: bool,
+    pub(super) sha: String,
 }
 
 /// What the library folder holds at one moment, every file checked
 #[derive(Default)]
-struct Snapshot {
+pub(super) struct Snapshot {
     /// Each folder file and the directory it was found in
-    folders: Vec<(String, Folder)>,
-    notes: HashMap<String, SeenNote>,
+    pub(super) folders: Vec<(String, Folder)>,
+    pub(super) notes: HashMap<String, SeenNote>,
     /// Each person file and the hash of its bytes
-    people: Vec<(Person, String)>,
-    filings: HashMap<String, Filing>,
+    pub(super) people: Vec<(Person, String)>,
+    pub(super) filings: HashMap<String, Filing>,
     devices: Vec<Device>,
     /// Deletion marks: what was deleted, and by which device
-    deleted_by: HashMap<String, String>,
+    pub(super) deleted_by: HashMap<String, String>,
     unreadable: usize,
 }
 
-fn title_or_untitled(raw: &str) -> String {
+pub(super) fn title_or_untitled(raw: &str) -> String {
     let title = text::one_line(raw, TITLE_LIMIT);
     if title.is_empty() {
         "Untitled".to_string()
@@ -241,7 +241,7 @@ fn is_later(a: &str, b: &str) -> bool {
 }
 
 /// The time now, or a millisecond after `time` if this computer's clock has not reached it
-fn stamp_after(time: &str) -> String {
+pub(super) fn stamp_after(time: &str) -> String {
     let now = Utc::now();
     match text::read_time(time).map(|t| t + Duration::milliseconds(1)) {
         Some(after) if after > now => text::stamp(after),
@@ -981,7 +981,7 @@ pub struct Preview {
     pub downloading: bool,
 }
 
-async fn snapshot(root: &Path) -> Snapshot {
+pub(super) async fn snapshot(root: &Path) -> Snapshot {
     let root = root.to_path_buf();
     // Reading may wait while a cloud drive downloads a file
     tokio::task::spawn_blocking(move || Snapshot::take(&root)).await.unwrap_or_default()
@@ -992,7 +992,9 @@ pub async fn preview(pool: &SqlitePool, root: &Path, found: bool) -> sqlx::Resul
     let meetings: Vec<(Option<String>, Option<String>)> = sqlx::query_as("SELECT sync_id, origin_device FROM meetings WHERE delete_requested_at IS NULL").fetch_all(pool).await?;
     let folders: Vec<(String, Option<String>)> = sqlx::query_as("SELECT name, sync_id FROM folders").fetch_all(pool).await?;
     let here: HashSet<&str> = meetings.iter().filter_map(|(vault_id, _)| vault_id.as_deref()).collect();
-    let to_add = snap.notes.keys().filter(|id| !here.contains(id.as_str())).count();
+    let me = db::settings(pool).await?.device_id.unwrap_or_default();
+    // This computer's own that are not here were deleted here: they do not come back
+    let to_add = snap.notes.iter().filter(|(id, seen)| !here.contains(id.as_str()) && seen.note.updated_by != me && !snap.withdrawn(seen, &me)).count();
     let to_share = meetings
         .iter()
         .filter(|(vault_id, origin)| origin.is_none() && !vault_id.as_ref().is_some_and(|id| snap.notes.contains_key(id)))

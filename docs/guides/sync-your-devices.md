@@ -37,6 +37,7 @@ A meeting from another device says so, for example "Recorded on your iPhone. Edi
 * Audio, voiceprints, API keys and settings never enter the folder.
 * The folder holds your transcripts and notes as readable files. Whoever can open the folder can read them.
 * Changing the folder on one device leaves the others on the old one. Change it on all of them.
+* A Mac finds the library of an iPhone or iPad that has **Sync with iCloud** on, and suggests it first. If the Mac already uses another folder, it offers to change over: your meetings, deletions and new names go along, and the old folder stays as it is. API keys do not come to a computer: enter them there once.
 * Reinstalling Chatterleaf on a wiped device makes it a new device. Its earlier meetings are still there to read, but cannot be edited.
 * Another shared folder (OneDrive, Dropbox, a network drive) can work between computers, but we have not tested it.
 * If you put back an older copy of Chatterleaf's database, newer notes it would replace in the folder are kept in its `_conflicts` folder. A copy from before you first turned on sync has no link to the shared meetings, so joining again adds them a second time.

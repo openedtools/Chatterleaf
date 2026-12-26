@@ -217,3 +217,21 @@ test('when the earlier app cannot be told, sync says so and offers Sync anyway',
   await expect(sheet.getByRole('button', { name: 'Sync anyway' })).toHaveCount(0);
   expect((await calls(page)).map((c) => c.cmd)).toContain('sync_anyway');
 });
+
+test('a Mac on another folder is told the iPhone uses iCloud, and changes over on a yes', async ({ page }) => {
+  await open(page, 'connections', { syncOn: true, phoneInICloud: true });
+  await expect(page.getByText('Your iPhone or iPad uses iCloud')).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/desktop-icloud-settings.png` });
+  await page.getByRole('button', { name: 'Use it on this Mac' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Turn sync on' });
+  await expect(confirm).toContainText('own folder');
+  await expect(confirm).not.toContainText('iCloud~com');
+  await expect(confirm).toContainText('The folder used now stays as it is');
+  await expect(confirm).toContainText('paste each one here once');
+  if (SHOTS) await confirm.screenshot({ path: `${SHOTS}/desktop-icloud-confirm.png` });
+  expect((await calls(page)).map((c) => c.cmd)).not.toContain('sync_turn_on');
+  await confirm.getByRole('button', { name: 'Join this library' }).click();
+  const on = (await calls(page)).find((c) => c.cmd === 'sync_turn_on');
+  expect(on?.args).toMatchObject({ folder: '/made/up/Library/Mobile Documents/iCloud~com~openedtools~notes/Documents', startNew: false });
+  await expect(page.getByText('Your iPhone or iPad uses iCloud')).toHaveCount(0);
+});

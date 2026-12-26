@@ -400,6 +400,8 @@ Design consequences
 * Hydration: before reading a file the desktop detects an online-only placeholder (the recall-on-data-access attribute), asks for it to download by opening it with a timeout, and shows "waiting for iCloud" rather than treating the file as missing. The setting text recommends "Always keep on this device" for the vault folder.
 * Change detection uses a file watcher plus a full rescan at launch, on window focus and every 5 minutes while running. Watchers are unreliable on cloud folders, so the rescan is the source of truth.
 * An iOS app container appears in iCloud for Windows only if the iOS app declares it as a public document container. This is an iOS-side decision (section 17). The format does not depend on it.
+* On a Mac that container is `~/Library/Mobile Documents/iCloud~com~openedtools~notes/Documents`. A Mac app reads and writes it as an ordinary folder. Only the iPhone or iPad app makes it and starts the library in it.
+* A device that changes from one library folder to another writes into the new one its own deletion marks and its own later filing files from the old one, and continues its notes from the higher revision. It never writes to the old one.
 
 Still unverified (must be tested on the real PC and iPhone before the desktop ships two-way sync)
 * Whether dot-prefixed names are skipped (the format avoids them).

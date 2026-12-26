@@ -52,15 +52,30 @@ pub async fn device_id(pool: &SqlitePool) -> sqlx::Result<String> {
     Ok(settings(pool).await?.device_id.unwrap_or(made))
 }
 
-/// Turns sync on for a folder. Another folder starts with no record of what was written.
-pub async fn turn_on(pool: &SqlitePool, folder: &str) -> sqlx::Result<()> {
-    let before = settings(pool).await?.folder;
+/// Two paths of one folder
+pub fn same_folder(a: &str, b: &str) -> bool {
     let real = |p: &str| dunce::canonicalize(p).ok();
-    let same = before.as_deref().is_some_and(|b| b == folder || (real(b).is_some() && real(b) == real(folder)));
+    a == b || (real(a).is_some() && real(a) == real(b))
+}
+
+/// Turns sync on for a folder. Another folder starts with no record of what was written there
+/// but `carried`, the rows brought over from the folder used until now.
+pub async fn turn_on(pool: &SqlitePool, folder: &str, carried: &super::carry::Carried) -> sqlx::Result<()> {
+    let same = settings(pool).await?.folder.is_some_and(|b| same_folder(&b, folder));
     let mut tx = pool.begin().await?;
     if !same {
         for table in ["sync_state", "sync_pending", "vault_imports", "vault_base"] {
             sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}"))).execute(&mut *tx).await?;
+        }
+        for w in &carried.written {
+            insert_written(&mut tx, w).await?;
+        }
+        for (id, sha) in &carried.seen {
+            sqlx::query("INSERT INTO vault_imports (kind, sync_id, sha256, local_id) SELECT 'note', sync_id, ?, id FROM meetings WHERE sync_id = ?")
+                .bind(sha)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
         }
     }
     sqlx::query(
@@ -380,6 +395,21 @@ fn record_key(rows: &[Written]) -> Vec<String> {
     keys
 }
 
+async fn insert_written(tx: &mut sqlx::SqliteConnection, w: &Written) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO sync_state (sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(&w.sync_id)
+        .bind(&w.kind)
+        .bind(&w.rel_path)
+        .bind(&w.sha256)
+        .bind(&w.content_key)
+        .bind(w.rev)
+        .bind(&w.updated)
+        .bind(&w.exported_at)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// Replaces the whole record at once, after the vault read back as planned, but only when the
 /// record is still `before` (what the run started from): a run of the other app in between keeps
 /// its rows, and false is returned. Only the pending rows named in `pending_done` are cleared.
@@ -397,17 +427,7 @@ pub async fn replace_written(pool: &SqlitePool, before: &[Written], pending_done
         sqlx::query("DELETE FROM sync_pending WHERE kind = ? AND rel_path = ?").bind(kind).bind(rel).execute(&mut *tx).await?;
     }
     for w in rows {
-        sqlx::query("INSERT INTO sync_state (sync_id, kind, rel_path, sha256, content_key, rev, updated, exported_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(&w.sync_id)
-            .bind(&w.kind)
-            .bind(&w.rel_path)
-            .bind(&w.sha256)
-            .bind(&w.content_key)
-            .bind(w.rev)
-            .bind(&w.updated)
-            .bind(&w.exported_at)
-            .execute(&mut *tx)
-            .await?;
+        insert_written(&mut tx, w).await?;
     }
     tx.commit().await?;
     Ok(true)
