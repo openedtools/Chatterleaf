@@ -9,7 +9,11 @@
 # It does nothing unless asked: without --publish it is a dry run, which checks what it can
 # without the network, builds nothing, publishes nothing, and prints every step it would take.
 #   desktop/scripts/release.sh                 dry run (the default)
+#   desktop/scripts/release.sh --prepare             builds, signs and checks everything, publishes nothing
 #   desktop/scripts/release.sh --publish [--windows-tested]
+# The Mac app and its installer are signed with the owner's Developer ID certificate (login keychain)
+# and checked by Apple (notarized), so they open without a warning. Apple's check uses the App Store
+# Connect key named in ~/.config/quire/testflight.env (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH).
 # A real release needs the owner's yes (plan AE6: after a week of his own meetings on the test
 # build), the update signing key, a Windows installer built and signed on the PC
 # (CHATTERLEAF_WIN_INSTALLER and its .sig beside it), and FFmpeg's sources.
@@ -17,14 +21,17 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 DESKTOP="$REPO/desktop"
+# PUBLISH: the steps are really taken. SEND: and the result is put on GitHub
 PUBLISH=no
+SEND=no
 WINDOWS_TESTED=no
 for arg in "$@"; do
   case "$arg" in
-    --publish) PUBLISH=yes ;;
+    --publish) PUBLISH=yes; SEND=yes ;;
+    --prepare) PUBLISH=yes; SEND=no ;;
     --windows-tested) WINDOWS_TESTED=yes ;;
-    --dry-run) PUBLISH=no ;;
-    *) echo "Unknown option: $arg (use --publish, --windows-tested or --dry-run)" >&2; exit 2 ;;
+    --dry-run) PUBLISH=no; SEND=no ;;
+    *) echo "Unknown option: $arg (use --prepare, --publish, --windows-tested or --dry-run)" >&2; exit 2 ;;
   esac
 done
 
@@ -35,6 +42,7 @@ WIN_SHOWN="${WIN_INSTALLER:-<the Windows installer>}"
 OUT_ROOT="${CHATTERLEAF_RELEASE_OUT:-$HOME/Developer/cargo-target/release}"
 UPDATER_KEY="$HOME/.config/quire/updater.key"
 UPDATER_PASS="$HOME/.config/quire/updater.pass"
+APPLE_SETTINGS="$HOME/.config/quire/testflight.env"
 TRIPLE=aarch64-apple-darwin
 
 problems=0
@@ -58,13 +66,13 @@ step() {
 }
 
 cd "$REPO"
-if [ "$PUBLISH" = yes ]; then say "== Releasing the new desktop app"; else say "== Dry run: nothing is built or published (pass --publish for a real release)"; fi
+if [ "$SEND" = yes ]; then say "== Releasing the new desktop app"; elif [ "$PUBLISH" = yes ]; then say "== Preparing a release: everything is built, nothing is published"; else say "== Dry run: nothing is built or published (pass --publish for a real release)"; fi
 
 say "== The commit"
 [ -z "$(git status --porcelain)" ] || refuse "the working tree has changes; a release is built from a commit"
 commit="$(git rev-parse HEAD)"
 short="$(git rev-parse --short HEAD)"
-if [ "$PUBLISH" = yes ]; then
+if [ "$SEND" = yes ]; then
   git fetch -q origin
   [ -n "$(git branch -r --contains "$commit")" ] || refuse "push $short first: the tag points at a commit on GitHub"
 else
@@ -78,7 +86,7 @@ say "   version $version, tag $tag, title \"Chatterleaf $version\""
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   refuse "version $version is already released (tag $tag); raise it with node scripts/lint/versions.mjs set <version>"
 fi
-if [ "$PUBLISH" = yes ]; then
+if [ "$SEND" = yes ]; then
   [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ] || refuse "version $version is already released on GitHub (tag $tag)"
 else
   say "   would check GitHub has no tag $tag (git ls-remote)"
@@ -96,6 +104,9 @@ if [ -f "$UPDATER_KEY" ] && [ -f "$UPDATER_PASS" ]; then
 else
   refuse "missing the update signing key ($UPDATER_KEY and $UPDATER_PASS); installed copies accept only updates signed with it"
 fi
+identity="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)"
+if [ -n "$identity" ]; then say "   the Developer ID certificate is in the keychain"; else refuse "no Developer ID Application certificate in the keychain; without it the Mac app opens only after a warning"; fi
+if [ -f "$APPLE_SETTINGS" ]; then say "   the key for Apple's check is named (it is not read in a dry run)"; else refuse "missing $APPLE_SETTINGS, which names the key for Apple's check"; fi
 if [ -n "$WIN_INSTALLER" ] && [ -f "$WIN_INSTALLER" ] && [ -f "$WIN_INSTALLER.sig" ]; then
   say "   the Windows installer: $WIN_INSTALLER"
   # Its program must be a shipped build of this version (read from the installer, not run)
@@ -114,6 +125,12 @@ if [ "$PUBLISH" = yes ]; then
   TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY")"
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$UPDATER_PASS")"
   export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+  # Tauri signs with this, sends the app to Apple and attaches Apple's ticket before it makes the
+  # installer and the update file, so both hold the checked app
+  # shellcheck disable=SC1090
+  source "$APPLE_SETTINGS"
+  for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH; do [ -n "${!name:-}" ] || refuse "$name is not set in $APPLE_SETTINGS"; done
+  export APPLE_SIGNING_IDENTITY="$identity" APPLE_API_KEY="$ASC_KEY_ID" APPLE_API_ISSUER="$ASC_ISSUER_ID" APPLE_API_KEY_PATH="$ASC_KEY_PATH"
   BREW="$(brew --prefix)"
   export PATH="$BREW/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
   # Programs must not carry this computer's home folder (it names the owner)
@@ -136,6 +153,29 @@ out="$OUT_ROOT/$tag"
 say "== The release files, in $out"
 mac_built="$TARGET_DIR/release/bundle/dmg/Chatterleaf_${version}_aarch64.dmg"
 mac_update_built="$TARGET_DIR/release/bundle/macos/Chatterleaf.app.tar.gz"
+# The installer is checked by Apple too, so it opens cleanly on a Mac that is offline
+notarize_installer() {
+  local result
+  result="$(xcrun notarytool submit "$mac_built" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json)" || true
+  [ "$(plutil -extract status raw -o - - <<<"$result" 2>/dev/null)" = Accepted ] || { echo "Not releasing: Apple did not accept the installer: $result" >&2; exit 1; }
+  xcrun stapler staple -q "$mac_built"
+}
+# As a downloader's Mac sees them: the app in the update file, the installer, and the app inside it
+check_signed() {
+  local try; try="$(mktemp -d)"
+  tar -xzf "$mac_update_built" -C "$try"
+  hdiutil attach -quiet -readonly -nobrowse -mountpoint "$try/mac" "$mac_built"
+  local ok=yes a
+  for a in "$try/Chatterleaf.app" "$try/mac/Chatterleaf.app"; do
+    codesign --verify --deep --strict "$a" && xcrun stapler validate -q "$a" && spctl --assess --type execute "$a" || ok=no
+  done
+  xcrun stapler validate -q "$mac_built" && spctl --assess --type open --context context:primary-signature "$mac_built" || ok=no
+  hdiutil detach -quiet "$try/mac"; rm -rf "$try"
+  [ "$ok" = yes ] || { echo "Not releasing: a Mac would warn about the app or its installer." >&2; exit 1; }
+  echo "   signed, checked by Apple, and opens without a warning"
+}
+step notarize_installer
+step check_signed
 step rm -rf "$out"
 step mkdir -p "$out"
 step cp "$mac_built" "$out/$mac_name"
@@ -183,9 +223,8 @@ $(cat "$changes" 2>/dev/null)
 The same files without the version in the name (Chatterleaf-mac-arm64.dmg, Chatterleaf-windows-x64-setup.exe)
 are attached so the "latest" download links stay the same from release to release.
 
-Neither installer is signed by Apple or Microsoft yet, so the first time you install by hand your
-computer asks you to confirm. On a Mac, open Chatterleaf, choose Done, then in System Settings,
-Privacy & Security, choose Open Anyway. On Windows, choose More info, then Run anyway.
+The Mac app is signed and checked by Apple, so it opens like any other app. The Windows installer is
+not signed yet: if Windows warns you, choose More info, then Run anyway.
 $windows_line
 
 For personal use only. Recording and transcription rules differ by place: tell people when you
@@ -222,6 +261,11 @@ if [ "$PUBLISH" = yes ]; then
 else
   say "   would write NOTES.md, FFMPEG-NOTICE.txt, SHA256SUMS.txt and latest.json (darwin-aarch64 and windows-x86_64)"
   say "   the notes would begin: $(notes | head -1)"
+fi
+
+if [ "$PUBLISH" = yes ] && [ "$SEND" = no ]; then
+  echo "== Prepared, not published: $out"
+  exit 0
 fi
 
 say "== Publishing $tag"
